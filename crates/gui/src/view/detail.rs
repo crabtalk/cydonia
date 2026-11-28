@@ -794,7 +794,11 @@ impl Cydonia {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .px(px(root::card_gap(floating)))
+                    // The sidebar's column holds the gap on its side.
+                    .when(!self.sidebar_open, |column| {
+                        column.pl(px(root::card_gap(floating)))
+                    })
+                    .pr(px(root::card_gap(floating)))
                     .pb(px(root::card_gap(floating)))
                     .child(panels),
             )

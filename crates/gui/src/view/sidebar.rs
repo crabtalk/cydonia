@@ -783,11 +783,11 @@ impl Sidebar {
     }
 
     /// What a row stands off the column's right edge by: the gutter, or
-    /// nothing while floating, where the column already stands as far from
-    /// the cards as two cards stand apart.
+    /// floating, the gap between the rail and the cards, which the column
+    /// holds. A selected row's glass shadow is cut at the column's edge.
     fn trail(&self, cx: &App) -> f32 {
         match self.workspace.read(cx).settings.appearance.floating {
-            true => 0.,
+            true => root::card_gap(true),
             false => root::SIDEBAR_GUTTER,
         }
     }
@@ -1197,7 +1197,7 @@ impl Sidebar {
                 let width = this
                     .root
                     .upgrade()
-                    .map_or(root::SIDEBAR_WIDTH, |root| root.read(cx).sidebar_width);
+                    .map_or(root::SIDEBAR_WIDTH, |root| root.read(cx).sidebar_span(cx));
                 div()
                     .w(px(width - root::SIDEBAR_GUTTER - this.trail(cx)))
                     .h(px(shape.pill()))

@@ -309,9 +309,10 @@ impl Render for Strip {
         };
         // The row runs edge to edge; its tabs start where the cards below do.
         let lead = corners.lead(
-            match floating {
-                true => root::card_gap(floating),
-                false => root::HEADER_INSET,
+            match (floating, self.sidebar_open) {
+                (true, true) => 0.,
+                (true, false) => root::card_gap(floating),
+                (false, _) => root::HEADER_INSET,
             },
             window,
             cx,

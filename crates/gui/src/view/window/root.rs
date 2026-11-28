@@ -655,6 +655,12 @@ impl Cydonia {
         self.session_watches = watches;
     }
 
+    /// The sidebar column's width: the rail, and floating, the gap between it
+    /// and the cards, which its rows stand off.
+    pub(crate) fn sidebar_span(&self, cx: &App) -> f32 {
+        self.sidebar_width + card_gap(self.workspace.read(cx).settings.appearance.floating)
+    }
+
     /// The sidebar's column: the band at its top, where the window's corner
     /// controls stand and which the window is dragged by, over the sidebar.
     fn sidebar_column(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -662,7 +668,7 @@ impl Cydonia {
         let floating = self.workspace.read(cx).settings.appearance.floating;
         div()
             .flex_none()
-            .w(px(self.sidebar_width))
+            .w(px(self.sidebar_span(cx)))
             .h_full()
             // Floating, the root paints the chrome under the sidebar and the
             // card alike.
