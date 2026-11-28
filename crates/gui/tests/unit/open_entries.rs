@@ -606,3 +606,63 @@ fn the_library_is_a_tab_of_the_strip(cx: &mut gpui::TestAppContext) {
         })
         .unwrap();
 }
+
+/// The focus reaching a pane by a route that is no press on it — a page inside
+/// it taking the focus from AppKit — makes that pane the focused one, so the
+/// chords that act on the focused pane reach it.
+#[gpui::test]
+fn the_focus_landing_in_a_pane_makes_it_the_focused_one(cx: &mut gpui::TestAppContext) {
+    let scratch = Scratch::new("focus-in");
+    cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
+    let window = cx.add_window(|window, cx| {
+        Cydonia::new(Settings::default(), state::State::default(), window, cx)
+    });
+    let (a, b) = window
+        .update(cx, |root, window, cx| {
+            let (a, b) = root.workspace.update(cx, |workspace, cx| {
+                workspace.open_project(scratch.project("one"), cx);
+                workspace.new_board(0, "First".into(), "ONE", cx).ok();
+                workspace.new_board(0, "Second".into(), "TWO", cx).ok();
+                (
+                    workspace.board_member(0, 0).expect("a member"),
+                    workspace.board_member(0, 1).expect("a member"),
+                )
+            });
+            root.workspace.update(cx, |workspace, cx| {
+                workspace.arrange(&a, &b, Side::Right, cx)
+            });
+            root.sync_leaves(window, cx);
+            root.focus_pane(&a, window, cx);
+            (a, b)
+        })
+        .unwrap();
+    let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+    visual.simulate_resize(gpui::size(gpui::px(960.), gpui::px(720.)));
+    // Focus is heard only in the window in front.
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+
+    window
+        .update(&mut visual, |root, window, cx| {
+            assert_eq!(root.focused_entry(cx), Some(a.clone()));
+            let other = root
+                .leaves
+                .iter()
+                .find(|leaf| leaf.read(cx).entry == b)
+                .expect("a pane on b")
+                .read(cx)
+                .focus
+                .clone();
+            window.focus(&other, cx);
+        })
+        .unwrap();
+    // Focus changes are heard as the next frame is drawn.
+    visual.update(|window, _| window.refresh());
+    visual.run_until_parked();
+
+    window
+        .update(&mut visual, |root, _, cx| {
+            assert_eq!(root.focused_entry(cx), Some(b.clone()));
+        })
+        .unwrap();
+}
