@@ -19,6 +19,9 @@ use tool::{Answer, Args, Tool, Trouble};
 /// at any moment.
 const TTL_MS: u64 = 0;
 
+/// The extension that serves the reference documents as skills.
+const SKILLS: &str = "io.modelcontextprotocol/skills";
+
 /// What is on offer differs by caller: the project it is bound to shapes every
 /// tool's schema.
 const CACHE_SCOPE: &str = "private";
@@ -189,7 +192,11 @@ impl Server {
         let answer = match request.method.as_str() {
             "server/discover" => Ok(Cached::Yes(json!({
                 "supportedVersions": [proto::VERSION],
-                "capabilities": { "tools": {}, "resources": {} },
+                "capabilities": {
+                    "tools": {},
+                    "resources": {},
+                    "extensions": { SKILLS: {} },
+                },
                 "instructions": prompts::tool_context(at.is_some(), &hidden),
             }))),
             "tools/list" => Ok(Cached::Yes(self.list(at.is_some()))),
@@ -204,6 +211,8 @@ impl Server {
                     })
             }
             "resources/templates/list" => Ok(Cached::Yes(json!({ "resourceTemplates": [] }))),
+            "skills/list" => Ok(Cached::Yes(resources::skills(&hidden))),
+            "skills/get" => resources::skill_at(params, &hidden).map(Cached::Yes),
             "tools/call" => self.invoke(params, at, session).map(Cached::No),
             method => {
                 return Response::fail(id, Error::method_not_found(method)).status(Status::Unknown);

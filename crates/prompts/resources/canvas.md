@@ -44,7 +44,7 @@ Use `browser_read`, `browser_screenshot`, `browser_inspect` and other page
 tools with the canvas reference in `canvas` and the frame id in `node`.
 The frame needs a live page. Screenshots use its configured viewport.
 
-Design entries own artboard review. Read `cydonia://resources/design` for
+Design entries own artboard review. Read `skill://design/SKILL.md` for
 that workflow.
 
 An edge has a unique nonempty `id`, `fromNode`, and `toNode`. Both nodes must

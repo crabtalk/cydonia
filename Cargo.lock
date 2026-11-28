@@ -2813,6 +2813,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
 ]
 
@@ -2821,6 +2822,9 @@ name = "cydonia-prompts"
 version = "0.2.14"
 dependencies = [
  "cydonia-skills",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha2",
 ]
 
 [[package]]

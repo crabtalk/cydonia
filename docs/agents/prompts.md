@@ -27,7 +27,9 @@ An MCP client connecting to Cydonia's [server](./mcp.md) receives the workspace 
 
 The catalog lists these by name and description; an agent reads one through `resources/read` when its task needs it. A resource whose surface is switched off in settings leaves the catalog.
 
+Each one is also a skill of one file under the MCP skills extension (`io.modelcontextprotocol/skills`): a client on MCP 2026-07-28 that supports it finds them through `skills/list` and `skills/get`, with each file's SHA-256 digest, and loads one when its task needs it. Claude Code names them `cydonia:markdown`, `cydonia:browser` and so on. A resource read at its old `cydonia://resources/<name>` address is still answered.
+
 | Resource | Covers | Source |
 | --- | --- | --- |
-| `cydonia://resources/markdown` | Article Markdown, pictures, covers and links to entries | [`markdown.md`](https://github.com/crabtalk/cydonia/blob/main/crates/prompts/resources/markdown.md) |
-| `cydonia://resources/browser` | Driving the in-app browser | [`browser.md`](https://github.com/crabtalk/cydonia/blob/main/crates/prompts/resources/browser.md) |
+| `skill://markdown/SKILL.md` | Article Markdown, pictures, covers and links to entries | [`markdown.md`](https://github.com/crabtalk/cydonia/blob/main/crates/prompts/resources/markdown.md) |
+| `skill://browser/SKILL.md` | Driving the in-app browser | [`browser.md`](https://github.com/crabtalk/cydonia/blob/main/crates/prompts/resources/browser.md) |

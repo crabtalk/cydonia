@@ -93,10 +93,10 @@ fn an_external_client_can_discover_and_read_resources() {
         &[],
     );
     assert!(list.starts_with("HTTP/1.1 200"));
-    assert!(list.contains("cydonia://resources/markdown"));
+    assert!(list.contains("skill://markdown/SKILL.md"));
     let read = send(
         door.url(),
-        r#"{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"cydonia://resources/markdown"}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"skill://markdown/SKILL.md"}}"#,
         &[],
     );
     assert!(read.starts_with("HTTP/1.1 200"));
@@ -324,4 +324,83 @@ fn an_unknown_method_is_not_found() {
     let answer = current(&url, "prompts/list", serde_json::json!({}), None);
     assert!(answer.starts_with("HTTP/1.1 404"), "{answer}");
     assert_eq!(body(&answer)["error"]["code"], -32601);
+}
+
+/// Each reference document is a skill of one file: listed with its frontmatter
+/// and digest, got by its `SKILL.md` URI, and read through `resources/read`
+/// with the bytes the digest covers.
+#[test]
+fn the_reference_documents_are_served_as_skills() {
+    let (_scratch, _runtime, url) = door("skills");
+    let discover = body(&current(
+        &url,
+        "server/discover",
+        serde_json::json!({}),
+        None,
+    ));
+    assert!(
+        discover["result"]["capabilities"]["extensions"]["io.modelcontextprotocol/skills"]
+            .is_object()
+    );
+
+    let list = body(&current(&url, "skills/list", serde_json::json!({}), None))["result"].clone();
+    assert_eq!(list["resultType"], "complete");
+    assert!(list["ttlMs"].as_u64().is_some());
+    let skills = list["skills"].as_array().expect("skills");
+    assert_eq!(skills.len(), prompts::resources::list().len());
+    for skill in skills {
+        let uri = skill["uri"].as_str().expect("a uri");
+        let name = skill["frontmatter"]["name"].as_str().expect("a name");
+        assert_eq!(uri, format!("skill://{name}/SKILL.md"));
+        assert!(skill["frontmatter"]["description"].is_string());
+        let file = &skill["resources"][0];
+        assert_eq!(file["uri"], uri);
+
+        let read = body(&current(
+            &url,
+            "resources/read",
+            serde_json::json!({ "uri": uri }),
+            Some(uri),
+        ));
+        let text = read["result"]["contents"][0]["text"]
+            .as_str()
+            .expect("its text");
+        assert_eq!(file["size"], text.len());
+        let digest: String = <sha2::Sha256 as sha2::Digest>::digest(text.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(file["digest"], format!("sha256:{digest}"));
+
+        let got = body(&current(
+            &url,
+            "skills/get",
+            serde_json::json!({ "uri": uri }),
+            None,
+        ));
+        assert_eq!(got["result"]["skill"], *skill);
+    }
+
+    let missing = body(&current(
+        &url,
+        "skills/get",
+        serde_json::json!({ "uri": "skill://nothing/SKILL.md" }),
+        None,
+    ));
+    assert_eq!(missing["error"]["code"], -32602);
+}
+
+/// A session started before the documents were skills holds their old
+/// addresses, and a read of one is still answered.
+#[test]
+fn a_reference_document_is_still_read_at_its_old_address() {
+    let (_scratch, _runtime, url) = door("legacy-uri");
+    let read = r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"cydonia://resources/markdown"}}"#;
+    let answer = body(&send(&url, read, &[]));
+    assert!(
+        answer["result"]["contents"][0]["text"]
+            .as_str()
+            .expect("its text")
+            .contains("# Cydonia Markdown")
+    );
 }

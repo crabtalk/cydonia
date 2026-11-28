@@ -28,3 +28,4 @@ http = ["artifact/sqlite", "dep:axum", "dep:tokio"]
 
 [dev-dependencies]
 image.workspace = true
+sha2.workspace = true

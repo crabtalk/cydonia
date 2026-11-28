@@ -1,3 +1,4 @@
+use sha2::{Digest as _, Sha256};
 use skills::Frontmatter;
 use std::{collections::BTreeMap, fs, path::Path};
 
@@ -30,9 +31,20 @@ pub fn generate(root: &Path) -> Result<String, String> {
                 file.display()
             ));
         }
+        let (yaml, _) = Frontmatter::split(&source).expect("parsed above");
+        let frontmatter: serde_json::Value =
+            serde_yaml_ng::from_str(yaml).map_err(|e| format!("{}: {e}", file.display()))?;
+        let digest: String = Sha256::digest(source.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
         let entry = format!(
-            "Resource {{ name: {:?}, description: {:?}, content: {:?} }}",
-            name, description, source,
+            "Resource {{ name: {:?}, description: {:?}, content: {:?}, frontmatter: {:?}, digest: {:?} }}",
+            name,
+            description,
+            source,
+            frontmatter.to_string(),
+            format!("sha256:{digest}"),
         );
         if resources.insert(name, entry).is_some() {
             return Err("duplicate resource name".to_owned());

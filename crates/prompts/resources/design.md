@@ -48,4 +48,4 @@ Call `browser_screenshot` with the design reference in `design` and the id
 from `design_read` in `artboard`. Inspect each screenshot at the design's
 configured viewport before handing the work back. Exercise forms, menus and
 other interactions with `browser_read`, `browser_inspect` and `browser_click`.
-See `cydonia://resources/browser` for target fields and element numbers.
+See `skill://browser/SKILL.md` for target fields and element numbers.
