@@ -17,7 +17,10 @@ use crate::{
     view::sidebar::{self, Group, Row},
 };
 use artifact::{kind::Kind, space::Side};
-use bezel::gpui;
+use bezel::{
+    gpui,
+    ui::surface::{Backdrop, BackdropKind},
+};
 
 /// A scratch project, and a config directory beside it that the test's writes
 /// land in — see the same guard in `tests/unit/spaces.rs`.
@@ -55,7 +58,9 @@ fn a_selected_light_sidebar_row_paints_its_fill_inside_the_row(cx: &mut gpui::Te
             cx: &mut gpui::Context<Self>,
         ) -> impl gpui::IntoElement {
             window.native_surfaces.materials = true;
-            sidebar::row(
+            // In a column, as the sidebar holds it: a window's root is sized to
+            // the window whatever its margins.
+            gpui::div().size_full().child(sidebar::row(
                 "selected-row",
                 "test-row",
                 bezel::theme::Selection::Emphasized,
@@ -63,7 +68,7 @@ fn a_selected_light_sidebar_row_paints_its_fill_inside_the_row(cx: &mut gpui::Te
                 0,
                 8.,
                 Theme::of(cx),
-            )
+            ))
         }
     }
 
@@ -80,14 +85,15 @@ fn a_selected_light_sidebar_row_paints_its_fill_inside_the_row(cx: &mut gpui::Te
     let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
     visual.simulate_resize(gpui::size(gpui::px(300.), gpui::px(80.)));
     visual.run_until_parked();
-    visual.update(|window, cx| {
-        let fill = Theme::of(cx).card_selected_bg().into();
-        assert!(
-            window
-                .painted_quads()
-                .iter()
-                .any(|quad| quad.background == fill)
-        );
+    // On glass the selection is the platform's material rather than a fill:
+    // one backdrop, the row's, painted whole inside the clip it sits in.
+    visual.update(|window, _| {
+        let backdrops = Backdrop::painted(window);
+        let [row] = backdrops.as_slice() else {
+            panic!("one backdrop, the selected row's: {backdrops:?}");
+        };
+        assert!(matches!(row.kind, BackdropKind::Native(_)), "{row:?}");
+        assert_eq!(row.clip.intersect(&row.bounds), row.bounds, "{row:?}");
     });
 }
 
