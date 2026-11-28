@@ -5,27 +5,19 @@ description: Install Cydonia, open a project, and get an agent working in it.
 
 ## Install
 
-Download the disk image from [cydonia.sh](https://cydonia.sh), or build it from
-crates.io:
+Download the build for your system from [cydonia.sh](https://cydonia.sh) or
+[GitHub releases](https://github.com/crabtalk/cydonia/releases), or build it
+from crates.io:
 
 ```sh
 cargo install cydonia
 cydonia
 ```
 
-Cydonia runs on macOS on Apple silicon. It asks for no account and reaches the
-network only to look for a new release and to install an agent you asked for.
+Cydonia runs on macOS, Linux and Windows. It asks for no account. Linux builds
+have no browser and no designs.
 
-## Linux browser runtime
-
-Linux source builds use system WPE WebKit 2.54 or newer with WPEPlatform enabled.
-Install the runtime through your distribution's package manager (`wpewebkit` on
-Arch, `libwpewebkit-2.0-1` on Debian testing/unstable). A package below 2.54 cannot
-run the browser. Source builds also need the matching development headers.
-
-A missing runtime leaves the rest of Cydonia usable. Install or update WPE, then
-reload the browser tab. Cydonia does not install browser packages or disable the
-WebKit sandbox. Linux platform compatibility is still awaiting verification.
+## Browser profiles
 
 Browser profiles live under `$XDG_DATA_HOME/bezel/browser/default`, falling back
 to `~/.local/share/bezel/browser/default`. **Settings › Browser › Keep signed in**
@@ -40,18 +32,11 @@ none of what Cydonia writes there is your project's source.
 
 Several projects can be open at once, and one session can work in any of them.
 
-## Turn on sessions
+## Sessions
 
-A fresh install runs no agents. Open **Settings › Features** (⌘,) and turn on
-`sessions`:
-
-```toml
-[features]
-sessions = true
-```
-
-That switch is the gate over every agent this machine would run, so nothing
-starts until it is on. See [Features](./features.md).
+Sessions are on in a fresh install. Turning `sessions` off in **Settings ›
+Features** (⌘,) stops every agent this machine would run, and the MCP server
+with them. See [Features](./features.md).
 
 ## Install an agent
 

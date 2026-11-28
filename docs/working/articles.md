@@ -17,9 +17,14 @@ quotes, lists, task lists, thematic breaks and pipe tables. Use four spaces for
 nested list levels, and keep table cells on one line — escape a literal pipe as
 `\|`.
 
-Raw HTML is literal text. Underline, text colours, `==highlight==`, math,
-footnotes and callout blocks are not enabled. A `mermaid` fence displays as
-code; use an image where a rendered diagram is needed.
+Wrap text in `==` to highlight it: `a ==key phrase== here`. Highlights paint in
+the colour **Settings › Appearance** sets.
+
+A `mermaid` fence is drawn as a diagram or a chart. Source that does not parse
+shows as code.
+
+Raw HTML is literal text. Underline, text colours, math, footnotes and callout
+blocks are not enabled.
 
 ## Images
 

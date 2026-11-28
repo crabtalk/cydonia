@@ -32,6 +32,6 @@ to, capped at half the column. In a window too narrow to stand it beside a chat
 it covers the column instead. It is not offered beside a space, which divides
 the room it would stand in.
 
-⌘⇧F opens Files in it, and ⌘⇧G opens Review.
+⌘⇧F opens Files in it, and ⌥⌘G opens Review.
 
 In a terminal, drag to select; a drag held past the top or bottom edge scrolls the scrollback, faster the further past it goes. A double click selects a word and a triple click a row, and dragging after either extends by words or rows.

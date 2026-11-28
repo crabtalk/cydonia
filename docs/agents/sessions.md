@@ -4,7 +4,8 @@ description: One agent working in one project — starting it, watching it, and 
 ---
 
 A session is one agent working in one project. It is the only thing that starts
-an agent, so it needs `sessions` turned on in [Features](./../general/features.md).
+an agent; turning `sessions` off in [Features](./../general/features.md) stops
+them all.
 
 | Chord | What it starts |
 | --- | --- |

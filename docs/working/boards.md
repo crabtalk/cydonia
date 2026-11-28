@@ -5,9 +5,8 @@ description: The surface agents report their work on, and structured records.
 
 ## Boards
 
-A board is cards in columns. **File › New Board** makes one, and a board is
-files in the project — nothing runs to hold one, which is why boards are on in
-a fresh install while sessions are not.
+A board is cards in columns. **File › New Board** (⌘⇧B) makes one, and a board
+is files in the project.
 
 A card is a unit of work, and it can be handed to an agent: running it opens a
 session of its own with the card's text as the first prompt. See
