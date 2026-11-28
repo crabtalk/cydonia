@@ -1,24 +1,31 @@
 //! The appearance section: which of the three modes the app paints in.
 
-use crate::model::{settings::Paint, themes};
 use crate::{
-    model::workspace::{ArticleChange, Workspace},
+    model::{
+        settings::Paint,
+        themes,
+        workspace::{ArticleChange, Workspace},
+    },
     view::{
         kit,
         settings::{self, SettingsWindow, Switch, group, labelled},
     },
 };
 use artifact::board::View;
-use bezel::theme::AppExt as _;
-use bezel::ui::color::{Swatch, SystemColor};
 use bezel::{
     gpui::{
         AnyElement, Context, DragMoveEvent, Empty, Entity, FontWeight, Hsla, SharedString, div,
         prelude::*, px,
     },
-    theme::{Appearance, TextStyle, Theme, ThemeFamily, Tint, Typeset, appearance::AppearanceMode},
-    ui::combobox::{Combobox, ComboboxEvent},
-    ui::widgets::{self, Controls, Scaffolding, SliderDrag},
+    theme::{
+        AppExt as _, Appearance, TextStyle, Theme, ThemeFamily, Tint, Typeset,
+        appearance::AppearanceMode,
+    },
+    ui::{
+        color::{Swatch, SystemColor},
+        combobox::{Combobox, ComboboxEvent},
+        widgets::{self, Controls, Scaffolding, SliderDrag},
+    },
 };
 use std::path::PathBuf;
 
@@ -1029,8 +1036,10 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
         set: fn(&mut Workspace, Option<Paint>, &mut Context<Workspace>),
     ) -> AnyElement {
-        use bezel::ui::color::{ColorPicker, ColorPickerEvent};
-        use bezel::ui::popover;
+        use bezel::ui::{
+            color::{ColorPicker, ColorPickerEvent},
+            popover,
+        };
         let theme = Theme::of(cx).clone();
         let shown = current
             .map(|paint| paint.solid(&theme))

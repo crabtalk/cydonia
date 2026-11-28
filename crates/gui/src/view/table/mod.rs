@@ -1706,10 +1706,10 @@ fn wrapping<'a>(
     move |column| wrapped.contains(column.label.as_ref())
 }
 
-#[cfg(all(test, feature = "desktop"))]
+#[cfg(test)]
 #[path = "../../../tests/unit/table_editing.rs"]
 mod editing_tests;
 
-#[cfg(all(test, feature = "desktop"))]
+#[cfg(test)]
 #[path = "../../../tests/unit/table_layout.rs"]
 mod layout_tests;

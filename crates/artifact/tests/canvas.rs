@@ -4,7 +4,7 @@ use cydonia_artifact::{
     entry,
     error::Error,
     kind::Kind,
-    project::{Project, fs, memory},
+    project::{Project, fs},
 };
 mod common;
 
@@ -51,11 +51,6 @@ fn lifecycle(store: &impl Project) {
 }
 
 #[test]
-fn memory_canvas_lifecycle() {
-    lifecycle(&memory::Project::new());
-}
-
-#[test]
 fn filesystem_canvas_lifecycle() {
     let scratch = common::Scratch::new("canvas-lifecycle");
     lifecycle(&scratch.store());
@@ -91,17 +86,6 @@ fn canvas_changes_are_watched() {
         root,
         &root.join("canvases/1/.content.canvas.1.part")
     ));
-}
-
-#[test]
-fn seeded_canvases_use_the_same_format() {
-    let store = memory::Project::seed([(
-        "canvases/123/content.canvas",
-        br#"{"nodes":[],"cydonia":{"title":"Seeded"}}"#.as_slice(),
-    )]);
-    let canvas = store.canvas("123").unwrap();
-    assert_eq!(canvas.title, "Seeded");
-    assert_eq!(canvas.created, Some(123));
 }
 
 #[test]

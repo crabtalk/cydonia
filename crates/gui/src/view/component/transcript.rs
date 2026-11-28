@@ -610,7 +610,6 @@ struct Hold<'a> {
 /// are its own.
 pub(crate) struct SessionView {
     pub(crate) session: u64,
-    #[cfg(feature = "desktop")]
     pub(crate) terminal: Option<Entity<crate::view::component::terminal::Terminal>>,
     /// The pane drawing it, as [`crate::view::pane::leaf::Leaf::entry`] names
     /// it. Only a pane's queue and find answer to it.
@@ -643,7 +642,6 @@ impl SessionView {
             .read(cx)
             .session(session, cx)
             .map_or(0, |chat| chat.epoch);
-        #[cfg(feature = "desktop")]
         let terminal = workspace
             .read(cx)
             .session(session, cx)
@@ -658,7 +656,6 @@ impl SessionView {
         cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
         Self {
             session,
-            #[cfg(feature = "desktop")]
             terminal,
             pane,
             workspace,
@@ -673,7 +670,6 @@ impl SessionView {
     }
 
     fn terminal_body(&self, cx: &mut Context<Self>) -> AnyElement {
-        #[cfg(feature = "desktop")]
         if let Some(terminal) = &self.terminal {
             return div().size_full().child(terminal.clone()).into_any_element();
         }

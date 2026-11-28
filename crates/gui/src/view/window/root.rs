@@ -1,14 +1,12 @@
 //! Root view: the window's grid, the state the chrome owns, and the frame
 //! the sidebar and the chat column are hung in.
 
-#[cfg(feature = "desktop")]
-use crate::model::workspace::Member;
 use crate::{
     model::{
         session::ChatSession,
         settings::Settings,
         state::State,
-        workspace::{Opening, Reloaded, Showing, Slot, Workspace},
+        workspace::{Member, Opening, Reloaded, Showing, Slot, Workspace},
     },
     view::{
         board,
@@ -501,7 +499,6 @@ pub struct Cydonia {
     /// every space shows this same one, and hiding it keeps its processes
     /// alive. It opens in the directory of whatever was in front at the time
     /// and stays there; `cmd-t` is how a tab somewhere else is had.
-    #[cfg(feature = "desktop")]
     pub(crate) terminal: Option<(bool, Entity<TerminalPanel>)>,
     /// Whether the right panel is up for the directory in front. Which
     /// directory that is lives in [`Cydonia::changes_for`]: the answer is per
@@ -1120,7 +1117,6 @@ impl Cydonia {
             lights_band: HEADER_HEIGHT,
             sidebar_open: true,
             sidebar_width: SIDEBAR_WIDTH,
-            #[cfg(feature = "desktop")]
             terminal: None,
             changes_open: false,
             changes_for: None,
@@ -1482,25 +1478,18 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        #[cfg(feature = "desktop")]
         {
             let _ = window;
             settings::open(self.workspace.clone(), section, cx);
         }
-        #[cfg(not(feature = "desktop"))]
-        self.settings_sheet(section.unwrap_or(Section::General), window, cx);
     }
 
     pub(crate) fn open_project_action(
         &mut self,
         _: &OpenProject,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if cfg!(not(feature = "desktop")) {
-            self.desktop_only("Opening a project", window, cx);
-            return;
-        }
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,

@@ -29,8 +29,7 @@ use bezel::{
     },
 };
 
-const NATIVE: bool = cfg!(any(target_os = "macos", target_family = "wasm"));
-const WEB: bool = cfg!(target_family = "wasm");
+const NATIVE: bool = cfg!(target_os = "macos");
 
 /// What the band leaves above and below the strip's track of tabs.
 const TRACK_GAP: f32 = 5.;
@@ -177,16 +176,13 @@ pub fn caption(side: CaptionSide, window: &Window, cx: &App) -> Option<AnyElemen
 /// The free stretch of a band. It drags the window, zooms it on a double
 /// click and, off macOS, opens the window menu on a right press.
 pub fn grip(id: impl Into<ElementId>, drag: &DragState, window: &Window) -> AnyElement {
-    match WEB {
-        true => div().flex_1().min_w_0().into_any_element(),
-        false => titlebar::grip(id, drag, window)
-            .min_w_0()
-            .into_any_element(),
-    }
+    titlebar::grip(id, drag, window)
+        .min_w_0()
+        .into_any_element()
 }
 
-/// Whether [`caption`] draws buttons on `side`: never on macOS, in a browser
-/// or in full screen. Traffic lights are always on the left; the rectangular
+/// Whether [`caption`] draws buttons on `side`: never on macOS or in full
+/// screen. Traffic lights are always on the left; the rectangular
 /// buttons go on the side the desktop's layout names, or all on the right
 /// where there is no layout. A band that has them
 /// drops its inset on that side, so the buttons sit flush with the window's

@@ -475,7 +475,7 @@ pub(crate) fn on_disk(path: PathBuf) -> [(Item, Act); 2] {
         menu::row::<Cydonia>(
             Item::action(crate::view::component::file::external::REVEAL)
                 .with_icon(icons::files::FolderOpen),
-            move |this, window, cx| this.reveal_path(path.clone(), window, cx),
+            move |_, _, cx| crate::view::component::file::external::reveal(path.clone(), cx),
         ),
         menu::row::<Cydonia>(
             Item::action("Copy Path").with_icon(icons::text::Copy),
@@ -725,7 +725,6 @@ impl Sidebar {
         // The notice at its foot is the updater's, and the updater moves on its
         // own clock — and from the other window, where the Developer switch
         // that previews it lives.
-        #[cfg(feature = "desktop")]
         if let Some(updater) = crate::model::update::of(cx) {
             subscriptions.push(cx.observe(&updater, |_, _, cx| cx.notify()));
         }

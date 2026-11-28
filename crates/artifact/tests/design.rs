@@ -1,7 +1,7 @@
 use common::Scratch;
 use cydonia_artifact::{
     design::{Artboard, Cell, Design},
-    project::{Project, memory},
+    project::Project,
 };
 use std::path::Path;
 
@@ -34,7 +34,6 @@ status = "approved"
 #[test]
 fn artboards_are_added_and_removed() {
     adds_and_removes(&Scratch::new("design-artboards").store());
-    adds_and_removes(&memory::Project::default());
 }
 
 fn adds_and_removes(store: &impl Project) {

@@ -1,5 +1,4 @@
-use super::super::Grammars as _;
-use super::*;
+use super::{super::Grammars as _, *};
 
 fn fixture() -> Bundle {
     Bundle {

@@ -1,6 +1,5 @@
 use crate::model::{
     project::HeldDesign,
-    store::Store,
     workspace::{Entry, Member, Workspace},
 };
 use artifact::{
@@ -121,7 +120,7 @@ impl Workspace {
     fn change_design<T>(
         &mut self,
         entry: &Entry,
-        change: impl FnOnce(&Store, &mut Design) -> Result<T, Error>,
+        change: impl FnOnce(&artifact::project::fs::Project, &mut Design) -> Result<T, Error>,
         cx: &mut Context<Self>,
     ) -> Result<T, Error> {
         let gone = || Error::Gone {

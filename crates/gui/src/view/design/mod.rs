@@ -1,8 +1,5 @@
 use crate::{
-    model::{
-        store::Store,
-        workspace::{Entry, Workspace},
-    },
+    model::workspace::{Entry, Workspace},
     view::{
         design::{
             preview::{LiveArtboard, Preview, Revision, THUMBNAIL_WIDTH},
@@ -93,7 +90,7 @@ pub(crate) fn bindings() -> Vec<KeyBinding> {
 pub(crate) struct DesignView {
     pub(crate) entry: Entry,
     source: Entity<Design>,
-    store: Store,
+    store: artifact::project::fs::Project,
     root: WeakEntity<Cydonia>,
     focus: FocusHandle,
     open: Option<String>,
@@ -196,7 +193,7 @@ impl DesignView {
     pub(crate) fn new(
         entry: Entry,
         source: Entity<Design>,
-        store: Store,
+        store: artifact::project::fs::Project,
         root: WeakEntity<Cydonia>,
         workspace: Entity<Workspace>,
         cx: &mut Context<Self>,

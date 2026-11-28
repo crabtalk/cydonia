@@ -4,12 +4,11 @@
 //! `use super::*`: these methods work on the same struct and reach the same
 //! names as the rest of it.
 use super::*;
-#[cfg(feature = "desktop")]
-use crate::model::terminal::Exited;
 use crate::model::{
     project::HeldSession,
     session::Connection,
     session_preferences::{self, OfferCache},
+    terminal::Exited,
     workspace::Member,
 };
 use artifact::{kind::Kind, project::Project as _, session::mode::Mode};
@@ -79,7 +78,6 @@ impl Workspace {
         self.next_id += 1;
         let cwd = self.projects[ix].path.clone();
         let chat = cx.new(|cx| make(id, cwd, cx));
-        #[cfg(feature = "desktop")]
         if let Some(buffer) = chat.read(cx).terminal.clone() {
             cx.subscribe(&buffer, move |_, _, _: &Exited, cx| {
                 let workspace = cx.weak_entity();
@@ -652,7 +650,6 @@ impl Workspace {
     /// Put a session away, or bring it back. Closing tears the agent down and
     /// keeps the transcript; opening it again is what reconnects.
     pub fn archive_session(&mut self, id: u64, archived: bool, cx: &mut Context<Self>) {
-        #[cfg(feature = "desktop")]
         if archived && let Some(chat) = self.session_entity(id).cloned() {
             chat.update(cx, |chat, cx| chat.stop_terminal(cx));
         }
@@ -694,7 +691,6 @@ impl Workspace {
     }
 
     pub fn close_session(&mut self, id: u64, cx: &mut Context<Self>) {
-        #[cfg(feature = "desktop")]
         if let Some(chat) = self.session_entity(id).cloned() {
             chat.update(cx, |chat, cx| chat.stop_terminal(cx));
         }

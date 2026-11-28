@@ -2,14 +2,16 @@
 
 #[cfg(not(target_os = "linux"))]
 use crate::view::component::browser::Browser;
-#[cfg(feature = "desktop")]
-use crate::view::component::terminal::{DirectoryChanged, Exited, Terminal};
 use crate::{
     model::{settings::PanelTabs, workspace::Workspace},
     view::{
-        component::{changes::Changes, file::FileView, files::Files},
+        component::{
+            changes::Changes,
+            file::FileView,
+            files::Files,
+            terminal::{DirectoryChanged, Exited, Terminal},
+        },
         kit::{layout, watch::FocusWatch},
-        modals::desktop::DesktopOnly,
         window::{
             chrome,
             root::{self, Cydonia, ToggleChanges},
@@ -35,9 +37,8 @@ use bezel::{
 use std::{collections::HashMap, path::PathBuf};
 mod persistence;
 
-/// Whether the right panel is up for a directory nothing was saved for: up on
-/// the desktop, down in the browser build.
-const UNSAVED_PANEL_OPEN: bool = cfg!(feature = "desktop");
+/// Whether the right panel is up for a directory nothing was saved for.
+const UNSAVED_PANEL_OPEN: bool = true;
 
 gpui::actions!(
     session_panel,
@@ -56,7 +57,6 @@ struct FilesResize;
 /// The launch view's link to the settings that switch its tabs back on.
 pub struct OpenFeatures;
 
-impl gpui::EventEmitter<DesktopOnly> for Panel {}
 impl gpui::EventEmitter<OpenFeatures> for Panel {}
 
 /// What the launch view and the `+` menu offer.
@@ -101,7 +101,6 @@ impl Launch {
 
 enum Content {
     Review(Entity<Changes>),
-    #[cfg(feature = "desktop")]
     Terminal(Entity<Terminal>),
     File(Entity<FileView>),
     #[cfg(not(target_os = "linux"))]
@@ -298,10 +297,6 @@ impl Panel {
         if !self.tabs.review {
             return;
         }
-        if cfg!(not(feature = "desktop")) {
-            cx.emit(DesktopOnly("Review"));
-            return;
-        }
         let open = self
             .ordered()
             .find(|(_, tab)| matches!(tab.content, Content::Review(_)))
@@ -319,14 +314,6 @@ impl Panel {
         self.push(Content::Review(review), vec![open, watch], cx);
     }
 
-    /// Without the `desktop` feature there is no shell to run.
-    #[cfg(not(feature = "desktop"))]
-    fn terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = window;
-        cx.emit(DesktopOnly("The terminal"));
-    }
-
-    #[cfg(feature = "desktop")]
     fn terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let terminal = cx.new(|cx| Terminal::new(&self.cwd, cx));
         let id = self.next_id;
@@ -345,7 +332,6 @@ impl Panel {
     fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(tab) = self.front() {
             match &tab.content {
-                #[cfg(feature = "desktop")]
                 Content::Terminal(terminal) => window.focus(&terminal.focus_handle(cx), cx),
                 Content::File(file) => window.focus(&file.focus_handle(cx), cx),
                 #[cfg(not(target_os = "linux"))]
@@ -406,10 +392,7 @@ impl Panel {
             file
         });
         let watch = cx.observe(&file, |_, _, cx| cx.notify());
-        let forward = cx.subscribe(&file, |_, _, event: &DesktopOnly, cx| {
-            cx.emit(DesktopOnly(event.0))
-        });
-        self.push(Content::File(file), vec![watch, forward], cx);
+        self.push(Content::File(file), vec![watch], cx);
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -683,7 +666,6 @@ impl Render for Panel {
                 Content::Review(review) => {
                     review.update(cx, |review, cx| review.status_bar(self.files_state(), cx))
                 }
-                #[cfg(feature = "desktop")]
                 Content::Terminal(terminal) => {
                     let directory = &terminal.read(cx).directory;
                     super::status::bar(&theme)
@@ -721,7 +703,6 @@ impl Render for Panel {
             .front()
             .map(|tab| match &tab.content {
                 Content::Review(review) => review.clone().into_any_element(),
-                #[cfg(feature = "desktop")]
                 Content::Terminal(terminal) => terminal.clone().into_any_element(),
                 Content::File(file) => file.clone().into_any_element(),
                 #[cfg(not(target_os = "linux"))]
@@ -845,7 +826,6 @@ impl Render for Panel {
                                     self.ordered().map(|(id, tab)| {
                                         let icon = match &tab.content {
                                             Content::Review(_) => icons::development::GitCompare,
-                                            #[cfg(feature = "desktop")]
                                             Content::Terminal(_) => icons::development::Terminal,
                                             Content::File(_) => icons::files::File,
                                             #[cfg(not(target_os = "linux"))]
@@ -857,7 +837,6 @@ impl Render for Panel {
                                             Content::Review(_) => {
                                                 ("Review".to_string(), "Review".to_string(), false)
                                             }
-                                            #[cfg(feature = "desktop")]
                                             Content::Terminal(terminal) => {
                                                 let path = &terminal.read(cx).directory;
                                                 (
@@ -1347,12 +1326,6 @@ impl Cydonia {
             panel.offers = offers;
             panel
         });
-        cx.subscribe_in(
-            &panel,
-            window,
-            |this, _, event: &DesktopOnly, window, cx| this.desktop_only(event.0, window, cx),
-        )
-        .detach();
         cx.subscribe_in(&panel, window, |this, _, _: &OpenFeatures, window, cx| {
             this.open_settings(
                 Some(crate::view::window::section::Section::Features),

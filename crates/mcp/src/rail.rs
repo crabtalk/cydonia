@@ -14,9 +14,7 @@
 //! nothing installed — the tests, a caller that mounted the tool sets on their
 //! own — refuses rather than pretends.
 
-use crate::tool::Answer;
-#[cfg(feature = "http")]
-use crate::tool::Trouble;
+use crate::tool::{Answer, Trouble};
 use artifact::{board::View, kind::Kind, session::mode::Mode};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -42,10 +40,8 @@ static BROWSER: RwLock<Option<Browser>> = RwLock::new(None);
 static BOARD_VIEW: RwLock<View> = RwLock::new(View::Lanes);
 
 /// How long a browser call waits for the window's answer.
-#[cfg(feature = "http")]
 const BROWSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
 
-#[cfg(feature = "http")]
 const START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// What a tool asks of the rail. Closing takes a project off it and stops the
@@ -237,13 +233,11 @@ pub fn is_open(path: &Path) -> bool {
 }
 
 /// Ask for the change, which is as far as a tool can take it.
-#[cfg(feature = "http")]
 pub(crate) fn ask(change: Change) -> Result<(), Trouble> {
     dispatch(Request::Change(change))
 }
 
 /// Blocks the calling thread until the workspace answers. Call off the UI thread.
-#[cfg(feature = "http")]
 pub(crate) fn start(project: PathBuf, agent: String, message: String) -> Result<Started, Trouble> {
     let (reply, answer) = mpsc::channel();
     dispatch(Request::Start(Start {
@@ -265,7 +259,6 @@ pub(crate) fn start(project: PathBuf, agent: String, message: String) -> Result<
 
 /// Blocks the calling thread until the session is settled, or `timeout`
 /// passes (`Ok(None)`). Call off the UI thread.
-#[cfg(feature = "http")]
 pub(crate) fn wait(
     session: String,
     timeout: std::time::Duration,
@@ -281,7 +274,6 @@ pub(crate) fn wait(
     }
 }
 
-#[cfg(feature = "http")]
 fn dispatch(request: Request) -> Result<(), Trouble> {
     let held = HAND.read().map_err(|_| nobody())?;
     let Some(hand) = held.as_ref() else {
@@ -291,7 +283,6 @@ fn dispatch(request: Request) -> Result<(), Trouble> {
     Ok(())
 }
 
-#[cfg(feature = "http")]
 fn nobody() -> Trouble {
     Trouble::Refused("no cydonia window to open a project in".to_owned())
 }
@@ -391,7 +382,6 @@ pub fn install_browser(hand: impl Fn(Browse) + Send + Sync + 'static) {
 ///
 /// Blocks the calling thread. Never call it from the thread the window is
 /// drawn on: the answer is made there.
-#[cfg(feature = "http")]
 pub(crate) fn browse(project: PathBuf, target: PageTarget, act: Act) -> Result<Answer, Trouble> {
     let (reply, answer) = mpsc::channel();
     {
@@ -414,7 +404,6 @@ pub(crate) fn browse(project: PathBuf, target: PageTarget, act: Act) -> Result<A
     }
 }
 
-#[cfg(feature = "http")]
 fn no_browser() -> Trouble {
     Trouble::Refused("no cydonia window with a browser to work in".to_owned())
 }

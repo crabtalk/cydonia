@@ -1414,13 +1414,6 @@ impl Sidebar {
     /// Nothing shows here until a bundle is staged and verified — see
     /// [`crate::model::update`], and the Developer section for the switch that
     /// puts it on screen without one.
-    #[cfg(not(feature = "desktop"))]
-    pub(super) fn restart_notice(&self, cx: &mut Context<Self>) -> Option<Empty> {
-        let _ = cx;
-        None
-    }
-
-    #[cfg(feature = "desktop")]
     pub(super) fn restart_notice(
         &self,
         cx: &mut Context<Self>,

@@ -20,27 +20,16 @@ pub use guest::{
 const TARGET: &str = "wasm32-unknown-unknown";
 
 /// What this build runs apps on.
-#[cfg(feature = "desktop")]
 pub type Runtime = wasmtime::Wasmtime;
-#[cfg(not(feature = "desktop"))]
-pub type Runtime = none::Absent;
 
 /// What this build makes an app's HTTP requests with.
-#[cfg(feature = "desktop")]
 pub type Http = http::Ureq;
-#[cfg(not(feature = "desktop"))]
-pub type Http = none::Offline;
 
 pub mod cargo;
 pub mod oci;
 
-#[cfg(feature = "desktop")]
 mod http;
-#[cfg(feature = "desktop")]
 mod wasmtime;
-
-#[cfg(not(feature = "desktop"))]
-mod none;
 
 /// What an app asked of Cydonia during a call, for Cydonia to do once the
 /// call has returned.

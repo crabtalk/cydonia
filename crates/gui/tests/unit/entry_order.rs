@@ -6,8 +6,7 @@
 //! written down.
 
 use super::*;
-use crate::model::workspace::Showing;
-use crate::model::{settings::Settings, state};
+use crate::model::{settings::Settings, state, workspace::Showing};
 use gpui::AppContext as _;
 
 /// A scratch project and a config directory of its own, for the same reason

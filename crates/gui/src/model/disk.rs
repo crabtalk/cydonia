@@ -21,10 +21,7 @@ pub const TEXT_LIMIT: u64 = 256 * 1024;
 static HERE: LazyLock<Arc<dyn Files>> = LazyLock::new(|| Arc::new(Here::default()));
 
 /// Where this build's project files are.
-#[cfg(feature = "desktop")]
 pub type Here = Disk;
-#[cfg(not(feature = "desktop"))]
-pub type Here = Memory;
 
 /// When a file last changed and how long it is: what tells a reread from a
 /// knock that changed nothing.
@@ -97,11 +94,9 @@ impl dyn Files {
     }
 }
 
-#[cfg(feature = "desktop")]
 #[derive(Default)]
 pub struct Disk;
 
-#[cfg(feature = "desktop")]
 impl Files for Disk {
     fn read_dir(&self, path: &Path) -> io::Result<Vec<(bool, PathBuf)>> {
         std::fs::read_dir(path)?
@@ -339,6 +334,6 @@ impl Drop for Unwatch {
     }
 }
 
-#[cfg(all(test, feature = "desktop"))]
+#[cfg(test)]
 #[path = "../../tests/unit/file_watch.rs"]
 mod tests;

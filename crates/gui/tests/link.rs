@@ -1,4 +1,3 @@
-#![cfg(feature = "desktop")]
 //! A page's head, read into the preview a bookmark paints.
 
 use cydonia_gui::model::link::{parse, syndication, tweet};

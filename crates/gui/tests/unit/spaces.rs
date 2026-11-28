@@ -958,7 +958,7 @@ fn a_stale_board_write_lands_on_the_other_writers_board(cx: &mut gpui::TestAppCo
             .expect("the board");
 
         // The other writer, straight through the backend, unseen by the window.
-        let other = crate::model::store::open(&path);
+        let other = artifact::project::fs::Project::new(&path);
         let mut theirs = other.board(&id).expect("on disk");
         theirs.add_card(&column, "theirs".into());
         other.save_board(&mut theirs).expect("their save");

@@ -10,11 +10,9 @@ use crate::view::{
     settings::{self, SettingsWindow, labelled},
 };
 use artifact::backup::Backup;
-#[cfg(feature = "desktop")]
-use bezel::theme::{TextStyle, Typeset};
 use bezel::{
     gpui::{AnyElement, Context, div, prelude::*, px},
-    theme::Theme,
+    theme::{TextStyle, Theme, Typeset},
     ui::{
         icons,
         tooltip::Tooltip,
@@ -178,17 +176,10 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    #[cfg(feature = "desktop")]
     fn can_roll_back(&self, cx: &Context<Self>) -> bool {
         crate::model::update::supported(cx)
     }
 
-    #[cfg(not(feature = "desktop"))]
-    fn can_roll_back(&self, _: &Context<Self>) -> bool {
-        false
-    }
-
-    #[cfg(feature = "desktop")]
     fn roll_back(&mut self, version: &str, cx: &mut Context<Self>) {
         let Some(backup) = self.backups.iter().find(|backup| backup.version == version) else {
             return;
@@ -200,11 +191,7 @@ impl SettingsWindow {
         }
     }
 
-    #[cfg(not(feature = "desktop"))]
-    fn roll_back(&mut self, _: &str, _: &mut Context<Self>) {}
-
     /// How a rollback is going, while one is.
-    #[cfg(feature = "desktop")]
     fn rollback_line(&self, cx: &Context<Self>) -> Option<AnyElement> {
         use crate::model::update::Rollback;
         let theme = Theme::of(cx);
@@ -223,11 +210,6 @@ impl SettingsWindow {
                 .child(text)
                 .into_any_element(),
         )
-    }
-
-    #[cfg(not(feature = "desktop"))]
-    fn rollback_line(&self, _: &Context<Self>) -> Option<AnyElement> {
-        None
     }
 }
 

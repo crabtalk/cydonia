@@ -1,5 +1,3 @@
-#![cfg(feature = "sqlite")]
-
 use cydonia_artifact::table::{
     ColType, Column,
     rows::Edit,

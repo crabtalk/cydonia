@@ -19,7 +19,6 @@ use bezel::{
     gpui::{App, Context, Window},
     ui::{icons, menu::Item},
 };
-use std::path::PathBuf;
 
 /// Which view's menu an entry's rows are for.
 #[derive(Clone, PartialEq)]
@@ -107,37 +106,6 @@ impl Cydonia {
             // open.
             Row::Heading(_) | Row::Group(Group::Agent(_)) => {}
         }
-    }
-
-    /// Show `path` in the file manager. Best effort and off the main thread:
-    /// opening it is a process, and a file manager that will not come to the
-    /// front is not worth blocking a frame over.
-    pub(crate) fn reveal_path(
-        &mut self,
-        path: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if cfg!(not(feature = "desktop")) {
-            self.desktop_only("Showing it in the file manager", window, cx);
-            return;
-        }
-        crate::view::component::file::external::reveal(path, cx);
-    }
-
-    /// Open `path` as the file manager opens it on a double click. Best
-    /// effort and off the main thread, as [`Self::reveal_path`].
-    pub(crate) fn launch_path(
-        &mut self,
-        path: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if cfg!(not(feature = "desktop")) {
-            self.desktop_only("Opening it", window, cx);
-            return;
-        }
-        crate::view::component::file::external::launch(path, cx);
     }
 
     /// Pin an entry to the top of its project's list, or let it back down.

@@ -1,11 +1,11 @@
-use artifact::project::{Project as _, memory};
+use artifact::project::{Project as _, fs::Project as Store};
 use bezel::gpui::{AppContext as _, Entity, TestAppContext};
 use canvas::{Canvas, CanvasView, Change, layout};
-use cydonia_gui::model::{canvas::Canvas as HeldCanvas, store::Store};
-use std::sync::Arc;
+use cydonia_gui::model::canvas::Canvas as HeldCanvas;
 
 fn open(cx: &mut TestAppContext) -> (Store, Entity<HeldCanvas>) {
-    let store = Store::Memory(Arc::new(memory::Project::new()));
+    let root = std::env::temp_dir().join(format!("cydonia-canvas-{}", uuid::Uuid::now_v7()));
+    let store = Store::new(root);
     let document = Canvas::parse(r#"{"nodes":[{"id":"a","type":"text","x":0,"y":0,"width":200,"height":100,"text":"original"}]}"#).unwrap();
     let record = store.create_canvas("Map", &document).unwrap();
     let held = cx.update(|cx| cx.new(|cx| HeldCanvas::new(record, store.clone(), cx)));

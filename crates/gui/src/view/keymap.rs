@@ -401,13 +401,6 @@ impl Chord {
         &self.0
     }
 
-    /// Without the `desktop` feature nothing is held system-wide, so any chord
-    /// passes.
-    #[cfg(not(feature = "desktop"))]
-    pub fn holdable(&self) -> bool {
-        true
-    }
-
     /// How the chord is written on screen: `cmd-shift-b` as ⇧⌘B.
     pub fn glyphs(&self, cx: &App) -> SharedString {
         let strokes = self
@@ -528,7 +521,6 @@ pub fn bind_all(shortcuts: &Shortcuts, cx: &mut App) {
     cx.bind_keys(info::bindings());
     cx.bind_keys(ribbon::bindings());
     cx.bind_keys(table::bindings());
-    #[cfg(feature = "desktop")]
     cx.bind_keys(crate::view::component::terminal::bindings(cx));
     cx.bind_keys([
         KeyBinding::load(

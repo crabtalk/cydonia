@@ -8,7 +8,6 @@ use std::{
     str::FromStr,
 };
 
-#[cfg(feature = "fs")]
 pub mod bundle;
 pub mod web;
 

@@ -1192,10 +1192,7 @@ pub fn load() -> Result<Settings> {
 }
 
 /// Where this build keeps the settings document.
-#[cfg(feature = "desktop")]
 type Here = OnDisk;
-#[cfg(not(feature = "desktop"))]
-type Here = InMemory;
 
 /// The settings document, edited in place.
 trait Document {
@@ -1206,10 +1203,8 @@ trait Document {
 
 /// `settings.toml` in the config directory, edited with `toml_edit` so the
 /// comments in it survive.
-#[cfg(feature = "desktop")]
 struct OnDisk;
 
-#[cfg(feature = "desktop")]
 impl Document for OnDisk {
     fn edit(change: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<bool>) -> Result<()> {
         let path = path()?;
@@ -1220,25 +1215,6 @@ impl Document for OnDisk {
             return Ok(());
         }
         std::fs::write(&path, doc.to_string())?;
-        Ok(())
-    }
-}
-
-/// A document held for as long as the process runs: this build has no config
-/// directory.
-#[cfg(not(feature = "desktop"))]
-struct InMemory;
-
-#[cfg(not(feature = "desktop"))]
-impl Document for InMemory {
-    fn edit(change: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<bool>) -> Result<()> {
-        static HELD: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-        let mut held = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut doc: toml_edit::DocumentMut =
-            held.parse().context("settings.toml is not valid toml")?;
-        if change(&mut doc)? {
-            *held = doc.to_string();
-        }
         Ok(())
     }
 }

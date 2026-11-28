@@ -107,7 +107,7 @@ impl markdown::Links for Links {
                     root.open_file_in_panel(path.clone(), line, window, cx)
                 });
             if !opened {
-                root.update(cx, |root, cx| root.launch_path(path, window, cx));
+                crate::view::component::file::external::launch(path, cx);
             }
             return;
         }
@@ -132,10 +132,7 @@ impl markdown::Links for Links {
         if link.url.starts_with(SCHEME) {
             return mention::preview(link.url, cx);
         }
-        #[cfg(feature = "desktop")]
-        return crate::model::link::preview(link.url);
-        #[cfg(not(feature = "desktop"))]
-        None
+        crate::model::link::preview(link.url)
     }
 
     /// Its own links, and nothing else. Inside a session drawn nested — see

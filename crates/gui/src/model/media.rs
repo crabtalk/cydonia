@@ -16,9 +16,9 @@
 //! opens. One window and one document in front of it, so one target.
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-#[cfg(feature = "desktop")]
-use bezel::gpui::WeakEntity;
-use bezel::gpui::{App, ClipboardEntry, ClipboardItem, Entity, Image, RenderImage, hash};
+use bezel::gpui::{
+    App, ClipboardEntry, ClipboardItem, Entity, Image, RenderImage, WeakEntity, hash,
+};
 use editor::{AppExt as _, Editor, ImageStore, Mode, PasteContent, PasteContext, Source};
 use image::{DynamicImage, ImageFormat, ImageResult, imageops::FilterType};
 use markdown::BlockKind;
@@ -37,7 +37,6 @@ const MARK: &str = "media-";
 pub const LONG_EDGE: u32 = 1568;
 
 /// The most a picture fetched off the web may weigh.
-#[cfg(feature = "desktop")]
 const FETCH_LIMIT: u64 = 25 * 1024 * 1024;
 
 pub(crate) trait Png {
@@ -136,7 +135,6 @@ fn paste(
         && markdown::is_image(&url)
         && (at.mode == Mode::Source || !at.in_fence)
     {
-        #[cfg(feature = "desktop")]
         if pasting.fetch
             && let Some(base) = at.base
         {
@@ -173,7 +171,6 @@ fn paste(
 
 /// The picture at `url`: refused past [`FETCH_LIMIT`], after thirty seconds,
 /// or for bytes that are no picture format.
-#[cfg(feature = "desktop")]
 pub(crate) fn download(url: &str) -> anyhow::Result<Vec<u8>> {
     use anyhow::Context as _;
     let agent = ureq::Agent::config_builder()
@@ -194,7 +191,6 @@ pub(crate) fn download(url: &str) -> anyhow::Result<Vec<u8>> {
 /// Fetch the picture at `url` into the assets beside `base`, then point every
 /// picture in `editor` still at `url` at the copy. A fetch that fails
 /// leaves the web address where it is.
-#[cfg(feature = "desktop")]
 fn fetch_into(url: String, base: PathBuf, editor: WeakEntity<Editor>, cx: &mut App) {
     cx.spawn(async move |cx| {
         let fetched = cx

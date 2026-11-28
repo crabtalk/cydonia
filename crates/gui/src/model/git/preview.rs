@@ -1,8 +1,7 @@
 //! Map patch lines to syntax tokens from complete source snapshots.
 
 use super::{Area, Change, PATCH_LIMIT, command, output};
-use crate::model::language;
-use crate::model::language::Grammars as _;
+use crate::model::{language, language::Grammars as _};
 use bezel::theme::HighlightKind;
 use std::{
     collections::HashSet,

@@ -1,6 +1,5 @@
 //! ACP conversations and native terminal sessions.
 
-#[cfg(feature = "desktop")]
 use crate::{
     agent::{
         acp::{self, Event, Launch, Session},
@@ -11,19 +10,15 @@ use crate::{
         notify,
         session_preferences::{self, Choices, OfferCache, Offers},
         settings,
-        store::{self, Store},
         terminal::Buffer,
     },
 };
-#[cfg(feature = "desktop")]
 use anyhow::anyhow;
-#[cfg(feature = "desktop")]
-use artifact::session::chat::ToolStatus;
 use artifact::{
     kind::Kind,
     project::Project as _,
     session::{
-        chat::{self, ChatItem, PlanStatus},
+        chat::{self, ChatItem, PlanStatus, ToolStatus},
         mode::Mode,
         record::{ForkOrigin, Record},
     },
@@ -32,15 +27,11 @@ use bezel::{
     agent::orbs::engine::Frame,
     gpui::{App, AppContext as _, Context, Entity, Task},
 };
-#[cfg(feature = "desktop")]
 use cydonia_acp::proto::{
-    ContentBlock, MaybeUndefined, PlanEntryStatus, RequestPermissionRequest,
-    RequestPermissionResponse, SessionUpdate, StopReason, ToolCallContent, ToolCallStatus,
+    ContentBlock, MaybeUndefined, PermissionOptionKind, PlanEntryStatus, RequestPermissionRequest,
+    RequestPermissionResponse, SessionConfigOption, SessionConfigOptionValue, SessionModeState,
+    SessionUpdate, StopReason, ToolCallContent, ToolCallStatus,
 };
-use cydonia_acp::proto::{
-    PermissionOptionKind, SessionConfigOption, SessionConfigOptionValue, SessionModeState,
-};
-#[cfg(feature = "desktop")]
 use cydonia_acp_events::Reply;
 use mcp::rail::Settled;
 use std::{
@@ -50,36 +41,15 @@ use std::{
     path::PathBuf,
     rc::Rc,
     sync::mpsc,
-    time::Duration,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
-/// What the stand-in answers without the `desktop` feature, one per turn in
-/// order and then round again.
-#[cfg(not(feature = "desktop"))]
-const STAND_IN: [&str; 3] = [
-    "I'm a stand-in: this browser demo has no agent behind it. In the desktop app, \
-     this session starts a real one — Claude Code, Codex, Gemini or any agent that \
-     speaks ACP — in the project's directory, and it can read and edit the boards and \
-     articles you see here.\n\nDownload Cydonia at https://cydonia.sh to try it on a \
-     project of your own.",
-    "I can't do that from here — nothing in this tab can reach a disk or run a \
-     process. On the desktop, an agent would pick up a card like LAUNCH-5, tag it \
-     busy while it works, and file what it made as an article. Open **Plan the \
-     launch** in the sidebar to read one that did.",
-    "Still a stand-in, I'm afraid. Everything else in this window is the real app, \
-     so drag a card, edit an article, or make a board — and get the desktop app at \
-     https://cydonia.sh when you want an agent that answers.",
-];
-
-#[cfg(feature = "desktop")]
 const STREAM_FRAME: Duration = Duration::from_millis(120);
 
 /// How much of an agent's stderr one block keeps. An agent that logs a line a
 /// second all afternoon must not be what grows the transcript without end, and
 /// the tail is the half worth keeping: what a process said last is what it
 /// said about dying.
-#[cfg(feature = "desktop")]
 const STDERR_KEEP: usize = 16 * 1024;
 
 /// What a session's notification tag starts with — see
@@ -130,7 +100,6 @@ pub enum Connection {
     /// No agent process: read back from disk, archived, or given up on.
     Idle,
     Connecting,
-    #[cfg(feature = "desktop")]
     Live(Box<Session>),
     /// The agent went away on its own — a crash, or a closed stdout.
     Lost,
@@ -171,7 +140,6 @@ pub struct PermissionPrompt {
     /// between the `*Once` and `*Always` forms of whichever button is pressed,
     /// which is what lets two buttons carry four options.
     pub always: bool,
-    #[cfg(feature = "desktop")]
     reply: Reply<RequestPermissionResponse>,
 }
 
@@ -184,7 +152,6 @@ pub struct ChatSession {
     pub cwd: PathBuf,
     pub connection: Connection,
     pub mode: Mode,
-    #[cfg(feature = "desktop")]
     pub terminal: Option<Entity<Buffer>>,
     pub items: Vec<ChatItem>,
     history_unloaded: bool,
@@ -314,8 +281,8 @@ impl ChatSession {
     }
 
     /// Where this session is filed — its project's backend.
-    fn store(&self) -> Store {
-        store::open(&self.cwd)
+    fn store(&self) -> artifact::project::fs::Project {
+        artifact::project::fs::Project::new(&self.cwd)
     }
 
     /// Open a session on `entry`. `seed` is its first prompt, sent as soon as
@@ -341,7 +308,6 @@ impl ChatSession {
         mode: Mode,
         cx: &mut Context<Self>,
     ) -> Self {
-        #[cfg(feature = "desktop")]
         if mode == Mode::Terminal {
             return Self::terminal_as(id, entry, identity, seed, cx);
         }
@@ -351,7 +317,6 @@ impl ChatSession {
         chat
     }
 
-    #[cfg(feature = "desktop")]
     pub fn terminal_as(
         id: u64,
         entry: settings::Agent,
@@ -411,7 +376,6 @@ impl ChatSession {
         chat
     }
 
-    #[cfg(feature = "desktop")]
     pub fn stop_terminal(&mut self, cx: &mut App) {
         if let Some(buffer) = &self.terminal {
             buffer.update(cx, |buffer, cx| buffer.stop(cx));
@@ -435,9 +399,12 @@ impl ChatSession {
         cx: &mut Context<Self>,
     ) -> Self {
         let record = (mode == Mode::Gui)
-            .then(|| store::open(&cwd).create_session().ok())
+            .then(|| {
+                artifact::project::fs::Project::new(&cwd)
+                    .create_session()
+                    .ok()
+            })
             .flatten();
-        #[cfg(feature = "desktop")]
         let (pump, connection) = (
             if mode == Mode::Gui {
                 pump(
@@ -458,18 +425,12 @@ impl ChatSession {
                 Connection::Idle
             },
         );
-        #[cfg(not(feature = "desktop"))]
-        let (pump, connection) = {
-            let _ = cx;
-            (Task::ready(()), Connection::Idle)
-        };
         Self {
             id,
             entry,
             cwd,
             connection,
             mode,
-            #[cfg(feature = "desktop")]
             terminal: None,
             items: Vec::new(),
             history_unloaded: false,
@@ -538,7 +499,6 @@ impl ChatSession {
             cwd,
             connection: Connection::Idle,
             mode: record.mode,
-            #[cfg(feature = "desktop")]
             terminal: None,
             replay: record.replay,
             items: record.items,
@@ -822,11 +782,6 @@ impl ChatSession {
         if self.mode == Mode::Terminal {
             return;
         }
-        #[cfg(not(feature = "desktop"))]
-        {
-            let _ = cx;
-        }
-        #[cfg(feature = "desktop")]
         {
             if self.closed || !self.load_history() {
                 return;
@@ -887,10 +842,7 @@ impl ChatSession {
     }
 
     pub fn live(&self) -> bool {
-        #[cfg(feature = "desktop")]
-        return matches!(self.connection, Connection::Live(_));
-        #[cfg(not(feature = "desktop"))]
-        false
+        matches!(self.connection, Connection::Live(_))
     }
 
     /// Whether sending to it would start an agent: it is not talking to one,
@@ -906,7 +858,6 @@ impl ChatSession {
     }
 
     pub fn accepts_input(&self) -> bool {
-        #[cfg(feature = "desktop")]
         if self.mode == Mode::Terminal {
             return self.terminal.is_some();
         }
@@ -933,10 +884,6 @@ impl ChatSession {
         if self.mode == Mode::Terminal {
             return;
         }
-        // No agent to wait for: the stand-in answers at once.
-        #[cfg(not(feature = "desktop"))]
-        self.prompt(content);
-        #[cfg(feature = "desktop")]
         if self.streaming || !self.live() {
             self.queue.push_back(content);
             self.flush();
@@ -1002,21 +949,6 @@ impl ChatSession {
     }
 
     fn prompt(&mut self, content: String) {
-        #[cfg(not(feature = "desktop"))]
-        {
-            let turn = self
-                .items
-                .iter()
-                .filter(|item| matches!(item, ChatItem::User(_)))
-                .count();
-            self.sent_at
-                .insert(self.items.len(), artifact::stamp::seconds());
-            self.items.push(ChatItem::User(content));
-            self.items
-                .push(ChatItem::Agent(STAND_IN[turn % STAND_IN.len()].to_owned()));
-            self.flush();
-        }
-        #[cfg(feature = "desktop")]
         {
             self.mint_record();
             let Connection::Live(session) = &self.connection else {
@@ -1048,11 +980,9 @@ impl ChatSession {
     /// Cancel the in-flight turn. A pending permission request MUST be
     /// answered `Cancelled` per spec before `session/cancel` goes out.
     pub fn cancel(&mut self) {
-        #[cfg(feature = "desktop")]
         if let Some(prompt) = self.permission.take() {
             prompt.reply.send(RequestPermissionResponse::cancelled());
         }
-        #[cfg(feature = "desktop")]
         if let Connection::Live(session) = &self.connection
             && let Err(e) = session.cancel()
         {
@@ -1079,7 +1009,6 @@ impl ChatSession {
         if !offered {
             return false;
         }
-        #[cfg(feature = "desktop")]
         if let Connection::Live(session) = &self.connection {
             session.set_mode(mode_id);
         }
@@ -1112,7 +1041,6 @@ impl ChatSession {
         if !offered {
             return false;
         }
-        #[cfg(feature = "desktop")]
         if let Connection::Live(session) = &self.connection {
             session.set_config_option(config_id, value.clone());
         }
@@ -1159,9 +1087,6 @@ impl ChatSession {
 
     /// Answer the pending permission prompt with the chosen option id.
     pub fn respond_permission(&mut self, option_id: String) {
-        #[cfg(not(feature = "desktop"))]
-        let _ = option_id;
-        #[cfg(feature = "desktop")]
         if let Some(prompt) = self.permission.take() {
             prompt
                 .reply
@@ -1182,7 +1107,6 @@ impl ChatSession {
         self.queue.remove(ix);
     }
 
-    #[cfg(feature = "desktop")]
     fn apply(&mut self, event: Event) {
         if self.closed {
             return;
@@ -1232,7 +1156,6 @@ impl ChatSession {
         }
     }
 
-    #[cfg(feature = "desktop")]
     fn apply_update(&mut self, update: SessionUpdate) {
         match update {
             SessionUpdate::AgentMessageChunk(chunk) => {
@@ -1368,7 +1291,6 @@ impl ChatSession {
         }
     }
 
-    #[cfg(feature = "desktop")]
     fn open_permission(
         &mut self,
         request: RequestPermissionRequest,
@@ -1414,7 +1336,6 @@ impl ChatSession {
     /// would be a transcript of nothing else. A run that something else
     /// interrupts starts a new one, which is what keeps the output next to
     /// whatever it was complaining about.
-    #[cfg(feature = "desktop")]
     pub(crate) fn stderr(&mut self, line: String) {
         if let Some(ChatItem::Process { output, .. }) = self.items.last_mut() {
             output.push('\n');
@@ -1435,14 +1356,12 @@ impl ChatSession {
         });
     }
 
-    #[cfg(feature = "desktop")]
     fn finish_thinking(&mut self) {
         if let Some(ChatItem::Thinking { done, .. }) = self.items.last_mut() {
             *done = true;
         }
     }
 
-    #[cfg(feature = "desktop")]
     fn fail_running_tools(&mut self) {
         for item in &mut self.items {
             if let ChatItem::Tool { status, .. } = item
@@ -1490,7 +1409,6 @@ pub fn trim_front(text: &mut String, keep: usize) {
     text.drain(..cut);
 }
 
-#[cfg(feature = "desktop")]
 fn tool_status(status: ToolCallStatus) -> ToolStatus {
     match status {
         ToolCallStatus::Completed => ToolStatus::Success,
@@ -1499,7 +1417,6 @@ fn tool_status(status: ToolCallStatus) -> ToolStatus {
     }
 }
 
-#[cfg(feature = "desktop")]
 fn tool_content_text(content: &[ToolCallContent]) -> String {
     content
         .iter()
@@ -1513,7 +1430,6 @@ fn tool_content_text(content: &[ToolCallContent]) -> String {
         .join("\n")
 }
 
-#[cfg(feature = "desktop")]
 fn content_text(block: &ContentBlock) -> String {
     match block {
         ContentBlock::Text(text) => text.text.clone(),
@@ -1521,7 +1437,6 @@ fn content_text(block: &ContentBlock) -> String {
     }
 }
 
-#[cfg(feature = "desktop")]
 /// Drain the ACP event channel into the session, for as long as there is one.
 ///
 /// The launch carries the previous session and its saved choices.
@@ -1651,11 +1566,9 @@ fn pump(entry: &settings::Agent, launch: Launch, cx: &mut Context<ChatSession>) 
     })
 }
 
-#[cfg(feature = "desktop")]
 /// Dropping a Tokio join handle alone detaches the startup task.
 struct PendingConnection(tokio::task::JoinHandle<anyhow::Result<Session>>);
 
-#[cfg(feature = "desktop")]
 impl Drop for PendingConnection {
     fn drop(&mut self) {
         self.0.abort();

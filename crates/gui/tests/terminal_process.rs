@@ -1,4 +1,4 @@
-#![cfg(all(feature = "desktop", unix))]
+#![cfg(unix)]
 
 use cydonia_gui::model::terminal::process::Process;
 use futures::StreamExt;

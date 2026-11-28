@@ -478,12 +478,18 @@ impl Workspace {
             self.projects.get(from.0)?.store(),
             self.projects.get(to.0)?.store(),
         );
-        source_store.carry_card_files(&source.id, card, &landing_store, &landing.id, &landed.id);
+        let _ = source_store.carry_card_files(
+            &source.id,
+            card,
+            &landing_store,
+            &landing.id,
+            &landed.id,
+        );
         if let Err(Error::Stale) = landing_store.save_board(&mut landing) {
             source = source_store.board(&source.id)?;
             landing = landing_store.board(&landing.id)?;
             landed = artifact::board::carry_card(&mut source, &mut landing, card, column)?;
-            source_store.carry_card_files(
+            let _ = source_store.carry_card_files(
                 &source.id,
                 card,
                 &landing_store,

@@ -10,41 +10,30 @@
 
 #[cfg(not(target_os = "linux"))]
 use crate::view::kit::dialog::{answers, dialog};
-#[cfg(feature = "desktop")]
-use crate::{agent::Listing, model::update, view::window::root::traffic_lights};
-use crate::{model::workspace::Workspace, view::window::root::HEADER_HEIGHT};
+use crate::{
+    agent::Listing,
+    model::{update, workspace::Workspace},
+    view::window::root::{HEADER_HEIGHT, traffic_lights},
+};
 #[cfg(not(target_os = "linux"))]
 use bezel::{gpui::Focusable as _, ui::popover};
 use bezel::{
     gpui::{
-        AnyElement, App, Context, Div, ElementId, Entity, Render, SharedString, Window, div,
-        prelude::*, px,
+        AnyElement, AnyWindowHandle, App, Bounds, Context, Div, ElementId, Entity, Render,
+        SharedString, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds,
+        WindowOptions, div, prelude::*, px, size,
     },
     motion::{Fade, Painter},
-    theme::{Selection, TextStyle, Theme, Typeset},
+    theme::{Selection, TextStyle, Theme, Typeset, appearance},
     ui::{
         icons,
-        input::{Shape, TextField},
+        input::{FieldEvent, Shape, TextField},
         scroll as scrollbars,
         widgets::{Content, Controls, Layout, Scaffolding},
     },
 };
-#[cfg(feature = "desktop")]
-use bezel::{
-    gpui::{
-        AnyWindowHandle, Bounds, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
-        WindowOptions, size,
-    },
-    theme::appearance,
-    ui::input::FieldEvent,
-};
-#[cfg(feature = "desktop")]
 use std::collections::{HashMap, HashSet};
 
-#[cfg(feature = "desktop")]
-mod agents;
-#[cfg(not(feature = "desktop"))]
-#[path = "agents_web.rs"]
 mod agents;
 mod apps;
 mod backups;
@@ -56,7 +45,6 @@ mod internal;
 mod mcp;
 mod performance;
 mod shortcuts;
-#[cfg(feature = "desktop")]
 mod statistics;
 mod theme;
 mod typography;
@@ -69,16 +57,11 @@ const SIDEBAR_WIDTH: f32 = 180.;
 pub(super) const GROUP_GAP: f32 = 20.;
 pub(super) const LABEL_GAP: f32 = 8.;
 
-/// The reading column's cap, `--container-content`. The body is centred in
-/// whatever the window gives it, up to this.
-const CONTENT_MAX_WIDTH: f32 = 860.;
-
 /// The reading column's width in its own window, which is never narrower than
 /// the sidebar and this column together.
 const CONTENT_WIDTH: f32 = 640.;
 
 /// The settings window's opening size. Its width is also its minimum.
-#[cfg(feature = "desktop")]
 const WINDOW_SIZE: (f32, f32) = (900., 620.);
 
 pub use super::window::section::Section;
@@ -125,12 +108,7 @@ impl Section {
         match self {
             Self::Internal => cfg!(debug_assertions) || cfg!(feature = "developer"),
             Self::Backups => artifact::backup::any(),
-            Self::Statistics => cfg!(feature = "desktop"),
-            Self::Browser => {
-                cfg!(feature = "desktop")
-                    && Feature::Browser.available()
-                    && Feature::Browser.on(features)
-            }
+            Self::Browser => Feature::Browser.available() && Feature::Browser.on(features),
             _ => true,
         }
     }
@@ -222,14 +200,11 @@ pub struct SettingsWindow {
     section: Section,
     /// The catalog, once it has been fetched. `None` while it is in flight —
     /// which is the difference between "still looking" and "nothing here".
-    #[cfg(feature = "desktop")]
     listings: Option<Vec<Listing>>,
     /// Agents with an install or a removal running.
-    #[cfg(feature = "desktop")]
     busy: HashSet<String>,
     /// The row whose install is waiting to be agreed to — see
     /// [`SettingsWindow::trust_dialog`].
-    #[cfg(feature = "desktop")]
     trusting: Option<usize>,
     /// The catalogue's rows, built only where they are on screen.
     ///
@@ -238,17 +213,14 @@ pub struct SettingsWindow {
     /// out on every frame a scroll draws — which is where this section's time
     /// went, measured. Keyed by agent id, so narrowing the search reconciles
     /// against what is on screen rather than scrolling it.
-    #[cfg(feature = "desktop")]
     agents_list: bezel::ui::list::VariableList<String>,
     /// What the installer has printed for each of them, newest last: the tail
     /// is the row's status while it runs, and the whole of it is all a failure
     /// has to explain itself with — see [`crate::agent::record`].
-    #[cfg(feature = "desktop")]
     output: HashMap<String, Vec<String>>,
     /// What the agents section is being searched for. Held by the window
     /// rather than made where it is drawn: what has been typed has to outlive
     /// the frame, and a section is drawn afresh on every one.
-    #[cfg(feature = "desktop")]
     search: Entity<TextField>,
     /// The family pickers, held for the same reason the search field is: the
     /// menu one of them has open has to outlive the frame it was opened in.
@@ -266,7 +238,6 @@ pub struct SettingsWindow {
     #[cfg(not(target_os = "linux"))]
     editing: Option<(Field, Entity<TextField>)>,
     /// The statistics section's reading.
-    #[cfg(feature = "desktop")]
     statistics: statistics::Statistics,
     /// The backups section's list, read when the section is shown.
     backups: Vec<artifact::backup::Backup>,
@@ -279,7 +250,6 @@ pub struct SettingsWindow {
     picker: bezel::ui::popover::Popup<&'static str>,
     /// The colour picker a colour row's popover last opened.
     custom: Option<CustomColor>,
-    #[cfg(feature = "desktop")]
     error: Option<SharedString>,
 }
 
@@ -292,12 +262,10 @@ pub struct SettingsWindow {
 ///
 /// Deferred: an action dispatched in the settings window runs while gpui holds
 /// that window, and a held window reads as closed.
-#[cfg(feature = "desktop")]
 pub fn open(workspace: Entity<Workspace>, section: Option<Section>, cx: &mut App) {
     cx.defer(move |cx| show_or_open(workspace, section, cx));
 }
 
-#[cfg(feature = "desktop")]
 fn show_or_open(workspace: Entity<Workspace>, section: Option<Section>, cx: &mut App) {
     let open = cx
         .windows()
@@ -363,19 +331,8 @@ fn show_or_open(workspace: Entity<Workspace>, section: Option<Section>, cx: &mut
     .ok();
 }
 
-/// The same page, drawn inside the one window there is.
-#[cfg(not(feature = "desktop"))]
-pub fn embed(
-    workspace: Entity<Workspace>,
-    section: Section,
-    cx: &mut App,
-) -> Entity<SettingsWindow> {
-    cx.new(|cx| SettingsWindow::new(workspace, section, cx))
-}
-
 impl SettingsWindow {
     fn new(workspace: Entity<Workspace>, section: Section, cx: &mut Context<Self>) -> Self {
-        #[cfg(feature = "desktop")]
         let search = cx.new(|cx| {
             TextField::new(cx)
                 .with_shape(Shape::Line)
@@ -385,7 +342,6 @@ impl SettingsWindow {
         // The list narrows as it is typed into. Subscribed rather than
         // observed: a field notifies on its own caret blink, and this
         // would rebuild the catalogue twice a second.
-        #[cfg(feature = "desktop")]
         cx.subscribe(&search, |_, _, event: &FieldEvent, cx| {
             if matches!(event, FieldEvent::Changed(_)) {
                 cx.notify();
@@ -395,7 +351,6 @@ impl SettingsWindow {
         // The general section reads the updater, which moves on its own
         // — a check that lands while this window sits open has to reach
         // the row that reports it.
-        #[cfg(feature = "desktop")]
         if let Some(updater) = update::of(cx) {
             cx.observe(&updater, |_, _, cx| cx.notify()).detach();
         }
@@ -419,13 +374,9 @@ impl SettingsWindow {
             drag: Default::default(),
             workspace,
             section,
-            #[cfg(feature = "desktop")]
             listings: None,
-            #[cfg(feature = "desktop")]
             busy: HashSet::new(),
-            #[cfg(feature = "desktop")]
             trusting: None,
-            #[cfg(feature = "desktop")]
             agents_list: {
                 let list = bezel::ui::list::VariableList::default();
                 // A catalogue is read from the top. Following the tail
@@ -433,9 +384,7 @@ impl SettingsWindow {
                 list.state.set_follow_mode(bezel::gpui::FollowMode::Normal);
                 list
             },
-            #[cfg(feature = "desktop")]
             output: HashMap::new(),
-            #[cfg(feature = "desktop")]
             search,
             interface_font,
             article_font,
@@ -447,18 +396,15 @@ impl SettingsWindow {
             browser_data: Default::default(),
             #[cfg(not(target_os = "linux"))]
             editing: None,
-            #[cfg(feature = "desktop")]
             statistics: Default::default(),
             backups: artifact::backup::list(),
             backup_ask: None,
             recording: None,
             picker: Default::default(),
             custom: None,
-            #[cfg(feature = "desktop")]
             error: None,
         };
         this.load(cx);
-        #[cfg(feature = "desktop")]
         if section == Section::Statistics {
             this.load_statistics(cx);
         }
@@ -739,10 +685,7 @@ impl SettingsWindow {
         match section {
             Section::Agents => self.load(cx),
             Section::Backups => self.load_backups(),
-            #[cfg(feature = "desktop")]
             Section::Statistics => self.load_statistics(cx),
-            #[cfg(not(feature = "desktop"))]
-            Section::Statistics => {}
             Section::General
             | Section::Appearance
             | Section::Documents
@@ -776,10 +719,7 @@ impl SettingsWindow {
             .pb(px(8.))
             // Clears the traffic lights, which have no strip of their own.
             // Set after the shorthand — `p` writes every side.
-            .pt(px(match cfg!(feature = "desktop") {
-                true => HEADER_HEIGHT,
-                false => 12.,
-            }))
+            .pt(px(HEADER_HEIGHT))
             .children({
                 let listed: Vec<Section> = Section::ALL
                     .into_iter()
@@ -830,19 +770,17 @@ impl Render for SettingsWindow {
         // The window's top edge is a strip of its own, over the sidebar's
         // empty band and the page's top margin. The window owns its titlebar
         // drag, so on macOS too nothing else moves it.
-        let strip = cfg!(feature = "desktop").then(|| {
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .h(px(HEADER_HEIGHT))
-                .flex()
-                .flex_row()
-                .children(chrome::caption(CaptionSide::Left, window, cx))
-                .child(chrome::grip("settings-grip", &self.drag, window))
-                .children(chrome::caption(CaptionSide::Right, window, cx))
-        });
+        let strip = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(px(HEADER_HEIGHT))
+            .flex()
+            .flex_row()
+            .children(chrome::caption(CaptionSide::Left, window, cx))
+            .child(chrome::grip("settings-grip", &self.drag, window))
+            .children(chrome::caption(CaptionSide::Right, window, cx));
         let root = div()
             .size_full()
             .relative()
@@ -868,18 +806,14 @@ impl Render for SettingsWindow {
                     })
                     .px(px(32.))
                     .py(px(32.))
-                    .when(strip.is_some(), |el| el.pt(px(HEADER_HEIGHT)))
+                    .pt(px(HEADER_HEIGHT))
                     .flex()
                     .flex_col()
                     .items_center()
                     .child(
                         div()
-                            .when(cfg!(feature = "desktop"), |el| {
-                                el.flex_none().w(px(CONTENT_WIDTH))
-                            })
-                            .when(!cfg!(feature = "desktop"), |el| {
-                                el.w_full().max_w(px(CONTENT_MAX_WIDTH))
-                            })
+                            .flex_none()
+                            .w(px(CONTENT_WIDTH))
                             .when(owns_scroll, |el| el.flex_1().min_h_0())
                             .flex()
                             .flex_col()
@@ -908,10 +842,7 @@ impl Render for SettingsWindow {
                                 Section::Appearance => self.appearance_body(cx),
                                 Section::Documents => self.documents_body(cx),
                                 Section::Shortcuts => self.shortcuts_body(cx),
-                                #[cfg(feature = "desktop")]
                                 Section::Statistics => self.statistics_body(cx),
-                                #[cfg(not(feature = "desktop"))]
-                                Section::Statistics => div().into_any_element(),
                                 Section::Features => self.features_body(cx),
                                 Section::Agents => self.agents_body(cx),
                                 Section::Mcp => self.mcp_body(cx),
@@ -936,13 +867,10 @@ impl Render for SettingsWindow {
                         .into_any_element(),
                     }),
             )
-            .children(strip)
+            .child(strip)
             .children(self.trust_dialog(window, cx));
         #[cfg(not(target_os = "linux"))]
         let root = root.children(self.field_dialog(window, cx));
-        #[cfg(feature = "desktop")]
-        return bezel::ui::window::frame(root, window, cx);
-        #[cfg(not(feature = "desktop"))]
-        root
+        bezel::ui::window::frame(root, window, cx)
     }
 }

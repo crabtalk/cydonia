@@ -5,11 +5,11 @@ use crate::{
     model::workspace::Workspace,
     view::{component::transcript, kit::watch::Watch, window::root::Cydonia},
 };
-use bezel::motion::{Fade, Painter};
 use bezel::{
     gpui::{
         Context, Entity, IntoElement, Render, SharedString, WeakEntity, Window, div, prelude::*, px,
     },
+    motion::{Fade, Painter},
     theme::{TextStyle, Theme, Typeset},
     ui::{
         icons, stack,

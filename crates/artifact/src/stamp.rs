@@ -1,11 +1,13 @@
 //! The millisecond an entry is named for, and the one it last changed at.
 
-use std::sync::{
-    OnceLock,
-    atomic::{AtomicU64, Ordering},
+use std::{
+    path::Path,
+    sync::{
+        OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::UNIX_EPOCH,
 };
-#[cfg(feature = "fs")]
-use std::{path::Path, time::UNIX_EPOCH};
 
 static CLOCK: OnceLock<fn() -> u64> = OnceLock::new();
 
@@ -27,10 +29,7 @@ pub fn now() -> u128 {
     if let Some(clock) = CLOCK.get() {
         return u128::from(clock());
     }
-    #[cfg(not(feature = "fs"))]
     use std::time::{SystemTime, UNIX_EPOCH};
-    #[cfg(feature = "fs")]
-    use web_time::{SystemTime, UNIX_EPOCH};
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|since| since.as_millis())
@@ -67,7 +66,6 @@ pub fn named(name: &str) -> Option<u128> {
 
 /// When a file was last written, as the same stamp ids carry — the key entries
 /// are listed by, so the one you touched last is the one on top.
-#[cfg(feature = "fs")]
 pub fn of(path: &Path) -> u128 {
     std::fs::metadata(path)
         .and_then(|meta| meta.modified())

@@ -8,19 +8,21 @@
 //! Everything [`crate::model::state`] persists lives here and nowhere else, which is
 //! why [`Workspace::save`] can take no arguments.
 
-use crate::model::{
-    article::{self, Article},
-    fonts,
-    identity::{self, Identity},
-    project::{Project, ProjectId, ProjectIds},
-    session::ChatSession,
-    settings::{self, Feature, Settings},
-    skills::Skills,
-    state::{self, State},
-    watch::{self, Watch},
+use crate::{
+    agent,
+    model::{
+        article::{self, Article},
+        fonts,
+        identity::{self, Identity},
+        project::{Project, ProjectId, ProjectIds},
+        session::ChatSession,
+        settings::{self, Feature, Settings},
+        skills::Skills,
+        state::{self, State},
+        update,
+        watch::{self, Watch},
+    },
 };
-#[cfg(feature = "desktop")]
-use crate::{agent, model::update};
 use artifact::{board::Board, session::mode::Mode};
 use bezel::{
     gpui::{App, AppContext as _, Context, Entity, EntityId, EventEmitter},
@@ -40,11 +42,9 @@ use std::{
 };
 
 /// The wait before the first retry of agent icons; each retry doubles it.
-#[cfg(feature = "desktop")]
 const ICON_RETRY_FIRST: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// How many times icons are retried after the first pass.
-#[cfg(feature = "desktop")]
 const ICON_RETRIES: u32 = 6;
 
 // The rest of `impl Workspace`, split by what each part touches rather than
@@ -134,7 +134,6 @@ pub struct Workspace {
     agent_icons: HashMap<String, Icon>,
     /// Bumped by every [`Self::load_agent_icons`]; a retry loop holding an
     /// older value stops.
-    #[cfg(feature = "desktop")]
     icon_pass: u64,
     /// What each project was last showing — where a launch puts you back.
     last: BTreeMap<ProjectId, state::Entry>,
@@ -264,7 +263,6 @@ impl Workspace {
             ids,
             next_id: 0,
             agent_icons: HashMap::new(),
-            #[cfg(feature = "desktop")]
             icon_pass: 0,
             last,
             order,
@@ -515,26 +513,7 @@ impl Workspace {
     /// thread — the registry is a blocking fetch on a cold cache — and a
     /// failure just leaves the map empty.
     fn load_agent_icons(&mut self, cx: &mut Context<Self>) {
-        // No registry without the `desktop` feature: every agent is the
-        // stand-in, and wears the shell.
-        #[cfg(not(feature = "desktop"))]
-        {
-            let _ = cx;
-            self.agent_icons = self
-                .settings
-                .agents
-                .iter()
-                .map(|agent| {
-                    (
-                        agent.name.clone(),
-                        Icon::from(bezel::ui::icons::glyph::Shell),
-                    )
-                })
-                .collect();
-        }
-        #[cfg(feature = "desktop")]
         let configured = self.settings.agents.clone();
-        #[cfg(feature = "desktop")]
         let pass = {
             self.icon_pass += 1;
             self.icon_pass
@@ -542,7 +521,6 @@ impl Workspace {
         // Retried with backoff while any configured agent is without a mark.
         // An entry the registry does not publish never gets one, so the
         // retries are capped rather than run until every entry has one.
-        #[cfg(feature = "desktop")]
         cx.spawn(async move |this, cx| {
             let mut delay = ICON_RETRY_FIRST;
             for attempt in 0..=ICON_RETRIES {
@@ -793,16 +771,12 @@ impl Workspace {
     /// Open or close the door to match the two switches that decide it. One
     /// place, called from launch and from either of them.
     fn refresh_door(&self) {
-        #[cfg(feature = "desktop")]
         agent::serve::serve(self.settings.mcp.serve && self.settings.features.sessions);
-        #[cfg(feature = "desktop")]
         agent::serve::set_write(self.settings.mcp.write);
-        #[cfg(feature = "desktop")]
         agent::serve::set_browser(
             self.settings.features.panel.browser && self.settings.browser.agents_read,
             self.settings.browser.agents_act,
         );
-        #[cfg(feature = "desktop")]
         agent::serve::set_delete(self.settings.mcp.delete);
     }
 
@@ -893,10 +867,7 @@ impl Workspace {
 
     /// Where the tools answer, while they do.
     pub fn mcp_url(&self) -> Option<String> {
-        #[cfg(feature = "desktop")]
-        return agent::serve::url();
-        #[cfg(not(feature = "desktop"))]
-        None
+        agent::serve::url()
     }
 
     // ── releases ─────────────────────────────────────────────────
@@ -945,7 +916,6 @@ impl Workspace {
             return;
         }
         self.settings.auto_update = on;
-        #[cfg(feature = "desktop")]
         if let Some(updater) = update::of(cx) {
             updater.update(cx, |updater, cx| updater.set_auto(on, cx));
         }

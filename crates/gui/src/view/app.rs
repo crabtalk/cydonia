@@ -78,10 +78,6 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if cfg!(not(feature = "desktop")) {
-            self.desktop_only("Loading an app", window, cx);
-            return;
-        }
         if !self.workspace.read(cx).settings.developer_mode {
             return;
         }

@@ -202,23 +202,6 @@ impl Cydonia {
         Some(workspace.active_project()?.path.clone())
     }
 
-    /// Nothing without the `desktop` feature: there is no shell to run.
-    #[cfg(not(feature = "desktop"))]
-    pub(crate) fn show_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.desktop_only("The terminal", window, cx);
-    }
-
-    #[cfg(not(feature = "desktop"))]
-    pub(crate) fn toggle_terminal(
-        &mut self,
-        _: &root::ToggleTerminal,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.show_terminal(window, cx);
-    }
-
-    #[cfg(feature = "desktop")]
     pub(crate) fn show_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.terminal.is_none() {
             let Some(cwd) = self.shell_cwd(cx) else {
@@ -258,7 +241,6 @@ impl Cydonia {
         cx.notify();
     }
 
-    #[cfg(feature = "desktop")]
     pub(crate) fn toggle_terminal(
         &mut self,
         _: &root::ToggleTerminal,
@@ -279,7 +261,6 @@ impl Cydonia {
     /// Where the focus lands when the panel goes down. The composer is the
     /// chat's, and a pane without one takes the window's own handle — leaving
     /// it on the shut panel is leaving it nowhere.
-    #[cfg(feature = "desktop")]
     fn focus_after_terminal(&self, window: &mut Window, cx: &mut Context<Self>) {
         let composer = self
             .composer_focus_handle(cx)
@@ -641,7 +622,6 @@ impl Cydonia {
         };
         // The one panel the window has, under whatever is showing: a space's
         // panes included, which is what the right panel cannot do.
-        #[cfg(feature = "desktop")]
         let terminal =
             self.terminal
                 .as_ref()
@@ -650,8 +630,6 @@ impl Cydonia {
                     let raised = terminal.read(cx).focus_watch.within();
                     (gpui::AnyView::from(terminal.clone()), raised)
                 });
-        #[cfg(not(feature = "desktop"))]
-        let terminal: Option<(gpui::AnyView, bool)> = None;
         let changes = self.changes.clone();
         let available = f32::from(window.viewport_size().width)
             - if self.sidebar_open {

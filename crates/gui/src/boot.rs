@@ -1,17 +1,15 @@
 //! What every front end does between having its settings and opening its first
 //! window: fonts, the palette, markdown's hooks, the cover cache and the keymap.
 
-use crate::model::language::Grammars as _;
 use crate::{
-    model::{fonts, language, palette, settings::Settings, workspace},
+    model::{fonts, language, language::Grammars as _, palette, settings::Settings, workspace},
     view::{article, keymap},
 };
-use bezel::theme::AppExt as _;
-use bezel::ui::AppExt as _;
 use bezel::{
     gpui::App,
-    theme::{Tint, appearance},
+    theme::{AppExt as _, Tint, appearance},
     ui,
+    ui::AppExt as _,
 };
 use markdown::AppExt as _;
 
@@ -60,7 +58,6 @@ pub fn init(settings: &Settings, cx: &mut App) {
     // language that is not cached is what fetches it — see
     // [`crate::model::language::Here::ensure`].
     cx.set_highlighter(language::Here::highlight, language::Here::offerable());
-    #[cfg(feature = "desktop")]
     crate::model::link::init(cx);
     // Every chord in the app, bezel's included — see
     // [`crate::view::keymap`]. One call rather than an `init` per
@@ -70,8 +67,5 @@ pub fn init(settings: &Settings, cx: &mut App) {
 }
 
 fn log_error(text: &str) {
-    #[cfg(not(target_family = "wasm"))]
     eprintln!("{text}");
-    #[cfg(target_family = "wasm")]
-    let _ = text;
 }

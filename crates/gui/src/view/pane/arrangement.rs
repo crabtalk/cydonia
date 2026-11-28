@@ -24,8 +24,7 @@ use bezel::{
     theme::Theme,
     ui::{docking, icons, menu::Item},
 };
-use std::{borrow::Cow, collections::HashMap};
-use web_time::Instant;
+use std::{borrow::Cow, collections::HashMap, time::Instant};
 
 /// The least of a split a pane may be squeezed to. A pane thinner than this
 /// has nothing left to grab it by.
