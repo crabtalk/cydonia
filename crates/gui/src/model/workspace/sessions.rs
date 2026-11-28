@@ -542,6 +542,13 @@ impl Workspace {
         }
     }
 
+    /// Cancel the turn in flight in the session filed under `record`.
+    pub fn cancel_record(&mut self, record: &str, cx: &mut Context<Self>) {
+        if let Some(id) = self.session_by_key(record, cx).map(|chat| chat.id) {
+            self.update_session(id, cx, |chat| chat.cancel());
+        }
+    }
+
     /// Answer `wait` once the session it names is settled — see [`rail::Wait`].
     pub(super) fn wait_on(&self, wait: rail::Wait, cx: &mut Context<Self>) {
         let Some(id) = self.session_by_key(&wait.session, cx).map(|chat| chat.id) else {

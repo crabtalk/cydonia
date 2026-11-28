@@ -21,6 +21,8 @@ pub mod rail;
 mod resources;
 #[cfg(feature = "http")]
 mod server;
+#[cfg(feature = "http")]
+mod tasks;
 pub mod tool;
 #[cfg(feature = "http")]
 pub mod tools;

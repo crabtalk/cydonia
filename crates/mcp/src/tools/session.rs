@@ -2,7 +2,7 @@
 
 use crate::{
     rail::{self, Change},
-    tool::{Answer, Arg, Args, Outcome, Tool, Trouble},
+    tool::{Answer, Arg, Args, Outcome, Tool, Trouble, Turn},
     tools::{HITS, PROJECT, QUERY, fields, project_of, root},
 };
 use artifact::{
@@ -213,7 +213,12 @@ fn send(args: Args<'_>) -> Outcome {
         session: entry.id.clone(),
         message: message.to_owned(),
     })?;
-    Ok(Answer::said(format!("sent to #{number} {}", entry.title)))
+    Ok(
+        Answer::said(format!("sent to #{number} {}", entry.title)).starting(Turn {
+            session: entry.id,
+            number,
+        }),
+    )
 }
 
 fn wait(args: Args<'_>) -> Outcome {
@@ -247,6 +252,13 @@ fn wait(args: Args<'_>) -> Outcome {
         ))
         .with(json!({ "reference": format!("#{number}"), "settled": false })));
     };
+    Ok(answered(number, &settled))
+}
+
+/// What a settled session answers: the last message its agent wrote in its
+/// last turn, or why that turn stopped. `session_wait`'s answer, and a session
+/// task's result.
+pub(crate) fn answered(number: u64, settled: &rail::Settled) -> Answer {
     let turn = format!("#{number}:{}", settled.turn);
     let text = match (&settled.notice, &settled.answer) {
         (Some(notice), _) if settled.turn == 0 => format!("#{number} has no turns: {notice}"),
@@ -256,13 +268,13 @@ fn wait(args: Args<'_>) -> Outcome {
         (None, Some(answer)) => format!("{turn} answered:\n\n{answer}"),
         (None, None) => format!("{turn} ended without a message"),
     };
-    Ok(Answer::said(text).with(json!({
+    Answer::said(text).with(json!({
         "reference": format!("#{number}"),
         "settled": true,
         "turn": settled.turn,
         "answer": settled.answer,
         "notice": settled.notice,
-    })))
+    }))
 }
 
 /// The session entry `named` refers to in `project`, with its number.
@@ -381,7 +393,14 @@ fn start(project: &Path, agent: Option<&str>, message: &str) -> Outcome {
             started.id, agent.name
         ),
     };
-    Ok(Answer::said(text).with(json!({ "id": started.id, "reference": reference })))
+    let answer = Answer::said(text).with(json!({ "id": started.id, "reference": reference }));
+    Ok(match started.number {
+        Some(number) => answer.starting(Turn {
+            session: started.id,
+            number,
+        }),
+        None => answer,
+    })
 }
 
 fn listed(agents: &[rail::Agent]) -> String {

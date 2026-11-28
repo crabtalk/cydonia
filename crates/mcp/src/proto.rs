@@ -36,6 +36,7 @@ pub const INTERNAL_ERROR: i64 = -32603;
 /// [`INVALID_PARAMS`] for it.
 pub const RESOURCE_NOT_FOUND: i64 = -32002;
 pub const HEADER_MISMATCH: i64 = -32020;
+pub const MISSING_CAPABILITY: i64 = -32021;
 pub const UNSUPPORTED_VERSION: i64 = -32022;
 
 /// One call off the wire.

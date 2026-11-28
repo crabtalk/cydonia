@@ -37,6 +37,8 @@ There is no token. A request carrying an `Origin` header is refused, so a web pa
 
 A client added by hand reaches every project the app has open, and names one per call with the `project` argument, the project directory's path. Sessions Cydonia runs are told their project and may leave it out.
 
+A client on MCP 2026-07-28 that supports the tasks extension (`io.modelcontextprotocol/tasks`) gets `session_send` back as a task. It polls `tasks/get` until the session's turn ends, and the task's result is what `session_wait` would answer; `tasks/cancel` cancels the turn. Any other client gets the call's answer at once and waits with `session_wait`.
+
 ### Tools
 
 | Area | Tools |

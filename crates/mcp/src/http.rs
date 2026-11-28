@@ -168,7 +168,7 @@ async fn call(State(server): State<Arc<Server>>, headers: HeaderMap, body: Strin
 }
 
 /// A [`proto::VERSION`] request names its revision, its method and, for a
-/// call or a read, what it is about, in headers as well as in its body. Each
+/// call, a read or a task, what it is about, in headers as well as in its body. Each
 /// header must be there and say what the body says. A request with no revision
 /// in its body is [`proto::LEGACY`], which has no such headers.
 fn headers_agree(headers: &HeaderMap, request: &Request) -> Result<(), proto::Error> {
@@ -183,6 +183,9 @@ fn headers_agree(headers: &HeaderMap, request: &Request) -> Result<(), proto::Er
     let name = match request.method.as_str() {
         "tools/call" => params.and_then(|params| params.get("name")),
         "resources/read" | "prompts/get" => params.and_then(|params| params.get("uri")),
+        "tasks/get" | "tasks/update" | "tasks/cancel" => {
+            params.and_then(|params| params.get("taskId"))
+        }
         _ => None,
     }
     .and_then(Value::as_str);

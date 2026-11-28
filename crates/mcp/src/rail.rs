@@ -72,6 +72,10 @@ pub enum Change {
         session: String,
         labels: Vec<String>,
     },
+    /// Cancel the turn in flight in the session filed under `session`.
+    Cancel {
+        session: String,
+    },
 }
 
 pub enum Request {

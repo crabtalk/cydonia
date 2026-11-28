@@ -57,6 +57,9 @@ pub struct Answer {
     pub text: String,
     pub data: Option<Value>,
     pub images: Vec<Image>,
+    /// The session turn this call set going, when it set one going. A client on
+    /// the tasks extension is answered with a task that ends with that turn.
+    pub turn: Option<Turn>,
 }
 
 impl Answer {
@@ -65,6 +68,7 @@ impl Answer {
             text: text.into(),
             data: None,
             images: Vec::new(),
+            turn: None,
         }
     }
 
@@ -72,6 +76,20 @@ impl Answer {
         self.data = Some(data);
         self
     }
+
+    pub fn starting(mut self, turn: Turn) -> Self {
+        self.turn = Some(turn);
+        self
+    }
+}
+
+/// A session turn a call set going.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Turn {
+    /// The session's record id.
+    pub session: String,
+    /// Its entry number in its project.
+    pub number: u64,
 }
 
 pub struct Image {

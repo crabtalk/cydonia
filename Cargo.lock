@@ -2807,6 +2807,7 @@ version = "0.2.14"
 dependencies = [
  "anyhow",
  "axum",
+ "chrono",
  "cydonia-artifact",
  "cydonia-prompts",
  "image",
@@ -2815,6 +2816,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

@@ -1,8 +1,10 @@
 //! The server: the tools a caller is offered and the frames it answers.
 
 use crate::{
-    proto::{self, Era, Error, Request, Response, Status},
-    resources, tool,
+    proto::{self, Client, Era, Error, Request, Response, Status},
+    resources,
+    tasks::{self, Tasks},
+    tool,
 };
 use serde_json::{Value, json};
 use std::{
@@ -12,7 +14,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use tool::{Answer, Args, Tool, Trouble};
+use tool::{Answer, Args, Outcome, Tool, Trouble};
 
 /// How long a client may keep a listing or a read: not at all. What is on
 /// offer follows the switches in cydonia's settings, which the user can flip
@@ -42,6 +44,9 @@ pub struct Server {
     /// an agent is holding the URL, so a switch that rebound the port to take
     /// effect would be a switch that broke every live session.
     writable: Arc<AtomicBool>,
+    /// The session turns a client on the tasks extension was answered with
+    /// as tasks.
+    tasks: Tasks,
 }
 
 struct Switched {
@@ -59,6 +64,7 @@ impl Default for Server {
             // Off, unlike writing: a caller with no switch of its own gets a
             // server that cannot empty a project.
             deletes: Arc::new(AtomicBool::new(false)),
+            tasks: Tasks::default(),
         }
     }
 }
@@ -173,7 +179,7 @@ impl Server {
         let id = request.id.clone()?;
         Some(match request.era() {
             Ok(Era::Legacy) => self.legacy(id, request, at, session),
-            Ok(Era::Current(_)) => self.current(id, request, at, session),
+            Ok(Era::Current(client)) => self.current(id, request, at, session, &client),
             Err(error) => Response::fail(id, error).status(Status::Rejected),
         })
     }
@@ -186,16 +192,26 @@ impl Server {
         request: &Request,
         at: Option<&Path>,
         session: Option<&str>,
+        client: &Client,
     ) -> Response {
         let params = request.params.as_ref();
         let hidden = self.hidden();
+        let tasks = client.extension(tasks::EXTENSION);
+        if request.method.starts_with("tasks/") && !tasks {
+            let error = Error::new(
+                proto::MISSING_CAPABILITY,
+                "Missing required client capability",
+            )
+            .with(json!({ "requiredCapabilities": { "extensions": { tasks::EXTENSION: {} } } }));
+            return Response::fail(id, error).status(Status::Rejected);
+        }
         let answer = match request.method.as_str() {
             "server/discover" => Ok(Cached::Yes(json!({
                 "supportedVersions": [proto::VERSION],
                 "capabilities": {
                     "tools": {},
                     "resources": {},
-                    "extensions": { SKILLS: {} },
+                    "extensions": { SKILLS: {}, tasks::EXTENSION: {} },
                 },
                 "instructions": prompts::tool_context(at.is_some(), &hidden),
             }))),
@@ -213,7 +229,17 @@ impl Server {
             "resources/templates/list" => Ok(Cached::Yes(json!({ "resourceTemplates": [] }))),
             "skills/list" => Ok(Cached::Yes(resources::skills(&hidden))),
             "skills/get" => resources::skill_at(params, &hidden).map(Cached::Yes),
-            "tools/call" => self.invoke(params, at, session).map(Cached::No),
+            "tools/call" => match self.answer(params, at, session) {
+                Ok(Ok(answer)) if tasks && answer.turn.is_some() => {
+                    let turn = answer.turn.expect("checked above");
+                    return Response::ok(id, self.tasks.start(turn, call_result));
+                }
+                Ok(outcome) => Ok(Cached::No(call_result(outcome))),
+                Err(error) => Err(error),
+            },
+            "tasks/get" => self.tasks.get(params).map(Cached::No),
+            "tasks/update" => self.tasks.update(params).map(Cached::No),
+            "tasks/cancel" => self.tasks.cancel(params).map(Cached::No),
             method => {
                 return Response::fail(id, Error::method_not_found(method)).status(Status::Unknown);
             }
@@ -339,6 +365,17 @@ impl Server {
         at: Option<&Path>,
         session: Option<&str>,
     ) -> Result<Value, Error> {
+        self.answer(params, at, session).map(call_result)
+    }
+
+    /// The tool's answer to a `tools/call`, or the protocol error a malformed
+    /// call is.
+    fn answer(
+        &self,
+        params: Option<&Value>,
+        at: Option<&Path>,
+        session: Option<&str>,
+    ) -> Result<Outcome, Error> {
         let params = params.ok_or_else(|| Error::invalid_params("no params"))?;
         let name = params
             .get("name")
@@ -349,17 +386,25 @@ impl Server {
             .cloned()
             .unwrap_or_else(|| json!({}));
         match self.call_from(name, arguments, at, session) {
-            Ok(answer) => {
-                let mut result = result(&answer.text, false);
-                let content = result["content"].as_array_mut().unwrap();
-                content.extend(answer.images.into_iter().map(|image| {
-                    json!({ "type": "image", "data": image.data, "mimeType": image.mime_type })
-                }));
-                Ok(result)
-            }
-            Err(Trouble::Refused(why)) => Ok(result(&why, true)),
             Err(Trouble::Invalid(why)) => Err(Error::invalid_params(why)),
+            outcome => Ok(outcome),
         }
+    }
+}
+
+/// A `tools/call` result for what a tool answered: its text and images, or
+/// its refusal with `isError`.
+fn call_result(outcome: Outcome) -> Value {
+    match outcome {
+        Ok(answer) => {
+            let mut result = result(&answer.text, false);
+            let content = result["content"].as_array_mut().unwrap();
+            content.extend(answer.images.into_iter().map(
+                |image| json!({ "type": "image", "data": image.data, "mimeType": image.mime_type }),
+            ));
+            result
+        }
+        Err(Trouble::Refused(why) | Trouble::Invalid(why)) => result(&why, true),
     }
 }
 

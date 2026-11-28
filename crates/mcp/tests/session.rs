@@ -540,3 +540,176 @@ fn messages_to_old_terminal_records_are_refused_without_claiming_delivery() {
         message: "fix it".into()
     }));
 }
+
+/// A request under the stateless revision, from a client that declares the
+/// tasks extension when `tasks` holds.
+fn current(
+    server: &cydonia_mcp::Server,
+    method: &str,
+    mut params: serde_json::Value,
+    tasks: bool,
+    at: &std::path::Path,
+) -> serde_json::Value {
+    let extensions = match tasks {
+        true => json!({ "io.modelcontextprotocol/tasks": {} }),
+        false => json!({}),
+    };
+    params["_meta"] = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": { "extensions": extensions },
+    });
+    let request = cydonia_mcp::proto::Request {
+        id: Some(json!(1)),
+        method: method.to_owned(),
+        params: Some(params),
+    };
+    serde_json::to_value(server.handle(&request, Some(at)).expect("an answer")).unwrap()
+}
+
+/// A rail that records what is sent and cancelled, and holds each wait until
+/// the test answers it.
+static WAITS: std::sync::Mutex<Vec<rail::Wait>> = std::sync::Mutex::new(Vec::new());
+static CHANGES: std::sync::Mutex<Vec<Change>> = std::sync::Mutex::new(Vec::new());
+
+fn holding_waits() {
+    rail::install(|request| match request {
+        Request::Wait(wait) => WAITS.lock().unwrap().push(wait),
+        Request::Change(change) => CHANGES.lock().unwrap().push(change),
+        Request::Start(_) => panic!("nothing starts here"),
+    });
+}
+
+/// The task's state once its first wait has been taken, polled until `done`.
+fn polled(
+    server: &cydonia_mcp::Server,
+    task: &str,
+    at: &std::path::Path,
+    done: impl Fn(&serde_json::Value) -> bool,
+) -> serde_json::Value {
+    for _ in 0..200 {
+        let got = current(server, "tasks/get", json!({ "taskId": task }), true, at);
+        if done(&got["result"]) {
+            return got["result"].clone();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("the task never got there");
+}
+
+/// A client on the tasks extension is answered with a task for the turn its
+/// message set going, and the task ends with what `session_wait` answers.
+#[test]
+fn a_message_to_a_session_is_a_task_that_ends_with_its_turn() {
+    let scratch = Scratch::new("session-task");
+    let server = scratch.server();
+    let to = filed(&scratch, &[("one", "a")]);
+    let record = record_of(&scratch, &to);
+    holding_waits();
+
+    let created = current(
+        &server,
+        "tools/call",
+        json!({ "name": "session_send", "arguments": { "session": to, "message": "go" } }),
+        true,
+        scratch.path(),
+    )["result"]
+        .clone();
+    assert_eq!(created["resultType"], "task");
+    assert_eq!(created["status"], "working");
+    let task = created["taskId"].as_str().expect("a task id").to_owned();
+    let working = polled(&server, &task, scratch.path(), |task| {
+        task["status"] == "working" && !WAITS.lock().unwrap().is_empty()
+    });
+    assert_eq!(working["resultType"], "complete");
+
+    let wait = WAITS.lock().unwrap().remove(0);
+    assert_eq!(wait.session, record);
+    wait.reply
+        .send(Ok(Settled {
+            turn: 2,
+            answer: Some("done".to_owned()),
+            notice: None,
+        }))
+        .unwrap();
+    let completed = polled(&server, &task, scratch.path(), |task| {
+        task["status"] == "completed"
+    });
+    assert_eq!(
+        completed["result"]["content"][0]["text"],
+        format!("{to}:2 answered:\n\ndone")
+    );
+}
+
+/// Cancelling the task cancels the session's turn.
+#[test]
+fn cancelling_a_session_task_cancels_its_turn() {
+    let scratch = Scratch::new("session-task-cancel");
+    let server = scratch.server();
+    let to = filed(&scratch, &[("one", "a")]);
+    let record = record_of(&scratch, &to);
+    holding_waits();
+
+    let created = current(
+        &server,
+        "tools/call",
+        json!({ "name": "session_send", "arguments": { "session": to, "message": "go" } }),
+        true,
+        scratch.path(),
+    );
+    let task = created["result"]["taskId"]
+        .as_str()
+        .expect("a task id")
+        .to_owned();
+    let ack = current(
+        &server,
+        "tasks/cancel",
+        json!({ "taskId": task }),
+        true,
+        scratch.path(),
+    );
+    assert_eq!(ack["result"]["resultType"], "complete");
+    assert!(
+        CHANGES
+            .lock()
+            .unwrap()
+            .contains(&Change::Cancel { session: record })
+    );
+    polled(&server, &task, scratch.path(), |task| {
+        task["status"] == "cancelled"
+    });
+}
+
+/// A client without the extension is answered as before, and may not ask
+/// after tasks; a task nobody made is not found.
+#[test]
+fn only_a_client_on_the_extension_gets_tasks() {
+    let scratch = Scratch::new("session-task-none");
+    let server = scratch.server();
+    let to = filed(&scratch, &[("one", "a")]);
+    holding_waits();
+
+    let sent = current(
+        &server,
+        "tools/call",
+        json!({ "name": "session_send", "arguments": { "session": to, "message": "go" } }),
+        false,
+        scratch.path(),
+    );
+    assert_eq!(sent["result"]["resultType"], "complete");
+    let refused = current(
+        &server,
+        "tasks/get",
+        json!({ "taskId": "x" }),
+        false,
+        scratch.path(),
+    );
+    assert_eq!(refused["error"]["code"], -32021);
+    let unknown = current(
+        &server,
+        "tasks/get",
+        json!({ "taskId": "x" }),
+        true,
+        scratch.path(),
+    );
+    assert_eq!(unknown["error"]["code"], -32602);
+}
