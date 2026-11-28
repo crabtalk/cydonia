@@ -1,6 +1,6 @@
 use common::Scratch;
 use cydonia_artifact::{
-    design::Design,
+    design::{Artboard, Cell, Design},
     project::{Project, memory},
 };
 use std::path::Path;
@@ -78,4 +78,54 @@ fn a_removed_artboard_takes_its_folder() {
         .remove_design_artboard(&mut design, &artboard.id)
         .unwrap();
     assert!(!folder.exists());
+}
+
+#[test]
+fn artboards_without_cells_follow_one_another_and_never_share_one() {
+    let artboard = |id: &str, row: Option<u32>, column: Option<u32>| Artboard {
+        row,
+        column,
+        ..Artboard::new(id.into(), id)
+    };
+    let cell = |row, column| Cell { row, column };
+    let legacy = Design {
+        artboards: vec![artboard("a", None, None), artboard("b", None, None)],
+        ..Design::default()
+    };
+    assert_eq!(legacy.cells(), [cell(0, 0), cell(0, 1)]);
+
+    let mixed = Design {
+        artboards: vec![
+            artboard("a", None, None),
+            artboard("b", Some(0), Some(0)),
+            artboard("c", Some(1), None),
+            artboard("d", None, None),
+            artboard("e", Some(1), Some(0)),
+        ],
+        ..Design::default()
+    };
+    assert_eq!(
+        mixed.cells(),
+        [cell(0, 1), cell(0, 0), cell(1, 1), cell(1, 2), cell(1, 0)]
+    );
+}
+
+#[test]
+fn placing_an_artboard_makes_room_along_its_row_and_is_saved() {
+    let store = Scratch::new("design-cells").store();
+    let mut design = store.create_design("Settings").unwrap();
+    for title in ["Home", "Pricing", "Sign in"] {
+        store.add_design_artboard(&mut design, title).unwrap();
+    }
+    let sign_in = design.artboards[2].id.clone();
+    design.place(&sign_in, Cell { row: 0, column: 0 });
+    store.save_design(&mut design).unwrap();
+
+    let cell = |row, column| Cell { row, column };
+    let saved = store.design(&design.id).unwrap();
+    assert_eq!(saved.cells(), [cell(0, 1), cell(0, 2), cell(0, 0)]);
+
+    let mut saved = saved;
+    saved.place(&sign_in, cell(1, 0));
+    assert_eq!(saved.cells(), [cell(0, 1), cell(0, 2), cell(1, 0)]);
 }

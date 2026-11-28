@@ -873,11 +873,7 @@ impl super::Project for Project {
             return Err(crate::error::Error::Stale);
         }
         let id = reserve_directory(&dir)?;
-        let artboard = Artboard {
-            id,
-            title: title.into(),
-            revision: None,
-        };
+        let artboard = Artboard::new(id, title);
         design.artboards.push(artboard.clone());
         if let Err(error) = self.save_design(design) {
             design.artboards.pop();

@@ -495,11 +495,7 @@ impl super::Project for Project {
         let id = stamp::free(stamp::now(), |id| {
             design.artboards.iter().any(|held| held.id == id)
         });
-        let artboard = Artboard {
-            id,
-            title: title.into(),
-            revision: None,
-        };
+        let artboard = Artboard::new(id, title);
         design.artboards.push(artboard.clone());
         if let Err(error) = self.save_design(design) {
             design.artboards.pop();

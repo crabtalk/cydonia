@@ -119,6 +119,8 @@ pub(crate) struct DesignView {
     /// Where the hand's drag last was.
     pan_from: Option<gpui::Point<gpui::Pixels>>,
     error: Option<String>,
+    grid: surface::Grid,
+    moves: Option<Subscription>,
 }
 
 /// What a press on the design does.
@@ -249,6 +251,8 @@ impl DesignView {
             space: false,
             pan_from: None,
             error: None,
+            grid: surface::Grid::default(),
+            moves: None,
         }
     }
 
@@ -643,6 +647,7 @@ impl Focusable for DesignView {
 
 impl Render for DesignView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.watch_moves(window, cx);
         if !self.source.read(cx).revisions_loaded {
             let entry = self.entry.clone();
             self.defer_window(window, cx, move |root, _, cx| {

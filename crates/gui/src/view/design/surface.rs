@@ -5,7 +5,11 @@ use crate::view::{
     },
     kit::{rename::Renaming, web},
 };
-use artifact::{canvas::web::Source, design::Design, kind::Kind};
+use artifact::{
+    canvas::web::Source,
+    design::{Cell, Design},
+    kind::Kind,
+};
 use bezel::{
     gpui::{
         AnyElement, AppContext as _, Context, Entity, MouseButton, ObjectFit, SharedString,
@@ -19,19 +23,45 @@ use bezel::{
     },
 };
 use canvas::{
-    CanvasView as Surface, Document,
-    kind::{self, Card, Kinds},
+    CanvasEvent, CanvasView as Surface, Change, Document,
+    kind::{self, Capabilities, Card, Kinds},
     layout,
     model::{Canvas, Node},
 };
 
 const ARTBOARD: &str = "artboard";
 const FRAME_GUTTER: i64 = 120;
-const ROW_WIDTH: i64 = 5_000;
 /// How far the artboards zoom out.
 const MIN_ZOOM: f32 = 0.02;
 /// What one zoom in multiplies the zoom by.
 const ZOOM_STEP: f32 = 2.;
+
+/// Where the canvas last drew its cells: how far apart columns are, and each
+/// row shown, top down, by the row it is and where its top is.
+#[derive(Default)]
+pub(super) struct Grid {
+    pitch: i64,
+    rows: Vec<(u32, i64)>,
+    bottom: i64,
+}
+
+impl Grid {
+    /// The cell an artboard dropped with its corner at `(x, y)` lands in: the
+    /// nearest column, and the row whose top is nearest, or a new row under
+    /// the last.
+    fn cell(&self, (x, y): (i64, i64)) -> Cell {
+        let column = (x as f64 / self.pitch.max(1) as f64).round().max(0.) as u32;
+        let below = self.rows.last().map_or(0, |&(row, _)| row + 1);
+        let row = self
+            .rows
+            .iter()
+            .copied()
+            .chain([(below, self.bottom)])
+            .min_by_key(|&(_, top)| (top - y).abs())
+            .map_or(0, |(row, _)| row);
+        Cell { row, column }
+    }
+}
 
 impl DesignView {
     pub(super) fn make_surface(cx: &mut Context<Self>) -> (Entity<Document>, Entity<Surface>) {
@@ -44,53 +74,128 @@ impl DesignView {
                     .upgrade()
                     .map(|view| view.read(cx).frame(node, &look.card, &view, cx))
                     .unwrap_or_else(|| div().into_any_element())
+            })
+            .can(Capabilities {
+                draggable: true,
+                ..Capabilities::READ_ONLY
             }),
         );
         let surface = cx.new(|cx| {
             Surface::for_document(document.clone(), layout::FREE, cx)
                 .with_kinds(kinds)
                 .with_options(canvas::Options {
-                    read_only: true,
                     min_zoom: MIN_ZOOM,
                     zoom_step: ZOOM_STEP,
                     ..Default::default()
+                })
+                .with_changes(|_, change| match change {
+                    Change::MoveNodes { .. } => Some(change),
+                    _ => None,
                 })
         });
         (document, surface)
     }
 
+    /// Moves each artboard dropped on the canvas to the cell it landed in.
+    pub(super) fn watch_moves(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.moves.is_some() {
+            return;
+        }
+        self.moves = Some(cx.subscribe_in(
+            &self.surface,
+            window,
+            |this, _, event: &CanvasEvent, window, cx| {
+                let CanvasEvent::Changed(changes) = event else {
+                    return;
+                };
+                let dropped: Vec<(String, Cell)> = changes
+                    .iter()
+                    .filter_map(|change| match change {
+                        Change::MoveNodes { moves } => Some(moves),
+                        _ => None,
+                    })
+                    .flatten()
+                    .map(|(id, at)| (id.clone(), this.grid.cell(*at)))
+                    .collect();
+                if dropped.is_empty() {
+                    return;
+                }
+                this.defer_edit(
+                    window,
+                    cx,
+                    move |workspace, entry, cx| {
+                        workspace.edit_design(
+                            entry,
+                            |design| {
+                                for (id, cell) in &dropped {
+                                    design.place(id, *cell);
+                                }
+                                Ok(())
+                            },
+                            cx,
+                        )
+                    },
+                    |_, (), _| {},
+                );
+            },
+        ));
+    }
+
     pub(super) fn canvas(&mut self, record: &Design, cx: &mut Context<Self>) -> AnyElement {
         let width = i64::from(record.viewport.width);
-        let (mut x, mut y, mut row_height) = (0, 0, 0);
-        let nodes = record
+        let heights: Vec<i64> = record
             .artboards
             .iter()
             .map(|artboard| {
-                let height = i64::from(
+                i64::from(
                     Revision::new(artboard, record.viewport)
                         .and_then(|key| self.thumbnails.get(&key)?.as_ref().ok())
                         .map_or(record.viewport.height, |preview| preview.height),
-                );
-                if x > 0 && x + width > ROW_WIDTH {
-                    x = 0;
-                    y += row_height + FRAME_GUTTER;
-                    row_height = 0;
-                }
-                let node = Node {
-                    id: artboard.id.clone(),
-                    kind: ARTBOARD.into(),
-                    label: Some(artboard.title.clone()),
-                    x,
-                    y,
-                    width,
-                    height,
-                    ..Default::default()
-                };
-                x += width + FRAME_GUTTER;
-                row_height = row_height.max(height);
-                node
+                )
             })
             .collect();
+        let cells = record.cells();
+        let mut rows: Vec<u32> = cells.iter().map(|cell| cell.row).collect();
+        rows.sort_unstable();
+        rows.dedup();
+        let mut tops = Vec::with_capacity(rows.len());
+        let mut top = 0;
+        for &row in &rows {
+            tops.push((row, top));
+            let tallest = cells
+                .iter()
+                .zip(&heights)
+                .filter(|(cell, _)| cell.row == row)
+                .map(|(_, &height)| height)
+                .max()
+                .unwrap_or(0);
+            top += tallest + FRAME_GUTTER;
+        }
+        let pitch = width + FRAME_GUTTER;
+        let nodes = record
+            .artboards
+            .iter()
+            .zip(&cells)
+            .zip(&heights)
+            .map(|((artboard, cell), &height)| Node {
+                id: artboard.id.clone(),
+                kind: ARTBOARD.into(),
+                label: Some(artboard.title.clone()),
+                x: i64::from(cell.column) * pitch,
+                y: tops
+                    .iter()
+                    .find(|&&(row, _)| row == cell.row)
+                    .map_or(0, |&(_, top)| top),
+                width,
+                height,
+                ..Default::default()
+            })
+            .collect();
+        self.grid = Grid {
+            pitch,
+            rows: tops,
+            bottom: top,
+        };
         self.document.update(cx, |document, cx| {
             document.reload(
                 Canvas {

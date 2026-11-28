@@ -3,7 +3,7 @@ use crate::{
     tools::{self, PROJECT},
 };
 use artifact::{
-    design::Design,
+    design::{Cell, Design},
     kind::Kind,
     project::{Project as _, fs},
 };
@@ -22,8 +22,16 @@ const TITLE: Arg = Arg {
     name: "title",
     about: "The name to show.",
 };
+const ROW: Arg = Arg {
+    name: "row",
+    about: "The canvas row, from 0 at the top. One row per flow.",
+};
+const COLUMN: Arg = Arg {
+    name: "column",
+    about: "The column in its row, from 0 at the left. One column per step of the flow.",
+};
 
-pub static TOOLS: [Tool; 4] = [
+pub static TOOLS: [Tool; 5] = [
     Tool {
         name: "design_add",
         description: "Create a Design entry for artboards to review.",
@@ -50,11 +58,29 @@ pub static TOOLS: [Tool; 4] = [
     },
     Tool {
         name: "design_add_artboard",
-        description: "Add an artboard and return its project-relative index.html path. Write the artboard and its assets in that directory.",
-        schema: |bound| tools::fields(bound, &[PROJECT, DESIGN, TITLE]),
+        description: "Add an artboard and return its project-relative index.html path. Write the artboard and its assets in that directory. Without a row and column it follows the last artboard in its row.",
+        schema: |bound| {
+            let mut schema = tools::fields(bound, &[PROJECT, DESIGN, TITLE]);
+            tools::optional(&mut schema, ROW, "integer");
+            tools::optional(&mut schema, COLUMN, "integer");
+            schema
+        },
         writes: true,
         deletes: false,
         call: add_artboard,
+    },
+    Tool {
+        name: "design_move_artboard",
+        description: "Move an artboard to a row and column of the canvas. One already there moves right, with the artboards after it in that row.",
+        schema: |bound| {
+            let mut schema = tools::fields(bound, &[PROJECT, DESIGN, ARTBOARD]);
+            tools::required(&mut schema, ROW, "integer");
+            tools::required(&mut schema, COLUMN, "integer");
+            schema
+        },
+        writes: true,
+        deletes: false,
+        call: move_artboard,
     },
 ];
 
@@ -83,12 +109,58 @@ fn read(args: Args<'_>) -> Outcome {
 
 fn add_artboard(args: Args<'_>) -> Outcome {
     let (root, store, mut design) = find(&args)?;
+    let cell = match (count(&args, ROW)?, count(&args, COLUMN)?) {
+        (None, None) => None,
+        (Some(row), Some(column)) => Some(Cell { row, column }),
+        _ => {
+            return Err(Trouble::Invalid(
+                "give both row and column, or neither".into(),
+            ));
+        }
+    };
     let artboard = store.add_design_artboard(&mut design, args.text(TITLE)?)?;
+    if let Some(cell) = cell {
+        design.place(&artboard.id, cell);
+        store.save_design(&mut design)?;
+    }
     let dir = relative_dir(&store, &root, &design)?;
+    let cell = design.cells()[design.artboards.len() - 1];
     Ok(answer(json!({
         "design": design.number, "id": artboard.id, "title": artboard.title,
-        "path": dir.join(artboard.path()),
+        "path": dir.join(artboard.path()), "row": cell.row, "column": cell.column,
     })))
+}
+
+fn move_artboard(args: Args<'_>) -> Outcome {
+    let (root, store, mut design) = find(&args)?;
+    let id = args.text(ARTBOARD)?;
+    if !design.artboards.iter().any(|artboard| artboard.id == id) {
+        return Err(Trouble::Refused(format!("no artboard {id} in this design")));
+    }
+    let required = |arg| {
+        count(&args, arg)?.ok_or_else(|| Trouble::Invalid(format!("{} is required", arg.name)))
+    };
+    let cell = Cell {
+        row: required(ROW)?,
+        column: required(COLUMN)?,
+    };
+    design.place(id, cell);
+    store.save_design(&mut design)?;
+    Ok(answer(data(&store, &root, &design)?))
+}
+
+/// A row or a column, if the call gave one.
+fn count(args: &Args<'_>, arg: Arg) -> Result<Option<u32>, Trouble> {
+    args.value(arg)
+        .map(|value| {
+            value
+                .as_u64()
+                .and_then(|value| u32::try_from(value).ok())
+                .ok_or_else(|| {
+                    Trouble::Invalid(format!("{} must be a whole number from 0", arg.name))
+                })
+        })
+        .transpose()
 }
 
 fn find(args: &Args<'_>) -> Result<(std::path::PathBuf, fs::Project, Design), Trouble> {
@@ -118,9 +190,11 @@ fn data(store: &fs::Project, root: &Path, design: &Design) -> Result<Value, Trou
     let artboards: Vec<_> = design
         .artboards
         .iter()
-        .map(|artboard| {
+        .zip(design.cells())
+        .map(|(artboard, cell)| {
             json!({
                 "id": artboard.id, "title": artboard.title, "path": dir.join(artboard.path()),
+                "row": cell.row, "column": cell.column,
             })
         })
         .collect();

@@ -290,7 +290,7 @@ pub(crate) fn optional(schema: &mut Value, arg: Arg, kind: &str) {
     schema["properties"][arg.name] = json!({ "type": kind, "description": arg.about });
 }
 
-fn required(schema: &mut Value, arg: Arg, kind: &str) {
+pub(crate) fn required(schema: &mut Value, arg: Arg, kind: &str) {
     optional(schema, arg, kind);
     if let Some(required) = schema["required"].as_array_mut() {
         required.push(json!(arg.name));

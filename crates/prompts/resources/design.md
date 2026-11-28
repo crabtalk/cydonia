@@ -7,8 +7,22 @@ description: Create, verify and revise Design artboards.
 
 Use `design_list` to find existing designs and `design_read` to read one by
 its stable reference, such as `#12`. Use `design_add` to create a new design.
-The Design canvas lays out its artboards side by side at a shared viewport
-width. A reviewer can pan, zoom, or expand an artboard to interact with it.
+The Design canvas lays out its artboards in rows and columns at a shared
+viewport width. A row is as tall as its tallest artboard. A reviewer can pan,
+zoom, drag an artboard to another cell, or expand an artboard to interact with
+it.
+
+## Lay out the canvas
+
+Give each flow its own row, and each step of the flow its own column, so a
+reviewer reads a flow left to right and compares flows top to bottom. Put a
+variant of a screen in the next row, in the same column as the screen.
+
+`design_read` returns each artboard's `row` and `column`. Pass `row` and
+`column` to `design_add_artboard` to place a new artboard; without them it
+follows the last artboard in its row. Call `design_move_artboard` to move one.
+An artboard already in that cell moves right, with the artboards after it in
+that row.
 
 ## Create an artboard
 
