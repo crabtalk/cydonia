@@ -5,10 +5,11 @@
 https://github.com/user-attachments/assets/ea0f43ce-003a-481a-80df-fcf96c42f6a2
 
 An open-source, native knowledge base for coding agents, written in Rust on
-[GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui). Its
-articles, boards, tables, canvases and designs live in your project directory,
-where Claude Code, Codex and any [ACP](https://agentclientprotocol.com) agent
-read and write them over MCP.
+[GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) and
+[Bezel](https://github.com/crabtalk/bezel). Its articles, boards, tables,
+canvases and designs live in your project directory, where Claude Code, Codex
+and any [ACP](https://agentclientprotocol.com) agent read and write them over
+MCP.
 
 ```sh
 curl -fsSL https://cydonia.sh/install.sh | sh
