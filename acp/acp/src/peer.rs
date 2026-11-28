@@ -18,11 +18,15 @@ use tokio::{
     task::AbortHandle,
 };
 
+/// The calls waiting on an answer. `None` once the read loop has ended: no
+/// answer can arrive after that, so a call made then fails at once.
 type Pending = Arc<
     Mutex<
-        HashMap<
-            cydonia_acp_proto::RequestId,
-            oneshot::Sender<Result<serde_json::Value, cydonia_acp_proto::Error>>,
+        Option<
+            HashMap<
+                cydonia_acp_proto::RequestId,
+                oneshot::Sender<Result<serde_json::Value, cydonia_acp_proto::Error>>,
+            >,
         >,
     >,
 >;
@@ -51,7 +55,7 @@ impl Peer {
         let (outgoing, rx) = mpsc::unbounded_channel();
         let peer = Self(Arc::new(Inner {
             outgoing,
-            pending: Pending::default(),
+            pending: Arc::new(Mutex::new(Some(HashMap::new()))),
             next_id: AtomicI64::new(0),
         }));
         tokio::spawn(write_loop(writer, rx, tap.clone()));
@@ -83,6 +87,8 @@ impl Peer {
             .pending
             .lock()
             .expect("pending map poisoned")
+            .as_mut()
+            .ok_or_else(disconnected)?
             .insert(id.clone(), tx);
 
         if self
@@ -95,7 +101,8 @@ impl Peer {
                 .pending
                 .lock()
                 .expect("pending map poisoned")
-                .remove(&id);
+                .as_mut()
+                .and_then(|pending| pending.remove(&id));
             return Err(disconnected());
         }
 
@@ -134,15 +141,23 @@ impl Peer {
             .pending
             .lock()
             .expect("pending map poisoned")
-            .remove(id);
+            .as_mut()
+            .and_then(|pending| pending.remove(id));
         if let Some(waiter) = waiter {
             let _ = waiter.send(outcome);
         }
     }
 
-    /// Fail every outstanding call, so callers wake instead of hanging.
+    /// Fail every outstanding call, and every call made after, so callers wake
+    /// instead of hanging.
     fn fail_all(&self) {
-        let pending = std::mem::take(&mut *self.0.pending.lock().expect("pending map poisoned"));
+        let pending = self
+            .0
+            .pending
+            .lock()
+            .expect("pending map poisoned")
+            .take()
+            .unwrap_or_default();
         for (_, waiter) in pending {
             let _ = waiter.send(Err(disconnected()));
         }
@@ -176,7 +191,8 @@ impl Drop for Abandon<'_> {
             .pending
             .lock()
             .expect("pending map poisoned")
-            .remove(&self.id);
+            .as_mut()
+            .and_then(|pending| pending.remove(&self.id));
         let _ = self.peer.notify(
             cydonia_acp_proto::method::CANCEL_REQUEST,
             cydonia_acp_proto::CancelRequestNotification {

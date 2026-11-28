@@ -121,3 +121,22 @@ async fn dropping_a_call_cancels_it_on_the_peer() {
         .expect("the agent should have been told to stop")
         .unwrap();
 }
+
+/// An agent that is gone before the first call — the process that died on
+/// launch — fails the call rather than leaving it waiting on an answer
+/// nothing will read.
+#[tokio::test]
+async fn a_call_after_the_agent_is_gone_fails() {
+    let agent = cydonia_acp::connect_on(&b""[..], tokio::io::sink(), Arc::new(Ui), None);
+    // The read loop reaches the end of the agent's output before the call.
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    let answer = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        agent.initialize(proto::InitializeRequest::new(Default::default())),
+    )
+    .await
+    .expect("the call answers rather than hangs");
+    assert!(answer.is_err());
+}
