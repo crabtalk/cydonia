@@ -27,6 +27,8 @@ The changing tools are left out of the list rather than refused on the call: a t
 
 The server speaks Streamable HTTP at `http://127.0.0.1:7457/mcp`, on loopback only. When that port is taken, as by a second Cydonia, it takes the next free one up to 7472; **Settings › MCP** shows the address in use.
 
+It answers MCP 2026-07-28, with no handshake: each request names the revision in its `_meta` and repeats it in the `MCP-Protocol-Version` header. A client that starts with `initialize` is answered under 2025-06-18 instead.
+
 ```sh
 claude mcp add --transport http cydonia http://127.0.0.1:7457/mcp
 ```

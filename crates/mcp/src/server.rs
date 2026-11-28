@@ -1,7 +1,7 @@
 //! The server: the tools a caller is offered and the frames it answers.
 
 use crate::{
-    proto::{self, Error, Request, Response},
+    proto::{self, Era, Error, Request, Response, Status},
     resources, tool,
 };
 use serde_json::{Value, json};
@@ -13,6 +13,15 @@ use std::{
     },
 };
 use tool::{Answer, Args, Tool, Trouble};
+
+/// How long a client may keep a listing or a read: not at all. What is on
+/// offer follows the switches in cydonia's settings, which the user can flip
+/// at any moment.
+const TTL_MS: u64 = 0;
+
+/// What is on offer differs by caller: the project it is bound to shapes every
+/// tool's schema.
+const CACHE_SCOPE: &str = "private";
 
 pub struct Server {
     /// Mounted rather than compiled in. A surface the user has switched off is
@@ -149,6 +158,9 @@ impl Server {
     }
 
     /// [`Self::handle`] for a call made by the session filed under `session`.
+    ///
+    /// Each request is answered under the revision it names — see
+    /// [`Request::era`].
     pub fn handle_from(
         &self,
         request: &Request,
@@ -156,7 +168,62 @@ impl Server {
         session: Option<&str>,
     ) -> Option<Response> {
         let id = request.id.clone()?;
-        Some(match request.method.as_str() {
+        Some(match request.era() {
+            Ok(Era::Legacy) => self.legacy(id, request, at, session),
+            Ok(Era::Current(_)) => self.current(id, request, at, session),
+            Err(error) => Response::fail(id, error).status(Status::Rejected),
+        })
+    }
+
+    /// A request under [`proto::VERSION`]: no handshake, `resultType` on every
+    /// result, and the server named in each result's `_meta`.
+    fn current(
+        &self,
+        id: Value,
+        request: &Request,
+        at: Option<&Path>,
+        session: Option<&str>,
+    ) -> Response {
+        let params = request.params.as_ref();
+        let hidden = self.hidden();
+        let answer = match request.method.as_str() {
+            "server/discover" => Ok(Cached::Yes(json!({
+                "supportedVersions": [proto::VERSION],
+                "capabilities": { "tools": {}, "resources": {} },
+                "instructions": prompts::tool_context(at.is_some(), &hidden),
+            }))),
+            "tools/list" => Ok(Cached::Yes(self.list(at.is_some()))),
+            "resources/list" => resources::list(params, &hidden).map(Cached::Yes),
+            "resources/read" => {
+                resources::read(params, &hidden)
+                    .map(Cached::Yes)
+                    .map_err(|error| match error.code {
+                        proto::RESOURCE_NOT_FOUND => Error::invalid_params(error.message)
+                            .with(json!({ "uri": params.and_then(|params| params.get("uri")) })),
+                        _ => error,
+                    })
+            }
+            "resources/templates/list" => Ok(Cached::Yes(json!({ "resourceTemplates": [] }))),
+            "tools/call" => self.invoke(params, at, session).map(Cached::No),
+            method => {
+                return Response::fail(id, Error::method_not_found(method)).status(Status::Unknown);
+            }
+        };
+        match answer {
+            Ok(answer) => Response::ok(id, answer.complete()),
+            Err(error) => Response::fail(id, error),
+        }
+    }
+
+    /// A request under [`proto::LEGACY`], from a client that said `initialize`.
+    fn legacy(
+        &self,
+        id: Value,
+        request: &Request,
+        at: Option<&Path>,
+        session: Option<&str>,
+    ) -> Response {
+        match request.method.as_str() {
             "initialize" => Response::ok(id, self.initialize(at)),
             "ping" => Response::ok(id, json!({})),
             "tools/list" => Response::ok(id, self.list(at.is_some())),
@@ -174,7 +241,7 @@ impl Server {
                 Err(error) => Response::fail(id, error),
             },
             method => Response::fail(id, Error::method_not_found(method)),
-        })
+        }
     }
 
     /// Run one tool by name. The surface the tests drive, and what
@@ -222,16 +289,22 @@ impl Server {
         let instructions = prompts::tool_context(at.is_some(), &self.hidden());
         let capabilities = json!({ "tools": { "listChanged": false }, "resources": {} });
         json!({
-            "protocolVersion": proto::VERSION,
+            "protocolVersion": proto::LEGACY,
             // `listChanged` is a promise to send a notification, and this
             // server has nowhere to send one from until the door grows a
             // stream. Saying false is what keeps a client from waiting for it.
             "capabilities": capabilities,
             // The app's own version. `protocolVersion` above is the spec
             // revision the client matches against, and is not ours to name.
-            "serverInfo": { "name": Self::NAME, "version": env!("CARGO_PKG_VERSION") },
+            "serverInfo": Self::info(),
             "instructions": instructions,
         })
+    }
+
+    /// The app's own name and version. The protocol revision is the spec's,
+    /// and is not ours to name here.
+    fn info() -> Value {
+        json!({ "name": Self::NAME, "version": env!("CARGO_PKG_VERSION") })
     }
 
     fn list(&self, bound: bool) -> Value {
@@ -278,6 +351,30 @@ impl Server {
             Err(Trouble::Refused(why)) => Ok(result(&why, true)),
             Err(Trouble::Invalid(why)) => Err(Error::invalid_params(why)),
         }
+    }
+}
+
+/// A [`proto::VERSION`] result, and whether a client may keep it.
+enum Cached {
+    Yes(Value),
+    No(Value),
+}
+
+impl Cached {
+    /// The result as it goes out: `resultType`, the server in `_meta`, and
+    /// how long a cacheable one may be kept.
+    fn complete(self) -> Value {
+        let (mut result, cacheable) = match self {
+            Self::Yes(result) => (result, true),
+            Self::No(result) => (result, false),
+        };
+        result["resultType"] = json!("complete");
+        result["_meta"] = json!({ proto::META_SERVER: Server::info() });
+        if cacheable {
+            result["ttlMs"] = json!(TTL_MS);
+            result["cacheScope"] = json!(CACHE_SCOPE);
+        }
+        result
     }
 }
 

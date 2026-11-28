@@ -80,6 +80,21 @@ fn resource_errors_distinguish_bad_arguments_from_unknown_uris() {
                 .code,
             proto::RESOURCE_NOT_FOUND
         );
+        // The stateless revision names a missing resource as bad params.
+        let current = json!({
+            "uri": uri,
+            "_meta": {
+                proto::META_VERSION: proto::VERSION,
+                proto::META_CAPABILITIES: {},
+            },
+        });
+        assert_eq!(
+            call(&server, "resources/read", current, None)
+                .error
+                .unwrap()
+                .code,
+            proto::INVALID_PARAMS
+        );
     }
     assert_eq!(
         call(
