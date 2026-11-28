@@ -1,8 +1,8 @@
 //! Stable, project-wide numbers alongside each entry's storage identity.
 
-#[cfg(feature = "sqlite")]
-use crate::project::fs;
 use crate::{kind::Kind, project::Project};
+#[cfg(feature = "sqlite")]
+use crate::{project::fs, table::store::Data};
 use anyhow::Result;
 #[cfg(feature = "sqlite")]
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -217,9 +217,9 @@ pub fn list(project: &Path) -> Result<Vec<Entry>> {
     if store.cydonia().join(fs::DATA).is_file() {
         let connection = data(project)?;
         let mut query = connection.prepare(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '_tables' ORDER BY name",
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT IN (?1, ?2, ?3) ORDER BY name",
         )?;
-        for id in query.query_map([], |row| row.get::<_, String>(0))? {
+        for id in query.query_map(Data::INTERNAL, |row| row.get::<_, String>(0))? {
             let id = id?;
             let (title, archived) = connection
                 .query_row(
