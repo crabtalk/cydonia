@@ -154,6 +154,10 @@ struct Detail {
 struct Capture {
     key: Revision,
     browser: Entity<WebView>,
+    /// Draws the view again as the page changes: a page built off screen is
+    /// put in the window only by the paint after it, and until then WebKit
+    /// answers none of its scripts.
+    _redraw: Subscription,
     _task: Task<()>,
 }
 
@@ -573,6 +577,7 @@ impl DesignView {
                 });
                 self.loading = Some(Capture {
                     key,
+                    _redraw: cx.observe(&browser, |_, _, cx| cx.notify()),
                     browser,
                     _task: task,
                 });
