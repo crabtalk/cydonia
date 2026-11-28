@@ -139,7 +139,8 @@ Three layers, from general to specific:
   directory, with its pictures), `form` (labelled fields), `icon` (entry-kind
   marks), `labels` (the label picker: each view that hangs one holds a `Labels`
   and implements `LabelHost`), `layout` (the window layout picker, flat or
-  floating), `link` (links to entries, and the `@` list in `link::mention`),
+  floating, and the track every row of tabs sits on in each), `link` (links to
+  entries, and the `@` list in `link::mention`),
   `menu` (the rows and triggers every view's `ContextMenu` is built from,
   `MenuHost` over the menu a view holds, and the window's own menu: the launch
   screen's), `new` (the "New …" choices), `orb` (the orb a turn in flight

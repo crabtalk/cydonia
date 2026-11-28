@@ -227,6 +227,7 @@ impl Cydonia {
             let this = cx.weak_entity();
             let panel = cx.new(|cx| {
                 super::component::terminal::TerminalPanel::new(
+                    self.workspace.downgrade(),
                     &cwd,
                     move |cx| this.upgrade()?.read(cx).shell_cwd(cx),
                     window,

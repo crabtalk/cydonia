@@ -9,7 +9,7 @@ use crate::{
     },
     view::{
         kit::{
-            icon,
+            icon, layout,
             menu::{self, MenuHost},
             rename::{Rename, Renaming},
             status,
@@ -350,10 +350,7 @@ impl Render for Strip {
                 el.child(
                     self.reorder
                         .bar("window-tabs", &model, tabs)
-                        .on_track(match floating {
-                            true => tabs::Track::Bare,
-                            false => tabs::Track::Flat,
-                        })
+                        .on_track(layout::tab_track(floating))
                         .on_reorder(cx.listener(move |this, moved: &tabs::Move, _, cx| {
                             if let (Some(moving), Some(to)) =
                                 (strip.get(moved.from).cloned(), strip.get(moved.to).cloned())

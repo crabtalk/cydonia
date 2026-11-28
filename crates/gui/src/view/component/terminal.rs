@@ -5,14 +5,18 @@ use crate::{
         fonts,
         terminal::{self as runtime, Buffer},
         typography,
+        workspace::Workspace,
     },
-    view::{keymap, kit::watch::FocusWatch},
+    view::{
+        keymap,
+        kit::{layout, watch::FocusWatch},
+    },
 };
 use bezel::{
     gpui::{
         self, App, ClipboardEntry, ClipboardItem, Context, Edges, Entity, EventEmitter,
         ExternalPaths, FocusHandle, Focusable, KeyBinding, KeyBindingContextPredicate, Render,
-        Subscription, Task, Window, div, prelude::*, px,
+        Subscription, Task, WeakEntity, Window, div, prelude::*, px,
     },
     theme::{TextStyle, Theme, Typeset},
     ui::{
@@ -819,6 +823,7 @@ struct Tab {
 type Cwd = Box<dyn Fn(&App) -> Option<std::path::PathBuf>>;
 
 pub struct TerminalPanel {
+    workspace: WeakEntity<Workspace>,
     cwd: std::path::PathBuf,
     /// Where the next tab opens, asked as the tab is made. The panel stays
     /// open across everything the window moves to, so the directory it was
@@ -841,6 +846,7 @@ impl TerminalPanel {
     /// after it. Two arguments because the first is made while the caller is
     /// still mid-update, and cannot read itself back.
     pub fn new(
+        workspace: WeakEntity<Workspace>,
         cwd: &Path,
         next_cwd: impl Fn(&App) -> Option<std::path::PathBuf> + 'static,
         window: &mut Window,
@@ -849,6 +855,7 @@ impl TerminalPanel {
         let focus = cx.focus_handle();
         let focus_watch = FocusWatch::new(&focus, window, cx);
         let mut panel = Self {
+            workspace,
             cwd: cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf()),
             next_cwd: Box::new(next_cwd),
             tabs: Vec::new(),
@@ -935,6 +942,10 @@ impl Focusable for TerminalPanel {
 impl Render for TerminalPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(cx).clone();
+        let floating = self
+            .workspace
+            .upgrade()
+            .is_some_and(|workspace| workspace.read(cx).settings.appearance.floating);
         div()
             .track_focus(&self.focus)
             .size_full()
@@ -1004,6 +1015,7 @@ impl Render for TerminalPanel {
                                     Some((id, tab))
                                 }),
                             )
+                            .on_track(layout::tab_track(floating))
                             .on_reorder(cx.listener(|this, moved: &tabs::Move, _, cx| {
                                 this.strip.reorder(moved.from, moved.to);
                                 cx.notify();

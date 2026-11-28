@@ -8,7 +8,7 @@ use crate::{
     model::{settings::PanelTabs, workspace::Workspace},
     view::{
         component::{changes::Changes, file::FileView, files::Files},
-        kit::watch::FocusWatch,
+        kit::{layout, watch::FocusWatch},
         modals::desktop::DesktopOnly,
         window::{
             chrome,
@@ -929,6 +929,7 @@ impl Render for Panel {
                                         (id, tab)
                                     }),
                                 )
+                                .on_track(layout::tab_track(floating))
                                 .on_reorder(cx.listener(|this, moved: &tabs::Move, _, cx| {
                                     this.strip.reorder(moved.from, moved.to);
                                     cx.notify();
