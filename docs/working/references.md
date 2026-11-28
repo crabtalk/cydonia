@@ -26,7 +26,7 @@ Written after `cydonia://`, a reference is a link: `cydonia://cydonia#43:5-7`. I
 
 ## Entries and cards
 
-`#43` is the number an entry carries — see [Projects and entries](./projects.md). `DEV-12` is a card's handle: its board's key and its number on that board — see [Boards and tables](./boards.md).
+`#43` is the number an entry carries — see [Projects and entries](./projects.md). `DEV-12` is a card's handle: its board's key and its number on that board — see [Boards](./boards.md).
 
 ## Finding an entry
 

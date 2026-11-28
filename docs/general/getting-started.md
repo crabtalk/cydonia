@@ -17,11 +17,12 @@ cydonia
 Cydonia runs on macOS, Linux and Windows. It asks for no account. Linux builds
 have no browser and no designs.
 
-## Browser profiles
+## Browser data
 
-Browser profiles live under `$XDG_DATA_HOME/bezel/browser/default`, falling back
-to `~/.local/share/bezel/browser/default`. **Settings › Browser › Keep signed in**
-controls persistence; **Clear data** closes tabs and removes their browsing data.
+The browser keeps cookies, storage and cache in the system's own web store
+(WebKit on macOS, WebView2 on Windows). With **Settings › Browser › Keep signed
+in** off, each page keeps them in memory alone. On macOS, **Clear data** there
+closes the tabs and removes what the store holds.
 
 ## Open a project
 

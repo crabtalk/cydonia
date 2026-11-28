@@ -1,9 +1,7 @@
 ---
-title: Boards and tables
-description: The surface agents report their work on, and structured records.
+title: Boards
+description: The surface agents report their work on.
 ---
-
-## Boards
 
 A board is cards in columns. **File › New Board** (⌘⇧B) makes one, and a board
 is files in the project.
@@ -30,7 +28,7 @@ session of its own with the card's text as the first prompt. See
 - An agent lays a board out in one call per kind: the tools that add or drop cards and columns take a list where they take one.
 - A card can be moved to another column, another board, or a board in another project. Moving it to another board gives it a new handle. An agent can move several cards in one write, and they may come off different boards.
 
-### Busy, labels and blockers
+## Busy, labels and blockers
 
 Where a card sits is its column: a finished card is moved to the column that says so.
 
@@ -39,9 +37,3 @@ A card is tagged busy while an agent works on it, and shows an orb while its run
 A card carries at most one label. Open the card and click beside its handle to pick one or type a new one. The labels offered are the ones on that board's cards, apart from the labels on articles, boards and sessions.
 
 A card can wait on other cards, on any board of any open project. Open the card and click under its head to pick them. Each is kept the way a link to it is written from the card's project: `DEV-12` in the same project, `foo#DEV-12` in project `foo`. The card shows `blocked` while any of them still names a card. A blocker that is deleted, or moved to another board and so given a new handle, no longer counts. A card that waits on others or is busy cannot be run.
-
-## Tables
-
-A table is structured records, off until you turn on `tables` in
-[Features](./../general/features.md). An agent reading a table is shown a
-preview of up to 200 rows.

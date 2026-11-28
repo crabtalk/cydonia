@@ -9,6 +9,7 @@ at once — they stack in the sidebar, each with its own entries.
 ## Entries
 
 Articles, boards, tables, canvases, designs and saved sessions are entries.
+[Apps](./apps.md) belong to no project and are not.
 Within a project they share one sequence: `#1`, `#2`, and so on. A reference appears after the title
 in a pane header, survives renames and restarts, and is never reassigned after
 a deletion through the app.

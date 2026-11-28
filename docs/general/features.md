@@ -20,10 +20,10 @@ tables = false           # structured records
 | --- | --- | --- |
 | `sessions` | on | Agent conversations, every agent this machine would run, and the MCP server |
 | `article_threads` | on | A session under each article, asked about its passages; nothing of it shows while `sessions` is off |
-| `boards` | on | Cards in columns or as a list |
-| `canvases` | on | Canvases in the sidebar and library, and canvas creation and import |
-| `designs` | on | Design entries and their artboards |
-| `tables` | off | Structured records |
+| `boards` | on | [Boards](../working/boards.md): cards in columns or as a list |
+| `canvases` | on | [Canvases](../working/canvases.md) in the sidebar and library, and canvas creation and import |
+| `designs` | on | [Designs](../working/designs.md) and their artboards |
+| `tables` | off | [Tables](../working/tables.md): structured records |
 
 A session is the only thing that starts an agent, and an agent is a package
 this machine downloads and runs. With `sessions` off, nothing runs — see
