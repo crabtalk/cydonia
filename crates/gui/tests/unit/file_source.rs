@@ -1,10 +1,20 @@
-use crate::model::{file::File, workspace::Workspace};
+use crate::model::{
+    disk::{self, Files},
+    file::File,
+    workspace::Workspace,
+};
 use bezel::gpui::{TestAppContext, WeakEntity};
+use std::{path::PathBuf, sync::Arc};
+
+/// Files held in memory, installed as the files the app reads.
+fn held(cx: &mut TestAppContext) {
+    cx.update(|cx| <dyn Files>::install(Arc::new(disk::Memory::default()), cx));
+}
 
 #[gpui::test]
 fn repeated_opens_share_the_source(cx: &mut TestAppContext) {
-    let path =
-        std::env::temp_dir().join(format!("cydonia-shared-source-{}.md", uuid::Uuid::now_v7()));
+    held(cx);
+    let path = PathBuf::from("/project/shared.md");
     let first =
         cx.update(|cx| File::open(path.clone(), WeakEntity::<Workspace>::new_invalid(), cx));
     let alias = path
@@ -18,12 +28,10 @@ fn repeated_opens_share_the_source(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn local_publication_rejects_an_older_background_result(cx: &mut TestAppContext) {
+    held(cx);
     let file = cx.update(|cx| {
         File::open(
-            std::env::temp_dir().join(format!(
-                "cydonia-missing-source-{}.md",
-                uuid::Uuid::now_v7()
-            )),
+            PathBuf::from("/project/missing.md"),
             WeakEntity::new_invalid(),
             cx,
         )

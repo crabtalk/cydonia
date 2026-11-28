@@ -72,3 +72,18 @@ lto = "fat"
 codegen-units = 1
 strip = "symbols"
 
+
+[patch.crates-io]
+bezel = { git = "https://github.com/crabtalk/bezel", branch = "dev" }
+bezel-agent = { git = "https://github.com/crabtalk/bezel", branch = "dev" }
+bezel-browser = { git = "https://github.com/crabtalk/bezel", branch = "dev" }
+bezel-canvas = { git = "https://github.com/crabtalk/bezel", branch = "dev" }
+bezel-editor = { git = "https://github.com/crabtalk/bezel", branch = "dev" }
+bezel-icons = { git = "https://github.com/crabtalk/bezel", branch = "dev" }
+bezel-markdown = { git = "https://github.com/crabtalk/bezel", branch = "dev" }
+bezel-mermaid = { git = "https://github.com/crabtalk/bezel", branch = "dev" }
+bezel-motion = { git = "https://github.com/crabtalk/bezel", branch = "dev" }
+bezel-syntax = { git = "https://github.com/crabtalk/bezel", branch = "dev" }
+bezel-terminal = { git = "https://github.com/crabtalk/bezel", branch = "dev" }
+bezel-theme = { git = "https://github.com/crabtalk/bezel", branch = "dev" }
+bezel-ui = { git = "https://github.com/crabtalk/bezel", branch = "dev" }

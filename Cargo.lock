@@ -702,8 +702,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 [[package]]
 name = "bezel"
 version = "0.2.32"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "22dd4460f5499870640f8b4f633f6d5631318add3cd4e63333a2df6562f8b841"
+source = "git+https://github.com/crabtalk/bezel?branch=dev#42fec853860ad87070eee36a9a58d532d296bc2a"
 dependencies = [
  "bezel-agent",
  "bezel-gpui",
@@ -717,8 +716,7 @@ dependencies = [
 [[package]]
 name = "bezel-agent"
 version = "0.2.32"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "43d73524c3b3c8965ed464ec0ce867e4167d61164d111482390e3cf9813cc8a6"
+source = "git+https://github.com/crabtalk/bezel?branch=dev#42fec853860ad87070eee36a9a58d532d296bc2a"
 dependencies = [
  "bezel-gpui",
  "bezel-theme",
@@ -728,8 +726,7 @@ dependencies = [
 [[package]]
 name = "bezel-browser"
 version = "0.2.32"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9031f7bbdb764429109449e0d88fa141ccb6bb8f4e204a51c9c38b3c0bcfbaa4"
+source = "git+https://github.com/crabtalk/bezel?branch=dev#42fec853860ad87070eee36a9a58d532d296bc2a"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -760,8 +757,7 @@ dependencies = [
 [[package]]
 name = "bezel-canvas"
 version = "0.2.32"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a84100cd4a4bf9b4bedd5812e037cb639ecbc1f66136b4ccdac9acf8b1f35954"
+source = "git+https://github.com/crabtalk/bezel?branch=dev#42fec853860ad87070eee36a9a58d532d296bc2a"
 dependencies = [
  "bezel-editor",
  "bezel-gpui",
@@ -779,8 +775,7 @@ dependencies = [
 [[package]]
 name = "bezel-editor"
 version = "0.2.32"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "10180eb6436fa1b80b43e76b58f621f66449eb853568611e9a3f5fba7805fe31"
+source = "git+https://github.com/crabtalk/bezel?branch=dev#42fec853860ad87070eee36a9a58d532d296bc2a"
 dependencies = [
  "bezel-gpui",
  "bezel-icons",
@@ -1154,8 +1149,7 @@ dependencies = [
 [[package]]
 name = "bezel-icons"
 version = "0.2.32"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ab365b4cf554c5b9a31841c3fdf9f0456c32cfbc5d15b987a9656fd88aba971a"
+source = "git+https://github.com/crabtalk/bezel?branch=dev#42fec853860ad87070eee36a9a58d532d296bc2a"
 dependencies = [
  "bezel-gpui",
 ]
@@ -1163,8 +1157,7 @@ dependencies = [
 [[package]]
 name = "bezel-markdown"
 version = "0.2.32"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8468fb534f4317c9421e285ca3c72d057c9215100e2ea2b751543eb45c36863e"
+source = "git+https://github.com/crabtalk/bezel?branch=dev#42fec853860ad87070eee36a9a58d532d296bc2a"
 dependencies = [
  "bezel-gpui",
  "bezel-gpui-shared-string",
@@ -1181,8 +1174,7 @@ dependencies = [
 [[package]]
 name = "bezel-mermaid"
 version = "0.2.32"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "10f7dfa55b82d8f9c9f1cf5bd2eb01bd1eca3d77b420925839509a4e197f2d1c"
+source = "git+https://github.com/crabtalk/bezel?branch=dev#42fec853860ad87070eee36a9a58d532d296bc2a"
 dependencies = [
  "chrono",
  "indexmap 2.14.2",
@@ -1196,8 +1188,7 @@ dependencies = [
 [[package]]
 name = "bezel-motion"
 version = "0.2.32"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "255814e338bdb8202e1bbd3edbcbe2fea4b7387fef23a30f1f4bbc823621fd34"
+source = "git+https://github.com/crabtalk/bezel?branch=dev#42fec853860ad87070eee36a9a58d532d296bc2a"
 dependencies = [
  "bezel-gpui",
  "web-time",
@@ -1244,8 +1235,7 @@ dependencies = [
 [[package]]
 name = "bezel-syntax"
 version = "0.2.32"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f771178c927ceaa239b76cc98a7e491bfa072d18de33831bdcdd086d2d68222"
+source = "git+https://github.com/crabtalk/bezel?branch=dev#42fec853860ad87070eee36a9a58d532d296bc2a"
 dependencies = [
  "bezel-theme",
  "tree-sitter",
@@ -1257,8 +1247,7 @@ dependencies = [
 [[package]]
 name = "bezel-terminal"
 version = "0.2.32"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "49b65a976b6ed04ab1c55826418c367d5e573d1aa982d138123462f02c20e505"
+source = "git+https://github.com/crabtalk/bezel?branch=dev#42fec853860ad87070eee36a9a58d532d296bc2a"
 dependencies = [
  "alacritty_terminal",
  "bezel-gpui",
@@ -1272,8 +1261,7 @@ dependencies = [
 [[package]]
 name = "bezel-theme"
 version = "0.2.32"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "44538a1f27ad03b739ab3212f7ec2d4e91901cd03a33b19d0afd782dbb76791c"
+source = "git+https://github.com/crabtalk/bezel?branch=dev#42fec853860ad87070eee36a9a58d532d296bc2a"
 dependencies = [
  "bezel-gpui",
  "objc",
@@ -1286,8 +1274,7 @@ dependencies = [
 [[package]]
 name = "bezel-ui"
 version = "0.2.32"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5dca0c61700d2d08c9314ac6ce5cbc7a02f81e8978a30ef464a27cf6980bf29"
+source = "git+https://github.com/crabtalk/bezel?branch=dev#42fec853860ad87070eee36a9a58d532d296bc2a"
 dependencies = [
  "bezel-gpui",
  "bezel-icons",
@@ -2973,7 +2960,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users 0.5.3",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -3205,7 +3192,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -6299,7 +6286,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -6756,7 +6743,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -6835,7 +6822,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -7729,7 +7716,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -8998,7 +8985,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -9634,7 +9621,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d6f32a0ff4a9f6f01231eb2059cc85479330739333e0e58cadf03b6af2cca10"
 dependencies = [
  "cfg-if",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

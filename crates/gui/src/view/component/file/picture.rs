@@ -1,7 +1,4 @@
-use crate::model::{
-    watch::path::{Changes, Stamp},
-    workspace::Workspace,
-};
+use crate::model::{disk::Stamp, watch::path::Changes, workspace::Workspace};
 use bezel::gpui::{self, App, AppContext as _, Context, Entity, Global, Subscription, WeakEntity};
 use std::{collections::HashMap, path::PathBuf};
 
