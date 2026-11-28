@@ -31,8 +31,8 @@ guest = { version = "0.2.0", path = "crates/guest", package = "cydonia-guest" }
 guest-macros = { version = "0.2.0", path = "crates/guest-macros", package = "cydonia-guest-macros" }
 gui = { version = "0.2.0", path = "crates/gui", package = "cydonia-gui", default-features = false }
 global-hotkey = "0.8"
-gpui = { version = "0.3.32", package = "bezel-gpui" }
-gpui_platform = { version = "0.3.32", package = "bezel-gpui-platform" }
+gpui = { version = "0.3.33", package = "bezel-gpui" }
+gpui_platform = { version = "0.3.33", package = "bezel-gpui-platform" }
 image = "0.25"
 manifest = { version = "0.2.0", path = "crates/manifest", package = "cydonia-manifest" }
 markdown = { version = "0.2.32", package = "bezel-markdown", features = ["mermaid"] }
