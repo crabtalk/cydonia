@@ -51,7 +51,40 @@ fn fork_retains_only_prior_history_and_does_not_reuse_agent_identity() {
     assert_eq!(restored.replay, Some(2));
     let origin = restored.fork.unwrap();
     assert_eq!(origin.session, "original");
-    assert_eq!(restored.draft, "edit me");
+}
+
+#[test]
+fn a_draft_is_read_back_with_its_session() {
+    let scratch = Scratch::new("session-draft");
+    let store = scratch.store();
+    let mut fork = source().fork_at(2).unwrap();
+    fork.id = store.create_session().unwrap();
+    store.save_session(&fork).unwrap();
+    assert_eq!(store.session(&fork.id).unwrap().draft, "edit me");
+
+    store.save_draft(&fork.id, "edited again").unwrap();
+    assert_eq!(store.session(&fork.id).unwrap().draft, "edited again");
+    assert_eq!(store.session(&fork.id).unwrap().items.len(), 2);
+
+    store.save_draft(&fork.id, "").unwrap();
+    assert_eq!(store.session(&fork.id).unwrap().draft, "");
+}
+
+#[test]
+fn a_draft_in_a_record_written_before_drafts_moved_is_read() {
+    let scratch = Scratch::new("session-old-draft");
+    let dir = scratch.store().init().unwrap().join("sessions");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("1757000000000.json"),
+        r#"{"agent":"claude","title":"","name":null,"updated":1,"items":[],"draft":"half typed"}"#,
+    )
+    .unwrap();
+    let store = scratch.store();
+    assert_eq!(store.session("1757000000000").unwrap().draft, "half typed");
+
+    store.save_draft("1757000000000", "").unwrap();
+    assert_eq!(store.session("1757000000000").unwrap().draft, "");
 }
 
 #[test]

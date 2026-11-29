@@ -632,6 +632,12 @@ impl Project {
     fn session_file(&self, id: &str) -> PathBuf {
         self.sessions_dir().join(format!("{id}.json"))
     }
+
+    /// The draft of session `id`: present, it is the draft, empty for none;
+    /// absent, the draft is the one in the record.
+    fn draft_file(&self, id: &str) -> PathBuf {
+        self.sessions_dir().join(format!("{id}.draft"))
+    }
 }
 
 impl super::Project for Project {
@@ -639,6 +645,9 @@ impl super::Project for Project {
         let body = std::fs::read_to_string(self.session_file(id)).ok()?;
         let mut record: Record = serde_json::from_str(&body).ok()?;
         record.id = id.to_owned();
+        if let Ok(draft) = std::fs::read_to_string(self.draft_file(id)) {
+            record.draft = draft;
+        }
         record.number = self.number(Kind::Session, id).ok();
         Some(record)
     }
@@ -777,11 +786,30 @@ impl super::Project for Project {
     fn save_session(&self, record: &Record) -> super::Result<()> {
         let body = serde_json::to_string_pretty(record)?;
         crate::fs::save(&self.session_file(&record.id), body)?;
+        let draft = self.draft_file(&record.id);
+        if record.draft.is_empty() {
+            // The record just written carries no draft, so none is left to
+            // stand in for.
+            match std::fs::remove_file(&draft) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(error.into());
+                }
+                _ => {}
+            }
+        } else if std::fs::read_to_string(&draft).ok().as_deref() != Some(&record.draft) {
+            crate::fs::save(&draft, &record.draft)?;
+        }
+        Ok(())
+    }
+
+    fn save_draft(&self, id: &str, draft: &str) -> super::Result<()> {
+        crate::fs::save(&self.draft_file(id), draft)?;
         Ok(())
     }
 
     fn remove_session(&self, id: &str) -> super::Result<()> {
         std::fs::remove_file(self.session_file(id))?;
+        let _ = std::fs::remove_file(self.draft_file(id));
         self.retire(Kind::Session, id)
     }
 

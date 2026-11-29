@@ -74,7 +74,9 @@ pub struct Record {
     /// that finishes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replay: Option<usize>,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    /// What is typed and not yet sent. Kept beside the record by its backend,
+    /// never in it; read here from a record written before that.
+    #[serde(default, skip_serializing)]
     pub draft: String,
     pub items: Vec<ChatItem>,
     /// User message item indices mapped to Unix seconds.

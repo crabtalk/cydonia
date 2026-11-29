@@ -80,7 +80,12 @@ pub trait Project {
     /// write and not before: opening a project must not put anything in it.
     fn create_session(&self) -> Result<String>;
 
+    /// Write the record, and its [`Record::draft`] beside it.
     fn save_session(&self, record: &Record) -> Result<()>;
+
+    /// Write the draft of session `id` alone, empty when there is none. Its
+    /// record must already be written.
+    fn save_draft(&self, id: &str, draft: &str) -> Result<()>;
 
     /// Take a session out, and retire its number.
     fn remove_session(&self, id: &str) -> Result<()>;

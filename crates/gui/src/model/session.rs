@@ -770,6 +770,26 @@ impl ChatSession {
         }
     }
 
+    /// Keep the draft. A session whose record is written hands back the write
+    /// of the draft alone, to run off the UI thread; any other is flushed here.
+    pub fn save_draft(&mut self) -> Option<impl FnOnce() + Send + use<>> {
+        if self.mode == Mode::Terminal {
+            return None;
+        }
+        match (&self.record, self.written) {
+            (Some(record), true) => {
+                let (store, record, draft) = (self.store(), record.clone(), self.draft.clone());
+                Some(move || {
+                    let _ = store.save_draft(&record, &draft);
+                })
+            }
+            _ => {
+                self.flush();
+                None
+            }
+        }
+    }
+
     /// Write the transcript under the session's record, and its choices
     /// beside it. The history must be loaded.
     fn write(&mut self) {

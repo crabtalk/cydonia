@@ -169,16 +169,23 @@ impl Workspace {
         if self.session(id, cx).is_none_or(|chat| chat.draft == draft) {
             return;
         }
-        // Coalesce typing so a large transcript is not rewritten on every keystroke.
+        // Coalesce typing into one write once it pauses.
         let save = cx.spawn(async move |workspace, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(500))
                 .await;
+            let write = workspace
+                .update(cx, |workspace, cx| {
+                    let chat = workspace.session_entity(id).cloned()?;
+                    chat.update(cx, |chat, _| chat.save_draft())
+                })
+                .ok()
+                .flatten();
+            if let Some(write) = write {
+                cx.background_executor().spawn(async move { write() }).await;
+            }
             let _ = workspace.update(cx, |workspace, cx| {
-                workspace.with_session(id, cx, |chat| {
-                    chat.flush();
-                    chat.draft_save = None;
-                });
+                workspace.with_session(id, cx, |chat| chat.draft_save = None);
                 workspace.prune_archived(cx);
             });
         });
