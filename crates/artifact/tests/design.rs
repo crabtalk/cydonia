@@ -261,3 +261,51 @@ fn an_artboard_exports_as_one_standalone_page() {
     assert!(page.contains("srcdoc=\""), "{page}");
     assert!(page.contains("data:image/png;base64,iVBORw=="), "{page}");
 }
+
+/// Each artboard's one-page PDF joins into one document, a page per artboard
+/// in the order given.
+#[test]
+fn artboard_pages_join_into_one_pdf() {
+    use cydonia_artifact::design::pdf;
+    use lopdf::{Document, Object, dictionary};
+    let page = |width: i64| {
+        let mut document = Document::with_version("1.7");
+        let tree = document.new_object_id();
+        let content = document.add_object(lopdf::Stream::new(dictionary! {}, Vec::new()));
+        let leaf = document.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => tree,
+            "MediaBox" => vec![0.into(), 0.into(), width.into(), 100.into()],
+            "Contents" => content,
+        });
+        document.objects.insert(
+            tree,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![leaf.into()],
+                "Count" => 1,
+            }),
+        );
+        let catalog = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => tree });
+        document.trailer.set("Root", catalog);
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes).unwrap();
+        bytes
+    };
+    let joined = pdf::join(vec![page(300), page(500)]).unwrap();
+    let document = Document::load_mem(&joined).unwrap();
+    let widths: Vec<i64> = document
+        .get_pages()
+        .values()
+        .map(|id| {
+            let page = document.get_dictionary(*id).unwrap();
+            page.get(b"MediaBox").unwrap().as_array().unwrap()[2]
+                .as_i64()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(widths, [300, 500]);
+
+    let one = page(300);
+    assert_eq!(pdf::join(vec![one.clone()]).unwrap(), one);
+}

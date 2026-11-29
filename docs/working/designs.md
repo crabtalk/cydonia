@@ -48,6 +48,10 @@ it, and a whole design is one page with every artboard in its frame. Links to
 the web stay links. A file the page names that is not in the artboard's folder,
 or one a script fetches as it runs, is not written in; the export says which.
 
+**PDF** renders each artboard at the design's size and makes its whole length
+one page, with the text kept as text, the pages in row-then-column order. It is
+offered where the design is open in a pane, which it renders the pages in.
+
 ## Agents
 
 Agents work designs with `design_list`, `design_add`, `design_read`,

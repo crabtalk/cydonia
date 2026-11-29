@@ -5,6 +5,7 @@ use crate::{
     model::workspace::{Entry, Member, Opening, Showing},
     view::{
         article::TogglePlainText,
+        design::DesignView,
         keymap::{self, Command},
         kit::{menu, rename::Renaming, stamp, text},
         sidebar::{Group, Lit, Row, on_disk},
@@ -17,7 +18,7 @@ use artifact::{
     kind::Kind,
 };
 use bezel::{
-    gpui::{App, Context, Window},
+    gpui::{App, Context, Entity, Window},
     ui::{icons, menu::Item},
 };
 
@@ -303,7 +304,13 @@ impl Cydonia {
                 kind: Kind::Design,
                 id: id.clone(),
             };
-            held.push(export_rows(design, None, Cydonia::export_design));
+            // A PDF is rendered from a page on screen: offered where a pane
+            // has the design open.
+            let pdf = self
+                .design_view_of(&design, cx)
+                .is_some()
+                .then_some(Cydonia::export_design_pdf as ExportPdf<Cydonia>);
+            held.push(export_rows(design, None, pdf, Cydonia::export_design));
         }
         if let Row::Entry {
             project,
@@ -852,14 +859,40 @@ impl Cydonia {
     }
 }
 
+impl Cydonia {
+    /// The view a pane has design `entry` open in.
+    fn design_view_of(&self, entry: &Entry, cx: &App) -> Option<Entity<DesignView>> {
+        self.leaves
+            .iter()
+            .filter_map(|leaf| leaf.read(cx).design_shown(cx))
+            .find(|view| view.read(cx).entry == *entry)
+    }
+
+    /// Write design `entry`, or its artboard `artboard`, as a PDF — see
+    /// [`DesignView::export_pdf`] — from the pane that has it open.
+    fn export_design_pdf(
+        &mut self,
+        entry: Entry,
+        artboard: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(view) = self.design_view_of(&entry, cx) {
+            view.update(cx, |view, cx| view.export_pdf(artboard, window, cx));
+        }
+    }
+}
+
 /// The Export submenu over design `entry`, or its artboard `artboard` alone,
-/// for a view that reaches the window through `reach`.
+/// for a view that reaches the window through `reach`. `pdf` is offered where
+/// the view has the design open to render it from.
 pub(crate) fn export_rows<V: 'static>(
     entry: Entry,
     artboard: Option<String>,
+    pdf: Option<ExportPdf<V>>,
     reach: fn(&mut V, Entry, Option<String>, Package, &mut Window, &mut Context<V>),
 ) -> (Item, menu::Act<V>) {
-    let rows = [
+    let mut rows: Vec<(Item, menu::Act<V>)> = [
         ("Folder…", Package::Folder),
         ("ZIP…", Package::Zip),
         ("HTML file…", Package::Html),
@@ -872,5 +905,14 @@ pub(crate) fn export_rows<V: 'static>(
         })
     })
     .collect();
+    if let Some(pdf) = pdf {
+        rows.push(menu::row::<V>(
+            Item::action("PDF…"),
+            move |this, window, cx| pdf(this, entry.clone(), artboard.clone(), window, cx),
+        ));
+    }
     menu::submenu("Export", icons::arrows::Download, rows)
 }
+
+/// A PDF export, for the view the Export submenu is in.
+pub(crate) type ExportPdf<V> = fn(&mut V, Entry, Option<String>, &mut Window, &mut Context<V>);

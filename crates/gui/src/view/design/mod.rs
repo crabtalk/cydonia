@@ -18,7 +18,7 @@ use crate::{
     },
 };
 use artifact::{
-    design::{Artboard, Design},
+    design::{Artboard, Cell, Design},
     error::Error,
     kind::Kind,
     web::Viewport,
@@ -106,6 +106,8 @@ pub(crate) struct DesignView {
     details: HashMap<Revision, Detail>,
     zoom_settle: Option<Task<()>>,
     loading: Option<Capture>,
+    /// The page a PDF export is rendering, hosted while it does.
+    printing: Option<Printing>,
     live: Option<(Revision, Result<LiveArtboard, String>)>,
     /// Redraws the zoom's reading when a pinch magnifies the open artboard.
     magnified: Option<Subscription>,
@@ -150,6 +152,13 @@ enum Zoom {
 struct Detail {
     requested_width: u32,
     preview: Option<Preview>,
+}
+
+/// A page a PDF export is rendering, drawn again as it changes — see
+/// [`Capture::_redraw`].
+struct Printing {
+    browser: Entity<WebView>,
+    _redraw: Subscription,
 }
 
 struct Capture {
@@ -245,6 +254,7 @@ impl DesignView {
             details: HashMap::new(),
             zoom_settle: None,
             loading: None,
+            printing: None,
             live: None,
             magnified: None,
             menu: ContextMenu::default(),
@@ -304,6 +314,9 @@ impl DesignView {
             export_rows(
                 self.entry.clone(),
                 Some(id.clone()),
+                Some(|this: &mut Self, _, artboard, window, cx| {
+                    this.export_pdf(artboard, window, cx)
+                }),
                 |this: &mut Self, entry, artboard, package, window, cx| {
                     this.defer_window(window, cx, move |root, window, cx| {
                         root.export_design(entry, artboard, package, window, cx)
@@ -321,6 +334,102 @@ impl DesignView {
             ),
         ];
         self.toggle_menu(key, Place::At(at), |_, _, _| rows, window, cx);
+    }
+
+    /// Write the design — or its artboard `artboard` alone — as a PDF where the
+    /// person picks: each artboard rendered at the design's viewport, its
+    /// whole length one page, in row-then-column order. A failure is said in
+    /// the window's error dialog.
+    pub(crate) fn export_pdf(
+        &mut self,
+        artboard: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.printing.is_some() {
+            return;
+        }
+        let record = self.source.read(cx).clone();
+        let Some(folder) = self.store.place(Kind::Design, &record.id) else {
+            return;
+        };
+        let mut boards: Vec<(Cell, Artboard)> = record
+            .cells()
+            .into_iter()
+            .zip(record.artboards.iter().cloned())
+            .filter(|(_, board)| artboard.as_ref().is_none_or(|id| board.id == *id))
+            .collect();
+        boards.sort_by_key(|(cell, _)| (cell.row, cell.column));
+        let title = match (&artboard, boards.first()) {
+            (Some(_), Some((_, board))) => board.title.clone(),
+            _ => record.label().to_owned(),
+        };
+        let name = format!("{}.pdf", title.replace(['/', '\\', ':'], "-"));
+        let picked = cx.prompt_for_new_path(&folder, Some(&name));
+        let viewport = record.viewport;
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(to))) = picked.await else {
+                return;
+            };
+            let mut pages = Vec::new();
+            let mut failed = None;
+            for (_, board) in boards {
+                let page = async {
+                    let live = this
+                        .update_in(cx, |this, window, cx| {
+                            let live = preview::open(&folder, &board, viewport, false, window, cx)?;
+                            this.printing = Some(Printing {
+                                _redraw: cx.observe(&live.browser, |_, _, cx| cx.notify()),
+                                browser: live.browser.clone(),
+                            });
+                            cx.notify();
+                            Ok::<_, String>(live)
+                        })
+                        .map_err(|error| error.to_string())??;
+                    live.ready(cx).await?;
+                    live.browser
+                        .read_with(cx, |page, cx| page.pdf(cx))
+                        .await
+                        .map_err(|error| format!("{error:#}"))
+                };
+                match page.await {
+                    Ok(page) => pages.push(page),
+                    Err(error) => {
+                        failed = Some(format!("{}: {error}", board.title));
+                        break;
+                    }
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.printing = None;
+                cx.notify();
+            });
+            let result = match failed {
+                Some(error) => Err(anyhow::anyhow!(error)),
+                None => {
+                    cx.background_executor()
+                        .spawn(async move {
+                            let pdf = artifact::design::pdf::join(pages)?;
+                            artifact::fs::save(&to, &pdf)?;
+                            anyhow::Ok(())
+                        })
+                        .await
+                }
+            };
+            if let Err(error) = result {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.defer_window(window, cx, move |root, window, cx| {
+                        root.show_error(
+                            "Cannot export PDF".into(),
+                            format!("{error:#}"),
+                            window,
+                            cx,
+                        )
+                    });
+                });
+            }
+        })
+        .detach();
     }
 
     /// Add an empty artboard after the last.
@@ -832,6 +941,11 @@ impl Render for DesignView {
                     )
                     .children(
                         self.loading
+                            .as_ref()
+                            .map(|job| preview::host(job.browser.clone())),
+                    )
+                    .children(
+                        self.printing
                             .as_ref()
                             .map(|job| preview::host(job.browser.clone())),
                     ),
