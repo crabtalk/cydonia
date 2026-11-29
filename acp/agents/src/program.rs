@@ -41,6 +41,38 @@ impl Program {
             .is_some_and(|command| self.commands().contains(&command))
     }
 
+    /// What the program is called.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude",
+            Self::Codex => "Codex",
+            Self::Gemini => "Gemini",
+            Self::Cursor => "Cursor",
+            Self::OpenCode => "OpenCode",
+            Self::Pi => "Pi",
+            Self::Antigravity => "Antigravity",
+        }
+    }
+
+    /// The program's own command and the arguments that make it speak ACP,
+    /// for one whose own CLI does. `None` for one reached through a separate
+    /// adapter, which its CLI on the `PATH` cannot stand in for.
+    pub fn native(self) -> Option<(&'static str, &'static [&'static str])> {
+        match self {
+            Self::OpenCode => Some(("opencode", &["acp"])),
+            Self::Cursor => Some(("cursor-agent", &["acp"])),
+            Self::Gemini => Some(("gemini", &["--acp"])),
+            Self::Claude | Self::Codex | Self::Pi | Self::Antigravity => None,
+        }
+    }
+
+    /// Where the program's own ACP command is on the `PATH`, for one whose
+    /// own CLI speaks ACP.
+    #[cfg(feature = "install")]
+    pub fn on_path(self) -> Option<std::path::PathBuf> {
+        which::which(self.native()?.0).ok()
+    }
+
     pub fn registry_ids(self) -> &'static [&'static str] {
         match self {
             Self::Claude => &["claude-acp"],

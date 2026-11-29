@@ -12,6 +12,15 @@ agent is a program Cydonia launches and talks to over stdio.
 unpacks it under `~/.local/share/`, and writes an entry into `settings.toml`
 pointing at the unpacked executable.
 
+## Already installed
+
+OpenCode (`opencode acp`), Cursor (`cursor-agent acp`) and Gemini
+(`gemini --acp`) speak ACP themselves. When one of them is on your `PATH` and
+`settings.toml` names no entry for it, Cydonia runs that one. **Settings ›
+Agents** shows the path it runs from, and nothing to install or update: the
+program is yours to update. Claude, Codex, Pi and Antigravity speak ACP through
+a separate adapter, which is installed from the registry.
+
 ## By hand
 
 Write the entry yourself in `~/.config/cydonia/settings.toml`:

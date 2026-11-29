@@ -1046,6 +1046,28 @@ fn drawer_composer() -> bool {
 }
 
 impl Agent {
+    /// An entry for each program whose own CLI speaks ACP and is where
+    /// `lookup` says, among those no entry in `held` already names: the
+    /// command found, under the program's first registry id. Found on every
+    /// load and never written to `settings.toml`.
+    pub fn found(held: &[Agent], lookup: impl Fn(Program) -> Option<PathBuf>) -> Vec<Agent> {
+        Program::ALL
+            .into_iter()
+            .filter(|program| !held.iter().any(|agent| agent.program() == Some(*program)))
+            .filter_map(|program| {
+                let (_, args) = program.native()?;
+                let command = lookup(program)?;
+                Some(Agent {
+                    name: program.title().to_owned(),
+                    id: program.registry_ids().first().map(|id| (*id).to_owned()),
+                    command: command.to_string_lossy().into_owned(),
+                    args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+                    env: BTreeMap::new(),
+                })
+            })
+            .collect()
+    }
+
     pub fn program(&self) -> Option<Program> {
         Program::ALL
             .into_iter()
@@ -1149,6 +1171,16 @@ pub fn dir() -> Result<PathBuf> {
     artifact::backup::config_dir()
 }
 
+/// The settings the app runs with: [`read`], and an agent for each program
+/// whose own CLI on the `PATH` speaks ACP and no entry names — see
+/// [`Agent::found`].
+pub fn load() -> Result<Settings> {
+    let mut settings = read()?;
+    let found = Agent::found(&settings.agents, Program::on_path);
+    settings.agents.extend(found);
+    Ok(settings)
+}
+
 /// What the TOML file at `path` holds, or the default for one that is missing
 /// or does not read.
 pub(crate) fn read_toml<T: serde::de::DeserializeOwned + Default>(path: Option<PathBuf>) -> T {
@@ -1167,7 +1199,8 @@ pub(crate) fn path() -> Result<PathBuf> {
     Ok(dir()?.join(FILE))
 }
 
-pub fn load() -> Result<Settings> {
+/// `settings.toml` as written, made with the defaults where there is none.
+pub fn read() -> Result<Settings> {
     let dir = dir()?;
     let path = dir.join(FILE);
     if !path.exists() {
