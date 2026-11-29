@@ -1040,7 +1040,6 @@ impl Render for TerminalPanel {
                                     .text_color(theme.text_muted),
                             ),
                     )
-                    .child(div().flex_1())
                     .child(
                         div()
                             .id("terminal-hide")
