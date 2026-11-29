@@ -126,6 +126,13 @@ pub struct Listing {
     pub icon: Option<Icon>,
 }
 
+impl Listing {
+    /// Whether it is on this machine: one we installed, or the program's own.
+    pub fn on_machine(&self) -> bool {
+        self.installed.is_some() || self.path.is_some()
+    }
+}
+
 /// The whole catalog with each entry's local state. Blocking on the registry,
 /// but never on an icon: a mark is used only if it is already on disk, so the
 /// list arrives in one round trip rather than forty. [`prefetch_icons`] is

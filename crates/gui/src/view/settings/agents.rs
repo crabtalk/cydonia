@@ -38,6 +38,25 @@ const LABEL_WIDTH: f32 = 72.;
 /// How wide the dialog stands.
 const DIALOG_WIDTH: f32 = 400.;
 
+/// The page on how an agent runs, and why some come with an adapter.
+const HOW_AGENTS_RUN: &str = concat!(
+    env!("CARGO_PKG_HOMEPAGE"),
+    "/docs/agents/install#how-agents-run"
+);
+
+/// The link to [`HOW_AGENTS_RUN`].
+fn how_agents_run(id: &'static str, theme: &Theme) -> impl IntoElement {
+    div()
+        .id(id)
+        .flex_none()
+        .cursor_pointer()
+        .text_style(TextStyle::Subheadline)
+        .text_color(theme.text_muted)
+        .hover(|el| el.text_color(theme.accent))
+        .child("How agents run →")
+        .on_click(|_, _, cx| cx.open_url(HOW_AGENTS_RUN))
+}
+
 /// A URL as an address: the scheme is noise, and so is a trailing slash.
 fn trimmed(url: &str) -> String {
     url.trim_start_matches("https://")
@@ -397,6 +416,7 @@ impl SettingsWindow {
                             "It runs when you open a session on it, and reads and writes the project you point it at.",
                         ),
                 )
+                .child(how_agents_run("trust-how-agents-run", &theme))
             .child(answers(
                 &theme,
                 "trust",
@@ -695,12 +715,12 @@ impl SettingsWindow {
         let installed: Vec<usize> = self
             .ranked(listings, "")
             .into_iter()
-            .filter(|&ix| listings[ix].installed.is_some())
+            .filter(|&ix| listings[ix].on_machine())
             .collect();
         let supported: Vec<usize> = self
             .ranked(listings, query.trim())
             .into_iter()
-            .filter(|&ix| listings[ix].installed.is_none())
+            .filter(|&ix| !listings[ix].on_machine())
             .collect();
         div()
             .flex_1()
@@ -752,7 +772,15 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap(px(super::LABEL_GAP))
-            .child(theme.field_label("Supported").flex_none())
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(theme.field_label("Supported"))
+                    .child(how_agents_run("agents-how-agents-run", &theme)),
+            )
             .child(
                 theme
                     .group_box()
