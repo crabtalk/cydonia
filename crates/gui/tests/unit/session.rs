@@ -114,7 +114,8 @@ fn queued_submission_updates_order_immediately_and_survives_restore() {
     chat.apply(Event::TurnDone(Ok(StopReason::EndTurn)));
     assert_eq!(chat.updated, submitted);
     let stored = fs::Project::new(&scratch.0).sessions().pop().unwrap();
-    let restored = ChatSession::restore(2, scratch.0.clone(), agent("/bin/false", &[]), stored);
+    let restored =
+        ChatSession::restore_unloaded(2, scratch.0.clone(), agent("/bin/false", &[]), stored);
     assert_eq!(restored.touched() / 1000, chat.touched() / 1000);
 }
 

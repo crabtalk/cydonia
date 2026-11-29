@@ -21,6 +21,7 @@ use artifact::{
         chat::{self, ChatItem, PlanStatus, ToolStatus},
         mode::Mode,
         record::{ForkOrigin, Record},
+        summary::Summary,
     },
 };
 use bezel::{
@@ -540,6 +541,21 @@ impl ChatSession {
         }
     }
 
+    /// A session restored without its transcript, which
+    /// [`Self::load_history`] reads when it is first needed.
+    pub fn restore_unloaded(
+        id: u64,
+        cwd: PathBuf,
+        entry: settings::Agent,
+        summary: Summary,
+    ) -> Self {
+        let preview = summary.preview.clone();
+        let mut chat = Self::restore(id, cwd, entry, summary.into());
+        chat.unloaded_preview = preview;
+        chat.history_unloaded = true;
+        chat
+    }
+
     /// Whether the transcript is in memory, rather than left on disk.
     pub fn history_loaded(&self) -> bool {
         !self.history_unloaded
@@ -603,15 +619,7 @@ impl ChatSession {
         if self.history_unloaded {
             return self.unloaded_preview.clone();
         }
-        self.items
-            .iter()
-            .rev()
-            .find_map(|item| match item {
-                ChatItem::Agent(text) if !text.trim().is_empty() => Some(text.as_str()),
-                _ => None,
-            })
-            .map(artifact::text::preview)
-            .unwrap_or_default()
+        chat::preview(&self.items)
     }
 
     /// Last user submission in milliseconds, used for sidebar ordering.

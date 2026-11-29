@@ -1,4 +1,11 @@
-use cydonia_artifact::session::{chat::ChatItem, mode::Mode, record::Record};
+use cydonia_artifact::{
+    project::Project as _,
+    session::{chat::ChatItem, mode::Mode, record::Record},
+};
+
+mod common;
+
+use common::Scratch;
 
 #[test]
 fn message_times_survive_round_trip_and_legacy_records_stay_readable() {
@@ -87,4 +94,25 @@ fn session_launch_mode_defaults_to_gui_and_terminal_mode_roundtrips() {
     assert_eq!(restored.mode, Mode::Terminal);
     assert_eq!(restored.identity.as_deref(), Some("named-agent"));
     assert!(restored.fork_at(2).is_none());
+}
+
+#[test]
+fn a_listing_reads_a_session_as_it_was_last_written() {
+    let scratch = Scratch::new("session-listed");
+    let store = scratch.store();
+    let mut record = source();
+    record.id = store.create_session().unwrap();
+    store.save_session(&record).unwrap();
+    let listed = store.sessions();
+    assert_eq!(listed[0].title, "Project");
+    assert_eq!(listed[0].preview, "excluded");
+
+    record.title = "Renamed project".into();
+    record.items.push(ChatItem::Agent("a later answer".into()));
+    store.save_session(&record).unwrap();
+    let listed = store.sessions();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].title, "Renamed project");
+    assert_eq!(listed[0].preview, "a later answer");
+    assert_eq!(listed[0].sent_at, record.sent_at);
 }

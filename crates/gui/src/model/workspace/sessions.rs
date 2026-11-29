@@ -257,12 +257,11 @@ impl Workspace {
         }
     }
 
-    /// Hold one filed session in the project at `ix`, idle, its transcript
-    /// left on disk.
+    /// Hold one filed session in the project at `ix`, idle.
     pub(super) fn restore_record(
         &mut self,
         ix: usize,
-        stored: artifact::session::record::Record,
+        stored: artifact::session::summary::Summary,
         cx: &mut App,
     ) {
         let path = self.projects[ix].path.clone();
@@ -286,11 +285,17 @@ impl Workspace {
             env: Default::default(),
         });
         let identity = stored.identity.clone();
-        let mut chat = ChatSession::restore(id, path.clone(), entry, stored);
+        // An archived session's transcript stays on disk until it is opened.
+        let record = (!stored.closed)
+            .then(|| self.projects[ix].store().session(&stored.id))
+            .flatten();
+        let mut chat = match record {
+            Some(record) => ChatSession::restore(id, path.clone(), entry, record),
+            None => ChatSession::restore_unloaded(id, path.clone(), entry, stored),
+        };
         if let Some(identity) = identity.as_deref().and_then(|id| self.identity(id)) {
             chat.adopt(identity);
         }
-        chat.unload_history();
         let chat = HeldSession::new(chat, cx);
         self.projects[ix].sessions.push(chat);
     }

@@ -17,7 +17,10 @@ use crate::{
     document, entry, id,
     kind::Kind,
     project::{self, Project as _, layout},
-    session::record::Record,
+    session::{
+        record::Record,
+        summary::{self, Summary},
+    },
     stamp,
 };
 use anyhow::Result;
@@ -720,26 +723,42 @@ impl super::Project for Project {
         self.retire(Kind::Board, id)
     }
 
-    fn sessions(&self) -> Vec<Record> {
+    fn sessions(&self) -> Vec<Summary> {
         let Ok(entries) = std::fs::read_dir(self.sessions_dir()) else {
             return Vec::new();
         };
-        let mut found: Vec<Record> = entries
+        let mut index = summary::Index::open(self).ok();
+        let mut files = HashSet::new();
+        let mut fresh = Vec::new();
+        let mut found: Vec<Summary> = entries
             .flatten()
             .map(|entry| entry.path())
             .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
             .filter_map(|path| {
+                let file = path.file_name()?.to_string_lossy().into_owned();
+                let stamp = summary::Stamp::of(&path)?;
+                files.insert(file.clone());
+                if let Some(summary) = index.as_ref().and_then(|index| index.get(&file, stamp)) {
+                    return Some(summary);
+                }
                 let body = std::fs::read_to_string(&path).ok()?;
                 let mut record: Record = serde_json::from_str(&body).ok()?;
                 // Named by its file, for one written before ids existed.
                 if record.id.is_empty() {
                     record.id = stem(&path);
                 }
-                record.number = self.number(Kind::Session, &record.id).ok();
-                Some(record)
+                let summary = Summary::from(&record);
+                fresh.push((file, stamp, summary.clone()));
+                Some(summary)
             })
             .collect();
-        found.sort_by_key(|record| Reverse(record.updated));
+        if let Some(index) = &mut index {
+            let _ = index.update(&fresh, &files);
+        }
+        for summary in &mut found {
+            summary.number = self.number(Kind::Session, &summary.id).ok();
+        }
+        found.sort_by_key(|summary| Reverse(summary.updated));
         found
     }
 

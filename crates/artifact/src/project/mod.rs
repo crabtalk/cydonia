@@ -15,7 +15,7 @@ use crate::{
     canvas::{Canvas, Document as CanvasDocument},
     design::{Artboard, Design},
     kind::Kind,
-    session::record::Record,
+    session::{record::Record, summary::Summary},
 };
 use sha2::{Digest as _, Sha256};
 use std::path::PathBuf;
@@ -69,8 +69,9 @@ pub trait Project {
 
     // ── sessions ─────────────────────────────────────────────────────
 
-    /// Every session filed here, most recently updated first.
-    fn sessions(&self) -> Vec<Record>;
+    /// Every session filed here, most recently updated first, without their
+    /// transcripts.
+    fn sessions(&self) -> Vec<Summary>;
 
     /// One session, without reading the rest of the project.
     fn session(&self, id: &str) -> Option<Record>;

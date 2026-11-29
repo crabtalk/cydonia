@@ -188,6 +188,7 @@ fn an_empty_fork_is_saved_with_its_draft_before_any_prompt() {
     assert_eq!(records.len(), 1);
     let saved = records.into_iter().next().unwrap();
     assert_ne!(saved.id, "source");
+    let saved = Project::new(&path).session(&saved.id).unwrap();
     let restored = ChatSession::restore(3, path.clone(), agent(), saved);
     assert!(restored.items.is_empty());
     assert_eq!(restored.draft, "editable prompt");
