@@ -17,7 +17,10 @@ use crate::{
     document, entry, id,
     kind::Kind,
     project::{self, Project as _, layout},
-    session::record::Record,
+    session::{
+        record::Record,
+        summary::{self, Summary},
+    },
     stamp,
 };
 use anyhow::Result;
@@ -27,6 +30,7 @@ use std::{
     collections::HashSet,
     io::{Read as _, Seek as _, SeekFrom, Write as _},
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 use url::Url;
 
@@ -57,14 +61,37 @@ const REPLACED: &str = "v0_1_26";
 const SESSIONS: &str = "sessions";
 
 /// A project on this disk.
-#[derive(Clone)]
 pub struct Project {
     root: PathBuf,
+    /// The entry registry, opened on the first number asked for and kept for
+    /// this value's lifetime. A clone opens its own.
+    registry: Mutex<Option<entry::Registry>>,
+}
+
+impl Clone for Project {
+    fn clone(&self) -> Self {
+        Self::new(self.root.clone())
+    }
 }
 
 impl Project {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            registry: Mutex::new(None),
+        }
+    }
+
+    fn with_registry<T>(&self, act: impl FnOnce(&mut entry::Registry) -> Result<T>) -> Result<T> {
+        let mut held = self
+            .registry
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let registry = match held.as_mut() {
+            Some(registry) => registry,
+            None => held.insert(entry::Registry::open(&self.root)?),
+        };
+        act(registry)
     }
 
     /// The directory this project is, which is what a session runs in.
@@ -605,6 +632,12 @@ impl Project {
     fn session_file(&self, id: &str) -> PathBuf {
         self.sessions_dir().join(format!("{id}.json"))
     }
+
+    /// The draft of session `id`: present, it is the draft, empty for none;
+    /// absent, the draft is the one in the record.
+    fn draft_file(&self, id: &str) -> PathBuf {
+        self.sessions_dir().join(format!("{id}.draft"))
+    }
 }
 
 impl super::Project for Project {
@@ -612,6 +645,9 @@ impl super::Project for Project {
         let body = std::fs::read_to_string(self.session_file(id)).ok()?;
         let mut record: Record = serde_json::from_str(&body).ok()?;
         record.id = id.to_owned();
+        if let Ok(draft) = std::fs::read_to_string(self.draft_file(id)) {
+            record.draft = draft;
+        }
         record.number = self.number(Kind::Session, id).ok();
         Some(record)
     }
@@ -696,26 +732,42 @@ impl super::Project for Project {
         self.retire(Kind::Board, id)
     }
 
-    fn sessions(&self) -> Vec<Record> {
+    fn sessions(&self) -> Vec<Summary> {
         let Ok(entries) = std::fs::read_dir(self.sessions_dir()) else {
             return Vec::new();
         };
-        let mut found: Vec<Record> = entries
+        let mut index = summary::Index::open(self).ok();
+        let mut files = HashSet::new();
+        let mut fresh = Vec::new();
+        let mut found: Vec<Summary> = entries
             .flatten()
             .map(|entry| entry.path())
             .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
             .filter_map(|path| {
+                let file = path.file_name()?.to_string_lossy().into_owned();
+                let stamp = summary::Stamp::of(&path)?;
+                files.insert(file.clone());
+                if let Some(summary) = index.as_ref().and_then(|index| index.get(&file, stamp)) {
+                    return Some(summary);
+                }
                 let body = std::fs::read_to_string(&path).ok()?;
                 let mut record: Record = serde_json::from_str(&body).ok()?;
                 // Named by its file, for one written before ids existed.
                 if record.id.is_empty() {
                     record.id = stem(&path);
                 }
-                record.number = self.number(Kind::Session, &record.id).ok();
-                Some(record)
+                let summary = Summary::from(&record);
+                fresh.push((file, stamp, summary.clone()));
+                Some(summary)
             })
             .collect();
-        found.sort_by_key(|record| Reverse(record.updated));
+        if let Some(index) = &mut index {
+            let _ = index.update(&fresh, &files);
+        }
+        for summary in &mut found {
+            summary.number = self.number(Kind::Session, &summary.id).ok();
+        }
+        found.sort_by_key(|summary| Reverse(summary.updated));
         found
     }
 
@@ -734,11 +786,30 @@ impl super::Project for Project {
     fn save_session(&self, record: &Record) -> super::Result<()> {
         let body = serde_json::to_string_pretty(record)?;
         crate::fs::save(&self.session_file(&record.id), body)?;
+        let draft = self.draft_file(&record.id);
+        if record.draft.is_empty() {
+            // The record just written carries no draft, so none is left to
+            // stand in for.
+            match std::fs::remove_file(&draft) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(error.into());
+                }
+                _ => {}
+            }
+        } else if std::fs::read_to_string(&draft).ok().as_deref() != Some(&record.draft) {
+            crate::fs::save(&draft, &record.draft)?;
+        }
+        Ok(())
+    }
+
+    fn save_draft(&self, id: &str, draft: &str) -> super::Result<()> {
+        crate::fs::save(&self.draft_file(id), draft)?;
         Ok(())
     }
 
     fn remove_session(&self, id: &str) -> super::Result<()> {
         std::fs::remove_file(self.session_file(id))?;
+        let _ = std::fs::remove_file(self.draft_file(id));
         self.retire(Kind::Session, id)
     }
 
@@ -1026,15 +1097,15 @@ impl super::Project for Project {
     }
 
     fn number(&self, kind: Kind, id: &str) -> super::Result<u64> {
-        Ok(entry::Registry::open(&self.root)?.number(kind, id)?)
+        Ok(self.with_registry(|registry| registry.number(kind, id))?)
     }
 
     fn resolve(&self, kind: Kind, number: u64) -> super::Result<Option<String>> {
-        Ok(entry::Registry::open(&self.root)?.resolve(kind, number)?)
+        Ok(self.with_registry(|registry| registry.resolve(kind, number))?)
     }
 
     fn retire(&self, kind: Kind, id: &str) -> super::Result<()> {
-        Ok(entry::Registry::open(&self.root)?.remove(kind, id)?)
+        Ok(self.with_registry(|registry| registry.remove(kind, id))?)
     }
 }
 
@@ -1043,6 +1114,45 @@ fn stem(path: &Path) -> String {
     path.file_stem()
         .and_then(|stem| stem.to_str())
         .map_or_else(id::mint, str::to_owned)
+}
+
+/// What a path [`Project::watch`] knocks with names: a path under `.cydonia/`,
+/// relative to it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Touched {
+    Articles,
+    /// The board in `boards/<id>/`.
+    Board(String),
+    /// The boards directory itself, or a board in the flat layout.
+    Boards,
+    Canvases,
+    Designs,
+    /// The SQL tables.
+    Data,
+    /// `.cydonia/` itself, or a path the platform could not name.
+    Everything,
+}
+
+impl Touched {
+    pub fn of(path: &Path) -> Self {
+        let mut parts = path
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy());
+        let Some(head) = parts.next() else {
+            return Self::Everything;
+        };
+        match head.as_ref() {
+            article::DIR => Self::Articles,
+            canvas_artifact::DIR => Self::Canvases,
+            design::DIR => Self::Designs,
+            BOARDS => match parts.next() {
+                Some(id) if !id.ends_with(".toml") => Self::Board(id.into_owned()),
+                _ => Self::Boards,
+            },
+            head if head.starts_with(DATA) => Self::Data,
+            _ => Self::Everything,
+        }
+    }
 }
 
 /// Whether a path that moved under `dir` (a project's `.cydonia/`) is one this

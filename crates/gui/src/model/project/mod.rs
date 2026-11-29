@@ -17,13 +17,18 @@ use crate::{
     },
 };
 use artifact::{
-    board::Board, canvas::Canvas as CanvasRecord, design::Design, kind::Kind,
-    project::Project as _, text,
+    board::Board,
+    canvas::Canvas as CanvasRecord,
+    design::Design,
+    kind::Kind,
+    project::{Project as _, fs::Touched},
+    text,
 };
 use bezel::gpui::{App, AppContext as _, Context, Entity};
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    cmp::Reverse,
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
     rc::Rc,
 };
@@ -127,6 +132,57 @@ impl HeldTable {
     }
 }
 
+/// Which kinds a run of watched paths names, each read again whole except
+/// boards, which are read by id where the paths name them.
+struct Reread {
+    articles: bool,
+    canvases: bool,
+    designs: bool,
+    data: bool,
+    /// `Some(None)` reads every board.
+    boards: Option<Option<BTreeSet<String>>>,
+}
+
+impl Reread {
+    fn of(paths: Option<&[PathBuf]>) -> Self {
+        let mut reread = Self {
+            articles: false,
+            canvases: false,
+            designs: false,
+            data: false,
+            boards: None,
+        };
+        let everything = Self {
+            articles: true,
+            canvases: true,
+            designs: true,
+            data: true,
+            boards: Some(None),
+        };
+        let Some(paths) = paths else {
+            return everything;
+        };
+        for path in paths {
+            match Touched::of(path) {
+                Touched::Articles => reread.articles = true,
+                Touched::Canvases => reread.canvases = true,
+                Touched::Designs => reread.designs = true,
+                Touched::Data => reread.data = true,
+                Touched::Boards => reread.boards = Some(None),
+                Touched::Board(id) => match &mut reread.boards {
+                    Some(Some(ids)) => {
+                        ids.insert(id);
+                    }
+                    Some(None) => {}
+                    None => reread.boards = Some(Some(BTreeSet::from([id]))),
+                },
+                Touched::Everything => return everything,
+            }
+        }
+        reread
+    }
+}
+
 pub struct Project {
     pub id: ProjectId,
     pub path: PathBuf,
@@ -208,24 +264,40 @@ impl Project {
         Some(self.boards.get(ix)?.board.read(cx))
     }
 
+    /// Re-read what `paths` name — see [`Touched`] — and merge it into what
+    /// is held. `None` re-reads everything. Answers whether a board or the
+    /// list of tables moved.
     pub fn reload(
         &mut self,
         paths: Option<&[PathBuf]>,
         shown: &[Entry],
         cx: &mut Context<Workspace>,
     ) -> bool {
+        let reread = Reread::of(paths);
         // The store can appear long after the project was opened, and an agent
         // making one is exactly the case this watch is here for.
-        if self.data.is_none() {
+        if reread.data && self.data.is_none() {
             self.data = Data::attach(&Home::Project(self.path.clone()))
                 .map(|data| Rc::new(RefCell::new(data)));
         }
-        self.reload_articles(cx);
-        self.reload_canvases(cx);
-        self.reload_designs(paths, shown, cx);
-        let boards = self.reload_boards(cx);
+        if reread.articles {
+            self.reload_articles(cx);
+        }
+        if reread.canvases {
+            self.reload_canvases(cx);
+        }
+        if reread.designs {
+            self.reload_designs(paths, shown, cx);
+        }
+        let boards = match reread.boards {
+            Some(None) => self.reload_boards(cx),
+            Some(Some(ids)) => self.reload_named_boards(&ids, cx),
+            None => false,
+        };
         let before = self.shape();
-        self.reload_tables(cx);
+        if reread.data {
+            self.reload_tables(cx);
+        }
         boards || before != self.shape()
     }
 
@@ -288,14 +360,58 @@ impl Project {
                 // drawing it: what changes is what it holds.
                 Some(kept) => {
                     kept.board.update(cx, |board, cx| {
-                        moved |= board.adopt(fresh);
-                        cx.notify();
+                        if board.adopt(fresh) {
+                            moved = true;
+                            cx.notify();
+                        }
                     });
                     kept
                 }
                 None => HeldBoard::new(fresh, cx),
             })
             .collect();
+        self.board = open.and_then(|id| self.boards.iter().position(|at| at.id == id));
+        moved
+    }
+
+    /// [`Self::reload_boards`] for the boards `ids` alone, read one at a
+    /// time. A board that needs its key or ids minted is minted by the whole
+    /// read, which this falls back to.
+    fn reload_named_boards(&mut self, ids: &BTreeSet<String>, cx: &mut App) -> bool {
+        let store = self.store();
+        let fresh: Vec<(&String, Option<Board>)> =
+            ids.iter().map(|id| (id, store.board(id))).collect();
+        let unsettled = fresh.iter().any(|(_, board)| {
+            board
+                .as_ref()
+                .is_some_and(|board| board.key.is_empty() || board.clone().mint_ids())
+        });
+        if unsettled {
+            return self.reload_boards(cx);
+        }
+        let open = self
+            .board
+            .and_then(|ix| self.boards.get(ix))
+            .map(|held| held.id.clone());
+        let mut moved = false;
+        for (id, board) in fresh {
+            let held = self.boards.iter().position(|held| &held.id == id);
+            match (held, board) {
+                (Some(ix), Some(fresh)) => self.boards[ix].board.update(cx, |board, cx| {
+                    if board.adopt(fresh) {
+                        moved = true;
+                        cx.notify();
+                    }
+                }),
+                (Some(ix), None) => {
+                    self.boards.remove(ix);
+                }
+                (None, Some(fresh)) => self.boards.push(HeldBoard::new(fresh, cx)),
+                (None, None) => {}
+            }
+        }
+        self.boards
+            .sort_by_key(|held| Reverse(held.board.read(cx).touched));
         self.board = open.and_then(|id| self.boards.iter().position(|at| at.id == id));
         moved
     }

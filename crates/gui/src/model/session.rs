@@ -21,11 +21,12 @@ use artifact::{
         chat::{self, ChatItem, PlanStatus, ToolStatus},
         mode::Mode,
         record::{ForkOrigin, Record},
+        summary::Summary,
     },
 };
 use bezel::{
     agent::orbs::engine::Frame,
-    gpui::{App, AppContext as _, Context, Entity, Task},
+    gpui::{App, AppContext as _, Context, Entity, EventEmitter, Task},
 };
 use cydonia_acp::proto::{
     ContentBlock, MaybeUndefined, PermissionOptionKind, PlanEntryStatus, RequestPermissionRequest,
@@ -142,6 +143,15 @@ pub struct PermissionPrompt {
     pub always: bool,
     reply: Reply<RequestPermissionResponse>,
 }
+
+/// A turn of the session's has finished, or its agent went away mid-turn. In
+/// `cwd`, the directory the session runs in.
+#[derive(Clone)]
+pub struct TurnEnded {
+    pub cwd: PathBuf,
+}
+
+impl EventEmitter<TurnEnded> for ChatSession {}
 
 pub struct ChatSession {
     pub number: Option<u64>,
@@ -540,6 +550,21 @@ impl ChatSession {
         }
     }
 
+    /// A session restored without its transcript, which
+    /// [`Self::load_history`] reads when it is first needed.
+    pub fn restore_unloaded(
+        id: u64,
+        cwd: PathBuf,
+        entry: settings::Agent,
+        summary: Summary,
+    ) -> Self {
+        let preview = summary.preview.clone();
+        let mut chat = Self::restore(id, cwd, entry, summary.into());
+        chat.unloaded_preview = preview;
+        chat.history_unloaded = true;
+        chat
+    }
+
     /// Whether the transcript is in memory, rather than left on disk.
     pub fn history_loaded(&self) -> bool {
         !self.history_unloaded
@@ -603,15 +628,7 @@ impl ChatSession {
         if self.history_unloaded {
             return self.unloaded_preview.clone();
         }
-        self.items
-            .iter()
-            .rev()
-            .find_map(|item| match item {
-                ChatItem::Agent(text) if !text.trim().is_empty() => Some(text.as_str()),
-                _ => None,
-            })
-            .map(artifact::text::preview)
-            .unwrap_or_default()
+        chat::preview(&self.items)
     }
 
     /// Last user submission in milliseconds, used for sidebar ordering.
@@ -759,6 +776,26 @@ impl ChatSession {
         self.mint_record();
         if self.record.is_some() {
             self.write();
+        }
+    }
+
+    /// Keep the draft. A session whose record is written hands back the write
+    /// of the draft alone, to run off the UI thread; any other is flushed here.
+    pub fn save_draft(&mut self) -> Option<impl FnOnce() + Send + use<>> {
+        if self.mode == Mode::Terminal {
+            return None;
+        }
+        match (&self.record, self.written) {
+            (Some(record), true) => {
+                let (store, record, draft) = (self.store(), record.clone(), self.draft.clone());
+                Some(move || {
+                    let _ = store.save_draft(&record, &draft);
+                })
+            }
+            _ => {
+                self.flush();
+                None
+            }
         }
     }
 
@@ -1551,8 +1588,14 @@ fn pump(entry: &settings::Agent, launch: Launch, cx: &mut Context<ChatSession>) 
                 batch.push(event);
             }
             let streaming = this.update(cx, |chat, cx| {
+                let was = chat.streaming;
                 for event in batch {
                     chat.apply(event);
+                }
+                if was && !chat.streaming {
+                    cx.emit(TurnEnded {
+                        cwd: chat.cwd.clone(),
+                    });
                 }
                 cx.notify();
                 chat.streaming

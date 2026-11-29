@@ -15,7 +15,7 @@ use crate::{
     canvas::{Canvas, Document as CanvasDocument},
     design::{Artboard, Design},
     kind::Kind,
-    session::record::Record,
+    session::{record::Record, summary::Summary},
 };
 use sha2::{Digest as _, Sha256};
 use std::path::PathBuf;
@@ -69,8 +69,9 @@ pub trait Project {
 
     // ── sessions ─────────────────────────────────────────────────────
 
-    /// Every session filed here, most recently updated first.
-    fn sessions(&self) -> Vec<Record>;
+    /// Every session filed here, most recently updated first, without their
+    /// transcripts.
+    fn sessions(&self) -> Vec<Summary>;
 
     /// One session, without reading the rest of the project.
     fn session(&self, id: &str) -> Option<Record>;
@@ -79,7 +80,12 @@ pub trait Project {
     /// write and not before: opening a project must not put anything in it.
     fn create_session(&self) -> Result<String>;
 
+    /// Write the record, and its [`Record::draft`] beside it.
     fn save_session(&self, record: &Record) -> Result<()>;
+
+    /// Write the draft of session `id` alone, empty when there is none. Its
+    /// record must already be written.
+    fn save_draft(&self, id: &str, draft: &str) -> Result<()>;
 
     /// Take a session out, and retire its number.
     fn remove_session(&self, id: &str) -> Result<()>;

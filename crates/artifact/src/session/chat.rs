@@ -82,6 +82,20 @@ pub fn nothing_said(items: &[ChatItem]) -> bool {
         .all(|item| matches!(item, ChatItem::Process { .. }))
 }
 
+/// The last thing the agent said, as a one-line [`crate::text::preview`];
+/// empty when it has said nothing.
+pub fn preview(items: &[ChatItem]) -> String {
+    items
+        .iter()
+        .rev()
+        .find_map(|item| match item {
+            ChatItem::Agent(text) if !text.trim().is_empty() => Some(text.as_str()),
+            _ => None,
+        })
+        .map(crate::text::preview)
+        .unwrap_or_default()
+}
+
 /// A transcript split into turns, each the item range from one question to
 /// the next. The leading chunk before the first question is a turn of its
 /// own. Runs of nothing but process output are not turns.

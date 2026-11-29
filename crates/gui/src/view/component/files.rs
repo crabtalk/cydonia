@@ -15,13 +15,12 @@ use bezel::{
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 gpui::actions!(file_tree, [ToggleFilter]);
 
 pub struct Open(pub PathBuf);
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Entry {
     path: PathBuf,
     directory: bool,
@@ -108,7 +107,6 @@ pub struct Files {
     scroll: UniformListScrollHandle,
     _filter: Subscription,
     load: Option<Task<()>>,
-    _poll: Task<()>,
 }
 impl EventEmitter<Open> for Files {}
 
@@ -118,21 +116,6 @@ impl Files {
         let watch = cx.subscribe(&filter, |this, _, event: &FieldEvent, cx| {
             if matches!(event, FieldEvent::Changed(_)) {
                 this.refresh(cx);
-            }
-        });
-        let poll = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(3)).await;
-                if this
-                    .update(cx, |this, cx| {
-                        if !this.loading {
-                            this.refresh(cx);
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
-                }
             }
         });
         let mut this = Self {
@@ -149,7 +132,6 @@ impl Files {
             scroll: UniformListScrollHandle::new(),
             _filter: watch,
             load: None,
-            _poll: poll,
         };
         this.refresh(cx);
         this
@@ -167,7 +149,9 @@ impl Files {
         cx.notify();
     }
 
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    /// Read the tree again. Nothing watches it: it is read when it is shown
+    /// and when the user acts on it.
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let root = self.root.clone();
         let expanded = self.expanded.clone();
         let query = self.filter.read(cx).content().to_string();
@@ -180,18 +164,31 @@ impl Files {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.loading = false;
+                let mut changed = this.entries.is_empty();
                 match result {
                     Ok((entries, truncated)) => {
+                        changed |= this.entries != entries
+                            || this.truncated != truncated
+                            || this.error.is_some();
                         this.entries = entries;
                         this.truncated = truncated;
                         this.error = None;
                     }
-                    Err(error) => this.error = Some(error.to_string()),
+                    Err(error) => {
+                        let error = error.to_string();
+                        changed |= this.error.as_ref() != Some(&error);
+                        this.error = Some(error);
+                    }
                 }
-                cx.notify();
+                if changed {
+                    cx.notify();
+                }
             });
         }));
-        cx.notify();
+        // "Loading files…" stands in for a tree with nothing in it yet.
+        if self.entries.is_empty() {
+            cx.notify();
+        }
     }
 
     pub fn reveal(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
@@ -210,6 +207,7 @@ impl Files {
         }
         self.selected = path;
         self.refresh(cx);
+        cx.notify();
     }
 }
 impl Focusable for Files {
@@ -320,6 +318,7 @@ impl Render for Files {
                                                 }
                                             });
                                             this.refresh(cx);
+                                            cx.notify();
                                         } else {
                                             cx.emit(Open(entry.path.clone()));
                                         }

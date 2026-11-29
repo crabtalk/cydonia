@@ -147,11 +147,14 @@ pub fn move_to(content: &Path, to: &Path) -> std::io::Result<PathBuf> {
 fn carry_sessions(id: &str, from: &Path, landed: &str, to: &Path) -> std::io::Result<()> {
     let (source, target) = (fs::Project::new(from), fs::Project::new(to));
     let failed = |e: crate::error::Error| std::io::Error::other(e.to_string());
-    for mut record in source.sessions() {
-        if record.article.as_deref() != Some(id) {
+    for summary in source.sessions() {
+        if summary.article.as_deref() != Some(id) {
             continue;
         }
-        let old = record.id.clone();
+        let old = summary.id;
+        let Some(mut record) = source.session(&old) else {
+            continue;
+        };
         let fresh = target.create_session().map_err(failed)?;
         if target.session(&old).is_some() {
             record.id = fresh;

@@ -1,4 +1,5 @@
-//! Session Git changes panel with background polling while visible.
+//! Session Git changes panel. Nothing watches the repository: it is read when
+//! the panel is shown and when the user acts on it.
 
 use crate::model::git::{
     self, Change, Repository,
@@ -18,7 +19,7 @@ use bezel::{
         widgets::Layout as _,
     },
 };
-use std::{collections::HashSet, ops::Range, path::PathBuf, sync::Arc, time::Duration};
+use std::{collections::HashSet, ops::Range, path::PathBuf, sync::Arc};
 
 pub struct OpenFile(pub PathBuf);
 impl gpui::EventEmitter<OpenFile> for Changes {}
@@ -41,26 +42,10 @@ pub struct Changes {
     files_scroll: UniformListScrollHandle,
     diff_scroll: UniformListScrollHandle,
     load: Option<Task<()>>,
-    _poll: Task<()>,
 }
 
 impl Changes {
     pub fn new(cwd: PathBuf, cx: &mut Context<Self>) -> Self {
-        let poll = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(3)).await;
-                if this
-                    .update(cx, |this, cx| {
-                        if !this.loading {
-                            this.refresh(cx);
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
         let mut this = Self {
             cwd,
             repository: None,
@@ -79,13 +64,12 @@ impl Changes {
             files_scroll: UniformListScrollHandle::new(),
             diff_scroll: UniformListScrollHandle::new(),
             load: None,
-            _poll: poll,
         };
         this.refresh(cx);
         this
     }
 
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let cwd = self.cwd.clone();
         let selected = self.selected.clone();
         let previous = self.preview.clone();
@@ -119,9 +103,14 @@ impl Changes {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.loading = false;
+                let mut changed = !this.ready;
                 this.ready = true;
                 match result {
                     Ok((repository, selected, preview)) => {
+                        changed |= this.repository != repository
+                            || this.selected != selected
+                            || !Arc::ptr_eq(&this.preview, &preview)
+                            || this.error.is_some();
                         if this.selected != selected {
                             this.diff_scroll = UniformListScrollHandle::new();
                             this.collapsed.clear();
@@ -136,7 +125,9 @@ impl Changes {
                         this.error = None;
                     }
                     Err(error) => {
-                        this.error = Some(error.to_string());
+                        let error = error.to_string();
+                        changed |= this.error.as_ref() != Some(&error);
+                        this.error = Some(error);
                         this.repository = None;
                         this.selected = None;
                         this.preview = Arc::default();
@@ -144,10 +135,14 @@ impl Changes {
                         this.wrapped.clear();
                     }
                 }
-                cx.notify();
+                if changed {
+                    cx.notify();
+                }
             });
         }));
-        cx.notify();
+        if !self.ready {
+            cx.notify();
+        }
     }
 
     fn file_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -208,6 +203,7 @@ impl Changes {
                     this.collapsed.clear();
                     this.diff_scroll = UniformListScrollHandle::new();
                     this.refresh(cx);
+                    cx.notify();
                 }
             }))
             .into_any_element()
@@ -301,6 +297,10 @@ impl Changes {
         };
         super::status::bar(&theme)
             .child(super::status::path(&path, label))
+            .child(
+                tool(&theme, "git-refresh", "Refresh", icons::arrows::RefreshCw)
+                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+            )
             .when(self.selected.is_some(), |bar| {
                 bar.child(
                     tool(&theme, "git-open-file", "Open file", icons::files::File).on_click(

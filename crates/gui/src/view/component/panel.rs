@@ -34,7 +34,10 @@ use bezel::{
         widgets::{ButtonStyle, Buttons as _},
     },
 };
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 mod persistence;
 
 /// Whether the right panel is up for a directory nothing was saved for.
@@ -149,6 +152,12 @@ impl Panel {
     pub fn new(cwd: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         let focus_watch = FocusWatch::new(&focus, window, cx);
+        cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.refresh_shown(cx);
+            }
+        })
+        .detach();
         Self {
             project_root: cwd.clone(),
             files: None,
@@ -293,6 +302,29 @@ impl Panel {
         self.strip.active().and_then(|id| self.contents.get(id))
     }
 
+    /// A session in `cwd` finished a turn: read again what the panel shows,
+    /// when the panel is over the same tree.
+    pub(crate) fn turn_ended(&mut self, cwd: &Path, cx: &mut Context<Self>) {
+        let settled = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let (cwd, root) = (settled(cwd), settled(&self.project_root));
+        if cwd.starts_with(&root) || root.starts_with(&cwd) {
+            self.refresh_shown(cx);
+        }
+    }
+
+    /// Read again what the panel shows of the disk: the files tree while it
+    /// is open, and the review while it is the tab in front.
+    fn refresh_shown(&mut self, cx: &mut Context<Self>) {
+        if self.files_open
+            && let Some(files) = &self.files
+        {
+            files.update(cx, |files, cx| files.refresh(cx));
+        }
+        if let Some(Content::Review(review)) = self.front().map(|tab| &tab.content) {
+            review.update(cx, |review, cx| review.refresh(cx));
+        }
+    }
+
     pub fn review(&mut self, cx: &mut Context<Self>) {
         if !self.tabs.review {
             return;
@@ -303,6 +335,7 @@ impl Panel {
             .map(|(id, _)| id);
         if let Some(id) = open {
             self.strip.activate(&id);
+            self.refresh_shown(cx);
             cx.notify();
             return;
         }
@@ -356,6 +389,8 @@ impl Panel {
                 },
             ));
             self.files = Some(files);
+        } else if let Some(files) = &self.files {
+            files.update(cx, |files, cx| files.refresh(cx));
         }
         self.files_open = true;
         if let Some(files) = &self.files {
@@ -893,6 +928,7 @@ impl Render for Panel {
                                             })
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 this.strip.activate(&id);
+                                                this.refresh_shown(cx);
                                                 this.focus(window, cx);
                                                 cx.notify();
                                             }))

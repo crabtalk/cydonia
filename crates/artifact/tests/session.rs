@@ -1,4 +1,11 @@
-use cydonia_artifact::session::{chat::ChatItem, mode::Mode, record::Record};
+use cydonia_artifact::{
+    project::Project as _,
+    session::{chat::ChatItem, mode::Mode, record::Record},
+};
+
+mod common;
+
+use common::Scratch;
 
 #[test]
 fn message_times_survive_round_trip_and_legacy_records_stay_readable() {
@@ -44,7 +51,40 @@ fn fork_retains_only_prior_history_and_does_not_reuse_agent_identity() {
     assert_eq!(restored.replay, Some(2));
     let origin = restored.fork.unwrap();
     assert_eq!(origin.session, "original");
-    assert_eq!(restored.draft, "edit me");
+}
+
+#[test]
+fn a_draft_is_read_back_with_its_session() {
+    let scratch = Scratch::new("session-draft");
+    let store = scratch.store();
+    let mut fork = source().fork_at(2).unwrap();
+    fork.id = store.create_session().unwrap();
+    store.save_session(&fork).unwrap();
+    assert_eq!(store.session(&fork.id).unwrap().draft, "edit me");
+
+    store.save_draft(&fork.id, "edited again").unwrap();
+    assert_eq!(store.session(&fork.id).unwrap().draft, "edited again");
+    assert_eq!(store.session(&fork.id).unwrap().items.len(), 2);
+
+    store.save_draft(&fork.id, "").unwrap();
+    assert_eq!(store.session(&fork.id).unwrap().draft, "");
+}
+
+#[test]
+fn a_draft_in_a_record_written_before_drafts_moved_is_read() {
+    let scratch = Scratch::new("session-old-draft");
+    let dir = scratch.store().init().unwrap().join("sessions");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("1757000000000.json"),
+        r#"{"agent":"claude","title":"","name":null,"updated":1,"items":[],"draft":"half typed"}"#,
+    )
+    .unwrap();
+    let store = scratch.store();
+    assert_eq!(store.session("1757000000000").unwrap().draft, "half typed");
+
+    store.save_draft("1757000000000", "").unwrap();
+    assert_eq!(store.session("1757000000000").unwrap().draft, "");
 }
 
 #[test]
@@ -87,4 +127,25 @@ fn session_launch_mode_defaults_to_gui_and_terminal_mode_roundtrips() {
     assert_eq!(restored.mode, Mode::Terminal);
     assert_eq!(restored.identity.as_deref(), Some("named-agent"));
     assert!(restored.fork_at(2).is_none());
+}
+
+#[test]
+fn a_listing_reads_a_session_as_it_was_last_written() {
+    let scratch = Scratch::new("session-listed");
+    let store = scratch.store();
+    let mut record = source();
+    record.id = store.create_session().unwrap();
+    store.save_session(&record).unwrap();
+    let listed = store.sessions();
+    assert_eq!(listed[0].title, "Project");
+    assert_eq!(listed[0].preview, "excluded");
+
+    record.title = "Renamed project".into();
+    record.items.push(ChatItem::Agent("a later answer".into()));
+    store.save_session(&record).unwrap();
+    let listed = store.sessions();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].title, "Renamed project");
+    assert_eq!(listed[0].preview, "a later answer");
+    assert_eq!(listed[0].sent_at, record.sent_at);
 }

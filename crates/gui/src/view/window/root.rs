@@ -3,7 +3,7 @@
 
 use crate::{
     model::{
-        session::ChatSession,
+        session::{ChatSession, TurnEnded},
         settings::Settings,
         state::State,
         workspace::{Member, Opening, Reloaded, Showing, Slot, Workspace},
@@ -1106,6 +1106,14 @@ impl Cydonia {
         // read back from it rather than pushed by whoever caused the change.
         cx.observe_in(&workspace, window, |this, _, window, cx| {
             this.model_changed(window, cx)
+        })
+        .detach();
+        // A finished turn is when an agent's edits are on disk, and the right
+        // panel reads the disk only when asked.
+        cx.subscribe_in(&workspace, window, |this, _, ended: &TurnEnded, _, cx| {
+            for panel in this.right_panels.values().chain(&this.library_panel) {
+                panel.update(cx, |panel, cx| panel.turn_ended(&ended.cwd, cx));
+            }
         })
         .detach();
         cx.subscribe_in(&workspace, window, |this, _, _: &Reloaded, _, cx| {
