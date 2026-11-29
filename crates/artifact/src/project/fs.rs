@@ -27,6 +27,7 @@ use std::{
     collections::HashSet,
     io::{Read as _, Seek as _, SeekFrom, Write as _},
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 use url::Url;
 
@@ -57,14 +58,37 @@ const REPLACED: &str = "v0_1_26";
 const SESSIONS: &str = "sessions";
 
 /// A project on this disk.
-#[derive(Clone)]
 pub struct Project {
     root: PathBuf,
+    /// The entry registry, opened on the first number asked for and kept for
+    /// this value's lifetime. A clone opens its own.
+    registry: Mutex<Option<entry::Registry>>,
+}
+
+impl Clone for Project {
+    fn clone(&self) -> Self {
+        Self::new(self.root.clone())
+    }
 }
 
 impl Project {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            registry: Mutex::new(None),
+        }
+    }
+
+    fn with_registry<T>(&self, act: impl FnOnce(&mut entry::Registry) -> Result<T>) -> Result<T> {
+        let mut held = self
+            .registry
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let registry = match held.as_mut() {
+            Some(registry) => registry,
+            None => held.insert(entry::Registry::open(&self.root)?),
+        };
+        act(registry)
     }
 
     /// The directory this project is, which is what a session runs in.
@@ -1026,15 +1050,15 @@ impl super::Project for Project {
     }
 
     fn number(&self, kind: Kind, id: &str) -> super::Result<u64> {
-        Ok(entry::Registry::open(&self.root)?.number(kind, id)?)
+        Ok(self.with_registry(|registry| registry.number(kind, id))?)
     }
 
     fn resolve(&self, kind: Kind, number: u64) -> super::Result<Option<String>> {
-        Ok(entry::Registry::open(&self.root)?.resolve(kind, number)?)
+        Ok(self.with_registry(|registry| registry.resolve(kind, number))?)
     }
 
     fn retire(&self, kind: Kind, id: &str) -> super::Result<()> {
-        Ok(entry::Registry::open(&self.root)?.remove(kind, id)?)
+        Ok(self.with_registry(|registry| registry.remove(kind, id))?)
     }
 }
 
