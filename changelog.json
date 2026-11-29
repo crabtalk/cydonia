@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.2.16",
+    "date": "2026-11-30",
+    "summary": "The bottom terminal panel's tabs use the whole row again.",
+    "changed": [
+      "A project's views share one connection to its entry numbers"
+    ],
+    "fixed": [
+      "Spread the bottom terminal panel's tabs across its whole row, so a fifth tab no longer scrolls out of sight at half width"
+    ]
+  },
+  {
     "version": "0.2.15",
     "date": "2026-11-29",
     "summary": "Canvases become whiteboards with a dock of tools, designs and tables export to files, and agents speak the newest MCP.",
