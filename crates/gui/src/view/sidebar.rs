@@ -43,7 +43,7 @@ use bezel::{
     ui::{
         context_menu::{ContextMenu, Place as MenuPlace},
         drag,
-        icons::{self, Icon},
+        icons::Icon,
         menu::Item,
         scroll as scrollbars,
         surface::{self, Control},
@@ -466,22 +466,6 @@ impl Lit {
             Light::Off
         }
     }
-}
-
-/// Show `path` in the file manager, and put it on the clipboard.
-pub(crate) fn on_disk(path: PathBuf) -> [(Item, Act); 2] {
-    let copied = path.to_string_lossy().into_owned();
-    [
-        menu::row::<Cydonia>(
-            Item::action(crate::view::component::file::external::REVEAL)
-                .with_icon(icons::files::FolderOpen),
-            move |_, _, cx| crate::view::component::file::external::reveal(path.clone(), cx),
-        ),
-        menu::row::<Cydonia>(
-            Item::action("Copy Path").with_icon(icons::text::Copy),
-            move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.clone())),
-        ),
-    ]
 }
 
 /// Whether the kind a row names is switched on. Articles and apps have no switch, and

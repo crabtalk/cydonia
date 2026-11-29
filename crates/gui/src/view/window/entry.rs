@@ -8,7 +8,7 @@ use crate::{
         design::DesignView,
         keymap::{self, Command},
         kit::{menu, rename::Renaming, stamp, text},
-        sidebar::{Group, Lit, Row, on_disk},
+        sidebar::{Group, Lit, Row},
         window::root::{Cydonia, EditAgent},
     },
 };
@@ -391,7 +391,7 @@ impl Cydonia {
         // ── where it is on disk ──
         let disk: Vec<(Item, menu::Act)> = entry
             .place(self.workspace.read(cx), cx)
-            .map(|path| on_disk(path).into_iter().collect())
+            .map(|path| menu::on_disk(path).into_iter().collect())
             .unwrap_or_default();
 
         // Alone, so it is never the row beside the one meant.

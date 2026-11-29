@@ -6,7 +6,6 @@ use crate::view::{
     kit::{rename::Renaming, web},
 };
 use artifact::{
-    canvas::web::Source,
     design::{Cell, Design},
     kind::Kind,
 };
@@ -268,7 +267,7 @@ impl DesignView {
         let weak = owner.downgrade();
         let expand = weak.clone();
         let external = owner.downgrade();
-        let path = artboard.path();
+        let browsed = id.clone();
         let body = div()
             .id(SharedString::from(id.clone()))
             .size_full()
@@ -359,17 +358,10 @@ impl DesignView {
                             .flex_none()
                             .tooltip(|window, cx| Tooltip::text("Open in browser", window, cx))
                             .on_click(move |_, _, cx| {
-                                if let Some(url) = external.upgrade().and_then(|view| {
-                                    let view = view.read(cx);
-                                    let folder = view.store.place(Kind::Design, &view.entry.id)?;
-                                    Some(
-                                        Source::try_from(path.clone())
-                                            .ok()?
-                                            .resolve(&folder)
-                                            .ok()?
-                                            .url,
-                                    )
-                                }) {
+                                if let Some(url) = external
+                                    .upgrade()
+                                    .and_then(|view| view.read(cx).page_url(&browsed, cx))
+                                {
                                     cx.open_url(&url);
                                 }
                             }),

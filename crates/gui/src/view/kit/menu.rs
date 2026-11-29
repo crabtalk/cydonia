@@ -2,18 +2,19 @@
 //! window's own menus — the band's and the launch screen's — keyed by
 //! [`Menu`].
 
-use crate::view::window::root::Cydonia;
+use crate::view::{component::file::external, window::root::Cydonia};
 use bezel::{
     gpui::{self, AnyElement, Context, Div, SharedString, Stateful, Window, prelude::*},
     motion::{Fade, Painter},
     theme::Theme,
     ui::{
         context_menu::{ContextMenu, Place},
-        icons::Icon,
+        icons::{self, Icon},
         menu::Item,
         widgets::{ButtonStyle, Buttons},
     },
 };
+use std::path::PathBuf;
 
 /// What a row does when it is picked, handed the rest of the path — which of a
 /// submenu's rows it was, and empty for a row that opens nothing.
@@ -51,6 +52,21 @@ pub(crate) fn row<V: 'static>(
         item,
         Box::new(move |this, _, window, cx| act(this, window, cx)),
     )
+}
+
+/// Show `path` in the file manager, and put it on the clipboard.
+pub(crate) fn on_disk<V: 'static>(path: PathBuf) -> [(Item, Act<V>); 2] {
+    let copied = path.to_string_lossy().into_owned();
+    [
+        row::<V>(
+            Item::action(external::REVEAL).with_icon(icons::files::FolderOpen),
+            move |_, _, cx| external::reveal(path.clone(), cx),
+        ),
+        row::<V>(
+            Item::action("Copy Path").with_icon(icons::text::Copy),
+            move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.clone())),
+        ),
+    ]
 }
 
 /// A line of plain text, read and never chosen.

@@ -1,5 +1,8 @@
 use crate::{
-    model::workspace::{Entry, Workspace},
+    model::{
+        media::Png,
+        workspace::{Entry, Workspace},
+    },
     view::{
         design::{
             preview::{LiveArtboard, Preview, Revision, THUMBNAIL_WIDTH},
@@ -18,6 +21,7 @@ use crate::{
     },
 };
 use artifact::{
+    canvas::web::Source,
     design::{Artboard, Cell, Design},
     error::Error,
     kind::Kind,
@@ -305,26 +309,43 @@ impl DesignView {
             return;
         };
         let key = DesignMenu::Artboard(id.clone());
-        let renamed = id.clone();
-        let rows: Vec<(Item, Act<Self>)> = vec![
+        let folder = self
+            .store
+            .place(Kind::Design, &self.entry.id)
+            .map(|folder| folder.join(&id));
+        let pictured = self.preview_of(&id, cx).is_some();
+        let (expanded, browsed, renamed, copied) = (id.clone(), id.clone(), id.clone(), id.clone());
+        let mut rows: Vec<(Item, Act<Self>)> = vec![
+            menu::row(
+                Item::action("Expand").with_icon(icons::arrows::Maximize2),
+                move |this: &mut Self, window, cx| this.expand(expanded.clone(), window, cx),
+            ),
+            menu::row(
+                Item::action("Open in browser").with_icon(icons::arrows::ExternalLink),
+                move |this: &mut Self, _, cx| {
+                    if let Some(url) = this.page_url(&browsed, cx) {
+                        cx.open_url(&url);
+                    }
+                },
+            ),
+        ];
+        rows.extend(folder.into_iter().flat_map(menu::on_disk::<Self>));
+        rows.extend([
+            menu::row(Item::Separator, |_: &mut Self, _, _| {}),
             menu::row(
                 Item::action("Rename").with_icon(icons::text::SquarePen),
                 move |this: &mut Self, window, cx| {
                     this.rename_artboard(renamed.clone(), window, cx)
                 },
             ),
-            export_rows(
-                self.entry.clone(),
-                Some(id.clone()),
-                Some(|this: &mut Self, _, artboard, window, cx| {
-                    this.export_pdf(artboard, window, cx)
-                }),
-                |this: &mut Self, entry, artboard, package, window, cx| {
-                    this.defer_window(window, cx, move |root, window, cx| {
-                        root.export_design(entry, artboard, package, window, cx)
-                    });
-                },
+            menu::row(
+                Item::action("Copy as image")
+                    .with_icon(icons::files::Image)
+                    .disabled(!pictured),
+                move |this: &mut Self, _, cx| this.copy_image(&copied, cx),
             ),
+            self.export_menu(Some(id.clone())),
+            menu::row(Item::Separator, |_: &mut Self, _, _| {}),
             menu::row(
                 Item::action("Delete").with_icon(icons::files::Trash),
                 move |this: &mut Self, window, cx| {
@@ -334,7 +355,7 @@ impl DesignView {
                     });
                 },
             ),
-        ];
+        ]);
         self.toggle_menu(key, Place::At(at), |_, _, _| rows, window, cx);
     }
 
@@ -345,16 +366,28 @@ impl DesignView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let rows: Vec<(Item, Act<Self>)> = vec![export_rows(
-            self.entry.clone(),
-            None,
-            Some(|this: &mut Self, _, artboard, window, cx| this.export_pdf(artboard, window, cx)),
-            |this: &mut Self, entry, artboard, package, window, cx| {
-                this.defer_window(window, cx, move |root, window, cx| {
-                    root.export_design(entry, artboard, package, window, cx)
-                });
-            },
-        )];
+        let zoom = |zoom| {
+            move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                this.zoom(zoom, window, cx)
+            }
+        };
+        let rows: Vec<(Item, Act<Self>)> = vec![
+            menu::row(
+                Item::action("New artboard").with_icon(icons::math::Plus),
+                |this: &mut Self, window, cx| this.new_artboard(window, cx),
+            ),
+            menu::row(Item::Separator, |_: &mut Self, _, _| {}),
+            menu::row(
+                Item::action("Zoom to fit").with_shortcut_in(&FitArtboards, CONTEXT, window, cx),
+                zoom(Zoom::Fit),
+            ),
+            menu::row(
+                Item::action("Actual size").with_shortcut_in(&ActualSize, CONTEXT, window, cx),
+                zoom(Zoom::To(1.)),
+            ),
+            menu::row(Item::Separator, |_: &mut Self, _, _| {}),
+            self.export_menu(None),
+        ];
         self.toggle_menu(
             DesignMenu::Design,
             Place::At(at),
@@ -362,6 +395,62 @@ impl DesignView {
             window,
             cx,
         );
+    }
+
+    /// The Export submenu over the design, or its artboard `artboard` alone.
+    fn export_menu(&self, artboard: Option<String>) -> (Item, Act<Self>) {
+        export_rows(
+            self.entry.clone(),
+            artboard,
+            Some(|this: &mut Self, _, artboard, window, cx| this.export_pdf(artboard, window, cx)),
+            |this: &mut Self, entry, artboard, package, window, cx| {
+                this.defer_window(window, cx, move |root, window, cx| {
+                    root.export_design(entry, artboard, package, window, cx)
+                });
+            },
+        )
+    }
+
+    /// The sharpest picture of artboard `id` on hand: its detail, or its
+    /// thumbnail.
+    fn preview_of(&self, id: &str, cx: &App) -> Option<&Preview> {
+        let record = self.source.read(cx);
+        let artboard = record.artboards.iter().find(|artboard| artboard.id == id)?;
+        let key = Revision::new(artboard, record.viewport)?;
+        self.details
+            .get(&key)
+            .and_then(|detail| detail.preview.as_ref())
+            .or_else(|| self.thumbnails.get(&key)?.as_ref().ok())
+    }
+
+    /// Put artboard `id`'s picture on the clipboard as a PNG.
+    fn copy_image(&self, id: &str, cx: &mut App) {
+        let Some(bytes) = self
+            .preview_of(id, cx)
+            .and_then(|preview| preview.image.png().ok())
+        else {
+            return;
+        };
+        let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes);
+        cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image));
+    }
+
+    /// The URL of artboard `id`'s page.
+    pub(super) fn page_url(&self, id: &str, cx: &App) -> Option<String> {
+        let folder = self.store.place(Kind::Design, &self.entry.id)?;
+        let artboard = self
+            .source
+            .read(cx)
+            .artboards
+            .iter()
+            .find(|artboard| artboard.id == id)?;
+        Some(
+            Source::try_from(artboard.path())
+                .ok()?
+                .resolve(&folder)
+                .ok()?
+                .url,
+        )
     }
 
     /// Write the design — or its artboard `artboard` alone — as a PDF where the
