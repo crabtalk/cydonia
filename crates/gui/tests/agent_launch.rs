@@ -1,7 +1,5 @@
 use artifact::session::mode::Mode;
-#[cfg(feature = "desktop")]
-use cydonia_acp::agents::program::Program;
-use cydonia_acp::proto::SessionConfigOptionValue;
+use cydonia_acp::{agents::program::Program, proto::SessionConfigOptionValue};
 use cydonia_gui::model::{
     identity::{
         Identity,
@@ -291,7 +289,6 @@ fn custom_agents_require_an_explicit_terminal_command_and_preserve_it() {
     );
 }
 
-#[cfg(feature = "desktop")]
 #[test]
 fn codex_mcp_is_project_bound_launch_configuration_without_a_session_id() {
     let mut launch = Interactive {
@@ -322,7 +319,6 @@ fn codex_mcp_is_project_bound_launch_configuration_without_a_session_id() {
     );
 }
 
-#[cfg(feature = "desktop")]
 #[test]
 fn claude_mcp_is_additive_launch_configuration_and_other_agents_are_unchanged() {
     let original = Interactive {

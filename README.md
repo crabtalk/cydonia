@@ -2,10 +2,14 @@
 
 [![Crates.io](https://img.shields.io/crates/v/cydonia?logo=rust&logoColor=white)](https://crates.io/crates/cydonia) [![Docs](https://img.shields.io/badge/docs-cydonia.sh-blue)](https://cydonia.sh/docs) [![License](https://img.shields.io/crates/l/cydonia)](LICENSE) [![Discord](https://img.shields.io/discord/1481168707391852659?logo=discord&logoColor=white&label=discord&color=5865F2)](https://discord.gg/yGZDYnwbx6)
 
-https://github.com/user-attachments/assets/ea0f43ce-003a-481a-80df-fcf96c42f6a2
+https://github.com/user-attachments/assets/eb4c37df-7de8-40e1-b35c-e31f8fd7e3ec
 
-A workspace you share with your agents, on your own disk. Any
-[ACP](https://agentclientprotocol.com) agent works in it beside you.
+An open-source, native knowledge base for coding agents, written in Rust on
+[GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) and
+[Bezel](https://github.com/crabtalk/bezel). Its articles, boards, tables,
+canvases and designs live in your project directory, where Claude Code, Codex
+and any [ACP](https://agentclientprotocol.com) agent read and write them over
+MCP.
 
 ```sh
 curl -fsSL https://cydonia.sh/install.sh | sh
@@ -14,12 +18,26 @@ curl -fsSL https://cydonia.sh/install.sh | sh
 On Windows, `irm https://cydonia.sh/install.ps1 | iex`. To build from source,
 `cargo install cydonia`.
 
+## Entries
+
+Everything in a project is an entry, numbered so you and your agents can cite
+it (`#12`, or `#12:5-7` for lines 5 to 7).
+
+| Entry | What it is | On disk, under `.cydonia/` |
+| --- | --- | --- |
+| Articles | Block-editor documents with embeds and `/` commands | `articles/<id>/content.md` |
+| Boards | Cards in columns, handed to agents a card or a column at a time | `boards/<id>/board.toml` |
+| Tables | Rows edited like a spreadsheet | `data.db` |
+| Canvases | Text, images and other entries laid out freely | `canvases/<id>/content.canvas` |
+| Sessions | Any ACP agent, in a pane or a terminal | `sessions/<id>.json` |
+| Designs | Live HTML artboards, reviewed at each device's size | `designs/<id>/<page>/index.html` |
+
 ## Where things live
 
 ```
 ~/.config/cydonia/   settings.toml, mcp.toml, the agent catalogue cache
 ~/.local/share/      installed agents
-<project>/.cydonia/  that project's articles, boards, sessions and store
+<project>/.cydonia/  that project's entries and store
 ```
 
 A project's own store carries a `.gitignore` — none of what cydonia writes

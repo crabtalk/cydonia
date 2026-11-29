@@ -1,8 +1,4 @@
-use crate::model::{
-    disk::{Files as _, Here},
-    watch::path::Changes,
-    workspace::Workspace,
-};
+use crate::model::{disk::Files, watch::path::Changes, workspace::Workspace};
 use bezel::gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task, WeakEntity};
 use std::{collections::HashMap, path::PathBuf};
 
@@ -20,7 +16,7 @@ pub struct File {
 
 impl File {
     pub fn open(path: PathBuf, workspace: WeakEntity<Workspace>, cx: &mut App) -> Entity<Self> {
-        let path = Here::resolve(&path);
+        let path = <dyn Files>::global(cx).resolve(&path);
         let files = &mut cx.default_global::<OpenFiles>().0;
         files.retain(|_, file| file.is_upgradable());
         if let Some(file) = files.get(&path).and_then(WeakEntity::upgrade) {
@@ -51,10 +47,11 @@ impl File {
 
     fn load(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let revision = self.revision;
+        let files = <dyn Files>::global(cx);
         self._load = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { Here::read_text(&path).map_err(|error| format!("{error:#}")) })
+                .spawn(async move { files.read_text(&path).map_err(|error| format!("{error:#}")) })
                 .await;
             let _ = this.update(cx, |this, cx| this.receive(revision, result, cx));
         }));

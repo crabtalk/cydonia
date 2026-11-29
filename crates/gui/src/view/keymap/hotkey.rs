@@ -18,14 +18,10 @@
 
 use bezel::gpui::{App, SharedString};
 
-#[cfg(feature = "desktop")]
 mod system;
 
 /// Where this build holds the activate chord.
-#[cfg(feature = "desktop")]
 pub type Here = system::System;
-#[cfg(not(feature = "desktop"))]
-pub type Here = Unheld;
 
 /// The activate chord, held outside the app.
 pub trait Hotkey {
@@ -35,20 +31,4 @@ pub trait Hotkey {
 
     /// Why the chord in the file is not being held, when it is not.
     fn refused(cx: &App) -> Option<SharedString>;
-}
-
-/// No chord held: a browser tab cannot hear a key while it is not in front.
-#[cfg(not(feature = "desktop"))]
-pub struct Unheld;
-
-#[cfg(not(feature = "desktop"))]
-impl Hotkey for Unheld {
-    fn apply(chord: Option<&str>, cx: &mut App) {
-        let _ = (chord, cx);
-    }
-
-    fn refused(cx: &App) -> Option<SharedString> {
-        let _ = cx;
-        Some("A browser tab cannot answer a chord while it is in the background.".into())
-    }
 }

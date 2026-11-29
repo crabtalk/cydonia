@@ -11,12 +11,7 @@
 //! disagreeing — and a path already handed to an agent is not one we can
 //! rewrite the way a vault rewrites its own links.
 
-use crate::model::{
-    cover, file_url, language,
-    language::Grammars as _,
-    store::{self, Store},
-    workspace::Workspace,
-};
+use crate::model::{cover, file_url, language, language::Grammars as _, workspace::Workspace};
 use artifact::{
     article as layout,
     article::{
@@ -67,7 +62,7 @@ pub struct Article {
     /// Where its document is, derived from the project and the id whether or
     /// not the backend keeps files. What the app tells articles apart by.
     pub path: PathBuf,
-    store: Store,
+    store: artifact::project::fs::Project,
     /// The picture above the document, if it has been given one. See
     /// [`crate::model::cover`] — this is a cache of a file's existence, and the
     /// file is what decides.
@@ -133,7 +128,7 @@ pub struct Article {
 }
 
 impl Article {
-    fn new(project: &Path, store: Store, held: layout::Article) -> Self {
+    fn new(project: &Path, store: artifact::project::fs::Project, held: layout::Article) -> Self {
         let properties = store.properties(&held.id);
         Self {
             number: store.number(Kind::Article, &held.id).ok(),
@@ -767,7 +762,7 @@ impl From<&Article> for layout::Article {
 /// This project's articles, most recently touched first.
 pub fn list(project: &Path) -> Vec<Article> {
     migrate(project);
-    let store = store::open(project);
+    let store = artifact::project::fs::Project::new(project);
     store
         .articles()
         .into_iter()
@@ -777,7 +772,7 @@ pub fn list(project: &Path) -> Vec<Article> {
 
 /// A new, empty document.
 pub fn create(project: &Path) -> Option<Article> {
-    let store = store::open(project);
+    let store = artifact::project::fs::Project::new(project);
     let held = store.create_article("").ok()?;
     Some(Article::new(project, store, held))
 }

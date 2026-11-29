@@ -3,8 +3,8 @@
 
 use super::{
     BUTTON_SIZE, DETAIL_LINE, EXTENDED_PAD, Group, Heading, MenuRows, PINNED_BLEED, ROW_GAP,
-    ROW_HEIGHT, ROW_PILL, Row, SessionRow, Shape, Sidebar, SidebarMenu, TITLE_LINE, key_of,
-    on_disk, row, row_frame, row_label, tint,
+    ROW_HEIGHT, ROW_PILL, Row, SessionRow, Shape, Sidebar, SidebarMenu, TITLE_LINE, key_of, row,
+    row_frame, row_label, tint,
 };
 use crate::{
     model::{
@@ -1159,7 +1159,7 @@ impl Sidebar {
             Item::action("Show archived").with_icon(icons::files::Archive),
             move |this, window, cx| this.open_library(Shelf::archived_in(project), window, cx),
         ));
-        rows.extend(on_disk(workspace.path_of(project).to_path_buf()));
+        rows.extend(menu::on_disk(workspace.path_of(project).to_path_buf()));
         rows.push(menu::row::<Cydonia>(
             Item::action("Remove project").with_icon(icons::files::FolderMinus),
             move |this, _, cx| this.close_project(ix, cx),
@@ -1414,13 +1414,6 @@ impl Sidebar {
     /// Nothing shows here until a bundle is staged and verified — see
     /// [`crate::model::update`], and the Developer section for the switch that
     /// puts it on screen without one.
-    #[cfg(not(feature = "desktop"))]
-    pub(super) fn restart_notice(&self, cx: &mut Context<Self>) -> Option<Empty> {
-        let _ = cx;
-        None
-    }
-
-    #[cfg(feature = "desktop")]
     pub(super) fn restart_notice(
         &self,
         cx: &mut Context<Self>,

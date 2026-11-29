@@ -10,7 +10,7 @@ fn file() -> String {
 /// that later has to become `[[agents]]`.
 #[test]
 fn a_fresh_file_has_no_agents_key() {
-    assert!(settings::load().unwrap().agents.is_empty());
+    assert!(settings::read().unwrap().agents.is_empty());
     let doc: toml_edit::DocumentMut = file().parse().unwrap();
     assert!(doc.get("agents").is_none());
 }
@@ -19,7 +19,7 @@ fn a_fresh_file_has_no_agents_key() {
 /// has to turn it into a table it can add to.
 #[test]
 fn the_first_install_lands_beside_an_empty_list() {
-    assert!(settings::load().unwrap().agents.is_empty());
+    assert!(settings::read().unwrap().agents.is_empty());
     let path = settings::dir().unwrap().join("settings.toml");
     std::fs::write(&path, format!("agents = []\n{}", file())).unwrap();
     let agent = Agent {
@@ -31,7 +31,7 @@ fn the_first_install_lands_beside_an_empty_list() {
     };
     settings::put_agent(&agent, Some("@x/claude")).unwrap();
     assert!(file().contains("[[agents]]"));
-    let agents = settings::load().unwrap().agents;
+    let agents = settings::read().unwrap().agents;
     assert_eq!(agents.len(), 1);
     assert_eq!(agents[0].command, agent.command);
 }

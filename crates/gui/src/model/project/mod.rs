@@ -11,7 +11,6 @@ use crate::{
         article::{self, Article},
         canvas::Canvas,
         session::ChatSession,
-        store::{self, Store},
         table::Table,
         watch::Watch,
         workspace::{Entry, Showing, Workspace},
@@ -105,7 +104,7 @@ pub struct HeldCanvas {
 }
 
 impl HeldCanvas {
-    pub fn new(record: CanvasRecord, store: Store, cx: &mut App) -> Self {
+    pub fn new(record: CanvasRecord, store: artifact::project::fs::Project, cx: &mut App) -> Self {
         Self {
             id: record.id.clone(),
             canvas: cx.new(|cx| Canvas::new(record, store, cx)),
@@ -158,7 +157,7 @@ pub struct Project {
 
 impl Project {
     pub fn new(id: ProjectId, path: PathBuf, cx: &mut App) -> Self {
-        let store = store::open(&path);
+        let store = artifact::project::fs::Project::new(&path);
         let mut this = Self {
             id,
             boards: store
@@ -416,9 +415,9 @@ impl Project {
         }
     }
 
-    /// Where this project's work is kept — see [`store::open`].
-    pub fn store(&self) -> Store {
-        store::open(&self.path)
+    /// Where this project's work is kept — see [`artifact::project::fs::Project`].
+    pub fn store(&self) -> artifact::project::fs::Project {
+        artifact::project::fs::Project::new(&self.path)
     }
 
     /// The tab's label: the directory's own name, or the whole path when it
@@ -696,7 +695,7 @@ impl Project {
 #[path = "../../../tests/unit/archive_boards.rs"]
 mod archive_tests;
 
-#[cfg(all(test, feature = "desktop"))]
+#[cfg(test)]
 #[path = "../../../tests/unit/tables.rs"]
 mod table_tests;
 

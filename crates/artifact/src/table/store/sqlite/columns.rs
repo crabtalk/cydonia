@@ -30,6 +30,37 @@ pub(crate) fn rename_display(db: &Connection, key: &str, before: &str, after: &s
 
 pub(super) fn seed_select_options(db: &Connection, key: &str, column: &str) -> Result<()> {
     let mut display = layout(db, key)?.settings.remove(column).unwrap_or_default();
+    offer_values_present(db, key, column, &mut display)?;
+    write_display(db, key, column, &display)
+}
+
+/// `table`'s layout with each select column offering, after the options it
+/// was given, every other value its cells hold: a value written by an agent,
+/// an insert or SQL is a choice like one added from the header.
+pub(crate) fn layout_offering_values(
+    db: &Connection,
+    key: &str,
+    columns: &[table::Column],
+) -> Result<ColumnLayout> {
+    let mut layout = layout(db, key)?;
+    for column in columns
+        .iter()
+        .filter(|column| column.kind == ColType::Select)
+    {
+        let display = layout.settings.entry(column.name.clone()).or_default();
+        offer_values_present(db, key, &column.name, display)?;
+    }
+    Ok(layout)
+}
+
+/// Add to `display`'s options each distinct non-empty value `column` holds
+/// that they do not already name, in order.
+fn offer_values_present(
+    db: &Connection,
+    key: &str,
+    column: &str,
+    display: &mut ColumnDisplay,
+) -> Result<()> {
     let field = table::quote(column);
     let mut query = db.prepare(&format!(
         "SELECT DISTINCT {field} COLLATE BINARY FROM {} WHERE {field} IS NOT NULL AND {field} != '' ORDER BY 1",
@@ -41,7 +72,7 @@ pub(super) fn seed_select_options(db: &Connection, key: &str, column: &str) -> R
             display.select_options.push(value);
         }
     }
-    write_display(db, key, column, &display)
+    Ok(())
 }
 
 impl Data {
@@ -66,7 +97,7 @@ impl Data {
         {
             bail!("no select column {column} on {key}");
         }
-        let mut display = layout(&tx, &key)?
+        let mut display = layout_offering_values(&tx, &key, &data::columns_of(&tx, &key)?)?
             .settings
             .remove(column)
             .unwrap_or_default();

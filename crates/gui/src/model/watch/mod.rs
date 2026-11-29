@@ -8,7 +8,7 @@
 //! File events identify subtrees to re-read. The paths may name a parent
 //! directory when the platform coalesces events.
 
-use crate::model::{project::ProjectId, store, workspace::Workspace};
+use crate::model::{project::ProjectId, workspace::Workspace};
 use artifact::project::Project as _;
 use bezel::gpui::{Context, Task};
 use futures::{StreamExt as _, channel::mpsc};
@@ -53,7 +53,7 @@ impl Watch {
                 let knock = move |paths: Vec<PathBuf>| {
                     let _ = tx.unbounded_send(paths);
                 };
-                let Some(watching) = store::open(&root).watch(knock) else {
+                let Some(watching) = artifact::project::fs::Project::new(&root).watch(knock) else {
                     // No watcher this backend will give us, and no event
                     // coming to say otherwise. Watching nothing beats spinning.
                     return;

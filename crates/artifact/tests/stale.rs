@@ -4,10 +4,7 @@
 mod common;
 
 use common::Scratch;
-use cydonia_artifact::{
-    error::Error,
-    project::{Project, memory},
-};
+use cydonia_artifact::{error::Error, project::Project};
 
 fn two_writers(store: &impl Project) {
     let made = store
@@ -57,16 +54,6 @@ fn files_refuse_a_stale_save() {
 fn files_refuse_to_resurrect_a_removed_board() {
     let scratch = Scratch::new("stale-fs-gone");
     gone(&scratch.store());
-}
-
-#[test]
-fn memory_refuses_a_stale_save() {
-    two_writers(&memory::Project::new());
-}
-
-#[test]
-fn memory_refuses_to_resurrect_a_removed_board() {
-    gone(&memory::Project::new());
 }
 
 /// Another writer that does not go through a backend at all — an agent with

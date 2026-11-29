@@ -1,5 +1,16 @@
 use super::*;
+use crate::model::disk::{self, Files as _};
 use bezel::theme::Appearance;
+use std::sync::Arc;
+
+/// Files held in memory, installed as the files the app reads: a file the
+/// panel opens is watched without an OS watcher.
+fn held(cx: &mut gpui::TestAppContext) -> Arc<disk::Memory> {
+    let files = Arc::new(disk::Memory::default());
+    let installed = files.clone();
+    cx.update(|cx| <dyn disk::Files>::install(installed, cx));
+    files
+}
 
 #[gpui::test]
 fn review_is_reused_and_last_close_returns_to_launcher(cx: &mut gpui::TestAppContext) {
@@ -22,6 +33,7 @@ fn review_is_reused_and_last_close_returns_to_launcher(cx: &mut gpui::TestAppCon
 
 #[gpui::test]
 fn file_tabs_deduplicate_paths_and_keep_buffers(cx: &mut gpui::TestAppContext) {
+    let _files = held(cx);
     cx.update(|cx| Theme::install(Appearance::Dark, cx));
     let panel = cx.add_window(|window, cx| Panel::new(std::env::temp_dir(), window, cx));
     panel.update(cx, |panel, _, cx| {
@@ -87,9 +99,10 @@ fn launcher_and_popover_render(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn dirty_tab_close_requires_a_decision_and_keeps_failed_saves(cx: &mut gpui::TestAppContext) {
+    let files = held(cx);
     cx.update(|cx| Theme::install(Appearance::Dark, cx));
     let path = std::env::temp_dir().join(format!("cydonia-panel-save-{}.txt", std::process::id()));
-    std::fs::write(&path, "original").unwrap();
+    files.write(&path, "original".as_bytes());
     let window = cx.add_window(|window, cx| Panel::new(std::env::temp_dir(), window, cx));
     window
         .update(cx, |panel, window, cx| {
@@ -107,9 +120,9 @@ fn dirty_tab_close_requires_a_decision_and_keeps_failed_saves(cx: &mut gpui::Tes
             panel.close(id, window, cx);
             assert_eq!(panel.closing, Some(id));
             assert_eq!(panel.strip.len(), 1);
-            std::fs::write(&path, "agent edit").unwrap();
+            files.write(&path, "agent edit".as_bytes());
             assert!(!file.update(cx, |file, cx| file.save(false, cx)));
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), "agent edit");
+            assert_eq!(files.read_text(&path).unwrap(), "agent edit");
             assert_eq!(panel.strip.len(), 1);
             panel.closing = None;
             assert!(file.read(cx).dirty(cx));
@@ -118,17 +131,17 @@ fn dirty_tab_close_requires_a_decision_and_keeps_failed_saves(cx: &mut gpui::Tes
             assert!(panel.strip.is_empty());
         })
         .unwrap();
-    let _ = std::fs::remove_file(path);
 }
 
 #[gpui::test]
 fn file_save_shortcut_works_in_the_panel(cx: &mut gpui::TestAppContext) {
+    let files = held(cx);
     cx.update(|cx| {
         Theme::install(Appearance::Dark, cx);
         crate::view::keymap::bind_all(&crate::model::settings::Shortcuts::default(), cx);
     });
     let path = std::env::temp_dir().join(format!("cydonia-panel-key-{}.txt", std::process::id()));
-    std::fs::write(&path, "original").unwrap();
+    files.write(&path, "original".as_bytes());
     let window = cx.add_window(|window, cx| Panel::new(std::env::temp_dir(), window, cx));
     window
         .update(cx, |panel, _, cx| {
@@ -147,16 +160,16 @@ fn file_save_shortcut_works_in_the_panel(cx: &mut gpui::TestAppContext) {
     visual.simulate_resize(gpui::size(px(440.), px(600.)));
     visual.run_until_parked();
     visual.simulate_keystrokes("cmd-s");
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "edited");
+    assert_eq!(files.read_text(&path).unwrap(), "edited");
     visual.simulate_keystrokes("cmd-w");
     window
         .update(&mut visual, |panel, _, _| assert!(panel.strip.is_empty()))
         .unwrap();
-    let _ = std::fs::remove_file(path);
 }
 
 #[gpui::test]
 fn files_opens_project_tree_instead_of_native_picker(cx: &mut gpui::TestAppContext) {
+    let _files = held(cx);
     cx.update(|cx| Theme::install(Appearance::Light, cx));
     let window = cx.add_window(|window, cx| Panel::new(std::env::temp_dir(), window, cx));
     window
@@ -244,10 +257,14 @@ fn toggling_files_collapses_and_reopens_the_same_browser(cx: &mut gpui::TestAppC
 
 #[gpui::test]
 fn language_status_reopens_install_prompt_in_file_panel(cx: &mut gpui::TestAppContext) {
+    let files = held(cx);
     cx.update(|cx| Theme::install(Appearance::Dark, cx));
     let path =
         std::env::temp_dir().join(format!("cydonia-grammar-panel-{}.toml", std::process::id()));
-    std::fs::write(&path, "[package]\nname = \"example\"\n".repeat(100)).unwrap();
+    files.write(
+        &path,
+        "[package]\nname = \"example\"\n".repeat(100).as_bytes(),
+    );
     let window = cx.add_window(|window, cx| {
         let mut panel = Panel::new(std::env::temp_dir(), window, cx);
         panel.open_file(path.clone(), cx);
@@ -304,7 +321,6 @@ fn language_status_reopens_install_prompt_in_file_panel(cx: &mut gpui::TestAppCo
     visual.simulate_click(language, gpui::Modifiers::default());
     visual.run_until_parked();
     assert!(visual.debug_bounds("install-grammar").is_some());
-    std::fs::remove_file(path).unwrap();
 }
 
 #[gpui::test]
@@ -403,12 +419,13 @@ fn switched_off_tabs_leave_the_launchers_and_close(cx: &mut gpui::TestAppContext
 
 #[gpui::test]
 fn a_file_opened_in_the_panel_takes_the_editing_keys(cx: &mut gpui::TestAppContext) {
+    let files = held(cx);
     cx.update(|cx| {
         Theme::install(Appearance::Dark, cx);
         crate::view::keymap::bind_all(&crate::model::settings::Shortcuts::default(), cx);
     });
     let path = std::env::temp_dir().join(format!("cydonia-panel-keys-{}.rs", std::process::id()));
-    std::fs::write(&path, "abc\ndef\n").unwrap();
+    files.write(&path, "abc\ndef\n".as_bytes());
     let window = cx.add_window(|window, cx| Panel::new(std::env::temp_dir(), window, cx));
     window
         .update(cx, |panel, window, cx| {
@@ -438,5 +455,4 @@ fn a_file_opened_in_the_panel_takes_the_editing_keys(cx: &mut gpui::TestAppConte
     assert_eq!(cursor(&mut visual), end - 1);
     visual.simulate_keystrokes("up");
     assert!(cursor(&mut visual) < end - 1);
-    let _ = std::fs::remove_file(path);
 }

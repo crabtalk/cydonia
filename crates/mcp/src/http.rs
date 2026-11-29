@@ -12,7 +12,10 @@
 //! carrying one came from somewhere with a name, and this server has no
 //! business answering it.
 
-use crate::{Server, proto::Request};
+use crate::{
+    Server,
+    proto::{self, Request, Status},
+};
 use axum::{
     Router,
     extract::{Request as HttpRequest, State},
@@ -21,6 +24,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
+use serde_json::Value;
 use std::{
     net::{Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
@@ -45,6 +49,11 @@ pub const PROJECT: &str = "x-cydonia-project";
 
 /// The record id of the session making the call, when a session is.
 pub const SESSION: &str = "x-cydonia-session";
+
+/// The headers a [`proto::VERSION`] request repeats its body in.
+pub const VERSION_HEADER: &str = "mcp-protocol-version";
+pub const METHOD_HEADER: &str = "mcp-method";
+pub const NAME_HEADER: &str = "mcp-name";
 
 /// How far past it the door will walk when something already holds one. A
 /// second cydonia is the usual reason, and it takes the next number rather
@@ -108,7 +117,7 @@ pub async fn open_at(port: u16, server: Arc<Server>) -> std::io::Result<Door> {
     let listener = TcpListener::bind(SocketAddr::from((HOST, port))).await?;
     let url = format!("http://{}{PATH}", listener.local_addr()?);
     let router = Router::new()
-        .route(PATH, post(call).get(no_stream))
+        .route(PATH, post(call).get(no_stream).delete(no_stream))
         .layer(middleware::from_fn(local_process))
         .with_state(server);
     let (close, closed) = oneshot::channel();
@@ -131,6 +140,10 @@ async fn call(State(server): State<Arc<Server>>, headers: HeaderMap, body: Strin
     let Ok(request) = serde_json::from_str::<Request>(&body) else {
         return (StatusCode::BAD_REQUEST, "not a JSON-RPC request").into_response();
     };
+    if let Err(error) = headers_agree(&headers, &request) {
+        let refusal = proto::Response::fail(request.id.clone().unwrap_or(Value::Null), error);
+        return (StatusCode::BAD_REQUEST, axum::Json(refusal)).into_response();
+    }
     // A browser tool waits on the window, so the call may block.
     let answer = tokio::task::block_in_place(|| {
         server.handle_from(
@@ -140,11 +153,61 @@ async fn call(State(server): State<Arc<Server>>, headers: HeaderMap, body: Strin
         )
     });
     match answer {
-        Some(response) => axum::Json(response).into_response(),
+        Some(response) => {
+            let status = match response.status {
+                Status::Answered => StatusCode::OK,
+                Status::Rejected => StatusCode::BAD_REQUEST,
+                Status::Unknown => StatusCode::NOT_FOUND,
+            };
+            (status, axum::Json(response)).into_response()
+        }
         // A notification is answered by not answering, which over HTTP is the
         // status that says so.
         None => StatusCode::ACCEPTED.into_response(),
     }
+}
+
+/// A [`proto::VERSION`] request names its revision, its method and, for a
+/// call, a read or a task, what it is about, in headers as well as in its body. Each
+/// header must be there and say what the body says. A request with no revision
+/// in its body is [`proto::LEGACY`], which has no such headers.
+fn headers_agree(headers: &HeaderMap, request: &Request) -> Result<(), proto::Error> {
+    let params = request.params.as_ref();
+    let Some(version) = params
+        .and_then(|params| params.get("_meta"))
+        .and_then(|meta| meta.get(proto::META_VERSION))
+        .and_then(Value::as_str)
+    else {
+        return Ok(());
+    };
+    let name = match request.method.as_str() {
+        "tools/call" => params.and_then(|params| params.get("name")),
+        "resources/read" | "prompts/get" => params.and_then(|params| params.get("uri")),
+        "tasks/get" | "tasks/update" | "tasks/cancel" => {
+            params.and_then(|params| params.get("taskId"))
+        }
+        _ => None,
+    }
+    .and_then(Value::as_str);
+    let expected = [
+        (VERSION_HEADER, Some(version)),
+        (METHOD_HEADER, Some(request.method.as_str())),
+        (NAME_HEADER, name),
+    ];
+    for (header, body) in expected {
+        let Some(body) = body else { continue };
+        let sent = headers.get(header).and_then(|value| value.to_str().ok());
+        if sent != Some(body) {
+            return Err(proto::Error::new(
+                proto::HEADER_MISMATCH,
+                format!(
+                    "Header mismatch: {header} header value '{}' does not match body value '{body}'",
+                    sent.unwrap_or_default()
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 struct Caller {

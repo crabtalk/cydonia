@@ -1046,6 +1046,28 @@ fn drawer_composer() -> bool {
 }
 
 impl Agent {
+    /// An entry for each program whose own CLI speaks ACP and is where
+    /// `lookup` says, among those no entry in `held` already names: the
+    /// command found, under the program's first registry id. Found on every
+    /// load and never written to `settings.toml`.
+    pub fn found(held: &[Agent], lookup: impl Fn(Program) -> Option<PathBuf>) -> Vec<Agent> {
+        Program::ALL
+            .into_iter()
+            .filter(|program| !held.iter().any(|agent| agent.program() == Some(*program)))
+            .filter_map(|program| {
+                let (_, args) = program.native()?;
+                let command = lookup(program)?;
+                Some(Agent {
+                    name: program.title().to_owned(),
+                    id: program.registry_ids().first().map(|id| (*id).to_owned()),
+                    command: command.to_string_lossy().into_owned(),
+                    args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+                    env: BTreeMap::new(),
+                })
+            })
+            .collect()
+    }
+
     pub fn program(&self) -> Option<Program> {
         Program::ALL
             .into_iter()
@@ -1149,6 +1171,16 @@ pub fn dir() -> Result<PathBuf> {
     artifact::backup::config_dir()
 }
 
+/// The settings the app runs with: [`read`], and an agent for each program
+/// whose own CLI on the `PATH` speaks ACP and no entry names — see
+/// [`Agent::found`].
+pub fn load() -> Result<Settings> {
+    let mut settings = read()?;
+    let found = Agent::found(&settings.agents, Program::on_path);
+    settings.agents.extend(found);
+    Ok(settings)
+}
+
 /// What the TOML file at `path` holds, or the default for one that is missing
 /// or does not read.
 pub(crate) fn read_toml<T: serde::de::DeserializeOwned + Default>(path: Option<PathBuf>) -> T {
@@ -1167,7 +1199,8 @@ pub(crate) fn path() -> Result<PathBuf> {
     Ok(dir()?.join(FILE))
 }
 
-pub fn load() -> Result<Settings> {
+/// `settings.toml` as written, made with the defaults where there is none.
+pub fn read() -> Result<Settings> {
     let dir = dir()?;
     let path = dir.join(FILE);
     if !path.exists() {
@@ -1192,10 +1225,7 @@ pub fn load() -> Result<Settings> {
 }
 
 /// Where this build keeps the settings document.
-#[cfg(feature = "desktop")]
 type Here = OnDisk;
-#[cfg(not(feature = "desktop"))]
-type Here = InMemory;
 
 /// The settings document, edited in place.
 trait Document {
@@ -1206,10 +1236,8 @@ trait Document {
 
 /// `settings.toml` in the config directory, edited with `toml_edit` so the
 /// comments in it survive.
-#[cfg(feature = "desktop")]
 struct OnDisk;
 
-#[cfg(feature = "desktop")]
 impl Document for OnDisk {
     fn edit(change: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<bool>) -> Result<()> {
         let path = path()?;
@@ -1220,25 +1248,6 @@ impl Document for OnDisk {
             return Ok(());
         }
         std::fs::write(&path, doc.to_string())?;
-        Ok(())
-    }
-}
-
-/// A document held for as long as the process runs: this build has no config
-/// directory.
-#[cfg(not(feature = "desktop"))]
-struct InMemory;
-
-#[cfg(not(feature = "desktop"))]
-impl Document for InMemory {
-    fn edit(change: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<bool>) -> Result<()> {
-        static HELD: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-        let mut held = HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut doc: toml_edit::DocumentMut =
-            held.parse().context("settings.toml is not valid toml")?;
-        if change(&mut doc)? {
-            *held = doc.to_string();
-        }
         Ok(())
     }
 }

@@ -12,19 +12,17 @@ categories = ["development-tools"]
 
 [dependencies]
 anyhow.workspace = true
-artifact = { workspace = true, features = ["pictures"] }
-axum = { workspace = true, optional = true }
+artifact.workspace = true
+axum.workspace = true
+chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 prompts.workspace = true
 regex.workspace = true
-tokio = { workspace = true, optional = true, features = ["net", "process", "rt-multi-thread", "sync", "time"] }
+tokio = { workspace = true, features = ["net", "process", "rt-multi-thread", "sync", "time"] }
+uuid = { workspace = true, features = ["v4"] }
 
-[features]
-default = ["http"]
-# The server over HTTP. Off, the tools, the protocol and the rail build for
-# wasm32.
-http = ["artifact/sqlite", "dep:axum", "dep:tokio"]
 
 [dev-dependencies]
 image.workspace = true
+sha2.workspace = true

@@ -8,8 +8,8 @@ an agent can call, and it offers the MCP servers you add to the agents it runs.
 
 ## Cydonia as a server
 
-The tool server is on by default and opens nothing until `sessions` is on — the
-only caller is an agent, and that switch decides whether any run.
+The tool server is on by default. It is open while `serve` and the `sessions`
+feature are both on.
 
 ```toml
 [mcp]
@@ -21,11 +21,17 @@ delete = false
 `write = false` is a server an agent can read a board through and not change it.
 The changing tools are left out of the list rather than refused on the call: a tool an agent can see is one it will spend a turn trying.
 
-`delete` is the narrower of the two and is read after it: `article_remove` and `board_remove` take an entry off the disk with nothing to read back, so they are offered only where both switches are on. Archiving needs `write` alone — an archived entry is listed in the library rather than gone.
+`delete` is read after `write`: `article_remove`, `board_remove`,
+`board_remove_card`, `table_delete`, `table_delete_rows`, `table_delete_column`
+and `design_remove_artboard` are offered only where both switches are on.
+Archiving needs `write` alone — an archived entry is listed in the library
+rather than gone.
 
 ### Connecting a client
 
 The server speaks Streamable HTTP at `http://127.0.0.1:7457/mcp`, on loopback only. When that port is taken, as by a second Cydonia, it takes the next free one up to 7472; **Settings › MCP** shows the address in use.
+
+It answers MCP 2026-07-28, with no handshake: each request names the revision in its `_meta` and repeats it in the `MCP-Protocol-Version` header. A client that starts with `initialize` is answered under 2025-06-18 instead.
 
 ```sh
 claude mcp add --transport http cydonia http://127.0.0.1:7457/mcp
@@ -35,16 +41,21 @@ There is no token. A request carrying an `Origin` header is refused, so a web pa
 
 A client added by hand reaches every project the app has open, and names one per call with the `project` argument, the project directory's path. Sessions Cydonia runs are told their project and may leave it out.
 
+A client on MCP 2026-07-28 that supports the tasks extension (`io.modelcontextprotocol/tasks`) gets `session_send` back as a task. It polls `tasks/get` until the session's turn ends, and the task's result is what `session_wait` would answer; `tasks/cancel` cancels the turn. Any other client gets the call's answer at once and waits with `session_wait`.
+
 ### Tools
 
 | Area | Tools |
 | --- | --- |
 | Projects | `project_open`, `project_close`, `project_entries`, `project_read_entry`, `project_label_entry` |
-| Articles | `article_list`, `article_read`, `article_add`, `article_edit`, `article_rewrite`, `article_rename`, `article_move`, `article_comment`, `article_set_cover`, `article_archive`, `article_remove` |
-| Boards | `board_list`, `board_search`, `board_search_cards`, `board_read`, `board_add`, `board_rename`, `board_archive`, `board_remove`, `board_add_column`, `board_rename_column`, `board_move_column`, `board_remove_column`, `board_add_card`, `board_rewrite_card`, `board_move_card`, `board_remove_card`, `board_set_card_busy`, `board_set_card_blockers` |
+| Articles | `article_list`, `article_read`, `article_search`, `article_highlights`, `article_add`, `article_edit`, `article_rewrite`, `article_rename`, `article_move`, `article_comment`, `article_comment_reply`, `article_set_cover`, `article_archive`, `article_remove` |
+| Boards | `board_list`, `board_search`, `board_search_cards`, `board_read`, `board_read_card`, `board_add`, `board_rename`, `board_describe`, `board_archive`, `board_remove`, `board_add_column`, `board_rename_column`, `board_move_column`, `board_remove_column`, `board_add_card`, `board_rewrite_card`, `board_move_card`, `board_remove_card`, `board_set_card_busy`, `board_set_card_blockers` |
+| Tables | `table_list`, `table_create`, `table_read`, `table_query`, `table_rename`, `table_write_column`, `table_insert`, `table_write_cells`, `table_delete_rows`, `table_delete_column`, `table_delete` |
+| Canvases | `canvas_add`, `canvas_read`, `canvas_edit` |
+| Designs | `design_list`, `design_add`, `design_read`, `design_add_artboard`, `design_move_artboard`, `design_rename_artboard`, `design_remove_artboard` |
 | Sessions | `session_send`, `session_wait`, `session_read`, `session_search`, `session_rename` |
 | Workspace | `workspace_focus` |
-| Browser | `browser_tabs`, `browser_open`, `browser_read`, `browser_scroll`, `browser_console`, `browser_click`, `browser_type` |
+| Browser | `browser_tabs`, `browser_open`, `browser_read`, `browser_screenshot`, `browser_scroll`, `browser_console`, `browser_inspect`, `browser_evaluate`, `browser_click`, `browser_type` |
 
 A board is named by its key (`ROAD`), its name or its id; a card by its handle
 (`ROAD-12`) or its id; a column by its name or its id; an article by its title
@@ -57,7 +68,14 @@ Keys are unique within a project, not across projects. `board_search` takes a ke
 
 `board_list`, `board_search` and `board_search_cards` leave archived boards out. Their `archived` argument says `include` to let them in beside the rest, or `only` for them alone; what an archived board lets through is marked `— archived`. Every other board tool reaches an archived board or its cards by name, key, handle or id, and so does a [reference](../working/references.md).
 
-Eight tools take a list where they take one thing, so a turn that touches several is one call: `project_close` takes several paths, `article_move` several articles, and `board_add_card`, `board_add_column`, `board_remove_card`, `board_remove_column`, `board_move_card` and `board_set_card_busy` several cards or columns. Everything else about the call stays singular — one destination, one column, one board. They are all or nothing: every name is resolved before anything is written, so a list with a typo in it changes nothing.
+Several tools take a list where they take one thing, so a turn that touches
+several is one call: `project_close` takes several paths; `article_move`,
+`article_archive` and `article_remove` several articles; `board_search`,
+`board_archive` and `board_remove` several boards; and `board_read_card`,
+`board_add_card`, `board_add_column`, `board_remove_card`,
+`board_remove_column`, `board_move_card` and `board_set_card_busy` several cards
+or columns. Everything else about the call stays singular — one destination,
+one column, one board. They are all or nothing: every name is resolved before anything is written, so a list with a typo in it changes nothing.
 
 `article_read` and `project_read_entry` take part of an article as well as the whole: `#12:5-7` answers lines 5 to 7, `#12#setup` the section under the heading whose anchor is `setup`, each with the lines it is — see [References](../working/references.md#lines-and-headings). The other article tools take a whole article and refuse a part.
 
@@ -79,11 +97,39 @@ Eight tools take a list where they take one thing, so a turn that touches severa
 - `session_search` finds text case-insensitively in one session or every session in a project, archived ones included, and answers each matching turn as a reference such as `#43:5`, at most 20.
 - `session_rename` retitles the session that calls it, and no other. Where you titled the session yourself it is refused unless the agent sets `replace_user_title`, which it is told to do only when you asked for the rename; the new title then replaces yours.
 
+`board_read_card` answers a card's whole text, its column, whether it is busy,
+what it waits on and what waits on it, under its board's description.
+`board_describe` replaces that description: the guide every agent working the
+board's cards reads.
+
+`article_search` finds text in the titles and Markdown of a project's articles,
+archived ones included. `article_highlights` lists an article's `==highlighted==`
+passages with their line numbers. `article_comment` files a note in an
+article's margin without changing the article, and `article_comment_reply`
+answers a follow-up asked on one.
+
+`table_query` takes read-only SQL over a project's tables and answers at most
+1000 rows; `table_read` answers a page of one table's rows with their row ids,
+which `table_write_cells` and `table_delete_rows` take. `project_read_entry` on
+a table answers up to 200 rows and the total.
+
+`canvas_edit` adds, changes and removes a canvas's nodes and edges in one write.
+It takes the version `canvas_read` answered and refuses a stale one.
+`design_add_artboard` answers the `index.html` path an artboard is written at,
+and `design_move_artboard` places one at a row and column.
+
 `workspace_focus` answers the articles, boards and tables the window is showing, the focused one marked.
 
-The browser tools drive the tabs in a project's right panel: the user's own browser, signed in where they are. `browser_read`, `browser_click` and `browser_type` work by element numbers from the last read of the tab. `browser_click` and `browser_type` are offered only with `agents_act`, and the rest only with `agents_read`; hosts in `agents_blocked` are refused. See [`[browser]`](../reference/settings.md#browser). A tab's page exists only once its panel has been on screen.
+The browser tools drive the tabs in a project's right panel — the user's own
+browser, signed in where they are — and the web frames on a canvas and a
+design's artboards. `browser_read`, `browser_inspect`, `browser_click` and
+`browser_type` work by element numbers from the last read of the tab.
+`browser_evaluate`, `browser_click` and `browser_type` are offered only with
+`agents_act`, and the rest only with `agents_read`; hosts in `agents_blocked`
+are refused. See [`[browser]`](../reference/settings.md#browser). A tab's page exists only once its panel has been on screen.
 
-Agents are also offered `markdown` and `browser` resources. [What agents are told](./prompts.md) has their text, and the instructions that come with every prompt.
+Agents are also offered the `markdown`, `browser`, `canvas`, `design` and `apps`
+resources. [What agents are told](./prompts.md) has their text, and the instructions that come with every prompt.
 
 ## Servers you add
 

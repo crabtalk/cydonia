@@ -22,10 +22,8 @@
 //! The in-window menu asks [`bezel::gpui::Window::is_action_available`] the
 //! same question each time it opens.
 
-#[cfg(feature = "desktop")]
-use crate::model::update;
 use crate::{
-    model::{identity, settings},
+    model::{identity, settings, update},
     view::{
         article::{ToggleOutline, TogglePlainText},
         keymap,
@@ -141,7 +139,6 @@ pub fn init(cx: &mut App) {
     // twice, and the app does it on its own anyway. Hung on the updater it acts
     // on, so a build that has none also has no handler and no item — see
     // [`menus`].
-    #[cfg(feature = "desktop")]
     if update::supported(cx)
         && let Some(updater) = update::of(cx)
     {
@@ -175,9 +172,6 @@ fn menus(cx: &App) -> Vec<Menu> {
     // architecture no image is cut for — gets no item rather than one that
     // would decline.
     let mut app = Vec::new();
-    #[cfg(not(feature = "desktop"))]
-    let _ = cx;
-    #[cfg(feature = "desktop")]
     if update::supported(cx) {
         app.push(MenuItem::action("Check for Updates…", CheckForUpdates));
         app.push(MenuItem::separator());

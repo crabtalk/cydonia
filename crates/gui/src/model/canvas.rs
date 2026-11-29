@@ -1,4 +1,4 @@
-use crate::model::store::Store;
+use artifact::project::fs::Project as Store;
 use artifact::{
     article::Article,
     canvas::{Canvas as Record, Properties},

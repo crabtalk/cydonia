@@ -1,6 +1,5 @@
 //! Cydonia — a desktop client for ACP agents.
 
-#[cfg(feature = "desktop")]
 pub mod agent;
 pub mod assets;
 pub mod boot;

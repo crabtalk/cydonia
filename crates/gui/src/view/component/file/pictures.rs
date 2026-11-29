@@ -182,7 +182,6 @@ impl Pictures {
 }
 
 /// Fetch the picture at `url` into `assets`, named for its bytes.
-#[cfg(feature = "desktop")]
 fn fetch(url: &str, assets: &Assets) -> anyhow::Result<PathBuf> {
     use anyhow::Context as _;
     use artifact::project::fs::Project;
@@ -199,11 +198,6 @@ fn fetch(url: &str, assets: &Assets) -> anyhow::Result<PathBuf> {
     let format = image::guess_format(&bytes)?;
     let extension = format.extensions_str().first().copied().unwrap_or("png");
     crate::model::media::store(&dir, &bytes, extension).context("Could not save the picture")
-}
-
-#[cfg(not(feature = "desktop"))]
-fn fetch(_: &str, _: &Assets) -> anyhow::Result<PathBuf> {
-    anyhow::bail!("Pictures on the web cannot be fetched here")
 }
 
 /// The picture button's menu.

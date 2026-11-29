@@ -27,3 +27,41 @@ fn toolbar_observes_read_only_changes_without_camera_notifications(cx: &mut Test
     });
     assert_eq!(notifications.get(), 1);
 }
+
+#[test]
+fn tool_keys_reach_the_canvas_and_yield_to_whatever_is_typed_in() {
+    use crate::view::canvas::bindings;
+    use bezel::{
+        gpui::{KeyContext, Keymap, Keystroke},
+        ui::input::KEY_CONTEXT,
+    };
+
+    let keymap = Keymap::new(bindings());
+    let canvas = KeyContext::parse(canvas::CONTEXT).unwrap();
+    for key in ["v", "h", "n", "r", "a", "t", "f"] {
+        let input = [Keystroke::parse(key).unwrap()];
+        assert_eq!(
+            keymap
+                .bindings_for_input(&input, std::slice::from_ref(&canvas))
+                .0
+                .len(),
+            1,
+            "{key}"
+        );
+        for typing in [
+            "BezelEditor",
+            "BezelCanvasField",
+            "BezelCanvasText",
+            KEY_CONTEXT,
+        ] {
+            let typing = KeyContext::parse(typing).unwrap();
+            assert!(
+                keymap
+                    .bindings_for_input(&input, &[canvas.clone(), typing])
+                    .0
+                    .is_empty(),
+                "{key}"
+            );
+        }
+    }
+}

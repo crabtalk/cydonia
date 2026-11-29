@@ -80,9 +80,9 @@ fn callers_with_tools_are_told_to_tag_and_untag_cards() {
 #[test]
 fn hidden_resources_leave_the_catalog() {
     let catalog = prompts::resource_catalog(&["browser"]);
-    assert!(!catalog.contains("cydonia://resources/browser"));
-    assert!(catalog.contains("cydonia://resources/markdown"));
-    assert!(prompts::resource_catalog(&[]).contains("cydonia://resources/browser"));
+    assert!(!catalog.contains("skill://browser/SKILL.md"));
+    assert!(catalog.contains("skill://markdown/SKILL.md"));
+    assert!(prompts::resource_catalog(&[]).contains("skill://browser/SKILL.md"));
 }
 
 #[test]

@@ -1,9 +1,9 @@
-#[cfg(feature = "desktop")]
-use crate::agent::mcp as agent_mcp;
-use crate::model::{session_preferences::Choices, settings::Agent};
+use crate::{
+    agent::mcp as agent_mcp,
+    model::{session_preferences::Choices, settings::Agent},
+};
 use artifact::session::mode::Mode;
 use cydonia_acp::{agents::program::Program, proto::SessionConfigOptionValue};
-#[cfg(feature = "desktop")]
 use mcp::{Server, http};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
@@ -14,7 +14,6 @@ const MODEL_ARGUMENT: &str = "--model";
 const MODEL_SHORT_ARGUMENT: &str = "-m";
 const CONFIG_ARGUMENT: &str = "--config";
 const ACP_ARGUMENTS: [&str; 3] = ["acp", "--acp", "--experimental-acp"];
-#[cfg(feature = "desktop")]
 const MCP_CONFIG_ARGUMENT: &str = "--mcp-config";
 const INTERACTIVE_PROMPT_ARGUMENT: &str = "--prompt-interactive";
 const INTERACTIVE_SHORT_PROMPT_ARGUMENT: &str = "-i";
@@ -62,7 +61,6 @@ pub struct Interactive {
 }
 
 impl Interactive {
-    #[cfg(feature = "desktop")]
     pub fn attach_mcp(&mut self, program: Program, url: &str, project: &Path) {
         let headers = BTreeMap::from([(http::PROJECT, http::encoded(project))]);
         let args = match program {

@@ -14,21 +14,15 @@
 //! Without the `desktop` feature there is no config directory, and spaces are
 //! held in memory for as long as the process runs.
 
-#[cfg(feature = "desktop")]
 use crate::model::settings;
 use artifact::{
     space::{Member, Space},
     stamp,
 };
-use std::collections::HashSet;
-#[cfg(feature = "desktop")]
-use std::path::PathBuf;
+use std::{collections::HashSet, path::PathBuf};
 
 /// Where this build keeps spaces.
-#[cfg(feature = "desktop")]
 pub type Shelf = Disk;
-#[cfg(not(feature = "desktop"))]
-pub type Shelf = Memory;
 
 /// What keeps spaces.
 pub trait Store {
@@ -68,10 +62,8 @@ pub trait Store {
 }
 
 /// `~/.config/cydonia/spaces/`, one file per space.
-#[cfg(feature = "desktop")]
 pub struct Disk;
 
-#[cfg(feature = "desktop")]
 impl Disk {
     fn dir() -> Option<PathBuf> {
         settings::dir().ok().map(|dir| dir.join("spaces"))
@@ -82,7 +74,6 @@ impl Disk {
     }
 }
 
-#[cfg(feature = "desktop")]
 impl Store for Disk {
     fn all() -> Vec<Space> {
         let Some(dir) = Self::dir() else {
@@ -133,48 +124,5 @@ impl Store for Disk {
 
     fn prepare() -> bool {
         Self::dir().is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
-    }
-}
-
-/// Held for as long as the process runs.
-#[cfg(not(feature = "desktop"))]
-pub struct Memory;
-
-#[cfg(not(feature = "desktop"))]
-impl Memory {
-    fn held() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<String, Space>> {
-        static HELD: std::sync::Mutex<std::collections::BTreeMap<String, Space>> =
-            std::sync::Mutex::new(std::collections::BTreeMap::new());
-        HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-}
-
-#[cfg(not(feature = "desktop"))]
-impl Store for Memory {
-    fn all() -> Vec<Space> {
-        let mut spaces: Vec<Space> = Self::held().values().cloned().collect();
-        spaces.sort_by_key(|space| std::cmp::Reverse(space.touched));
-        spaces
-    }
-
-    fn read(id: &str) -> Option<Space> {
-        Self::held().get(id).cloned()
-    }
-
-    fn save(space: &mut Space) {
-        space.touched = stamp::now();
-        Self::held().insert(space.id.clone(), space.clone());
-    }
-
-    fn remove(id: &str) {
-        Self::held().remove(id);
-    }
-
-    fn holds(id: &str) -> bool {
-        Self::held().contains_key(id)
-    }
-
-    fn prepare() -> bool {
-        true
     }
 }

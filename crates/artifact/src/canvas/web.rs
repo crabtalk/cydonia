@@ -30,7 +30,6 @@ impl Source {
                 url: url.to_string(),
                 file: None,
             }),
-            #[cfg(all(feature = "fs", not(target_family = "wasm")))]
             Self::File(file) => {
                 let file =
                     std::path::absolute(_root.join(file)).map_err(|error| error.to_string())?;
@@ -41,8 +40,6 @@ impl Source {
                     file: Some(file),
                 })
             }
-            #[cfg(not(all(feature = "fs", not(target_family = "wasm"))))]
-            Self::File(_) => Err("local web frame files require a native filesystem".into()),
         }
     }
 }

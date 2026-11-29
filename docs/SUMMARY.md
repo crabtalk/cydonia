@@ -14,7 +14,11 @@
 - [Projects and entries](./working/projects.md)
 - [References](./working/references.md)
 - [Articles](./working/articles.md)
-- [Boards and tables](./working/boards.md)
+- [Boards](./working/boards.md)
+- [Tables](./working/tables.md)
+- [Canvases](./working/canvases.md)
+- [Designs](./working/designs.md)
+- [Apps](./working/apps.md)
 - [Panes, tabs and spaces](./working/spaces.md)
 
 # Agents

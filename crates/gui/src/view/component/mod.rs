@@ -8,7 +8,6 @@ pub mod changes;
 pub mod composer;
 pub mod meter;
 pub mod ribbon;
-#[cfg(feature = "desktop")]
 pub mod terminal;
 pub mod transcript;
 

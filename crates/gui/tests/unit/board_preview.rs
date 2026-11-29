@@ -1,6 +1,8 @@
 use super::*;
-use bezel::gpui::{TestAppContext, VisualTestContext, size};
-use bezel::theme::Appearance;
+use bezel::{
+    gpui::{TestAppContext, VisualTestContext, size},
+    theme::Appearance,
+};
 
 #[test]
 fn revealing_moves_only_the_hidden_edge() {

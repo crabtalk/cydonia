@@ -8,8 +8,9 @@ at once — they stack in the sidebar, each with its own entries.
 
 ## Entries
 
-Articles, boards, tables and saved sessions are entries. Within a project they
-share one sequence: `#1`, `#2`, and so on. A reference appears after the title
+Articles, boards, tables, canvases, designs and saved sessions are entries.
+[Apps](./apps.md) belong to no project and are not.
+Within a project they share one sequence: `#1`, `#2`, and so on. A reference appears after the title
 in a pane header, survives renames and restarts, and is never reassigned after
 a deletion through the app.
 
@@ -20,11 +21,20 @@ the article and board tools accept `#12` wherever they take an entry. See
 
 ## The library
 
-**Library** at the top of the sidebar lists every open project's entries, with filters for kind, project, agent, labels and archived. It opens as a tab of the window's strip, beside the entries' and the spaces' tabs; ⌘W closes it. With **Spaces in sidebar** on, the window has no strip and the library stands under the window's band until an entry is opened.
+**Library** at the top of the sidebar lists every open project's entries, with a tab per kind and filters for project, agent, labels and archived. It opens as a tab of the window's strip, beside the entries' and the spaces' tabs; ⌘W closes it. With **Spaces in sidebar** on, the window has no strip and the library stands under the window's band until an entry is opened.
+
+### Skills
+
+The library's **Skills** tab lists the skills your agents read from disk — each
+a folder holding a `SKILL.md` — with its description, agent, project and
+folder. A skill of Claude Code, Codex, Gemini CLI, OpenCode or pi can be
+switched off or back on there; the switch is written to that agent's own
+settings. Cursor's skills, and those of the Claude Code plugins that are on, are
+listed without one.
 
 ## Labels
 
-Articles, boards and saved sessions carry labels, several each. A label is lowercase, with spaces written as `-`, so `Q3 Plan` and `q3-plan` are one label. Labels are shared by every open project, and a label exists while at least one entry carries it.
+Articles, boards, canvases, designs and saved sessions carry labels, several each; tables carry none. A label is lowercase, with spaces written as `-`, so `Q3 Plan` and `q3-plan` are one label. Labels are shared by every open project, and a label exists while at least one entry carries it.
 
 In the Library:
 

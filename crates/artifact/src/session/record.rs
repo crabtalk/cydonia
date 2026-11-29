@@ -6,11 +6,10 @@
 
 use crate::session::{chat::ChatItem, mode::Mode};
 use serde::{Deserialize, Serialize};
-#[cfg(not(feature = "fs"))]
-use std::time::{SystemTime, UNIX_EPOCH};
-use std::{collections::BTreeMap, time::Duration};
-#[cfg(feature = "fs")]
-use web_time::{SystemTime, UNIX_EPOCH};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(remote = "Self")]

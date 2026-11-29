@@ -13,8 +13,7 @@ use bezel::{
     },
     motion::{self, LAYOUT},
 };
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
-use web_time::Instant;
+use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Instant};
 
 /// The widest a note is set.
 const NOTE_WIDTH: f32 = 260.;

@@ -19,7 +19,7 @@
 
 use crate::model::settings::{self, Agent};
 use bezel::ui::icons::Icon;
-use cydonia_acp::agents::{Distribution, Installed, registry};
+use cydonia_acp::agents::{Distribution, Installed, program::Program, registry};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -120,7 +120,17 @@ pub struct Listing {
     /// its install record is on disk. Files with no entry are not installed —
     /// sessions spawn only what `settings.toml` names.
     pub installed: Option<String>,
+    /// The command it runs, where that is the program's own install rather
+    /// than one of ours: the registry has nothing to install or update then.
+    pub path: Option<String>,
     pub icon: Option<Icon>,
+}
+
+impl Listing {
+    /// Whether it is on this machine: one we installed, or the program's own.
+    pub fn on_machine(&self) -> bool {
+        self.installed.is_some() || self.path.is_some()
+    }
 }
 
 /// The whole catalog with each entry's local state. Blocking on the registry,
@@ -135,10 +145,34 @@ pub fn listings(configured: &[settings::Agent]) -> Vec<Listing> {
         return Vec::new();
     };
     let dir = cache.join("icons");
+    // The command each program runs where it is not one we installed: an
+    // agent found on the `PATH` or written by hand, under a registry id.
+    let own: Vec<(Program, &Agent)> = configured
+        .iter()
+        .filter(|entry| {
+            entry
+                .id
+                .as_deref()
+                .is_some_and(|id| Installed::find(&data, id).is_none())
+        })
+        .filter_map(|entry| Some((entry.program()?, entry)))
+        .collect();
     catalog
         .agents
         .into_iter()
-        .map(|agent| {
+        .filter_map(|agent| {
+            let program = Program::ALL
+                .into_iter()
+                .find(|program| program.registry_ids().contains(&agent.id.as_str()));
+            let path = match own.iter().find(|(held, _)| Some(*held) == program) {
+                // The program's own install stands for every registry entry
+                // of it; the row is the one its entry names.
+                Some((_, entry)) if entry.id.as_deref() == Some(agent.id.as_str()) => {
+                    Some(entry.command.clone())
+                }
+                Some(_) => return None,
+                None => None,
+            };
             let installed = configured
                 .iter()
                 .any(|entry| entry.id.as_deref() == Some(agent.id.as_str()))
@@ -146,11 +180,12 @@ pub fn listings(configured: &[settings::Agent]) -> Vec<Listing> {
                 .flatten()
                 .map(|found| found.version);
             let icon = cached(&dir, &agent.id).map(Icon::file);
-            Listing {
+            Some(Listing {
                 agent,
                 installed,
+                path,
                 icon,
-            }
+            })
         })
         .collect()
 }

@@ -1,32 +1,44 @@
-//! The project files the right panel lists and edits. The filesystem with the
-//! `desktop` feature; without it, a tree held in memory for as long as the
-//! process runs, filled by [`Memory::seed`].
+//! The project files the right panel lists and edits, behind one [`Files`]
+//! the app holds: the filesystem with the `desktop` feature, a tree held in
+//! memory without it. A test installs a [`Memory`] of its own, whose watches
+//! knock only when the test writes through it.
 
+use bezel::gpui::{App, Global};
 use std::{
+    collections::BTreeMap,
     io,
     path::{Path, PathBuf},
+    sync::{
+        Arc, LazyLock, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, SystemTime},
 };
 
 pub const TEXT_LIMIT: u64 = 256 * 1024;
 
+/// This build's files, for an app that installs none.
+static HERE: LazyLock<Arc<dyn Files>> = LazyLock::new(|| Arc::new(Here::default()));
+
 /// Where this build's project files are.
-#[cfg(feature = "desktop")]
 pub type Here = Disk;
-#[cfg(not(feature = "desktop"))]
-pub type Here = Memory;
+
+/// When a file last changed and how long it is: what tells a reread from a
+/// knock that changed nothing.
+pub type Stamp = (SystemTime, u64);
 
 /// Project files, read and written.
-pub trait Files {
+pub trait Files: Send + Sync {
     /// What is directly under `path`, each as whether it is a directory and
     /// where it is.
-    fn read_dir(path: &Path) -> io::Result<Vec<(bool, PathBuf)>>;
+    fn read_dir(&self, path: &Path) -> io::Result<Vec<(bool, PathBuf)>>;
 
     /// The file's bytes: at most `limit + 1` of them, so a read longer than
     /// `limit` says the file is.
-    fn read(path: &Path, limit: u64) -> io::Result<Vec<u8>>;
+    fn read(&self, path: &Path, limit: u64) -> io::Result<Vec<u8>>;
 
-    fn read_text(path: &Path) -> anyhow::Result<String> {
-        let bytes = Self::read(path, TEXT_LIMIT)?;
+    fn read_text(&self, path: &Path) -> anyhow::Result<String> {
+        let bytes = self.read(path, TEXT_LIMIT)?;
         anyhow::ensure!(
             bytes.len() as u64 <= TEXT_LIMIT,
             "Files larger than 256 KiB must be opened externally"
@@ -38,29 +50,55 @@ pub trait Files {
         Ok(String::from_utf8(bytes)?)
     }
 
-    fn resolve(path: &Path) -> PathBuf {
+    fn resolve(&self, path: &Path) -> PathBuf {
         path.to_path_buf()
     }
 
+    /// The file's [`Stamp`], or `None` where there is no file.
+    fn stamp(&self, path: &Path) -> Option<Stamp>;
+
+    /// Call `knock` whenever the file at `path` may have changed, for as long
+    /// as the answer is held.
     fn watch(
+        &self,
         _path: &Path,
-        _knock: impl Fn() + Send + 'static,
+        _knock: Box<dyn Fn() + Send>,
     ) -> Option<artifact::project::Watching> {
         None
     }
 
     /// Put `bytes` where `path` is. `check` runs before the file is replaced;
     /// an error from it, or a failed write, leaves the file as it was.
-    fn replace(path: &Path, bytes: &[u8], check: impl FnOnce() -> io::Result<()>)
-    -> io::Result<()>;
+    fn replace(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        check: Box<dyn FnOnce() -> io::Result<()> + '_>,
+    ) -> io::Result<()>;
 }
 
-#[cfg(feature = "desktop")]
+/// The [`Files`] the app installed.
+struct Installed(Arc<dyn Files>);
+impl Global for Installed {}
+
+impl dyn Files {
+    /// The files the app works on: what [`Self::install`] put in place, or
+    /// this build's [`Here`].
+    pub fn global(cx: &App) -> Arc<dyn Files> {
+        cx.try_global::<Installed>()
+            .map_or_else(|| HERE.clone(), |installed| installed.0.clone())
+    }
+
+    pub fn install(files: Arc<dyn Files>, cx: &mut App) {
+        cx.set_global(Installed(files));
+    }
+}
+
+#[derive(Default)]
 pub struct Disk;
 
-#[cfg(feature = "desktop")]
 impl Files for Disk {
-    fn read_dir(path: &Path) -> io::Result<Vec<(bool, PathBuf)>> {
+    fn read_dir(&self, path: &Path) -> io::Result<Vec<(bool, PathBuf)>> {
         std::fs::read_dir(path)?
             .map(|entry| {
                 let entry = entry?;
@@ -69,7 +107,7 @@ impl Files for Disk {
             .collect()
     }
 
-    fn read(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+    fn read(&self, path: &Path, limit: u64) -> io::Result<Vec<u8>> {
         use std::io::Read as _;
         if !std::fs::metadata(path)?.is_file() {
             return Err(io::Error::other("Choose a regular file"));
@@ -81,7 +119,7 @@ impl Files for Disk {
         Ok(bytes)
     }
 
-    fn resolve(path: &Path) -> PathBuf {
+    fn resolve(&self, path: &Path) -> PathBuf {
         path.canonicalize().unwrap_or_else(|_| {
             path.parent()
                 .and_then(|parent| parent.canonicalize().ok())
@@ -90,12 +128,18 @@ impl Files for Disk {
         })
     }
 
+    fn stamp(&self, path: &Path) -> Option<Stamp> {
+        let meta = std::fs::metadata(path).ok()?;
+        Some((meta.modified().ok()?, meta.len()))
+    }
+
     fn watch(
+        &self,
         path: &Path,
-        knock: impl Fn() + Send + 'static,
+        knock: Box<dyn Fn() + Send>,
     ) -> Option<artifact::project::Watching> {
         use notify::{RecursiveMode, Watcher as _};
-        let path = Self::resolve(path);
+        let path = self.resolve(path);
         let parent = path.parent()?;
         let watched = parent.ancestors().find(|dir| dir.is_dir())?;
         let settled = watched == parent;
@@ -121,41 +165,84 @@ impl Files for Disk {
     }
 
     fn replace(
+        &self,
         path: &Path,
         bytes: &[u8],
-        check: impl FnOnce() -> io::Result<()>,
+        check: Box<dyn FnOnce() -> io::Result<()> + '_>,
     ) -> io::Result<()> {
         artifact::fs::save_checked(path, bytes, check)
     }
 }
 
-#[cfg(not(feature = "desktop"))]
-pub struct Memory;
+/// Files held in memory. A write through [`Memory::write`],
+/// [`Memory::remove`] or [`Files::replace`] knocks every watch on that path
+/// before it returns, on the thread that wrote.
+#[derive(Default)]
+pub struct Memory {
+    files: Mutex<BTreeMap<PathBuf, (Vec<u8>, u64)>>,
+    watches: Watches,
+    /// Counts writes and watches alike: a file's count is its stamp's time,
+    /// and a watch's is what its guard removes it by.
+    next: AtomicU64,
+}
 
-#[cfg(not(feature = "desktop"))]
 impl Memory {
-    /// Put `files`, named relative to `root` with `/` between components,
-    /// under `root`.
-    pub fn seed<'a>(root: &Path, files: impl IntoIterator<Item = (&'a str, &'a [u8])>) {
-        let mut held = Self::held();
-        for (name, bytes) in files {
-            held.insert(root.join(name), bytes.to_vec());
-        }
+    /// Put `bytes` at `path`, as something other than the app would.
+    pub fn write(&self, path: &Path, bytes: &[u8]) {
+        let count = self.next.fetch_add(1, Ordering::Relaxed);
+        self.files
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(path.to_owned(), (bytes.to_vec(), count));
+        self.knock(path);
     }
 
-    fn held() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<PathBuf, Vec<u8>>> {
-        static HELD: std::sync::Mutex<std::collections::BTreeMap<PathBuf, Vec<u8>>> =
-            std::sync::Mutex::new(std::collections::BTreeMap::new());
-        HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    /// Take the file at `path` away, as something other than the app would.
+    pub fn remove(&self, path: &Path) {
+        self.files
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(path);
+        self.knock(path);
+    }
+
+    fn knock(&self, path: &Path) {
+        let watches = self
+            .watches
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for (_, watched, knock) in watches.iter() {
+            if watched == path {
+                knock();
+            }
+        }
     }
 }
 
-#[cfg(not(feature = "desktop"))]
 impl Files for Memory {
-    fn read_dir(path: &Path) -> io::Result<Vec<(bool, PathBuf)>> {
-        let held = Self::held();
+    /// `.` and `..` taken out by the names alone: there are no links here to
+    /// follow.
+    fn resolve(&self, path: &Path) -> PathBuf {
+        let mut resolved = PathBuf::new();
+        for part in path.components() {
+            match part {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    resolved.pop();
+                }
+                part => resolved.push(part),
+            }
+        }
+        resolved
+    }
+
+    fn read_dir(&self, path: &Path) -> io::Result<Vec<(bool, PathBuf)>> {
+        let files = self
+            .files
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut found: Vec<(bool, PathBuf)> = Vec::new();
-        for file in held.keys() {
+        for file in files.keys() {
             let Ok(rest) = file.strip_prefix(path) else {
                 continue;
             };
@@ -175,25 +262,78 @@ impl Files for Memory {
         }
     }
 
-    fn read(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
-        let _ = limit;
-        Self::held()
-            .get(path)
-            .cloned()
-            .ok_or_else(|| io::ErrorKind::NotFound.into())
+    fn read(&self, path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+        let files = self
+            .files
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (bytes, _) = files.get(path).ok_or(io::ErrorKind::NotFound)?;
+        Ok(bytes[..bytes.len().min(limit as usize + 1)].to_vec())
+    }
+
+    fn stamp(&self, path: &Path) -> Option<Stamp> {
+        let files = self
+            .files
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (bytes, count) = files.get(path)?;
+        Some((
+            SystemTime::UNIX_EPOCH + Duration::from_nanos(*count),
+            bytes.len() as u64,
+        ))
+    }
+
+    fn watch(
+        &self,
+        path: &Path,
+        knock: Box<dyn Fn() + Send>,
+    ) -> Option<artifact::project::Watching> {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        self.watches
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push((id, path.to_owned(), knock));
+        Some(artifact::project::Watching::new(
+            true,
+            Unwatch {
+                watches: self.watches.clone(),
+                id,
+            },
+        ))
     }
 
     fn replace(
+        &self,
         path: &Path,
         bytes: &[u8],
-        check: impl FnOnce() -> io::Result<()>,
+        check: Box<dyn FnOnce() -> io::Result<()> + '_>,
     ) -> io::Result<()> {
         check()?;
-        Self::held().insert(path.to_owned(), bytes.to_vec());
+        self.write(path, bytes);
         Ok(())
     }
 }
 
-#[cfg(all(test, feature = "desktop"))]
+/// The watches a [`Memory`] knocks: each one's id, the path it is on, and
+/// what it calls.
+type Watches = Arc<Mutex<Vec<(u64, PathBuf, Box<dyn Fn() + Send>)>>>;
+
+/// Takes a [`Memory`] watch off when the [`artifact::project::Watching`]
+/// holding it goes.
+struct Unwatch {
+    watches: Watches,
+    id: u64,
+}
+
+impl Drop for Unwatch {
+    fn drop(&mut self) {
+        self.watches
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .retain(|(id, _, _)| *id != self.id);
+    }
+}
+
+#[cfg(test)]
 #[path = "../../tests/unit/file_watch.rs"]
 mod tests;

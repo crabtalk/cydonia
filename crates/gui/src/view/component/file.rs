@@ -1,7 +1,7 @@
 //! Small text-file buffers with explicit saves and external-change detection.
 
 use crate::model::{
-    disk::{self, Files as _, Here},
+    disk::{self, Files},
     file::File,
     language::{Grammars as _, Installable as _},
     typography,
@@ -40,6 +40,7 @@ gpui::actions!(
 );
 
 pub(crate) fn write_text(
+    files: &dyn Files,
     path: &Path,
     saved: &str,
     source: &str,
@@ -47,7 +48,7 @@ pub(crate) fn write_text(
 ) -> anyhow::Result<()> {
     if !overwrite {
         anyhow::ensure!(
-            Here::read_text(path)? == saved,
+            files.read_text(path)? == saved,
             "File changed on disk. Reload or overwrite to continue."
         );
     }
@@ -55,19 +56,19 @@ pub(crate) fn write_text(
         source.len() as u64 <= disk::TEXT_LIMIT,
         "Files larger than 256 KiB must be edited externally"
     );
-    Ok(Here::replace(
+    Ok(files.replace(
         path,
         source.as_bytes(),
-        || match overwrite {
+        Box::new(|| match overwrite {
             true => Ok(()),
-            false => match Here::read_text(path) {
+            false => match files.read_text(path) {
                 Ok(text) if text == saved => Ok(()),
                 Ok(_) => Err(std::io::Error::other(
                     "File changed on disk. Reload or overwrite to continue.",
                 )),
                 Err(err) => Err(std::io::Error::other(format!("{err:#}"))),
             },
-        },
+        }),
     )?)
 }
 
@@ -333,7 +334,13 @@ impl FileView {
         } else {
             self.saved.clone()
         };
-        match write_text(&self.path, &self.saved, &source, overwrite) {
+        match write_text(
+            &*<dyn Files>::global(cx),
+            &self.path,
+            &self.saved,
+            &source,
+            overwrite,
+        ) {
             Ok(()) => {
                 self.source
                     .update(cx, |file, cx| file.publish(Ok(source.clone()), cx));
@@ -575,12 +582,6 @@ impl FileView {
     }
 
     fn open_external(&mut self, target: external::Target, cx: &mut Context<Self>) {
-        if cfg!(not(feature = "desktop")) {
-            cx.emit(crate::view::modals::desktop::DesktopOnly(
-                "Opening a file in another app",
-            ));
-            return;
-        }
         let opens_file = matches!(
             target,
             external::Target::Application(_) | external::Target::Default
@@ -609,7 +610,7 @@ impl FileView {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
-        match Here::read_text(&self.path) {
+        match <dyn Files>::global(cx).read_text(&self.path) {
             Ok(source) => {
                 self.field
                     .update(cx, |field, cx| field.set_content(source.clone(), cx));
@@ -779,8 +780,6 @@ impl Focusable for FileView {
         }
     }
 }
-
-impl gpui::EventEmitter<crate::view::modals::desktop::DesktopOnly> for FileView {}
 
 impl Render for FileView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

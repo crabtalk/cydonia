@@ -1,14 +1,12 @@
 //! Root view: the window's grid, the state the chrome owns, and the frame
 //! the sidebar and the chat column are hung in.
 
-#[cfg(feature = "desktop")]
-use crate::model::workspace::Member;
 use crate::{
     model::{
         session::ChatSession,
         settings::Settings,
         state::State,
-        workspace::{Opening, Reloaded, Showing, Slot, Workspace},
+        workspace::{Member, Opening, Reloaded, Showing, Slot, Workspace},
     },
     view::{
         board,
@@ -501,7 +499,6 @@ pub struct Cydonia {
     /// every space shows this same one, and hiding it keeps its processes
     /// alive. It opens in the directory of whatever was in front at the time
     /// and stays there; `cmd-t` is how a tab somewhere else is had.
-    #[cfg(feature = "desktop")]
     pub(crate) terminal: Option<(bool, Entity<TerminalPanel>)>,
     /// Whether the right panel is up for the directory in front. Which
     /// directory that is lives in [`Cydonia::changes_for`]: the answer is per
@@ -655,6 +652,12 @@ impl Cydonia {
         self.session_watches = watches;
     }
 
+    /// The sidebar column's width: the rail, and floating, the gap between it
+    /// and the cards, which its rows stand off.
+    pub(crate) fn sidebar_span(&self, cx: &App) -> f32 {
+        self.sidebar_width + card_gap(self.workspace.read(cx).settings.appearance.floating)
+    }
+
     /// The sidebar's column: the band at its top, where the window's corner
     /// controls stand and which the window is dragged by, over the sidebar.
     fn sidebar_column(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -662,7 +665,7 @@ impl Cydonia {
         let floating = self.workspace.read(cx).settings.appearance.floating;
         div()
             .flex_none()
-            .w(px(self.sidebar_width))
+            .w(px(self.sidebar_span(cx)))
             .h_full()
             // Floating, the root paints the chrome under the sidebar and the
             // card alike.
@@ -736,6 +739,19 @@ impl Cydonia {
             pane
         });
         Self::wire_composer(&pane, &composer, window, cx);
+        // The focus reaches a pane by more routes than a press on it: a page
+        // inside one takes it from AppKit, which gpui hears no press for. The
+        // pane it lands in is the focused one, however it got there.
+        let focus = pane.read(cx).focus.clone();
+        let landed = pane.downgrade();
+        cx.on_focus_in(&focus, window, move |this, _, cx| {
+            if let Some(pane) = landed.upgrade() {
+                let entry = pane.read(cx).entry.clone();
+                this.select_pane(&entry, cx);
+                cx.notify();
+            }
+        })
+        .detach();
         pane
     }
 
@@ -931,18 +947,14 @@ impl Cydonia {
         cx.notify();
     }
 
-    /// Move the focus to the pane on this entry, and put the project's
-    /// selection on what that pane shows.
+    /// Make the pane on this entry the focused one, and put the project's
+    /// selection on what that pane shows. The window's focus is left where it
+    /// is. Answers whether there is such a pane.
     ///
     /// The selection is what every command without a pane of its own reads —
     /// see [`Workspace::active_board`] and the rest. Syncing it here is what
     /// makes "the pane you are in" the thing they act on.
-    pub(crate) fn focus_pane(
-        &mut self,
-        entry: &Member,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn select_pane(&mut self, entry: &Member, cx: &mut Context<Self>) -> bool {
         let Some(at) = self
             .leaves
             .iter()
@@ -953,18 +965,43 @@ impl Cydonia {
             // reads as the pane at the end of the space, which is some entry
             // nobody pressed.
             self.focused = self.focused.min(self.leaves.len().saturating_sub(1));
-            return;
+            return false;
         };
         // Which leaf is the focused one and where the window's focus actually
         // sits are two facts, and they come apart: a pane can already be the
         // focused leaf while the caret is still in the composer of the pane
         // left behind. So the selection below is skipped for a leaf that was
-        // already focused, and the caret is settled every time regardless.
+        // already focused.
         let moved = self.focused != at;
         self.focused = at;
         self.sync_focus(cx);
         self.workspace
             .update(cx, |workspace, _| workspace.set_focused(entry));
+        if let Member::App { .. } = entry {
+            return true;
+        }
+        if let Some((project, showing)) = self.workspace.read(cx).showing_of(entry, cx) {
+            if moved {
+                self.workspace.update(cx, |workspace, cx| {
+                    workspace.select_showing(project, showing, cx);
+                });
+            }
+            self.sync_composer(cx);
+        }
+        true
+    }
+
+    /// Move the focus to the pane on this entry — see [`Self::select_pane`] —
+    /// and the caret into what can be typed into there.
+    pub(crate) fn focus_pane(
+        &mut self,
+        entry: &Member,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.select_pane(entry, cx) {
+            return;
+        }
         let Some(leaf) = self.leaf().cloned() else {
             return;
         };
@@ -975,7 +1012,7 @@ impl Cydonia {
             cx.notify();
             return;
         }
-        let Some((project, showing)) = self.workspace.read(cx).showing_of(entry, cx) else {
+        let Some((_, showing)) = self.workspace.read(cx).showing_of(entry, cx) else {
             // A member whose project is shut draws an empty pane, which takes
             // no caret — so the focus comes back to the window rather than
             // staying wherever it was.
@@ -983,12 +1020,6 @@ impl Cydonia {
             cx.notify();
             return;
         };
-        if moved {
-            self.workspace.update(cx, |workspace, cx| {
-                workspace.select_showing(project, showing.clone(), cx);
-            });
-        }
-        self.sync_composer(cx);
         // The press already put the focus on something inside this pane — a
         // transcript's text, a field — before bubbling here. Moving it to the
         // composer would take ⌘C away from the run just selected.
@@ -1114,7 +1145,6 @@ impl Cydonia {
             lights_band: HEADER_HEIGHT,
             sidebar_open: true,
             sidebar_width: SIDEBAR_WIDTH,
-            #[cfg(feature = "desktop")]
             terminal: None,
             changes_open: false,
             changes_for: None,
@@ -1476,25 +1506,18 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        #[cfg(feature = "desktop")]
         {
             let _ = window;
             settings::open(self.workspace.clone(), section, cx);
         }
-        #[cfg(not(feature = "desktop"))]
-        self.settings_sheet(section.unwrap_or(Section::General), window, cx);
     }
 
     pub(crate) fn open_project_action(
         &mut self,
         _: &OpenProject,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if cfg!(not(feature = "desktop")) {
-            self.desktop_only("Opening a project", window, cx);
-            return;
-        }
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,

@@ -10,26 +10,33 @@ description: The default chords, and how to change one.
 | Settings… | ⌘, | `open_settings` |
 | New Session | ⌘N | `new_session` |
 | New Session on Next Agent | ⌥⌘N | `new_session_next` |
-| New Article | — | `new_article` |
-| New Board | — | `new_board` |
+| New Tab | ⌘T | `new_tab` |
+| New Article | ⌘⇧A | `new_article` |
+| New Board | ⌘⇧B | `new_board` |
+| New Design | ⌘⇧D | `new_design` |
 | New Table | — | `new_table` |
+| Install App… | — | `install_app` |
+| Load App from Folder… | — | `load_app` |
 | Open Project… | ⌘O | `open_project` |
 | Close Project | — | `close_project` |
 | Toggle Sidebar | ⌘B | `toggle_sidebar` |
 | Toggle Terminal | ⌘J | `toggle_terminal` |
 | Toggle Right Panel | ⌘L | `toggle_changes` |
 | Open Files | ⌘⇧F | `open_files` |
-| Open Review | ⌘⇧G | `open_review` |
+| Open Review | ⌥⌘G | `open_review` |
 | Next Entry | ⌃⇥ | `next_entry` |
 | Previous Entry | ⇧⌃⇥ | `prev_entry` |
 | Back | ⌘[ | `go_back` |
 | Forward | ⌘] | `go_forward` |
 | Plain Text | ⌘E | `plain_text` |
-| Find Card | ⌘F | `find_card` |
+| Outline | ⌥⌘O | `outline` |
+| Search | ⌘K | `search` |
+| Find | ⌘F | `find_card` |
+| Find Next | ⌘G | `find_next` |
+| Find Previous | ⌘⇧G | `find_prev` |
 
-The commands without a chord are reachable from the menu. ⌘N is the session, and
-three more `New` chords would spend letters you may want for your own. ⌘W closes
-a tab in a space.
+The commands without a chord are reachable from the menu. ⌘W closes a tab in a
+space.
 
 A press in a pane gives it the focus, and Esc gives the focus back to the window; the terminal, an article's editor and the composer take Esc themselves. While the focus is in a pane holding a stack, ⌃⇥ and ⇧⌃⇥ step through the stack. Anywhere else they step through the tabs ⌘1–9 pick: the window's tabs, or with **Spaces in sidebar** on the spaces, in the order the sidebar lists them. A tab brought forward from the keyboard takes the focus into its pane, as a press on it does.
 

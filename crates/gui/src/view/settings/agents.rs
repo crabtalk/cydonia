@@ -38,6 +38,25 @@ const LABEL_WIDTH: f32 = 72.;
 /// How wide the dialog stands.
 const DIALOG_WIDTH: f32 = 400.;
 
+/// The page on how an agent runs, and why some come with an adapter.
+const HOW_AGENTS_RUN: &str = concat!(
+    env!("CARGO_PKG_HOMEPAGE"),
+    "/docs/agents/install#how-agents-run"
+);
+
+/// The link to [`HOW_AGENTS_RUN`].
+fn how_agents_run(id: &'static str, theme: &Theme) -> impl IntoElement {
+    div()
+        .id(id)
+        .flex_none()
+        .cursor_pointer()
+        .text_style(TextStyle::Subheadline)
+        .text_color(theme.text_muted)
+        .hover(|el| el.text_color(theme.accent))
+        .child("How agents run →")
+        .on_click(|_, _, cx| cx.open_url(HOW_AGENTS_RUN))
+}
+
 /// A URL as an address: the scheme is noise, and so is a trailing slash.
 fn trimmed(url: &str) -> String {
     url.trim_start_matches("https://")
@@ -397,6 +416,7 @@ impl SettingsWindow {
                             "It runs when you open a session on it, and reads and writes the project you point it at.",
                         ),
                 )
+                .child(how_agents_run("trust-how-agents-run", &theme))
             .child(answers(
                 &theme,
                 "trust",
@@ -431,7 +451,10 @@ impl SettingsWindow {
                     .and_then(|held| held.last())
             })
             .flatten()
-            .map(|line| SharedString::from(line.clone()));
+            .map(|line| SharedString::from(line.clone()))
+            // At rest, the program's own install says where it runs from.
+            .or_else(|| listing.path.clone().map(SharedString::from));
+        let own = listing.path.is_some();
         let installed = listing.installed.clone();
         // The version this row is about: what is on disk while there is
         // something on disk, and what the registry pins otherwise. The tag and
@@ -474,10 +497,10 @@ impl SettingsWindow {
                     .flex()
                     .flex_col()
                     .child(theme.row_title(listing.agent.name.clone()))
-                    // The installer's line, and nothing at rest: where the
-                    // agent is published is the version's to say — see
-                    // [`source_url`] — so a resting row is its name and the one
-                    // thing you can do about it.
+                    // The installer's line while it runs. At rest, the path
+                    // of the program's own install where it runs from one,
+                    // and otherwise nothing: where the agent is published is
+                    // the version's to say — see [`source_url`].
                     .children(status.map(|status| {
                         div()
                             .mt(px(2.))
@@ -497,43 +520,45 @@ impl SettingsWindow {
                     .min_w_16()
                     .flex()
                     .justify_end()
-                    .child(match (update, source) {
-                        // An outdated tag is the update: accent, an arrow, and
-                        // a press installs what the registry pins.
-                        (Some(to), _) => theme
-                            .badge(format!("v{version}"))
-                            .id(("update", ix))
-                            .flex()
-                            .items_center()
-                            .gap(px(2.))
-                            .border_color(theme.accent)
-                            .text_color(theme.accent)
-                            .cursor_pointer()
-                            .child(
-                                icons::icon(icons::arrows::ArrowUp)
-                                    .size(px(10.))
-                                    .text_color(theme.accent),
-                            )
-                            .tooltip(move |window, cx| {
-                                Tooltip::text(format!("Update to v{to}"), window, cx)
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| this.install(ix, cx)))
-                            .into_any_element(),
-                        // The tag is the link: one press from the row to the
-                        // release it names, and the row keeps one link rather
-                        // than a line of them.
-                        (None, Some(url)) => theme
-                            .badge(format!("v{version}"))
-                            .id(("version", ix))
-                            .cursor_pointer()
-                            .hover(|el| el.text_color(theme.accent))
-                            .tooltip({
-                                let address = SharedString::from(url.clone());
-                                move |window, cx| Tooltip::text(address.clone(), window, cx)
-                            })
-                            .on_click(move |_, _, cx| cx.open_url(&url))
-                            .into_any_element(),
-                        (None, None) => theme.badge(format!("v{version}")).into_any_element(),
+                    .when(!own, |slot| {
+                        slot.child(match (update, source) {
+                            // An outdated tag is the update: accent, an arrow, and
+                            // a press installs what the registry pins.
+                            (Some(to), _) => theme
+                                .badge(format!("v{version}"))
+                                .id(("update", ix))
+                                .flex()
+                                .items_center()
+                                .gap(px(2.))
+                                .border_color(theme.accent)
+                                .text_color(theme.accent)
+                                .cursor_pointer()
+                                .child(
+                                    icons::icon(icons::arrows::ArrowUp)
+                                        .size(px(10.))
+                                        .text_color(theme.accent),
+                                )
+                                .tooltip(move |window, cx| {
+                                    Tooltip::text(format!("Update to v{to}"), window, cx)
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| this.install(ix, cx)))
+                                .into_any_element(),
+                            // The tag is the link: one press from the row to the
+                            // release it names, and the row keeps one link rather
+                            // than a line of them.
+                            (None, Some(url)) => theme
+                                .badge(format!("v{version}"))
+                                .id(("version", ix))
+                                .cursor_pointer()
+                                .hover(|el| el.text_color(theme.accent))
+                                .tooltip({
+                                    let address = SharedString::from(url.clone());
+                                    move |window, cx| Tooltip::text(address.clone(), window, cx)
+                                })
+                                .on_click(move |_, _, cx| cx.open_url(&url))
+                                .into_any_element(),
+                            (None, None) => theme.badge(format!("v{version}")).into_any_element(),
+                        })
                     }),
             )
             .child(
@@ -548,50 +573,52 @@ impl SettingsWindow {
                     // it reads as having fallen off the row.
                     .when(busy, |el| el.justify_center())
                     .when(!busy, |el| el.justify_end())
-                    .child(match (busy, installed, listing.agent.installable()) {
-                        // A spinner, not a label: an install runs for as long
-                        // as `npm` does, and a word that never moves reads as a
-                        // row that has hung.
-                        (true, _, _) => div()
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .child(loaders::mini_gradient_spinner(
-                                SharedString::from(format!("installing-{ix}")),
-                                2.5,
-                                painter,
-                                cx,
-                            ))
-                            .into_any_element(),
-                        (false, Some(_), _) => theme
-                            .icon_button(
-                                icons::files::Trash,
-                                ButtonStyle::Ghost,
-                                Some(Fade::new(painter, format!("remove-{ix}"))),
-                            )
-                            .id(("remove", ix))
-                            .flex_none()
-                            .tooltip(|window, cx| Tooltip::text("Remove", window, cx))
-                            .on_click(cx.listener(move |this, _, _, cx| this.remove(ix, cx)))
-                            .into_any_element(),
-                        (false, None, true) => theme
-                            .icon_button(
-                                icons::files::Download,
-                                ButtonStyle::Ghost,
-                                Some(Fade::new(painter, format!("install-{ix}"))),
-                            )
-                            .id(("install", ix))
-                            .flex_none()
-                            .tooltip(|window, cx| Tooltip::text("Install", window, cx))
-                            .on_click(cx.listener(move |this, _, _, cx| this.install(ix, cx)))
-                            .into_any_element(),
-                        // Published, but with no build this machine can run.
-                        (false, None, false) => div()
-                            .flex_none()
-                            .text_style(TextStyle::Callout)
-                            .text_color(theme.text_faint)
-                            .child("unavailable")
-                            .into_any_element(),
+                    .when(!own, |slot| {
+                        slot.child(match (busy, installed, listing.agent.installable()) {
+                            // A spinner, not a label: an install runs for as long
+                            // as `npm` does, and a word that never moves reads as a
+                            // row that has hung.
+                            (true, _, _) => div()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .child(loaders::mini_gradient_spinner(
+                                    SharedString::from(format!("installing-{ix}")),
+                                    2.5,
+                                    painter,
+                                    cx,
+                                ))
+                                .into_any_element(),
+                            (false, Some(_), _) => theme
+                                .icon_button(
+                                    icons::files::Trash,
+                                    ButtonStyle::Ghost,
+                                    Some(Fade::new(painter, format!("remove-{ix}"))),
+                                )
+                                .id(("remove", ix))
+                                .flex_none()
+                                .tooltip(|window, cx| Tooltip::text("Remove", window, cx))
+                                .on_click(cx.listener(move |this, _, _, cx| this.remove(ix, cx)))
+                                .into_any_element(),
+                            (false, None, true) => theme
+                                .icon_button(
+                                    icons::files::Download,
+                                    ButtonStyle::Ghost,
+                                    Some(Fade::new(painter, format!("install-{ix}"))),
+                                )
+                                .id(("install", ix))
+                                .flex_none()
+                                .tooltip(|window, cx| Tooltip::text("Install", window, cx))
+                                .on_click(cx.listener(move |this, _, _, cx| this.install(ix, cx)))
+                                .into_any_element(),
+                            // Published, but with no build this machine can run.
+                            (false, None, false) => div()
+                                .flex_none()
+                                .text_style(TextStyle::Callout)
+                                .text_color(theme.text_faint)
+                                .child("unavailable")
+                                .into_any_element(),
+                        })
                     }),
             )
             .into_any_element()
@@ -688,12 +715,12 @@ impl SettingsWindow {
         let installed: Vec<usize> = self
             .ranked(listings, "")
             .into_iter()
-            .filter(|&ix| listings[ix].installed.is_some())
+            .filter(|&ix| listings[ix].on_machine())
             .collect();
         let supported: Vec<usize> = self
             .ranked(listings, query.trim())
             .into_iter()
-            .filter(|&ix| listings[ix].installed.is_none())
+            .filter(|&ix| !listings[ix].on_machine())
             .collect();
         div()
             .flex_1()
@@ -745,7 +772,15 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .gap(px(super::LABEL_GAP))
-            .child(theme.field_label("Supported").flex_none())
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(theme.field_label("Supported"))
+                    .child(how_agents_run("agents-how-agents-run", &theme)),
+            )
             .child(
                 theme
                     .group_box()

@@ -5,16 +5,14 @@
 //! Without the `desktop` feature there is no config directory, and identities
 //! are held in memory for as long as the process runs.
 
-#[cfg(feature = "desktop")]
-use crate::model::settings;
 use crate::model::{
     identity::launch::{Creation, Interactive},
     session_preferences::Choices,
+    settings,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-#[cfg(feature = "desktop")]
 const FILE: &str = "agent.toml";
 /// The handle of an identity whose name leaves nothing to make one from.
 const FALLBACK_HANDLE: &str = "agent";
@@ -22,10 +20,7 @@ const FALLBACK_HANDLE: &str = "agent";
 pub mod launch;
 
 /// Where this build keeps identities.
-#[cfg(feature = "desktop")]
 pub type Shelf = Disk;
-#[cfg(not(feature = "desktop"))]
-pub type Shelf = Memory;
 
 /// A named agent.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -159,10 +154,8 @@ pub trait Store {
 }
 
 /// `~/.config/cydonia/agents/`, one directory per identity.
-#[cfg(feature = "desktop")]
 pub struct Disk;
 
-#[cfg(feature = "desktop")]
 impl Disk {
     fn dir() -> Option<PathBuf> {
         settings::dir().ok().map(|dir| dir.join("agents"))
@@ -180,7 +173,6 @@ impl Disk {
     }
 }
 
-#[cfg(feature = "desktop")]
 impl Store for Disk {
     fn all() -> Vec<Identity> {
         let Some(dir) = Self::dir() else {
@@ -224,54 +216,5 @@ impl Store for Disk {
 
     fn prepare() -> bool {
         Self::dir().is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
-    }
-}
-
-/// Held for as long as the process runs.
-#[cfg(not(feature = "desktop"))]
-pub struct Memory;
-
-#[cfg(not(feature = "desktop"))]
-impl Memory {
-    fn held() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<String, Identity>> {
-        static HELD: std::sync::Mutex<std::collections::BTreeMap<String, Identity>> =
-            std::sync::Mutex::new(std::collections::BTreeMap::new());
-        HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-}
-
-#[cfg(not(feature = "desktop"))]
-impl Store for Memory {
-    fn all() -> Vec<Identity> {
-        Self::held().values().cloned().collect()
-    }
-
-    fn save(identity: &Identity) {
-        Self::held().insert(identity.handle.clone(), identity.clone());
-    }
-
-    fn remove(handle: &str) {
-        Self::held().remove(handle);
-    }
-
-    fn rename(from: &str, to: &str) -> bool {
-        let mut held = Self::held();
-        if held.contains_key(to) {
-            return false;
-        }
-        let Some(mut identity) = held.remove(from) else {
-            return false;
-        };
-        identity.handle = to.to_owned();
-        held.insert(to.to_owned(), identity);
-        true
-    }
-
-    fn holds(handle: &str) -> bool {
-        Self::held().contains_key(handle)
-    }
-
-    fn prepare() -> bool {
-        true
     }
 }

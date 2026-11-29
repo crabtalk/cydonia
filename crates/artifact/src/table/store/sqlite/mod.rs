@@ -24,15 +24,11 @@ mod row_order;
 mod rows;
 mod schema;
 mod sql;
+mod xlsx;
 
 static CONNECTION: AtomicU64 = AtomicU64::new(1);
 
 const BUSY: Duration = Duration::from_secs(5);
-const INTERNAL_TABLES: [&str; 3] = [
-    "_tables",
-    "_cydonia_table_columns",
-    "_cydonia_table_row_order",
-];
 
 const DDL: &str = "CREATE TABLE IF NOT EXISTS _tables (
     key        TEXT PRIMARY KEY,
@@ -67,6 +63,14 @@ pub struct Data {
 }
 
 impl Data {
+    /// The tables in the file that are Cydonia's own bookkeeping, not tables
+    /// a user made: never listed, never an entry.
+    pub const INTERNAL: [&str; 3] = [
+        "_tables",
+        "_cydonia_table_columns",
+        "_cydonia_table_row_order",
+    ];
+
     /// Open the store at `home`: the writer, and a read-only handle beside
     /// it.
     ///
@@ -202,12 +206,13 @@ impl Data {
                 None::<String>,
             )
         });
+        let columns = columns_of(&self.reader, key)?;
         Ok(Table {
             number: self
                 .project()
                 .and_then(|project| entry::number(project, Kind::Table, key).ok()),
-            columns: columns_of(&self.reader, key)?,
-            column_layout: columns::layout(&self.reader, key)?,
+            column_layout: columns::layout_offering_values(&self.reader, key, &columns)?,
+            columns,
             rows: self.reader.query_row(
                 &format!("SELECT count(*) FROM {}", table::quote(key)),
                 [],
@@ -235,7 +240,7 @@ impl Data {
              ORDER BY COALESCE(t.updated_at, t.created_at, 0) DESC, m.name",
         )?;
         let keys = stmt
-            .query_map(INTERNAL_TABLES, |row| row.get(0))?
+            .query_map(Self::INTERNAL, |row| row.get(0))?
             .collect::<rusqlite::Result<Vec<String>>>()?;
         Ok(keys)
     }
@@ -406,7 +411,7 @@ impl Data {
             .query_row(
                 "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?1 AND name NOT LIKE 'sqlite_%' AND name NOT IN (?2, ?3, ?4) \
                  UNION ALL SELECT key FROM _tables WHERE name = ?1 COLLATE NOCASE AND key NOT IN (?2, ?3, ?4) AND key NOT LIKE 'sqlite_%'",
-                [ident, INTERNAL_TABLES[0], INTERNAL_TABLES[1], INTERNAL_TABLES[2]],
+                [ident, Self::INTERNAL[0], Self::INTERNAL[1], Self::INTERNAL[2]],
                 |row| row.get(0),
             )
             .map_err(|_| anyhow!("no table {ident}"))

@@ -43,7 +43,7 @@ use bezel::{
     ui::{
         context_menu::{ContextMenu, Place as MenuPlace},
         drag,
-        icons::{self, Icon},
+        icons::Icon,
         menu::Item,
         scroll as scrollbars,
         surface::{self, Control},
@@ -468,22 +468,6 @@ impl Lit {
     }
 }
 
-/// Show `path` in the file manager, and put it on the clipboard.
-pub(crate) fn on_disk(path: PathBuf) -> [(Item, Act); 2] {
-    let copied = path.to_string_lossy().into_owned();
-    [
-        menu::row::<Cydonia>(
-            Item::action(crate::view::component::file::external::REVEAL)
-                .with_icon(icons::files::FolderOpen),
-            move |this, window, cx| this.reveal_path(path.clone(), window, cx),
-        ),
-        menu::row::<Cydonia>(
-            Item::action("Copy Path").with_icon(icons::text::Copy),
-            move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.clone())),
-        ),
-    ]
-}
-
 /// Whether the kind a row names is switched on. Articles and apps have no switch, and
 /// neither do the two rows that are not entries — a project heading and the
 /// line its archive folds under stand whatever is listed beneath them.
@@ -725,7 +709,6 @@ impl Sidebar {
         // The notice at its foot is the updater's, and the updater moves on its
         // own clock — and from the other window, where the Developer switch
         // that previews it lives.
-        #[cfg(feature = "desktop")]
         if let Some(updater) = crate::model::update::of(cx) {
             subscriptions.push(cx.observe(&updater, |_, _, cx| cx.notify()));
         }
@@ -783,11 +766,11 @@ impl Sidebar {
     }
 
     /// What a row stands off the column's right edge by: the gutter, or
-    /// nothing while floating, where the column already stands as far from
-    /// the cards as two cards stand apart.
+    /// floating, the gap between the rail and the cards, which the column
+    /// holds. A selected row's glass shadow is cut at the column's edge.
     fn trail(&self, cx: &App) -> f32 {
         match self.workspace.read(cx).settings.appearance.floating {
-            true => 0.,
+            true => root::card_gap(true),
             false => root::SIDEBAR_GUTTER,
         }
     }
@@ -1197,7 +1180,7 @@ impl Sidebar {
                 let width = this
                     .root
                     .upgrade()
-                    .map_or(root::SIDEBAR_WIDTH, |root| root.read(cx).sidebar_width);
+                    .map_or(root::SIDEBAR_WIDTH, |root| root.read(cx).sidebar_span(cx));
                 div()
                     .w(px(width - root::SIDEBAR_GUTTER - this.trail(cx)))
                     .h(px(shape.pill()))

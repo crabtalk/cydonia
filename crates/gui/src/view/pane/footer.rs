@@ -256,7 +256,6 @@ impl Band {
 
 impl Tab {
     pub(crate) fn input_focus(&self, cx: &App) -> FocusHandle {
-        #[cfg(feature = "desktop")]
         if let Some(view) = self.session_shown(cx)
             && let Some(terminal) = &view.read(cx).terminal
         {

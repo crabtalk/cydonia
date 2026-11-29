@@ -5,21 +5,22 @@ use crate::{
     model::workspace::{Entry, Member, Opening, Showing},
     view::{
         article::TogglePlainText,
+        design::DesignView,
         keymap::{self, Command},
         kit::{menu, rename::Renaming, stamp, text},
-        sidebar::{Group, Lit, Row, on_disk},
+        sidebar::{Group, Lit, Row},
         window::root::{Cydonia, EditAgent},
     },
 };
 use artifact::{
     board::{Page, View},
+    design::Package,
     kind::Kind,
 };
 use bezel::{
-    gpui::{App, Context, Window},
+    gpui::{App, Context, Entity, Window},
     ui::{icons, menu::Item},
 };
-use std::path::PathBuf;
 
 /// Which view's menu an entry's rows are for.
 #[derive(Clone, PartialEq)]
@@ -107,37 +108,6 @@ impl Cydonia {
             // open.
             Row::Heading(_) | Row::Group(Group::Agent(_)) => {}
         }
-    }
-
-    /// Show `path` in the file manager. Best effort and off the main thread:
-    /// opening it is a process, and a file manager that will not come to the
-    /// front is not worth blocking a frame over.
-    pub(crate) fn reveal_path(
-        &mut self,
-        path: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if cfg!(not(feature = "desktop")) {
-            self.desktop_only("Showing it in the file manager", window, cx);
-            return;
-        }
-        crate::view::component::file::external::reveal(path, cx);
-    }
-
-    /// Open `path` as the file manager opens it on a double click. Best
-    /// effort and off the main thread, as [`Self::reveal_path`].
-    pub(crate) fn launch_path(
-        &mut self,
-        path: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if cfg!(not(feature = "desktop")) {
-            self.desktop_only("Opening it", window, cx);
-            return;
-        }
-        crate::view::component::file::external::launch(path, cx);
     }
 
     /// Pin an entry to the top of its project's list, or let it back down.
@@ -324,6 +294,39 @@ impl Cydonia {
                 },
             ));
         }
+        if let Row::Entry {
+            project,
+            showing: Showing::Design(id),
+        } = entry
+        {
+            let design = Entry {
+                project: *project,
+                kind: Kind::Design,
+                id: id.clone(),
+            };
+            // A PDF is rendered from a page on screen: offered where a pane
+            // has the design open.
+            let pdf = self
+                .design_view_of(&design, cx)
+                .is_some()
+                .then_some(Cydonia::export_design_pdf as ExportPdf<Cydonia>);
+            held.push(export_rows(design, None, pdf, Cydonia::export_design));
+        }
+        if let Row::Entry {
+            project,
+            showing: Showing::Table(key),
+        } = entry
+        {
+            let table = Entry {
+                project: *project,
+                kind: Kind::Table,
+                id: key.clone(),
+            };
+            held.push(menu::row::<Cydonia>(
+                Item::action("Export as XLSX…").with_icon(icons::arrows::Download),
+                move |this, window, cx| this.export_table(table.clone(), window, cx),
+            ));
+        }
         // Only for an entry still in hand: what is put away is not held at
         // the top of anything.
         if !archived && !app && entry.showing().is_some() {
@@ -388,7 +391,7 @@ impl Cydonia {
         // ── where it is on disk ──
         let disk: Vec<(Item, menu::Act)> = entry
             .place(self.workspace.read(cx), cx)
-            .map(|path| on_disk(path).into_iter().collect())
+            .map(|path| menu::on_disk(path).into_iter().collect())
             .unwrap_or_default();
 
         // Alone, so it is never the row beside the one meant.
@@ -723,3 +726,193 @@ impl Cydonia {
         Some(top)
     }
 }
+
+impl Cydonia {
+    /// Write design `entry` — or its artboard `artboard` alone — as `package`
+    /// where the person picks, off the main thread. A failure is said in the
+    /// window's error dialog.
+    pub(crate) fn export_design(
+        &mut self,
+        entry: Entry,
+        artboard: Option<String>,
+        package: Package,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let workspace = self.workspace.read(cx);
+        let Some(project) = workspace.project(entry.project) else {
+            return;
+        };
+        let Some(design) = workspace
+            .design_entity(&entry)
+            .map(|held| held.read(cx).clone())
+        else {
+            return;
+        };
+        let dir = match project.store().design_dir(&entry.id) {
+            Ok(dir) => dir,
+            Err(error) => {
+                self.show_error("Cannot export design".into(), error.to_string(), window, cx);
+                return;
+            }
+        };
+        let title = match &artboard {
+            Some(id) => design
+                .artboards
+                .iter()
+                .find(|held| held.id == *id)
+                .map_or_else(|| design.label().to_owned(), |held| held.title.clone()),
+            None => design.label().to_owned(),
+        };
+        let name = title.replace(['/', '\\', ':'], "-");
+        let name = match package {
+            Package::Folder => name,
+            Package::Zip => format!("{name}.zip"),
+            Package::Html => format!("{name}.html"),
+        };
+        let picked = cx.prompt_for_new_path(&project.path, Some(&name));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(to))) = picked.await else {
+                return;
+            };
+            let result = cx
+                .background_executor()
+                .spawn(async move { design.export(&dir, artboard.as_deref(), &to, package) })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| match result {
+                Err(error) => this.show_error(
+                    "Cannot export design".into(),
+                    format!("{error:#}"),
+                    window,
+                    cx,
+                ),
+                // A standalone page that still points at files beside it.
+                Ok(left) if !left.is_empty() => this.show_error(
+                    "Some files were not written into the page".into(),
+                    format!(
+                        "These are not in the artboard's folder, and stay as links: {}",
+                        left.join(", ")
+                    ),
+                    window,
+                    cx,
+                ),
+                Ok(_) => {}
+            });
+        })
+        .detach();
+    }
+}
+
+impl Cydonia {
+    /// Write table `entry` as an `.xlsx` where the person picks, in the order
+    /// it is sorted in on screen, off the main thread. A failure is said in
+    /// the window's error dialog.
+    pub(crate) fn export_table(
+        &mut self,
+        entry: Entry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let workspace = self.workspace.read(cx);
+        let Some(project) = workspace.project(entry.project) else {
+            return;
+        };
+        let Some(table) = workspace.table_entity(&entry).map(|table| table.read(cx)) else {
+            return;
+        };
+        let key = table.record.key.clone();
+        let sort = table
+            .sort
+            .as_ref()
+            .map(|sort| (sort.column.clone(), sort.descending));
+        let name = format!("{}.xlsx", table.record.name.replace(['/', '\\', ':'], "-"));
+        let home = crate::data::Home::Project(project.path.clone());
+        let picked = cx.prompt_for_new_path(&project.path, Some(&name));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(to))) = picked.await else {
+                return;
+            };
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let (column, desc) = sort.unzip();
+                    crate::data::Data::open(&home)?.export_xlsx(
+                        &key,
+                        column.as_deref(),
+                        desc.unwrap_or_default(),
+                        &to,
+                    )
+                })
+                .await;
+            if let Err(error) = result {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.show_error(
+                        "Cannot export table".into(),
+                        format!("{error:#}"),
+                        window,
+                        cx,
+                    )
+                });
+            }
+        })
+        .detach();
+    }
+}
+
+impl Cydonia {
+    /// The view a pane has design `entry` open in.
+    fn design_view_of(&self, entry: &Entry, cx: &App) -> Option<Entity<DesignView>> {
+        self.leaves
+            .iter()
+            .filter_map(|leaf| leaf.read(cx).design_shown(cx))
+            .find(|view| view.read(cx).entry == *entry)
+    }
+
+    /// Write design `entry`, or its artboard `artboard`, as a PDF — see
+    /// [`DesignView::export_pdf`] — from the pane that has it open.
+    fn export_design_pdf(
+        &mut self,
+        entry: Entry,
+        artboard: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(view) = self.design_view_of(&entry, cx) {
+            view.update(cx, |view, cx| view.export_pdf(artboard, window, cx));
+        }
+    }
+}
+
+/// The Export submenu over design `entry`, or its artboard `artboard` alone,
+/// for a view that reaches the window through `reach`. `pdf` is offered where
+/// the view has the design open to render it from.
+pub(crate) fn export_rows<V: 'static>(
+    entry: Entry,
+    artboard: Option<String>,
+    pdf: Option<ExportPdf<V>>,
+    reach: fn(&mut V, Entry, Option<String>, Package, &mut Window, &mut Context<V>),
+) -> (Item, menu::Act<V>) {
+    let mut rows: Vec<(Item, menu::Act<V>)> = [
+        ("Folder…", Package::Folder),
+        ("ZIP…", Package::Zip),
+        ("HTML file…", Package::Html),
+    ]
+    .into_iter()
+    .map(|(label, package)| {
+        let (entry, artboard) = (entry.clone(), artboard.clone());
+        menu::row::<V>(Item::action(label), move |this, window, cx| {
+            reach(this, entry.clone(), artboard.clone(), package, window, cx)
+        })
+    })
+    .collect();
+    if let Some(pdf) = pdf {
+        rows.push(menu::row::<V>(
+            Item::action("PDF…"),
+            move |this, window, cx| pdf(this, entry.clone(), artboard.clone(), window, cx),
+        ));
+    }
+    menu::submenu("Export", icons::arrows::Download, rows)
+}
+
+/// A PDF export, for the view the Export submenu is in.
+pub(crate) type ExportPdf<V> = fn(&mut V, Entry, Option<String>, &mut Window, &mut Context<V>);

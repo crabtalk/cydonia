@@ -17,7 +17,10 @@ use crate::{
     view::sidebar::{self, Group, Row},
 };
 use artifact::{kind::Kind, space::Side};
-use bezel::gpui;
+use bezel::{
+    gpui,
+    ui::surface::{Backdrop, BackdropKind},
+};
 
 /// A scratch project, and a config directory beside it that the test's writes
 /// land in — see the same guard in `tests/unit/spaces.rs`.
@@ -55,7 +58,9 @@ fn a_selected_light_sidebar_row_paints_its_fill_inside_the_row(cx: &mut gpui::Te
             cx: &mut gpui::Context<Self>,
         ) -> impl gpui::IntoElement {
             window.native_surfaces.materials = true;
-            sidebar::row(
+            // In a column, as the sidebar holds it: a window's root is sized to
+            // the window whatever its margins.
+            gpui::div().size_full().child(sidebar::row(
                 "selected-row",
                 "test-row",
                 bezel::theme::Selection::Emphasized,
@@ -63,7 +68,7 @@ fn a_selected_light_sidebar_row_paints_its_fill_inside_the_row(cx: &mut gpui::Te
                 0,
                 8.,
                 Theme::of(cx),
-            )
+            ))
         }
     }
 
@@ -80,14 +85,15 @@ fn a_selected_light_sidebar_row_paints_its_fill_inside_the_row(cx: &mut gpui::Te
     let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
     visual.simulate_resize(gpui::size(gpui::px(300.), gpui::px(80.)));
     visual.run_until_parked();
-    visual.update(|window, cx| {
-        let fill = Theme::of(cx).card_selected_bg().into();
-        assert!(
-            window
-                .painted_quads()
-                .iter()
-                .any(|quad| quad.background == fill)
-        );
+    // On glass the selection is the platform's material rather than a fill:
+    // one backdrop, the row's, painted whole inside the clip it sits in.
+    visual.update(|window, _| {
+        let backdrops = Backdrop::painted(window);
+        let [row] = backdrops.as_slice() else {
+            panic!("one backdrop, the selected row's: {backdrops:?}");
+        };
+        assert!(matches!(row.kind, BackdropKind::Native(_)), "{row:?}");
+        assert_eq!(row.clip.intersect(&row.bounds), row.bounds, "{row:?}");
     });
 }
 
@@ -597,6 +603,66 @@ fn the_library_is_a_tab_of_the_strip(cx: &mut gpui::TestAppContext) {
             root.close_library(window, cx);
             assert!(!held(root, cx), "closed");
             assert!(root.library.is_none(), "nothing held for it");
+        })
+        .unwrap();
+}
+
+/// The focus reaching a pane by a route that is no press on it — a page inside
+/// it taking the focus from AppKit — makes that pane the focused one, so the
+/// chords that act on the focused pane reach it.
+#[gpui::test]
+fn the_focus_landing_in_a_pane_makes_it_the_focused_one(cx: &mut gpui::TestAppContext) {
+    let scratch = Scratch::new("focus-in");
+    cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
+    let window = cx.add_window(|window, cx| {
+        Cydonia::new(Settings::default(), state::State::default(), window, cx)
+    });
+    let (a, b) = window
+        .update(cx, |root, window, cx| {
+            let (a, b) = root.workspace.update(cx, |workspace, cx| {
+                workspace.open_project(scratch.project("one"), cx);
+                workspace.new_board(0, "First".into(), "ONE", cx).ok();
+                workspace.new_board(0, "Second".into(), "TWO", cx).ok();
+                (
+                    workspace.board_member(0, 0).expect("a member"),
+                    workspace.board_member(0, 1).expect("a member"),
+                )
+            });
+            root.workspace.update(cx, |workspace, cx| {
+                workspace.arrange(&a, &b, Side::Right, cx)
+            });
+            root.sync_leaves(window, cx);
+            root.focus_pane(&a, window, cx);
+            (a, b)
+        })
+        .unwrap();
+    let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+    visual.simulate_resize(gpui::size(gpui::px(960.), gpui::px(720.)));
+    // Focus is heard only in the window in front.
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+
+    window
+        .update(&mut visual, |root, window, cx| {
+            assert_eq!(root.focused_entry(cx), Some(a.clone()));
+            let other = root
+                .leaves
+                .iter()
+                .find(|leaf| leaf.read(cx).entry == b)
+                .expect("a pane on b")
+                .read(cx)
+                .focus
+                .clone();
+            window.focus(&other, cx);
+        })
+        .unwrap();
+    // Focus changes are heard as the next frame is drawn.
+    visual.update(|window, _| window.refresh());
+    visual.run_until_parked();
+
+    window
+        .update(&mut visual, |root, _, cx| {
+            assert_eq!(root.focused_entry(cx), Some(b.clone()));
         })
         .unwrap();
 }

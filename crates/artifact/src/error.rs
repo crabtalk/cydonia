@@ -36,6 +36,9 @@ pub enum Error {
     #[error("a key needs at least one letter or digit")]
     KeyEmpty,
 
+    #[error("a title cannot be empty")]
+    TitleEmpty,
+
     #[error("{key} is another board's key here")]
     KeyTaken { key: String },
 

@@ -61,6 +61,7 @@ impl Workspace {
                             Change::Label { session, labels } => {
                                 workspace.label_record(&session, labels, cx)
                             }
+                            Change::Cancel { session } => workspace.cancel_record(&session, cx),
                         }
                     })
                     .is_ok();

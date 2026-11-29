@@ -8,8 +8,7 @@ use crate::{
 };
 use artifact::session::chat::{ChatItem, ToolStatus};
 use bezel::agent::orbs::OrbState;
-use std::time::Duration;
-use web_time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, PartialEq)]
 pub struct Activity {

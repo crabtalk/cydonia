@@ -1,6 +1,6 @@
 use crate::{
     model::{
-        store::Store,
+        media::Png,
         workspace::{Entry, Workspace},
     },
     view::{
@@ -9,18 +9,20 @@ use crate::{
             toolbar::ViewportButton,
         },
         kit::{
-            canvas as canvas_kit,
+            canvas::{self as canvas_kit, Zoom},
             menu::{self, Act, MenuHost},
             rename::{Rename, Renaming},
         },
         window::{
+            entry::export_rows,
             reach::InWindow,
             root::{Cydonia, NewDesign},
         },
     },
 };
 use artifact::{
-    design::{Artboard, Design},
+    canvas::web::Source,
+    design::{Artboard, Cell, Design},
     error::Error,
     kind::Kind,
     web::Viewport,
@@ -39,7 +41,7 @@ use bezel::{
     },
 };
 use browser::{WebView, WebViewEvent};
-use canvas::{CanvasView as Surface, Document, Opening};
+use canvas::{CONTEXT as CANVAS, CanvasView as Surface, Document, Opening, keys};
 use std::{collections::HashMap, path::Path, time::Duration};
 
 pub(crate) mod preview;
@@ -53,38 +55,27 @@ const ZOOM_SETTLE: Duration = Duration::from_millis(150);
 /// canvas's does its zoom.
 const MAGNIFICATION_STEP: f32 = 2.;
 /// The scales the zoom menu offers by name.
-const ZOOM_LEVELS: [f32; 3] = [0.5, 1., 2.];
 const MAX_MAGNIFICATION: f32 = 8.;
 const PAN_EVAL: Duration = Duration::from_secs(1);
 
-actions!(
-    design_view,
-    [
-        Back,
-        ZoomIn,
-        ZoomOut,
-        FitArtboards,
-        ActualSize,
-        SelectTool,
-        HandTool
-    ]
-);
+actions!(design_view, [Back, SelectTool, HandTool]);
 
 pub(crate) fn bindings() -> Vec<KeyBinding> {
     let predicate = format!("{CONTEXT} && !{KEY_CONTEXT}");
     let predicate = Some(predicate.as_str());
-    let [zoom_in, zoom_in_plus, zoom_out] = if cfg!(target_os = "macos") {
-        ["cmd-=", "cmd-+", "cmd--"]
+    let [zoom_in, zoom_out, actual] = if cfg!(target_os = "macos") {
+        ["cmd-=", "cmd--", "cmd-0"]
     } else {
-        ["ctrl-=", "ctrl-+", "ctrl--"]
+        ["ctrl-=", "ctrl--", "ctrl-0"]
     };
+    // The canvas's own zoom, bound here too for an expanded artboard, where
+    // the canvas is not on screen to take it.
     vec![
         KeyBinding::new("escape", Back, predicate),
-        KeyBinding::new(zoom_in, ZoomIn, predicate),
-        KeyBinding::new(zoom_in_plus, ZoomIn, predicate),
-        KeyBinding::new(zoom_out, ZoomOut, predicate),
-        KeyBinding::new("shift-1", FitArtboards, predicate),
-        KeyBinding::new("shift-0", ActualSize, predicate),
+        KeyBinding::new(zoom_in, keys::ZoomIn, predicate),
+        KeyBinding::new(zoom_out, keys::ZoomOut, predicate),
+        KeyBinding::new("shift-1", keys::Fit, predicate),
+        KeyBinding::new(actual, keys::ResetZoom, predicate),
         KeyBinding::new("v", SelectTool, predicate),
         KeyBinding::new("h", HandTool, predicate),
     ]
@@ -93,7 +84,7 @@ pub(crate) fn bindings() -> Vec<KeyBinding> {
 pub(crate) struct DesignView {
     pub(crate) entry: Entry,
     source: Entity<Design>,
-    store: Store,
+    store: artifact::project::fs::Project,
     root: WeakEntity<Cydonia>,
     focus: FocusHandle,
     open: Option<String>,
@@ -108,6 +99,8 @@ pub(crate) struct DesignView {
     details: HashMap<Revision, Detail>,
     zoom_settle: Option<Task<()>>,
     loading: Option<Capture>,
+    /// The page a PDF export is rendering, hosted while it does.
+    printing: Option<Printing>,
     live: Option<(Revision, Result<LiveArtboard, String>)>,
     /// Redraws the zoom's reading when a pinch magnifies the open artboard.
     magnified: Option<Subscription>,
@@ -119,6 +112,8 @@ pub(crate) struct DesignView {
     /// Where the hand's drag last was.
     pan_from: Option<gpui::Point<gpui::Pixels>>,
     error: Option<String>,
+    grid: surface::Grid,
+    surface_events: Option<Subscription>,
 }
 
 /// What a press on the design does.
@@ -136,15 +131,8 @@ pub(crate) enum DesignMenu {
     Zoom,
     /// One artboard's, by its id, where it was right-pressed.
     Artboard(String),
-}
-
-#[derive(Clone, Copy)]
-enum Zoom {
-    In,
-    Out,
-    Fit,
-    /// To this scale of the artboard's own pixels.
-    To(f32),
+    /// The whole design's, right-pressed on the background.
+    Design,
 }
 
 struct Detail {
@@ -152,9 +140,20 @@ struct Detail {
     preview: Option<Preview>,
 }
 
+/// A page a PDF export is rendering, drawn again as it changes — see
+/// [`Capture::_redraw`].
+struct Printing {
+    browser: Entity<WebView>,
+    _redraw: Subscription,
+}
+
 struct Capture {
     key: Revision,
     browser: Entity<WebView>,
+    /// Draws the view again as the page changes: a page built off screen is
+    /// put in the window only by the paint after it, and until then WebKit
+    /// answers none of its scripts.
+    _redraw: Subscription,
     _task: Task<()>,
 }
 
@@ -194,7 +193,7 @@ impl DesignView {
     pub(crate) fn new(
         entry: Entry,
         source: Entity<Design>,
-        store: Store,
+        store: artifact::project::fs::Project,
         root: WeakEntity<Cydonia>,
         workspace: Entity<Workspace>,
         cx: &mut Context<Self>,
@@ -241,6 +240,7 @@ impl DesignView {
             details: HashMap::new(),
             zoom_settle: None,
             loading: None,
+            printing: None,
             live: None,
             magnified: None,
             menu: ContextMenu::default(),
@@ -249,6 +249,8 @@ impl DesignView {
             space: false,
             pan_from: None,
             error: None,
+            grid: surface::Grid::default(),
+            surface_events: None,
         }
     }
 
@@ -287,14 +289,43 @@ impl DesignView {
             return;
         };
         let key = DesignMenu::Artboard(id.clone());
-        let renamed = id.clone();
-        let rows: Vec<(Item, Act<Self>)> = vec![
+        let folder = self
+            .store
+            .place(Kind::Design, &self.entry.id)
+            .map(|folder| folder.join(&id));
+        let pictured = self.preview_of(&id, cx).is_some();
+        let (expanded, browsed, renamed, copied) = (id.clone(), id.clone(), id.clone(), id.clone());
+        let mut rows: Vec<(Item, Act<Self>)> = vec![
+            menu::row(
+                Item::action("Expand").with_icon(icons::arrows::Maximize2),
+                move |this: &mut Self, window, cx| this.expand(expanded.clone(), window, cx),
+            ),
+            menu::row(
+                Item::action("Open in browser").with_icon(icons::arrows::ExternalLink),
+                move |this: &mut Self, _, cx| {
+                    if let Some(url) = this.page_url(&browsed, cx) {
+                        cx.open_url(&url);
+                    }
+                },
+            ),
+        ];
+        rows.extend(folder.into_iter().flat_map(menu::on_disk::<Self>));
+        rows.extend([
+            menu::row(Item::Separator, |_: &mut Self, _, _| {}),
             menu::row(
                 Item::action("Rename").with_icon(icons::text::SquarePen),
                 move |this: &mut Self, window, cx| {
                     this.rename_artboard(renamed.clone(), window, cx)
                 },
             ),
+            menu::row(
+                Item::action("Copy as image")
+                    .with_icon(icons::files::Image)
+                    .disabled(!pictured),
+                move |this: &mut Self, _, cx| this.copy_image(&copied, cx),
+            ),
+            self.export_menu(Some(id.clone())),
+            menu::row(Item::Separator, |_: &mut Self, _, _| {}),
             menu::row(
                 Item::action("Delete").with_icon(icons::files::Trash),
                 move |this: &mut Self, window, cx| {
@@ -304,8 +335,198 @@ impl DesignView {
                     });
                 },
             ),
-        ];
+        ]);
         self.toggle_menu(key, Place::At(at), |_, _, _| rows, window, cx);
+    }
+
+    /// The whole design's menu, at the window point `at`.
+    fn design_menu(
+        &mut self,
+        at: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let zoom = |zoom| {
+            move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                this.zoom(zoom, window, cx)
+            }
+        };
+        let rows: Vec<(Item, Act<Self>)> = vec![
+            menu::row(
+                Item::action("New artboard").with_icon(icons::math::Plus),
+                |this: &mut Self, window, cx| this.new_artboard(window, cx),
+            ),
+            menu::row(Item::Separator, |_: &mut Self, _, _| {}),
+            menu::row(
+                Item::action("Zoom to fit").with_shortcut_in(&keys::Fit, CANVAS, window, cx),
+                zoom(Zoom::Fit),
+            ),
+            menu::row(
+                Item::action("Actual size").with_shortcut_in(&keys::ResetZoom, CANVAS, window, cx),
+                zoom(Zoom::To(1.)),
+            ),
+            menu::row(Item::Separator, |_: &mut Self, _, _| {}),
+            self.export_menu(None),
+        ];
+        self.toggle_menu(
+            DesignMenu::Design,
+            Place::At(at),
+            |_, _, _| rows,
+            window,
+            cx,
+        );
+    }
+
+    /// The Export submenu over the design, or its artboard `artboard` alone.
+    fn export_menu(&self, artboard: Option<String>) -> (Item, Act<Self>) {
+        export_rows(
+            self.entry.clone(),
+            artboard,
+            Some(|this: &mut Self, _, artboard, window, cx| this.export_pdf(artboard, window, cx)),
+            |this: &mut Self, entry, artboard, package, window, cx| {
+                this.defer_window(window, cx, move |root, window, cx| {
+                    root.export_design(entry, artboard, package, window, cx)
+                });
+            },
+        )
+    }
+
+    /// The sharpest picture of artboard `id` on hand: its detail, or its
+    /// thumbnail.
+    fn preview_of(&self, id: &str, cx: &App) -> Option<&Preview> {
+        let record = self.source.read(cx);
+        let artboard = record.artboards.iter().find(|artboard| artboard.id == id)?;
+        let key = Revision::new(artboard, record.viewport)?;
+        self.details
+            .get(&key)
+            .and_then(|detail| detail.preview.as_ref())
+            .or_else(|| self.thumbnails.get(&key)?.as_ref().ok())
+    }
+
+    /// Put artboard `id`'s picture on the clipboard as a PNG.
+    fn copy_image(&self, id: &str, cx: &mut App) {
+        let Some(bytes) = self
+            .preview_of(id, cx)
+            .and_then(|preview| preview.image.png().ok())
+        else {
+            return;
+        };
+        let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes);
+        cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image));
+    }
+
+    /// The URL of artboard `id`'s page.
+    pub(super) fn page_url(&self, id: &str, cx: &App) -> Option<String> {
+        let folder = self.store.place(Kind::Design, &self.entry.id)?;
+        let artboard = self
+            .source
+            .read(cx)
+            .artboards
+            .iter()
+            .find(|artboard| artboard.id == id)?;
+        Some(
+            Source::try_from(artboard.path())
+                .ok()?
+                .resolve(&folder)
+                .ok()?
+                .url,
+        )
+    }
+
+    /// Write the design — or its artboard `artboard` alone — as a PDF where the
+    /// person picks: each artboard rendered at the design's viewport, its
+    /// whole length one page, in row-then-column order. A failure is said in
+    /// the window's error dialog.
+    pub(crate) fn export_pdf(
+        &mut self,
+        artboard: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.printing.is_some() {
+            return;
+        }
+        let record = self.source.read(cx).clone();
+        let Some(folder) = self.store.place(Kind::Design, &record.id) else {
+            return;
+        };
+        let mut boards: Vec<(Cell, Artboard)> = record
+            .cells()
+            .into_iter()
+            .zip(record.artboards.iter().cloned())
+            .filter(|(_, board)| artboard.as_ref().is_none_or(|id| board.id == *id))
+            .collect();
+        boards.sort_by_key(|(cell, _)| (cell.row, cell.column));
+        let title = match (&artboard, boards.first()) {
+            (Some(_), Some((_, board))) => board.title.clone(),
+            _ => record.label().to_owned(),
+        };
+        let name = format!("{}.pdf", title.replace(['/', '\\', ':'], "-"));
+        let picked = cx.prompt_for_new_path(&folder, Some(&name));
+        let viewport = record.viewport;
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(to))) = picked.await else {
+                return;
+            };
+            let mut pages = Vec::new();
+            let mut failed = None;
+            for (_, board) in boards {
+                let page = async {
+                    let live = this
+                        .update_in(cx, |this, window, cx| {
+                            let live = preview::open(&folder, &board, viewport, false, window, cx)?;
+                            this.printing = Some(Printing {
+                                _redraw: cx.observe(&live.browser, |_, _, cx| cx.notify()),
+                                browser: live.browser.clone(),
+                            });
+                            cx.notify();
+                            Ok::<_, String>(live)
+                        })
+                        .map_err(|error| error.to_string())??;
+                    live.ready(cx).await?;
+                    live.browser
+                        .read_with(cx, |page, cx| page.pdf(cx))
+                        .await
+                        .map_err(|error| format!("{error:#}"))
+                };
+                match page.await {
+                    Ok(page) => pages.push(page),
+                    Err(error) => {
+                        failed = Some(format!("{}: {error}", board.title));
+                        break;
+                    }
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.printing = None;
+                cx.notify();
+            });
+            let result = match failed {
+                Some(error) => Err(anyhow::anyhow!(error)),
+                None => {
+                    cx.background_executor()
+                        .spawn(async move {
+                            let pdf = artifact::design::pdf::join(pages)?;
+                            artifact::fs::save(&to, &pdf)?;
+                            anyhow::Ok(())
+                        })
+                        .await
+                }
+            };
+            if let Err(error) = result {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.defer_window(window, cx, move |root, window, cx| {
+                        root.show_error(
+                            "Cannot export PDF".into(),
+                            format!("{error:#}"),
+                            window,
+                            cx,
+                        )
+                    });
+                });
+            }
+        })
+        .detach();
     }
 
     /// Add an empty artboard after the last.
@@ -371,32 +592,6 @@ impl DesignView {
         }
         self.tool = tool;
         cx.notify();
-    }
-
-    /// Moves what is shown with the pointer by `delta`: the open artboard's
-    /// page, or the canvas.
-    fn pan(&mut self, delta: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
-        let Some(browser) = self.open_browser() else {
-            self.surface.update(cx, |surface, cx| {
-                surface.update_editor(cx, |editor| {
-                    editor.pan_by(delta.x.as_f32(), delta.y.as_f32())
-                })
-            });
-            return;
-        };
-        let scale = self.scale(cx);
-        if scale <= 0. {
-            return;
-        }
-        let script = format!(
-            "scrollBy({}, {})",
-            -delta.x.as_f32() / scale,
-            -delta.y.as_f32() / scale
-        );
-        browser
-            .read(cx)
-            .eval::<serde_json::Value>(&script, PAN_EVAL, cx)
-            .detach();
     }
 
     /// Magnifies the open artboard's page, or zooms the canvas. Fitting the
@@ -572,6 +767,7 @@ impl DesignView {
                 });
                 self.loading = Some(Capture {
                     key,
+                    _redraw: cx.observe(&browser, |_, _, cx| cx.notify()),
                     browser,
                     _task: task,
                 });
@@ -629,6 +825,38 @@ impl MenuHost for DesignView {
     }
 }
 
+impl canvas_kit::Pans for DesignView {
+    fn pan_from(&mut self) -> &mut Option<gpui::Point<gpui::Pixels>> {
+        &mut self.pan_from
+    }
+
+    /// Moves what is shown with the pointer by `delta`: the open artboard's
+    /// page, or the canvas.
+    fn pan(&mut self, delta: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+        let Some(browser) = self.open_browser() else {
+            self.surface.update(cx, |surface, cx| {
+                surface.update_editor(cx, |editor| {
+                    editor.pan_by(delta.x.as_f32(), delta.y.as_f32())
+                })
+            });
+            return;
+        };
+        let scale = self.scale(cx);
+        if scale <= 0. {
+            return;
+        }
+        let script = format!(
+            "scrollBy({}, {})",
+            -delta.x.as_f32() / scale,
+            -delta.y.as_f32() / scale
+        );
+        browser
+            .read(cx)
+            .eval::<serde_json::Value>(&script, PAN_EVAL, cx)
+            .detach();
+    }
+}
+
 impl InWindow for DesignView {
     fn root(&self) -> &WeakEntity<Cydonia> {
         &self.root
@@ -643,6 +871,7 @@ impl Focusable for DesignView {
 
 impl Render for DesignView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.watch_surface(window, cx);
         if !self.source.read(cx).revisions_loaded {
             let entry = self.entry.clone();
             self.defer_window(window, cx, move |root, _, cx| {
@@ -761,16 +990,18 @@ impl Render for DesignView {
             .track_focus(&self.focus)
             .key_context(CONTEXT)
             .on_action(cx.listener(|this, _: &Back, window, cx| this.close_artboard(window, cx)))
-            .on_action(cx.listener(|this, _: &ZoomIn, window, cx| this.zoom(Zoom::In, window, cx)))
             .on_action(
-                cx.listener(|this, _: &ZoomOut, window, cx| this.zoom(Zoom::Out, window, cx)),
+                cx.listener(|this, _: &keys::ZoomIn, window, cx| this.zoom(Zoom::In, window, cx)),
             )
             .on_action(
-                cx.listener(|this, _: &FitArtboards, window, cx| this.zoom(Zoom::Fit, window, cx)),
+                cx.listener(|this, _: &keys::ZoomOut, window, cx| this.zoom(Zoom::Out, window, cx)),
             )
             .on_action(
-                cx.listener(|this, _: &ActualSize, window, cx| this.zoom(Zoom::To(1.), window, cx)),
+                cx.listener(|this, _: &keys::Fit, window, cx| this.zoom(Zoom::Fit, window, cx)),
             )
+            .on_action(cx.listener(|this, _: &keys::ResetZoom, window, cx| {
+                this.zoom(Zoom::To(1.), window, cx)
+            }))
             .on_action(cx.listener(|this, _: &SelectTool, _, cx| this.set_tool(Tool::Select, cx)))
             .on_action(cx.listener(|this, _: &HandTool, _, cx| this.set_tool(Tool::Hand, cx)))
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
@@ -800,21 +1031,31 @@ impl Render for DesignView {
                     .overflow_hidden()
                     .child(measure)
                     .child(body)
-                    .children((self.active_tool() == Tool::Hand).then(|| self.hand(cx)))
+                    .children(
+                        (self.active_tool() == Tool::Hand)
+                            .then(|| canvas_kit::hand("design-hand", self.pan_from.is_some(), cx)),
+                    )
                     .child(self.view_switch(cx))
                     .child(self.dock(cx))
                     .child(self.corner(window, cx))
                     .children(
                         self.menu()
                             .key()
-                            .filter(|key| matches!(key, DesignMenu::Artboard(_)))
+                            .filter(|key| {
+                                matches!(key, DesignMenu::Artboard(_) | DesignMenu::Design)
+                            })
                             .cloned()
                             .and_then(|key| {
-                                self.menu_here(&key, "design-artboard-menu", window, cx)
+                                self.menu_here(&key, "design-surface-menu", window, cx)
                             }),
                     )
                     .children(
                         self.loading
+                            .as_ref()
+                            .map(|job| preview::host(job.browser.clone())),
+                    )
+                    .children(
+                        self.printing
                             .as_ref()
                             .map(|job| preview::host(job.browser.clone())),
                     ),

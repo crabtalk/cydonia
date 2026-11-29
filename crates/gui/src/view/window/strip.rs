@@ -9,7 +9,7 @@ use crate::{
     },
     view::{
         kit::{
-            icon,
+            icon, layout,
             menu::{self, MenuHost},
             rename::{Rename, Renaming},
             status,
@@ -309,9 +309,10 @@ impl Render for Strip {
         };
         // The row runs edge to edge; its tabs start where the cards below do.
         let lead = corners.lead(
-            match floating {
-                true => root::card_gap(floating),
-                false => root::HEADER_INSET,
+            match (floating, self.sidebar_open) {
+                (true, true) => 0.,
+                (true, false) => root::card_gap(floating),
+                (false, _) => root::HEADER_INSET,
             },
             window,
             cx,
@@ -350,10 +351,7 @@ impl Render for Strip {
                 el.child(
                     self.reorder
                         .bar("window-tabs", &model, tabs)
-                        .on_track(match floating {
-                            true => tabs::Track::Bare,
-                            false => tabs::Track::Flat,
-                        })
+                        .on_track(layout::tab_track(floating))
                         .on_reorder(cx.listener(move |this, moved: &tabs::Move, _, cx| {
                             if let (Some(moving), Some(to)) =
                                 (strip.get(moved.from).cloned(), strip.get(moved.to).cloned())

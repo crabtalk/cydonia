@@ -5,7 +5,7 @@ use crate::model::workspace::Workspace;
 use bezel::{
     gpui::{AnyElement, App, Div, ElementId, Entity, Stateful, div, prelude::*, px},
     theme::Theme,
-    ui::widgets::Controls,
+    ui::{tabs, widgets::Controls},
 };
 
 /// A layout tile's window, and the parts of it drawn to scale.
@@ -16,6 +16,14 @@ const LAYOUT_INSET: f32 = 3.;
 
 /// The window layouts the picker offers, in its order: flat, then floating.
 const LAYOUTS: [(bool, &str); 2] = [(false, "Flat"), (true, "Floating")];
+
+/// The track a row of tabs sits on in the layout: a wash floating, none flat.
+pub(crate) fn tab_track(floating: bool) -> tabs::Track {
+    match floating {
+        true => tabs::Track::Bare,
+        false => tabs::Track::Flat,
+    }
+}
 
 /// The picker, with the layout `workspace` is set to selected.
 pub(crate) fn picker(

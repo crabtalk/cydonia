@@ -1,17 +1,15 @@
 use crate::model::{
-    disk::{Files as _, Here},
+    disk::{Files, Stamp},
     watch,
     workspace::Workspace,
 };
 use bezel::gpui::{App, AppContext as _, Context, Entity, Global, Task, WeakEntity};
 use futures::{StreamExt as _, channel::mpsc};
-use std::{collections::HashMap, path::PathBuf, time::SystemTime};
+use std::{collections::HashMap, path::PathBuf};
 
 #[derive(Default)]
 struct OpenPaths(HashMap<PathBuf, WeakEntity<Changes>>);
 impl Global for OpenPaths {}
-
-pub type Stamp = (SystemTime, u64);
 
 pub struct Changes {
     pub stamp: Option<Stamp>,
@@ -29,27 +27,30 @@ impl Changes {
             return changes;
         }
         let key = path.clone();
+        let files = <dyn Files>::global(cx);
         let changes = cx.new(|cx: &mut Context<Self>| {
             let watched_path = path.clone();
             let pump = cx.spawn(async move |this, cx| {
                 loop {
                     let (tx, mut knocks) = mpsc::unbounded();
                     let watch_path = path.clone();
+                    let watcher = files.clone();
                     let watching = cx
                         .background_executor()
                         .spawn(async move {
-                            Here::watch(&watch_path, move || {
-                                let _ = tx.unbounded_send(());
-                            })
+                            watcher.watch(
+                                &watch_path,
+                                Box::new(move || {
+                                    let _ = tx.unbounded_send(());
+                                }),
+                            )
                         })
                         .await;
                     let read_path = path.clone();
+                    let reader = files.clone();
                     let stamp = cx
                         .background_executor()
-                        .spawn(async move {
-                            let meta = std::fs::metadata(read_path).ok()?;
-                            Some((meta.modified().ok()?, meta.len()))
-                        })
+                        .spawn(async move { reader.stamp(&read_path) })
                         .await;
                     if this
                         .update(cx, |this, cx| {

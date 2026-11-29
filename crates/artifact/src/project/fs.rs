@@ -9,14 +9,12 @@
 //! the whole lookup, and a board handed back can be written again from its id
 //! alone.
 
-#[cfg(feature = "sqlite")]
-use crate::entry;
 use crate::{
     article::{self, Article, comments::Comments, properties::Properties},
     board::{self, Board, key},
     canvas::{self as canvas_artifact, Canvas, Document as CanvasDocument},
     design::{self, Artboard, Design},
-    document, id,
+    document, entry, id,
     kind::Kind,
     project::{self, Project as _, layout},
     session::record::Record,
@@ -496,7 +494,6 @@ impl Project {
         path.exists().then_some(path)
     }
 
-    #[cfg(feature = "sqlite")]
     pub fn import_canvas(&self, source: &Path) -> Result<Canvas> {
         let mut bundle = canvas_artifact::bundle::Bundle::read(source)?;
         let title = source.file_stem().unwrap_or_default().to_string_lossy();
@@ -873,11 +870,7 @@ impl super::Project for Project {
             return Err(crate::error::Error::Stale);
         }
         let id = reserve_directory(&dir)?;
-        let artboard = Artboard {
-            id,
-            title: title.into(),
-            revision: None,
-        };
+        let artboard = Artboard::new(id, title);
         design.artboards.push(artboard.clone());
         if let Err(error) = self.save_design(design) {
             design.artboards.pop();
@@ -1033,24 +1026,15 @@ impl super::Project for Project {
     }
 
     fn number(&self, kind: Kind, id: &str) -> super::Result<u64> {
-        #[cfg(feature = "sqlite")]
-        return Ok(entry::Registry::open(&self.root)?.number(kind, id)?);
-        #[cfg(not(feature = "sqlite"))]
-        Ok(no_numbers(kind, id)?)
+        Ok(entry::Registry::open(&self.root)?.number(kind, id)?)
     }
 
     fn resolve(&self, kind: Kind, number: u64) -> super::Result<Option<String>> {
-        #[cfg(feature = "sqlite")]
-        return Ok(entry::Registry::open(&self.root)?.resolve(kind, number)?);
-        #[cfg(not(feature = "sqlite"))]
-        Ok(no_numbers(kind, &number.to_string())?)
+        Ok(entry::Registry::open(&self.root)?.resolve(kind, number)?)
     }
 
     fn retire(&self, kind: Kind, id: &str) -> super::Result<()> {
-        #[cfg(feature = "sqlite")]
-        return Ok(entry::Registry::open(&self.root)?.remove(kind, id)?);
-        #[cfg(not(feature = "sqlite"))]
-        Ok(no_numbers(kind, id)?)
+        Ok(entry::Registry::open(&self.root)?.remove(kind, id)?)
     }
 }
 
@@ -1059,11 +1043,6 @@ fn stem(path: &Path) -> String {
     path.file_stem()
         .and_then(|stem| stem.to_str())
         .map_or_else(id::mint, str::to_owned)
-}
-
-#[cfg(not(feature = "sqlite"))]
-fn no_numbers<T>(kind: Kind, id: &str) -> Result<T> {
-    anyhow::bail!("no number for {kind} {id}: built without the sqlite feature")
 }
 
 /// Whether a path that moved under `dir` (a project's `.cydonia/`) is one this

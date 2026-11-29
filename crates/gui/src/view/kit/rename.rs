@@ -171,18 +171,7 @@ impl Renaming {
                     return Ok(());
                 }
                 workspace
-                    .edit_design(
-                        &entry,
-                        |design| {
-                            if let Some(artboard) =
-                                design.artboards.iter_mut().find(|held| held.id == id)
-                            {
-                                artboard.title = name;
-                            }
-                            Ok(())
-                        },
-                        cx,
-                    )
+                    .edit_design(&entry, |design| design.rename_artboard(&id, &name), cx)
                     .map_err(|error| error.to_string())?;
             }
             Self::Table(entry) => return workspace.rename_table(&entry, name, cx),

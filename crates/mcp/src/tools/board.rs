@@ -21,13 +21,13 @@ use crate::{
     tool::{Answer, Arg, Args, Outcome, Tool, Trouble},
     tools::{HITS, PROJECT, QUERY, fields, many, on_the_rail, root},
 };
-use artifact::error::{Act, Error};
 use artifact::{
     archive::Archived,
     board::{
         Board, Card, Column,
         blocking::{self, Counterpart, Edit, Found, Place, Shelf},
     },
+    error::{Act, Error},
     project::{Project, fs},
     reference::{self, Reference, Target},
     search::{self, Block, Query, Searchable},

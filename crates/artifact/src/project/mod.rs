@@ -20,10 +20,8 @@ use crate::{
 use sha2::{Digest as _, Sha256};
 use std::path::PathBuf;
 
-#[cfg(feature = "fs")]
 pub mod fs;
 pub mod layout;
-pub mod memory;
 
 /// What a [`Project`] answers a write or a lookup with.
 pub type Result<T> = std::result::Result<T, crate::error::Error>;

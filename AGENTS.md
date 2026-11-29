@@ -139,7 +139,8 @@ Three layers, from general to specific:
   directory, with its pictures), `form` (labelled fields), `icon` (entry-kind
   marks), `labels` (the label picker: each view that hangs one holds a `Labels`
   and implements `LabelHost`), `layout` (the window layout picker, flat or
-  floating), `link` (links to entries, and the `@` list in `link::mention`),
+  floating, and the track every row of tabs sits on in each), `link` (links to
+  entries, and the `@` list in `link::mention`),
   `menu` (the rows and triggers every view's `ContextMenu` is built from,
   `MenuHost` over the menu a view holds, and the window's own menu: the launch
   screen's), `new` (the "New …" choices), `orb` (the orb a turn in flight
@@ -154,11 +155,9 @@ Three layers, from general to specific:
   `ModalLayer`, raised from more than one screen: `agent` (an agent identity,
   new or kept), `confirm` (the delete question), `new_board`, `install_app`
   (the reference an app is installed from), `palette` (search and commands),
-  `desktop` (the desktop-only notice),
-  `no_agent` (a session asked for with no agent installed), `settings` (the
-  settings sheet, without the `desktop` feature), `whats_new` (the latest
-  release's notes, raised once per notes version; `release.rs` holds them and
-  the version they are for).
+  `no_agent` (a session asked for with no agent installed), `whats_new` (the
+  latest release's notes, raised once per notes version; `release.rs` holds
+  them and the version they are for).
 - **`crates/gui/src/view/component/`**: feature pieces a screen hangs in itself
   (terminal, composer, transcript, browser, panels). Shared helpers do not go
   here.

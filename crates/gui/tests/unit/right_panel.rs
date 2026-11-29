@@ -2,8 +2,7 @@
 //! everything open in it.
 
 use super::*;
-use crate::model::workspace::Opening;
-use crate::model::{settings::Settings, state};
+use crate::model::{settings::Settings, state, workspace::Opening};
 use artifact::kind::Kind;
 use bezel::gpui;
 

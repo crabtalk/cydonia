@@ -1,6 +1,6 @@
 //! Project-root file navigation, loaded off the UI thread.
 
-use crate::model::disk::{Files as _, Here};
+use crate::model::disk;
 use bezel::{
     gpui::{
         self, Context, Entity, EventEmitter, Focusable, Render, Subscription, Task,
@@ -29,11 +29,13 @@ struct Entry {
 }
 
 fn scan(
+    files: &dyn disk::Files,
     root: &Path,
     expanded: &HashSet<PathBuf>,
     query: &str,
 ) -> anyhow::Result<(Vec<Entry>, bool)> {
     fn visit(
+        files: &dyn disk::Files,
         path: &Path,
         expanded: &HashSet<PathBuf>,
         query: &str,
@@ -42,7 +44,7 @@ fn scan(
         rows: &mut Vec<Entry>,
     ) -> anyhow::Result<()> {
         let mut entries = Vec::new();
-        for entry in Here::read_dir(path)? {
+        for entry in files.read_dir(path)? {
             if *remaining == 0 {
                 break;
             }
@@ -73,7 +75,7 @@ fn scan(
                 && depth < 64
                 && (!query.is_empty() || expanded.contains(&path))
             {
-                visit(&path, expanded, query, depth + 1, remaining, rows)?;
+                visit(files, &path, expanded, query, depth + 1, remaining, rows)?;
             }
         }
         Ok(())
@@ -81,6 +83,7 @@ fn scan(
     let mut rows = Vec::new();
     let mut remaining = 20_000;
     visit(
+        files,
         root,
         expanded,
         &query.to_lowercase(),
@@ -168,11 +171,12 @@ impl Files {
         let root = self.root.clone();
         let expanded = self.expanded.clone();
         let query = self.filter.read(cx).content().to_string();
+        let files = <dyn disk::Files>::global(cx);
         self.loading = true;
         self.load = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { scan(&root, &expanded, &query) })
+                .spawn(async move { scan(&*files, &root, &expanded, &query) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.loading = false;

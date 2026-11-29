@@ -6,10 +6,8 @@
 //! embedded rather than fetched: a launch that cannot reach the network is
 //! still a first launch, and the welcome describes the build it ships in.
 
-use crate::model::state::State;
-use crate::model::{settings, state};
-use artifact::kind::Kind;
-use artifact::project::fs;
+use crate::model::{settings, state, state::State};
+use artifact::{kind::Kind, project::fs};
 use std::{
     io::{self, Write as _},
     path::{Path, PathBuf},

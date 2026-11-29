@@ -36,7 +36,7 @@ fn mcp_sessions_receive_the_catalog_alongside_unchanged_user_content() {
     assert!(text(&blocks[1]).contains(&prompts::resources::catalog(
         &cydonia_gui::agent::serve::hidden_resources()
     )));
-    assert!(text(&blocks[1]).contains("cydonia://resources/markdown"));
+    assert!(text(&blocks[1]).contains("skill://markdown/SKILL.md"));
     assert!(!text(&blocks[1]).contains("![Architecture overview|480]"));
     assert_eq!(text(&blocks[0]), "Write an article");
 }

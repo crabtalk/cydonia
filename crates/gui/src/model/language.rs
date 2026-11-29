@@ -6,16 +6,9 @@
 use bezel::{gpui::App, theme::HighlightKind};
 use std::{ops::Range, path::Path};
 
-#[cfg(not(feature = "desktop"))]
-mod ahead;
-#[cfg(feature = "desktop")]
 mod installed;
-#[cfg(feature = "desktop")]
 mod provider;
 
-#[cfg(not(feature = "desktop"))]
-pub use ahead::{Ahead, NoGrammar, Prepared};
-#[cfg(feature = "desktop")]
 pub use installed::Installed;
 
 /// The registry names markdown and carries no grammar for it; `markdown`
@@ -23,16 +16,10 @@ pub use installed::Installed;
 const MARKDOWN: &str = "markdown";
 
 /// Where this build's grammars come from.
-#[cfg(feature = "desktop")]
 pub type Here = Installed;
-#[cfg(not(feature = "desktop"))]
-pub type Here = Ahead;
 
 /// A grammar the catalogue can install, in this build.
-#[cfg(feature = "desktop")]
 pub type Spec = provider::Spec;
-#[cfg(not(feature = "desktop"))]
-pub type Spec = NoGrammar;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {

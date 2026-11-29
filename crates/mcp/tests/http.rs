@@ -93,10 +93,10 @@ fn an_external_client_can_discover_and_read_resources() {
         &[],
     );
     assert!(list.starts_with("HTTP/1.1 200"));
-    assert!(list.contains("cydonia://resources/markdown"));
+    assert!(list.contains("skill://markdown/SKILL.md"));
     let read = send(
         door.url(),
-        r#"{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"cydonia://resources/markdown"}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"skill://markdown/SKILL.md"}}"#,
         &[],
     );
     assert!(read.starts_with("HTTP/1.1 200"));
@@ -215,4 +215,192 @@ fn a_project_survives_the_header_it_rides_on() {
         &[(http::PROJECT, &http::encoded(scratch.path()))],
     );
     assert!(answer.contains("no articles"), "{answer}");
+}
+
+/// A request under the stateless revision, with the headers that repeat its
+/// body: `name` is what `Mcp-Name` carries, for a call or a read.
+fn current(url: &str, method: &str, params: serde_json::Value, name: Option<&str>) -> String {
+    let mut params = params;
+    params["_meta"] = serde_json::json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+    });
+    let body = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+    let mut headers = vec![
+        ("MCP-Protocol-Version", "2026-07-28"),
+        ("Mcp-Method", method),
+    ];
+    headers.extend(name.map(|name| ("Mcp-Name", name)));
+    send(url, &body.to_string(), &headers)
+}
+
+fn body(response: &str) -> serde_json::Value {
+    serde_json::from_str(response.split("\r\n\r\n").nth(1).expect("a body")).expect("a frame")
+}
+
+/// A client on the stateless revision is answered with no handshake, and every
+/// result says it is complete, who answered, and how long it may be kept.
+#[test]
+fn the_stateless_revision_is_answered_without_a_handshake() {
+    let (_scratch, _runtime, url) = door("current");
+    let discover = current(&url, "server/discover", serde_json::json!({}), None);
+    assert!(discover.starts_with("HTTP/1.1 200"), "{discover}");
+    let discover = body(&discover)["result"].clone();
+    assert_eq!(
+        discover["supportedVersions"],
+        serde_json::json!(["2026-07-28"])
+    );
+    assert!(discover["capabilities"]["tools"].is_object());
+    assert!(discover["instructions"].is_string());
+
+    let list = body(&current(&url, "tools/list", serde_json::json!({}), None))["result"].clone();
+    for result in [&discover, &list] {
+        assert_eq!(result["resultType"], "complete");
+        assert_eq!(
+            result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
+            "cydonia"
+        );
+        assert!(result["ttlMs"].as_u64().is_some());
+        assert!(result["cacheScope"] == "private" || result["cacheScope"] == "public");
+    }
+    assert!(
+        list["tools"]
+            .as_array()
+            .expect("tools")
+            .iter()
+            .any(|tool| tool["name"] == "board_list")
+    );
+}
+
+/// A client that says `initialize` first keeps the revision it always had.
+#[test]
+fn an_initialize_is_answered_under_the_older_revision() {
+    let (_scratch, _runtime, url) = door("legacy");
+    let hello = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#;
+    let answer = body(&send(&url, hello, &[]));
+    assert_eq!(answer["result"]["protocolVersion"], "2025-06-18");
+}
+
+/// A revision this server does not speak is refused with the ones it does, so
+/// the client can pick again.
+#[test]
+fn an_unsupported_revision_is_refused_with_the_supported_ones() {
+    let (_scratch, _runtime, url) = door("unsupported");
+    let frame = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"1900-01-01","io.modelcontextprotocol/clientCapabilities":{}}}}"#;
+    let answer = send(
+        &url,
+        frame,
+        &[
+            ("MCP-Protocol-Version", "1900-01-01"),
+            ("Mcp-Method", "tools/list"),
+        ],
+    );
+    assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
+    let error = body(&answer)["error"].clone();
+    assert_eq!(error["code"], -32022);
+    assert_eq!(
+        error["data"]["supported"],
+        serde_json::json!(["2026-07-28"])
+    );
+    assert_eq!(error["data"]["requested"], "1900-01-01");
+}
+
+/// The headers must say what the body says.
+#[test]
+fn a_header_that_disagrees_with_the_body_is_refused() {
+    let (_scratch, _runtime, url) = door("mismatch");
+    let call = serde_json::json!({ "name": "board_list", "arguments": {} });
+    for name in [Some("article_list"), None] {
+        let answer = current(&url, "tools/call", call.clone(), name);
+        assert!(answer.starts_with("HTTP/1.1 400"), "{answer}");
+        assert_eq!(body(&answer)["error"]["code"], -32020);
+    }
+}
+
+/// A method this server does not serve is a 404 under the stateless revision.
+#[test]
+fn an_unknown_method_is_not_found() {
+    let (_scratch, _runtime, url) = door("unknown");
+    let answer = current(&url, "prompts/list", serde_json::json!({}), None);
+    assert!(answer.starts_with("HTTP/1.1 404"), "{answer}");
+    assert_eq!(body(&answer)["error"]["code"], -32601);
+}
+
+/// Each reference document is a skill of one file: listed with its frontmatter
+/// and digest, got by its `SKILL.md` URI, and read through `resources/read`
+/// with the bytes the digest covers.
+#[test]
+fn the_reference_documents_are_served_as_skills() {
+    let (_scratch, _runtime, url) = door("skills");
+    let discover = body(&current(
+        &url,
+        "server/discover",
+        serde_json::json!({}),
+        None,
+    ));
+    assert!(
+        discover["result"]["capabilities"]["extensions"]["io.modelcontextprotocol/skills"]
+            .is_object()
+    );
+
+    let list = body(&current(&url, "skills/list", serde_json::json!({}), None))["result"].clone();
+    assert_eq!(list["resultType"], "complete");
+    assert!(list["ttlMs"].as_u64().is_some());
+    let skills = list["skills"].as_array().expect("skills");
+    assert_eq!(skills.len(), prompts::resources::list().len());
+    for skill in skills {
+        let uri = skill["uri"].as_str().expect("a uri");
+        let name = skill["frontmatter"]["name"].as_str().expect("a name");
+        assert_eq!(uri, format!("skill://{name}/SKILL.md"));
+        assert!(skill["frontmatter"]["description"].is_string());
+        let file = &skill["resources"][0];
+        assert_eq!(file["uri"], uri);
+
+        let read = body(&current(
+            &url,
+            "resources/read",
+            serde_json::json!({ "uri": uri }),
+            Some(uri),
+        ));
+        let text = read["result"]["contents"][0]["text"]
+            .as_str()
+            .expect("its text");
+        assert_eq!(file["size"], text.len());
+        let digest: String = <sha2::Sha256 as sha2::Digest>::digest(text.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(file["digest"], format!("sha256:{digest}"));
+
+        let got = body(&current(
+            &url,
+            "skills/get",
+            serde_json::json!({ "uri": uri }),
+            None,
+        ));
+        assert_eq!(got["result"]["skill"], *skill);
+    }
+
+    let missing = body(&current(
+        &url,
+        "skills/get",
+        serde_json::json!({ "uri": "skill://nothing/SKILL.md" }),
+        None,
+    ));
+    assert_eq!(missing["error"]["code"], -32602);
+}
+
+/// A session started before the documents were skills holds their old
+/// addresses, and a read of one is still answered.
+#[test]
+fn a_reference_document_is_still_read_at_its_old_address() {
+    let (_scratch, _runtime, url) = door("legacy-uri");
+    let read = r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"cydonia://resources/markdown"}}"#;
+    let answer = body(&send(&url, read, &[]));
+    assert!(
+        answer["result"]["contents"][0]["text"]
+            .as_str()
+            .expect("its text")
+            .contains("# Cydonia Markdown")
+    );
 }

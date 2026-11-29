@@ -29,12 +29,10 @@ pub const WIDTH: u32 = 1500;
 /// Takes the path of the `content.md`. The first file a directory offers
 /// under [`MARK`] wins — there is only ever one, and a directory holding two
 /// is a directory something else wrote into.
-#[cfg(feature = "fs")]
 pub fn of(content: &Path) -> Option<PathBuf> {
     within(&super::assets(content)).or_else(|| within(content.parent()?))
 }
 
-#[cfg(feature = "fs")]
 fn within(dir: &Path) -> Option<PathBuf> {
     std::fs::read_dir(dir)
         .ok()?
@@ -59,7 +57,6 @@ pub fn path(content: &Path, stem: impl std::fmt::Display, ext: &str) -> PathBuf 
 /// Bring the picture at `source` in as the cover at `to`, no wider than
 /// [`WIDTH`], written in the format `to`'s extension names. An SVG is copied
 /// as it is. The directory is made where it is missing.
-#[cfg(feature = "pictures")]
 pub fn import(source: &Path, to: &Path) -> anyhow::Result<()> {
     if let Some(dir) = to.parent() {
         std::fs::create_dir_all(dir)?;
