@@ -27,14 +27,17 @@ entry card is the same document as in its own pane: editing it on the canvas
 edits the article. **Convert to article** on a text card makes a new article of
 its text and puts a link to it in the card's place.
 
-Text cards and edges take a text size and a colour. A web page card reloads
-when its HTML file is saved, and keeps a development server's hot reload.
+Text cards and edges take a text size and a colour. Any card takes a
+**Shape**: rectangle, rounded, stadium, circle, diamond, hexagon,
+parallelogram or cylinder. A web page card reloads when its HTML file is saved,
+and keeps a development server's hot reload.
 
 ## Edges
 
 An edge joins two cards, from a side of one to a side of the other. It can
 carry a label and a colour, and its direction is nondirectional, one way or
-both ways.
+both ways. **Start mark** and **End mark** set what each end is drawn with:
+nothing, an arrow, a circle or a cross.
 
 ## Arranging
 

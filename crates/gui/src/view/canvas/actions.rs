@@ -9,7 +9,7 @@ use bezel::{
 };
 use canvas::{
     Arrange, CanvasEditor,
-    model::{self, End, TextMode},
+    model::{self, End, Shape, TextMode},
 };
 
 const TEXT_SIZES: [(f32, &str); 7] = [
@@ -28,6 +28,23 @@ const COLORS: [(&str, &str); 6] = [
     ("4", "Green"),
     ("5", "Cyan"),
     ("6", "Purple"),
+];
+
+const SHAPES: [(Shape, &str); 8] = [
+    (Shape::Rect, "Rectangle"),
+    (Shape::Round, "Rounded"),
+    (Shape::Stadium, "Stadium"),
+    (Shape::Circle, "Circle"),
+    (Shape::Diamond, "Diamond"),
+    (Shape::Hexagon, "Hexagon"),
+    (Shape::Parallelogram, "Parallelogram"),
+    (Shape::Cylinder, "Cylinder"),
+];
+const ENDS: [(End, &str); 4] = [
+    (End::None, "None"),
+    (End::Arrow, "Arrow"),
+    (End::Circle, "Circle"),
+    (End::Cross, "Cross"),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -231,6 +248,26 @@ impl CanvasView {
                 })
             }));
             selection.push(menu::submenu("Color", icons::glyph::Palette, colors));
+            if nodes > 0 {
+                selection.push(menu::switch(
+                    "Shape",
+                    icons::shapes::Shapes,
+                    SHAPES
+                        .into_iter()
+                        .map(|(shape, label)| (Some(shape), icons::shapes::Shapes.into(), label))
+                        .collect(),
+                    editor.selection_shape(),
+                    true,
+                    |this: &mut Self, shape, _, cx| {
+                        if let Some(shape) = shape {
+                            this.surface.update(cx, |surface, cx| {
+                                surface
+                                    .update_editor(cx, |editor| editor.set_selection_shape(shape))
+                            });
+                        }
+                    },
+                ));
+            }
             if editor.selected_edge().is_some() {
                 let directions = [
                     ("Nondirectional", End::None, End::None),
@@ -251,6 +288,42 @@ impl CanvasView {
                     icons::arrows::ArrowLeftRight,
                     directions,
                 ));
+                let ends = editor
+                    .selected_edge()
+                    .and_then(|id| editor.canvas().edge(id))
+                    .map(model::Edge::ends);
+                if let Some((start, end)) = ends {
+                    for (name, at_start, current) in
+                        [("Start mark", true, start), ("End mark", false, end)]
+                    {
+                        selection.push(menu::switch(
+                            name,
+                            icons::arrows::ArrowRight,
+                            ENDS.into_iter()
+                                .map(|(end, label)| (end, icons::arrows::ArrowRight.into(), label))
+                                .collect(),
+                            current,
+                            true,
+                            move |this: &mut Self, mark, _, cx| {
+                                this.surface.update(cx, |surface, cx| {
+                                    surface.update_editor(cx, |editor| {
+                                        let Some((from, to)) = editor
+                                            .selected_edge()
+                                            .and_then(|id| editor.canvas().edge(id))
+                                            .map(model::Edge::ends)
+                                        else {
+                                            return;
+                                        };
+                                        match at_start {
+                                            true => editor.set_connection_ends(mark, to),
+                                            false => editor.set_connection_ends(from, mark),
+                                        }
+                                    })
+                                });
+                            },
+                        ));
+                    }
+                }
             }
             if nodes >= 2 {
                 let operations = [

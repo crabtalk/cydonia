@@ -73,3 +73,18 @@ opt-level = "z"
 lto = "fat"
 codegen-units = 1
 strip = "symbols"
+
+[patch.crates-io]
+bezel = { path = "../bezel/.cydonia/worktrees/whiteboard/crates/bezel" }
+bezel-agent = { path = "../bezel/.cydonia/worktrees/whiteboard/crates/agent" }
+bezel-browser = { path = "../bezel/.cydonia/worktrees/whiteboard/crates/browser" }
+bezel-canvas = { path = "../bezel/.cydonia/worktrees/whiteboard/crates/canvas" }
+bezel-editor = { path = "../bezel/.cydonia/worktrees/whiteboard/crates/editor" }
+bezel-icons = { path = "../bezel/.cydonia/worktrees/whiteboard/crates/icons" }
+bezel-markdown = { path = "../bezel/.cydonia/worktrees/whiteboard/crates/markdown" }
+bezel-mermaid = { path = "../bezel/.cydonia/worktrees/whiteboard/crates/mermaid" }
+bezel-motion = { path = "../bezel/.cydonia/worktrees/whiteboard/crates/motion" }
+bezel-syntax = { path = "../bezel/.cydonia/worktrees/whiteboard/crates/syntax" }
+bezel-terminal = { path = "../bezel/.cydonia/worktrees/whiteboard/crates/terminal" }
+bezel-theme = { path = "../bezel/.cydonia/worktrees/whiteboard/crates/theme" }
+bezel-ui = { path = "../bezel/.cydonia/worktrees/whiteboard/crates/ui" }

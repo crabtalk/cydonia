@@ -23,8 +23,10 @@ Each node needs a unique nonempty `id`, a `type`, integer `x`, `y`, `width`,
 and `height`. Dimensions must be positive. Standard types are `text` (`text`
 contains Markdown), `file` (`file` is a path relative to the project), `link`
 (`url`), and `group` (`label`, optional `background` and `backgroundStyle`).
-Colors are `1` through `6` or a hex color. Keep unknown fields on existing
-nodes and edges.
+Colors are `1` through `6` or a hex color. Any node accepts `shape`, its
+outline: `rect` (the default), `round`, `stadium`, `circle`, `diamond`,
+`hexagon`, `parallelogram` or `cylinder`; a flowchart's decision is a
+`diamond` text node. Keep unknown fields on existing nodes and edges.
 
 Text nodes accept `textMode`: `label` for unboxed annotations that grow in
 height as text wraps, or `card` (the default) for document cards. Text nodes and
@@ -49,8 +51,9 @@ that workflow.
 
 An edge has a unique nonempty `id`, `fromNode`, and `toNode`. Both nodes must
 exist after the edit. Optional `fromSide` and `toSide` are `top`, `right`,
-`bottom`, or `left`; `fromEnd` and `toEnd` are `none` or `arrow`. Edges can carry
-`label` and `color`.
+`bottom`, or `left`; `fromEnd` and `toEnd` are `none`, `arrow`, `circle` or
+`cross`, and default to `none` and `arrow`. Edges can carry `label` and
+`color`.
 
 Do not edit managed canvas files directly. The tools save through the shared
 backend with concurrency checks and notify open views through the project watch.

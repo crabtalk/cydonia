@@ -93,8 +93,13 @@ fn replacing_a_node_keeps_its_stacking_position_and_other_graph_fields() {
         Some(scratch.path()),
     ));
     let named = format!("#{}", made["number"]);
+    let mut shaped = node("b", 300);
+    shaped["shape"] = json!("diamond");
     let added = structured(server.call("canvas_edit", json!({
-        "canvas": named, "version": made["version"], "edit": {"nodes": [node("a", 0), node("b", 300)]}
+        "canvas": named, "version": made["version"], "edit": {
+            "nodes": [node("a", 0), shaped],
+            "edges": [{"id": "e", "fromNode": "a", "toNode": "b", "fromEnd": "circle", "toEnd": "cross"}]
+        }
     }), Some(scratch.path())));
     let moved = structured(server.call(
         "canvas_edit",
@@ -106,4 +111,7 @@ fn replacing_a_node_keeps_its_stacking_position_and_other_graph_fields() {
     assert_eq!(moved["document"]["nodes"][0]["id"], "a");
     assert_eq!(moved["document"]["nodes"][0]["x"], 100);
     assert_eq!(moved["document"]["nodes"][1], added["document"]["nodes"][1]);
+    assert_eq!(moved["document"]["nodes"][1]["shape"], "diamond");
+    assert_eq!(moved["document"]["edges"][0]["fromEnd"], "circle");
+    assert_eq!(moved["document"]["edges"][0]["toEnd"], "cross");
 }
