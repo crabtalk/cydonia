@@ -34,6 +34,8 @@ const FRAME_GUTTER: i64 = 120;
 const MIN_ZOOM: f32 = 0.02;
 /// What one zoom in multiplies the zoom by.
 const ZOOM_STEP: f32 = 2.;
+/// The zoom below which an artboard's title row drops its buttons.
+const BUTTONS_ZOOM: f32 = 0.12;
 
 /// Where the canvas last drew its cells: how far apart columns are, and each
 /// row shown, top down, by the row it is and where its top is.
@@ -335,38 +337,40 @@ impl DesignView {
             .size_full()
             .relative()
             .child(body)
-            .child(
-                web::frame_header(title, cx)
-                    .w(header_width)
-                    .child(
-                        theme
-                            .icon_button(icons::arrows::Maximize2, ButtonStyle::Ghost, None)
-                            .id("artboard-expand")
-                            .w(px(22.))
-                            .flex_none()
-                            .tooltip(|window, cx| Tooltip::text("Expand artboard", window, cx))
-                            .on_click(move |_, window, cx| {
-                                let _ = expand
-                                    .update(cx, |view, cx| view.expand(id.clone(), window, cx));
-                            }),
-                    )
-                    .child(
-                        theme
-                            .icon_button(icons::arrows::ExternalLink, ButtonStyle::Ghost, None)
-                            .id("artboard-browser")
-                            .w(px(22.))
-                            .flex_none()
-                            .tooltip(|window, cx| Tooltip::text("Open in browser", window, cx))
-                            .on_click(move |_, _, cx| {
-                                if let Some(url) = external
-                                    .upgrade()
-                                    .and_then(|view| view.read(cx).page_url(&browsed, cx))
-                                {
-                                    cx.open_url(&url);
-                                }
-                            }),
-                    ),
-            )
+            .child(web::frame_header(title, cx).w(header_width).when(
+                card.zoom >= BUTTONS_ZOOM,
+                |header| {
+                    header
+                        .child(
+                            theme
+                                .icon_button(icons::arrows::Maximize2, ButtonStyle::Ghost, None)
+                                .id("artboard-expand")
+                                .w(px(22.))
+                                .flex_none()
+                                .tooltip(|window, cx| Tooltip::text("Expand artboard", window, cx))
+                                .on_click(move |_, window, cx| {
+                                    let _ = expand
+                                        .update(cx, |view, cx| view.expand(id.clone(), window, cx));
+                                }),
+                        )
+                        .child(
+                            theme
+                                .icon_button(icons::arrows::ExternalLink, ButtonStyle::Ghost, None)
+                                .id("artboard-browser")
+                                .w(px(22.))
+                                .flex_none()
+                                .tooltip(|window, cx| Tooltip::text("Open in browser", window, cx))
+                                .on_click(move |_, _, cx| {
+                                    if let Some(url) = external
+                                        .upgrade()
+                                        .and_then(|view| view.read(cx).page_url(&browsed, cx))
+                                    {
+                                        cx.open_url(&url);
+                                    }
+                                }),
+                        )
+                },
+            ))
             .into_any_element()
     }
 
