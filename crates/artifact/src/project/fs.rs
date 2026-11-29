@@ -30,7 +30,7 @@ use std::{
     collections::HashSet,
     io::{Read as _, Seek as _, SeekFrom, Write as _},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 use url::Url;
 
@@ -61,24 +61,20 @@ const REPLACED: &str = "v0_1_26";
 const SESSIONS: &str = "sessions";
 
 /// A project on this disk.
+#[derive(Clone)]
 pub struct Project {
     root: PathBuf,
-    /// The entry registry, opened on the first number asked for and kept for
-    /// this value's lifetime. A clone opens its own.
-    registry: Mutex<Option<entry::Registry>>,
-}
-
-impl Clone for Project {
-    fn clone(&self) -> Self {
-        Self::new(self.root.clone())
-    }
+    /// The entry registry, opened on the first number asked for and kept
+    /// while this value or a clone of it lives. Clones share the one
+    /// connection.
+    registry: Arc<Mutex<Option<entry::Registry>>>,
 }
 
 impl Project {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self {
             root: root.into(),
-            registry: Mutex::new(None),
+            registry: Arc::new(Mutex::new(None)),
         }
     }
 
