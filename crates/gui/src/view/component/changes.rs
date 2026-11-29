@@ -1,8 +1,11 @@
-//! Session Git changes panel with background polling while visible.
+//! Session Git changes panel, read again when the repository changes.
 
-use crate::model::git::{
-    self, Change, Repository,
-    preview::{Kind, Preview},
+use crate::model::{
+    git::{
+        self, Change, Repository, Watched,
+        preview::{Kind, Preview},
+    },
+    watch,
 };
 use bezel::{
     gpui::{
@@ -18,7 +21,7 @@ use bezel::{
         widgets::Layout as _,
     },
 };
-use std::{collections::HashSet, ops::Range, path::PathBuf, sync::Arc, time::Duration};
+use std::{collections::HashSet, ops::Range, path::PathBuf, sync::Arc};
 
 pub struct OpenFile(pub PathBuf);
 impl gpui::EventEmitter<OpenFile> for Changes {}
@@ -41,26 +44,14 @@ pub struct Changes {
     files_scroll: UniformListScrollHandle,
     diff_scroll: UniformListScrollHandle,
     load: Option<Task<()>>,
-    _poll: Task<()>,
+    /// The directory the watches below are on: the repository's root, or
+    /// the working directory while it is in none.
+    watching: Option<PathBuf>,
+    _watches: Vec<Task<()>>,
 }
 
 impl Changes {
     pub fn new(cwd: PathBuf, cx: &mut Context<Self>) -> Self {
-        let poll = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(3)).await;
-                if this
-                    .update(cx, |this, cx| {
-                        if !this.loading {
-                            this.refresh(cx);
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
         let mut this = Self {
             cwd,
             repository: None,
@@ -79,22 +70,50 @@ impl Changes {
             files_scroll: UniformListScrollHandle::new(),
             diff_scroll: UniformListScrollHandle::new(),
             load: None,
-            _poll: poll,
+            watching: None,
+            _watches: Vec::new(),
         };
         this.refresh(cx);
         this
+    }
+
+    /// Read the repository again whenever something its status reads moves:
+    /// see [`Watched`]. Outside a repository, whenever one is made.
+    fn watch(&mut self, root: PathBuf, watched: Option<Watched>, cx: &mut Context<Self>) {
+        let moved = |this: &mut Self, _: Vec<PathBuf>, cx: &mut Context<Self>| this.refresh(cx);
+        self._watches = match watched {
+            Some(watched) => vec![
+                watch::tree::pump(watched.git_dir.clone(), Watched::in_git_dir, moved, cx),
+                watch::tree::pump(root.clone(), move |path| watched.in_root(path), moved, cx),
+            ],
+            None => vec![watch::tree::pump(
+                root.clone(),
+                |path| path.starts_with(".git"),
+                moved,
+                cx,
+            )],
+        };
+        self.watching = Some(root);
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let cwd = self.cwd.clone();
         let selected = self.selected.clone();
         let previous = self.preview.clone();
+        let watching = self.watching.clone();
         self.loading = true;
         self.load = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
                     let repository = git::status(&cwd)?;
+                    let root = repository.as_ref().map_or(cwd.as_path(), |repo| &repo.root);
+                    let rewatch = (watching.as_deref() != Some(root)).then(|| {
+                        let watched = repository
+                            .as_ref()
+                            .and_then(|repo| Watched::of(&repo.root).ok());
+                        (root.to_path_buf(), watched)
+                    });
                     let selected = repository.as_ref().and_then(|repo| {
                         selected
                             .and_then(|selected| {
@@ -114,14 +133,22 @@ impl Changes {
                         },
                         _ => Arc::default(),
                     };
-                    anyhow::Ok((repository, selected, preview))
+                    anyhow::Ok((repository, selected, preview, rewatch))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.loading = false;
+                let mut changed = !this.ready;
                 this.ready = true;
                 match result {
-                    Ok((repository, selected, preview)) => {
+                    Ok((repository, selected, preview, rewatch)) => {
+                        if let Some((root, watched)) = rewatch {
+                            this.watch(root, watched, cx);
+                        }
+                        changed |= this.repository != repository
+                            || this.selected != selected
+                            || !Arc::ptr_eq(&this.preview, &preview)
+                            || this.error.is_some();
                         if this.selected != selected {
                             this.diff_scroll = UniformListScrollHandle::new();
                             this.collapsed.clear();
@@ -136,7 +163,9 @@ impl Changes {
                         this.error = None;
                     }
                     Err(error) => {
-                        this.error = Some(error.to_string());
+                        let error = error.to_string();
+                        changed |= this.error.as_ref() != Some(&error);
+                        this.error = Some(error);
                         this.repository = None;
                         this.selected = None;
                         this.preview = Arc::default();
@@ -144,10 +173,14 @@ impl Changes {
                         this.wrapped.clear();
                     }
                 }
-                cx.notify();
+                if changed {
+                    cx.notify();
+                }
             });
         }));
-        cx.notify();
+        if !self.ready {
+            cx.notify();
+        }
     }
 
     fn file_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -208,6 +241,7 @@ impl Changes {
                     this.collapsed.clear();
                     this.diff_scroll = UniformListScrollHandle::new();
                     this.refresh(cx);
+                    cx.notify();
                 }
             }))
             .into_any_element()

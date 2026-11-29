@@ -1,6 +1,6 @@
 //! Project-root file navigation, loaded off the UI thread.
 
-use crate::model::disk;
+use crate::model::{disk, watch};
 use bezel::{
     gpui::{
         self, Context, Entity, EventEmitter, Focusable, Render, Subscription, Task,
@@ -15,13 +15,12 @@ use bezel::{
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 gpui::actions!(file_tree, [ToggleFilter]);
 
 pub struct Open(pub PathBuf);
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Entry {
     path: PathBuf,
     directory: bool,
@@ -108,33 +107,19 @@ pub struct Files {
     scroll: UniformListScrollHandle,
     _filter: Subscription,
     load: Option<Task<()>>,
-    _poll: Task<()>,
+    _watch: Task<()>,
 }
 impl EventEmitter<Open> for Files {}
 
 impl Files {
     pub fn new(root: PathBuf, cx: &mut Context<Self>) -> Self {
         let filter = cx.new(|cx| TextField::new(cx).with_placeholder("Filter files…"));
-        let watch = cx.subscribe(&filter, |this, _, event: &FieldEvent, cx| {
+        let filtered = cx.subscribe(&filter, |this, _, event: &FieldEvent, cx| {
             if matches!(event, FieldEvent::Changed(_)) {
                 this.refresh(cx);
             }
         });
-        let poll = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(3)).await;
-                if this
-                    .update(cx, |this, cx| {
-                        if !this.loading {
-                            this.refresh(cx);
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
+        let watch = watch::tree::pump(root.clone(), |_| true, Self::moved, cx);
         let mut this = Self {
             root,
             focus: cx.focus_handle(),
@@ -147,9 +132,9 @@ impl Files {
             loading: false,
             truncated: false,
             scroll: UniformListScrollHandle::new(),
-            _filter: watch,
+            _filter: filtered,
             load: None,
-            _poll: poll,
+            _watch: watch,
         };
         this.refresh(cx);
         this
@@ -167,6 +152,19 @@ impl Files {
         cx.notify();
     }
 
+    /// Read the tree again when a path that moved is in a directory it shows,
+    /// or, while it is filtered, anywhere.
+    fn moved(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let filtered = !self.filter.read(cx).content().is_empty();
+        let shown = |path: &PathBuf| {
+            let dir = self.root.join(path.parent().unwrap_or(Path::new("")));
+            dir == self.root || self.expanded.contains(&dir)
+        };
+        if paths.is_empty() || filtered || paths.iter().any(shown) {
+            self.refresh(cx);
+        }
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let root = self.root.clone();
         let expanded = self.expanded.clone();
@@ -180,18 +178,31 @@ impl Files {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.loading = false;
+                let mut changed = this.entries.is_empty();
                 match result {
                     Ok((entries, truncated)) => {
+                        changed |= this.entries != entries
+                            || this.truncated != truncated
+                            || this.error.is_some();
                         this.entries = entries;
                         this.truncated = truncated;
                         this.error = None;
                     }
-                    Err(error) => this.error = Some(error.to_string()),
+                    Err(error) => {
+                        let error = error.to_string();
+                        changed |= this.error.as_ref() != Some(&error);
+                        this.error = Some(error);
+                    }
                 }
-                cx.notify();
+                if changed {
+                    cx.notify();
+                }
             });
         }));
-        cx.notify();
+        // "Loading files…" stands in for a tree with nothing in it yet.
+        if self.entries.is_empty() {
+            cx.notify();
+        }
     }
 
     pub fn reveal(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
@@ -210,6 +221,7 @@ impl Files {
         }
         self.selected = path;
         self.refresh(cx);
+        cx.notify();
     }
 }
 impl Focusable for Files {
@@ -320,6 +332,7 @@ impl Render for Files {
                                                 }
                                             });
                                             this.refresh(cx);
+                                            cx.notify();
                                         } else {
                                             cx.emit(Open(entry.path.clone()));
                                         }

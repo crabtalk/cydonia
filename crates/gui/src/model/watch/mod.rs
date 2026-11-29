@@ -135,3 +135,4 @@ impl Watch {
 }
 
 pub mod path;
+pub mod tree;

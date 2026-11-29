@@ -21,6 +21,17 @@ impl Drop for Tree {
     }
 }
 
+/// The same tree as [`Tree`], held in a [`disk::Memory`] the app reads.
+fn held(cx: &mut gpui::TestAppContext) -> (PathBuf, std::sync::Arc<disk::Memory>) {
+    let root = PathBuf::from("/project");
+    let memory = std::sync::Arc::new(disk::Memory::default());
+    memory.write(&root.join("README.md"), b"# Project");
+    memory.write(&root.join("src/ui/view.rs"), b"fn main() {}");
+    let files: std::sync::Arc<dyn disk::Files> = memory.clone();
+    cx.update(|cx| <dyn disk::Files>::install(files, cx));
+    (root, memory)
+}
+
 #[test]
 fn starts_at_root_and_only_expands_requested_folders() {
     let tree = Tree::new();
@@ -57,14 +68,14 @@ fn folder_symlinks_do_not_recurse_outside_the_project() {
 
 #[gpui::test]
 fn file_tree_renders_and_reveals_selected_file(cx: &mut gpui::TestAppContext) {
-    let tree = Tree::new();
+    let (root, _memory) = held(cx);
     cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
-    let window = cx.add_window(|_, cx| Files::new(tree.0.clone(), cx));
+    let window = cx.add_window(|_, cx| Files::new(root.clone(), cx));
     window
         .update(cx, |files, _, cx| {
-            files.reveal(Some(tree.0.join("src/ui/view.rs")), cx);
-            assert!(files.expanded.contains(&tree.0.join("src")));
-            assert!(files.expanded.contains(&tree.0.join("src/ui")));
+            files.reveal(Some(root.join("src/ui/view.rs")), cx);
+            assert!(files.expanded.contains(&root.join("src")));
+            assert!(files.expanded.contains(&root.join("src/ui")));
         })
         .unwrap();
     let visual = gpui::VisualTestContext::from_window(window.into(), cx);
@@ -74,12 +85,12 @@ fn file_tree_renders_and_reveals_selected_file(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn command_f_toggles_filter_and_clears_it_on_close(cx: &mut gpui::TestAppContext) {
-    let tree = Tree::new();
+    let (root, _memory) = held(cx);
     cx.update(|cx| {
         Theme::install(bezel::theme::Appearance::Light, cx);
         cx.bind_keys([gpui::KeyBinding::new("cmd-f", ToggleFilter, None)]);
     });
-    let window = cx.add_window(|_, cx| Files::new(tree.0.clone(), cx));
+    let window = cx.add_window(|_, cx| Files::new(root.clone(), cx));
     window
         .update(cx, |files, window, cx| {
             assert!(!files.filter_open);
@@ -109,4 +120,33 @@ fn command_f_toggles_filter_and_clears_it_on_close(cx: &mut gpui::TestAppContext
             assert!(files.filter.read(cx).content().is_empty())
         })
         .unwrap();
+}
+
+#[gpui::test]
+fn a_file_written_into_a_shown_folder_is_listed(cx: &mut gpui::TestAppContext) {
+    let (root, memory) = held(cx);
+    let tree = cx.new(|cx| Files::new(root.clone(), cx));
+    cx.run_until_parked();
+    let listed = |cx: &mut gpui::TestAppContext| {
+        tree.read_with(cx, |tree, _| {
+            tree.entries
+                .iter()
+                .map(|entry| entry.path.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(listed(cx), vec![root.join("src"), root.join("README.md")]);
+
+    memory.write(&root.join("NOTES.md"), b"notes");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(
+        listed(cx),
+        vec![
+            root.join("src"),
+            root.join("NOTES.md"),
+            root.join("README.md")
+        ]
+    );
 }
