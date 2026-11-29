@@ -469,3 +469,46 @@ fn a_table_exports_as_a_typed_workbook() {
     assert!(sheet.contains("<pane"), "{sheet}");
     std::fs::remove_dir_all(path).unwrap();
 }
+
+#[test]
+fn a_select_column_offers_the_values_its_cells_hold() {
+    let path = std::env::temp_dir().join(format!("cydonia-select-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&path);
+    let mut data = Data::open(&Home::App(path.clone())).unwrap();
+    let key = data
+        .create(
+            "Atlas",
+            None,
+            &[Column {
+                name: "Kind".into(),
+                kind: ColType::Select,
+            }],
+            None,
+        )
+        .unwrap()
+        .key;
+    data.write_option(&key, "Kind", None, "Workspace").unwrap();
+    let row = |kind: &str| {
+        serde_json::json!({ "Kind": kind })
+            .as_object()
+            .unwrap()
+            .clone()
+    };
+    data.insert(&key, &[row("Agents"), row("Workspace"), row("Agents")])
+        .unwrap();
+
+    let options = |data: &Data| {
+        data.table(&key).unwrap().column_layout.settings["Kind"]
+            .select_options
+            .clone()
+    };
+    assert_eq!(options(&data), ["Workspace", "Agents"]);
+
+    // A value no option named is renamed like one that was added.
+    data.write_option(&key, "Kind", Some("Agents"), "Agent")
+        .unwrap();
+    assert_eq!(options(&data), ["Workspace", "Agent"]);
+    let page = data.read(&key, None, false, 10, 0).unwrap();
+    assert!(page.rows.iter().all(|row| row.cells[0] != "Agents"));
+    std::fs::remove_dir_all(path).unwrap();
+}

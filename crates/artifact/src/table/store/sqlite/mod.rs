@@ -206,12 +206,13 @@ impl Data {
                 None::<String>,
             )
         });
+        let columns = columns_of(&self.reader, key)?;
         Ok(Table {
             number: self
                 .project()
                 .and_then(|project| entry::number(project, Kind::Table, key).ok()),
-            columns: columns_of(&self.reader, key)?,
-            column_layout: columns::layout(&self.reader, key)?,
+            column_layout: columns::layout_offering_values(&self.reader, key, &columns)?,
+            columns,
             rows: self.reader.query_row(
                 &format!("SELECT count(*) FROM {}", table::quote(key)),
                 [],
