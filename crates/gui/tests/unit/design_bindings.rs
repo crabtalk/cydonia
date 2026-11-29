@@ -33,11 +33,11 @@ fn design_tool_and_zoom_keys_yield_to_text_fields() {
     let text = KeyContext::parse(KEY_CONTEXT).unwrap();
 
     let zoom = if cfg!(target_os = "macos") {
-        ["cmd-=", "cmd--"]
+        ["cmd-=", "cmd--", "cmd-0"]
     } else {
-        ["ctrl-=", "ctrl--"]
+        ["ctrl-=", "ctrl--", "ctrl-0"]
     };
-    for key in zoom.into_iter().chain(["shift-1", "shift-0", "v", "h"]) {
+    for key in zoom.into_iter().chain(["shift-1", "v", "h"]) {
         let input = [Keystroke::parse(key).unwrap()];
         assert_eq!(
             keymap

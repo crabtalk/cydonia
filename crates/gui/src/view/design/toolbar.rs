@@ -1,26 +1,18 @@
 use crate::view::{
-    design::{
-        ActualSize, CONTEXT, DesignMenu, DesignView, FitArtboards, GUTTER, Tool, ZOOM_LEVELS, Zoom,
-        ZoomIn, ZoomOut,
-    },
+    design::{DesignMenu, DesignView, GUTTER, Tool},
     kit::{
-        canvas::TOOL_PADDING,
-        menu::{self, MenuHost as _},
+        canvas,
+        menu::MenuHost as _,
         web::{self, ViewportLook as _},
     },
 };
 use artifact::{design::Design, web::Viewport};
 use bezel::{
-    gpui::{
-        Context, CursorStyle, Div, Entity, MouseButton, MouseDownEvent, MouseMoveEvent,
-        MouseUpEvent, Render, ScrollEvent, WeakEntity, Window, div, prelude::*, px,
-    },
+    gpui::{Context, Div, Entity, Render, WeakEntity, Window, div, prelude::*, px},
     theme::{Glass, SurfaceStyle, Theme},
     ui::{
         context_menu::{ContextMenu, Place},
-        icons,
-        menu::Item,
-        surface,
+        icons, surface,
         tooltip::Tooltip,
         widgets::{ButtonStyle, Buttons as _, Controls as _},
     },
@@ -165,7 +157,7 @@ impl DesignView {
                     cx.listener(move |this, _, window, cx| this.expand(id.clone(), window, cx)),
                 )
             });
-        tool_row().child(all).child(one)
+        canvas::tool_row().child(all).child(one)
     }
 
     /// The tools, floating at the bottom middle.
@@ -215,9 +207,9 @@ impl DesignView {
             .id("design-new-artboard")
             .tooltip(|window, cx| Tooltip::text("New artboard", window, cx))
             .on_click(cx.listener(|this, _, window, cx| this.new_artboard(window, cx)));
-        tool_row()
+        canvas::tool_row()
             .children(tools)
-            .child(div().w(px(1.)).h(px(16.)).mx(px(4.)).bg(theme.border))
+            .child(canvas::tool_divider(theme))
             .child(add)
     }
 
@@ -245,18 +237,11 @@ impl DesignView {
                         SurfaceStyle::Glass(Glass::Regular),
                         move |theme, _, cx| {
                             view.update(cx, |this, cx| {
-                                let zoom = theme
-                                    .select_trigger_with(None::<Div>, percent(this.scale(cx)))
-                                    .id("design-zoom")
-                                    .rounded(px(Theme::surface_radius()))
-                                    .border_0()
-                                    .py(px(0.))
-                                    .h(px(Theme::BUTTON_HEIGHT + 4.))
-                                    .w(px(76.))
-                                    .tooltip(|window, cx| Tooltip::text("Zoom", window, cx))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.toggle_zoom_menu(window, cx)
-                                    }));
+                                let zoom =
+                                    canvas::zoom_button("design-zoom", theme, this.scale(cx))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.toggle_zoom_menu(window, cx)
+                                        }));
                                 this.menu_trigger(zoom, DesignMenu::Zoom, cx)
                             })
                         },
@@ -265,106 +250,13 @@ impl DesignView {
             )
     }
 
-    /// Over the design while the hand is the tool: a drag or a wheel pans,
-    /// and nothing under it takes the press.
-    pub(super) fn hand(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let grabbing = self.pan_from.is_some();
-        div()
-            .id("design-hand")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .map(|el| match grabbing {
-                true => el.cursor(CursorStyle::ClosedHand),
-                false => el.cursor(CursorStyle::OpenHand),
-            })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                    this.pan_from = Some(event.position);
-                    cx.notify();
-                }),
-            )
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                let Some(from) = this.pan_from else { return };
-                if event.pressed_button != Some(MouseButton::Left) {
-                    this.pan_from = None;
-                    cx.notify();
-                    return;
-                }
-                this.pan_from = Some(event.position);
-                this.pan(event.position - from, cx);
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, cx| {
-                    this.pan_from = None;
-                    cx.notify();
-                }),
-            )
-            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
-                this.pan(event.delta.pixel_delta(window.line_height()), cx);
-            }))
-    }
-
     fn toggle_zoom_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.toggle_menu(
             DesignMenu::Zoom,
             Place::BelowEnd,
-            |_, window, cx| {
-                let zoom = |zoom| {
-                    move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                        this.zoom(zoom, window, cx)
-                    }
-                };
-                let mut rows = vec![
-                    menu::row(
-                        Item::action("Zoom in").with_shortcut_in(&ZoomIn, CONTEXT, window, cx),
-                        zoom(Zoom::In),
-                    ),
-                    menu::row(
-                        Item::action("Zoom out").with_shortcut_in(&ZoomOut, CONTEXT, window, cx),
-                        zoom(Zoom::Out),
-                    ),
-                    menu::row(
-                        Item::action("Zoom to fit").with_shortcut_in(
-                            &FitArtboards,
-                            CONTEXT,
-                            window,
-                            cx,
-                        ),
-                        zoom(Zoom::Fit),
-                    ),
-                    menu::row(Item::Separator, |_: &mut Self, _, _| {}),
-                ];
-                rows.extend(ZOOM_LEVELS.map(|level| {
-                    let item = Item::action(format!("Zoom to {}", percent(level)));
-                    let item = match level == 1. {
-                        true => item.with_shortcut_in(&ActualSize, CONTEXT, window, cx),
-                        false => item,
-                    };
-                    menu::row(item, zoom(Zoom::To(level)))
-                }));
-                rows
-            },
+            |_, window, cx| canvas::zoom_rows(Self::zoom, window, cx),
             window,
             cx,
         );
     }
-}
-
-/// The padded row a glass tool group lays its buttons in.
-fn tool_row() -> Div {
-    div()
-        .rounded(px(Theme::surface_radius()))
-        .flex()
-        .flex_row()
-        .items_center()
-        .p(px(TOOL_PADDING + 1.))
-        .gap(px(2.))
-}
-
-/// A scale as the zoom reads it.
-fn percent(scale: f32) -> String {
-    format!("{}%", (scale * 100.).round())
 }

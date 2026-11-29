@@ -9,7 +9,7 @@ use crate::{
             toolbar::ViewportButton,
         },
         kit::{
-            canvas as canvas_kit,
+            canvas::{self as canvas_kit, Zoom},
             menu::{self, Act, MenuHost},
             rename::{Rename, Renaming},
         },
@@ -41,7 +41,7 @@ use bezel::{
     },
 };
 use browser::{WebView, WebViewEvent};
-use canvas::{CanvasView as Surface, Document, Opening};
+use canvas::{CONTEXT as CANVAS, CanvasView as Surface, Document, Opening, keys};
 use std::{collections::HashMap, path::Path, time::Duration};
 
 pub(crate) mod preview;
@@ -55,38 +55,27 @@ const ZOOM_SETTLE: Duration = Duration::from_millis(150);
 /// canvas's does its zoom.
 const MAGNIFICATION_STEP: f32 = 2.;
 /// The scales the zoom menu offers by name.
-const ZOOM_LEVELS: [f32; 3] = [0.5, 1., 2.];
 const MAX_MAGNIFICATION: f32 = 8.;
 const PAN_EVAL: Duration = Duration::from_secs(1);
 
-actions!(
-    design_view,
-    [
-        Back,
-        ZoomIn,
-        ZoomOut,
-        FitArtboards,
-        ActualSize,
-        SelectTool,
-        HandTool
-    ]
-);
+actions!(design_view, [Back, SelectTool, HandTool]);
 
 pub(crate) fn bindings() -> Vec<KeyBinding> {
     let predicate = format!("{CONTEXT} && !{KEY_CONTEXT}");
     let predicate = Some(predicate.as_str());
-    let [zoom_in, zoom_in_plus, zoom_out] = if cfg!(target_os = "macos") {
-        ["cmd-=", "cmd-+", "cmd--"]
+    let [zoom_in, zoom_out, actual] = if cfg!(target_os = "macos") {
+        ["cmd-=", "cmd--", "cmd-0"]
     } else {
-        ["ctrl-=", "ctrl-+", "ctrl--"]
+        ["ctrl-=", "ctrl--", "ctrl-0"]
     };
+    // The canvas's own zoom, bound here too for an expanded artboard, where
+    // the canvas is not on screen to take it.
     vec![
         KeyBinding::new("escape", Back, predicate),
-        KeyBinding::new(zoom_in, ZoomIn, predicate),
-        KeyBinding::new(zoom_in_plus, ZoomIn, predicate),
-        KeyBinding::new(zoom_out, ZoomOut, predicate),
-        KeyBinding::new("shift-1", FitArtboards, predicate),
-        KeyBinding::new("shift-0", ActualSize, predicate),
+        KeyBinding::new(zoom_in, keys::ZoomIn, predicate),
+        KeyBinding::new(zoom_out, keys::ZoomOut, predicate),
+        KeyBinding::new("shift-1", keys::Fit, predicate),
+        KeyBinding::new(actual, keys::ResetZoom, predicate),
         KeyBinding::new("v", SelectTool, predicate),
         KeyBinding::new("h", HandTool, predicate),
     ]
@@ -144,15 +133,6 @@ pub(crate) enum DesignMenu {
     Artboard(String),
     /// The whole design's, right-pressed on the background.
     Design,
-}
-
-#[derive(Clone, Copy)]
-enum Zoom {
-    In,
-    Out,
-    Fit,
-    /// To this scale of the artboard's own pixels.
-    To(f32),
 }
 
 struct Detail {
@@ -378,11 +358,11 @@ impl DesignView {
             ),
             menu::row(Item::Separator, |_: &mut Self, _, _| {}),
             menu::row(
-                Item::action("Zoom to fit").with_shortcut_in(&FitArtboards, CONTEXT, window, cx),
+                Item::action("Zoom to fit").with_shortcut_in(&keys::Fit, CANVAS, window, cx),
                 zoom(Zoom::Fit),
             ),
             menu::row(
-                Item::action("Actual size").with_shortcut_in(&ActualSize, CONTEXT, window, cx),
+                Item::action("Actual size").with_shortcut_in(&keys::ResetZoom, CANVAS, window, cx),
                 zoom(Zoom::To(1.)),
             ),
             menu::row(Item::Separator, |_: &mut Self, _, _| {}),
@@ -612,32 +592,6 @@ impl DesignView {
         }
         self.tool = tool;
         cx.notify();
-    }
-
-    /// Moves what is shown with the pointer by `delta`: the open artboard's
-    /// page, or the canvas.
-    fn pan(&mut self, delta: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
-        let Some(browser) = self.open_browser() else {
-            self.surface.update(cx, |surface, cx| {
-                surface.update_editor(cx, |editor| {
-                    editor.pan_by(delta.x.as_f32(), delta.y.as_f32())
-                })
-            });
-            return;
-        };
-        let scale = self.scale(cx);
-        if scale <= 0. {
-            return;
-        }
-        let script = format!(
-            "scrollBy({}, {})",
-            -delta.x.as_f32() / scale,
-            -delta.y.as_f32() / scale
-        );
-        browser
-            .read(cx)
-            .eval::<serde_json::Value>(&script, PAN_EVAL, cx)
-            .detach();
     }
 
     /// Magnifies the open artboard's page, or zooms the canvas. Fitting the
@@ -871,6 +825,38 @@ impl MenuHost for DesignView {
     }
 }
 
+impl canvas_kit::Pans for DesignView {
+    fn pan_from(&mut self) -> &mut Option<gpui::Point<gpui::Pixels>> {
+        &mut self.pan_from
+    }
+
+    /// Moves what is shown with the pointer by `delta`: the open artboard's
+    /// page, or the canvas.
+    fn pan(&mut self, delta: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+        let Some(browser) = self.open_browser() else {
+            self.surface.update(cx, |surface, cx| {
+                surface.update_editor(cx, |editor| {
+                    editor.pan_by(delta.x.as_f32(), delta.y.as_f32())
+                })
+            });
+            return;
+        };
+        let scale = self.scale(cx);
+        if scale <= 0. {
+            return;
+        }
+        let script = format!(
+            "scrollBy({}, {})",
+            -delta.x.as_f32() / scale,
+            -delta.y.as_f32() / scale
+        );
+        browser
+            .read(cx)
+            .eval::<serde_json::Value>(&script, PAN_EVAL, cx)
+            .detach();
+    }
+}
+
 impl InWindow for DesignView {
     fn root(&self) -> &WeakEntity<Cydonia> {
         &self.root
@@ -1004,16 +990,18 @@ impl Render for DesignView {
             .track_focus(&self.focus)
             .key_context(CONTEXT)
             .on_action(cx.listener(|this, _: &Back, window, cx| this.close_artboard(window, cx)))
-            .on_action(cx.listener(|this, _: &ZoomIn, window, cx| this.zoom(Zoom::In, window, cx)))
             .on_action(
-                cx.listener(|this, _: &ZoomOut, window, cx| this.zoom(Zoom::Out, window, cx)),
+                cx.listener(|this, _: &keys::ZoomIn, window, cx| this.zoom(Zoom::In, window, cx)),
             )
             .on_action(
-                cx.listener(|this, _: &FitArtboards, window, cx| this.zoom(Zoom::Fit, window, cx)),
+                cx.listener(|this, _: &keys::ZoomOut, window, cx| this.zoom(Zoom::Out, window, cx)),
             )
             .on_action(
-                cx.listener(|this, _: &ActualSize, window, cx| this.zoom(Zoom::To(1.), window, cx)),
+                cx.listener(|this, _: &keys::Fit, window, cx| this.zoom(Zoom::Fit, window, cx)),
             )
+            .on_action(cx.listener(|this, _: &keys::ResetZoom, window, cx| {
+                this.zoom(Zoom::To(1.), window, cx)
+            }))
             .on_action(cx.listener(|this, _: &SelectTool, _, cx| this.set_tool(Tool::Select, cx)))
             .on_action(cx.listener(|this, _: &HandTool, _, cx| this.set_tool(Tool::Hand, cx)))
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
@@ -1043,7 +1031,10 @@ impl Render for DesignView {
                     .overflow_hidden()
                     .child(measure)
                     .child(body)
-                    .children((self.active_tool() == Tool::Hand).then(|| self.hand(cx)))
+                    .children(
+                        (self.active_tool() == Tool::Hand)
+                            .then(|| canvas_kit::hand("design-hand", self.pan_from.is_some(), cx)),
+                    )
                     .child(self.view_switch(cx))
                     .child(self.dock(cx))
                     .child(self.corner(window, cx))

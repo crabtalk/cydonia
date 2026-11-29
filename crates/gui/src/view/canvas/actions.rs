@@ -30,7 +30,8 @@ const COLORS: [(&str, &str); 6] = [
     ("6", "Purple"),
 ];
 
-const SHAPES: [(Shape, &str); 8] = [
+/// The outlines a card takes, by name.
+pub(super) const SHAPES: [(Shape, &str); 8] = [
     (Shape::Rect, "Rectangle"),
     (Shape::Round, "Rounded"),
     (Shape::Stadium, "Stadium"),

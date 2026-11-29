@@ -11,6 +11,25 @@ Canvases are on unless `canvases` is off in [Features](../general/features.md).
 A canvas is a file in the project, `.cydonia/canvases/<id>/content.canvas`, in
 the JSON Canvas format.
 
+## Tools
+
+The dock at the bottom of a canvas holds its tools. A tool that puts something
+down takes the next press, then goes back to Select; Esc goes back without
+putting anything down.
+
+| Tool | Key | A press |
+| --- | --- | --- |
+| Select | V | Selects and moves cards |
+| Hand | H | Drags the view anywhere, over cards too |
+| Note | N | A yellow text card: a click puts one down, a drag sizes it |
+| Shape | R | A text card with the outline picked under the tool; press it again to pick |
+| Arrow | A | An edge, dragged from one card to another |
+| Text | T | Plain text where you click |
+| Frame | F | A group dragged out, holding the cards it covers whole |
+
+A read-only canvas shows only Select and Hand. The zoom in the top right
+corner reads the zoom and opens its menu.
+
 ## Cards
 
 | Card | What it holds |

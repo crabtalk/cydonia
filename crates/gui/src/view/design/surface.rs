@@ -3,7 +3,7 @@ use crate::view::{
         DesignView,
         preview::{self, Revision},
     },
-    kit::{rename::Renaming, web},
+    kit::{canvas as canvas_kit, rename::Renaming, web},
 };
 use artifact::{
     design::{Cell, Design},
@@ -30,10 +30,6 @@ use canvas::{
 
 const ARTBOARD: &str = "artboard";
 const FRAME_GUTTER: i64 = 120;
-/// How far the artboards zoom out.
-const MIN_ZOOM: f32 = 0.02;
-/// What one zoom in multiplies the zoom by.
-const ZOOM_STEP: f32 = 2.;
 /// The zoom below which an artboard's title row drops its buttons.
 const BUTTONS_ZOOM: f32 = 0.12;
 
@@ -85,8 +81,8 @@ impl DesignView {
             Surface::for_document(document.clone(), layout::FREE, cx)
                 .with_kinds(kinds)
                 .with_options(canvas::Options {
-                    min_zoom: MIN_ZOOM,
-                    zoom_step: ZOOM_STEP,
+                    min_zoom: canvas_kit::MIN_ZOOM,
+                    zoom_step: canvas_kit::ZOOM_STEP,
                     ..Default::default()
                 })
                 .with_changes(|_, change| match change {

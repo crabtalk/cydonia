@@ -24,7 +24,7 @@ tallest artboard.
 | Select and drag an artboard to another cell | The Select tool (V) |
 | Zoom in, out | ⌘= and ⌘- |
 | Zoom to fit | ⇧1 |
-| Actual size | ⇧0 |
+| Actual size | ⌘0 |
 | Use an artboard's live page | **Expand artboard**; Esc goes back to all of them |
 
 Zoom halves and doubles from 2%. An expanded artboard is its page at the

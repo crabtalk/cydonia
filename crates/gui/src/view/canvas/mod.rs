@@ -6,7 +6,7 @@ use crate::{
     view::{
         canvas::actions::Scope,
         kit::{
-            canvas::{self as canvas_kit, Navigation},
+            canvas::{self as canvas_kit, Zoom},
             menu::MenuHost,
         },
         window::{
@@ -18,12 +18,13 @@ use crate::{
 use artifact::kind::Kind;
 use bezel::{
     gpui::{
-        App, AppContext as _, Context, Entity, FocusHandle, Focusable, StyleRefinement,
-        Subscription, WeakEntity, Window, div, prelude::*, px,
+        self, App, AppContext as _, Context, Entity, FocusHandle, Focusable, KeyBinding,
+        StyleRefinement, Subscription, WeakEntity, Window, actions, div, prelude::*, px,
     },
     theme::{TextStyle, Theme, Typeset},
     ui::{
         context_menu::{ContextMenu, Place},
+        input::KEY_CONTEXT,
         popover::Popup,
         widgets::{Button, Scaffolding as _},
     },
@@ -32,8 +33,9 @@ use canvas::{
     CanvasEditor, CanvasEvent, CanvasView as Surface, Kinds, Snap, handle,
     kind::Sizing,
     layout,
-    model::{self, Node, TextMode},
+    model::{self, Node, Shape, TextMode},
 };
+use chrome::CanvasTool;
 use std::path::PathBuf;
 
 mod actions;
@@ -45,6 +47,8 @@ mod sources;
 mod transfer;
 pub(crate) mod web;
 
+/// How far the zoom stands in from the canvas's top right corner.
+const GUTTER: f32 = 16.;
 const CARD_WIDTH: i64 = 360;
 const CARD_HEIGHT: i64 = 220;
 const GROUP_WIDTH: i64 = 400;
@@ -55,6 +59,31 @@ const TEXT_SIZE: f32 = 24.;
 pub(crate) enum Menu {
     Actions,
     Context,
+    Zoom,
+    /// The outlines under the Shape tool.
+    Shape,
+}
+
+actions!(
+    canvas_tools,
+    [
+        SelectTool, HandTool, NoteTool, ShapeTool, ArrowTool, TextTool, FrameTool
+    ]
+);
+
+/// The dock's tools by their keys, while nothing on the canvas is typed in.
+pub(crate) fn bindings() -> Vec<KeyBinding> {
+    let predicate = format!("{} && !{KEY_CONTEXT}", canvas::keys::idle());
+    let predicate = Some(predicate.as_str());
+    vec![
+        KeyBinding::new("v", SelectTool, predicate),
+        KeyBinding::new("h", HandTool, predicate),
+        KeyBinding::new("n", NoteTool, predicate),
+        KeyBinding::new("r", ShapeTool, predicate),
+        KeyBinding::new("a", ArrowTool, predicate),
+        KeyBinding::new("t", TextTool, predicate),
+        KeyBinding::new("f", FrameTool, predicate),
+    ]
 }
 
 pub(crate) struct CanvasView {
@@ -69,8 +98,15 @@ pub(crate) struct CanvasView {
     _events: Option<Subscription>,
     exporting_image: bool,
     chrome: Entity<chrome::Chrome>,
+    zoom_corner: Entity<chrome::ZoomCorner>,
     error: Option<String>,
     pages: web::Frames,
+    /// The hand is the tool: a drag anywhere pans.
+    hand: bool,
+    /// Where the hand's drag last was.
+    pan_from: Option<gpui::Point<gpui::Pixels>>,
+    /// The outline the Shape tool puts down.
+    shape: Shape,
 }
 
 impl Cydonia {
@@ -159,6 +195,8 @@ impl CanvasView {
                 .with_kinds(kinds)
                 .with_options(canvas::Options {
                     external_drops: true,
+                    min_zoom: canvas_kit::MIN_ZOOM,
+                    zoom_step: canvas_kit::ZOOM_STEP,
                     ..Default::default()
                 })
                 .with_snap(Snap {
@@ -179,7 +217,8 @@ impl CanvasView {
         })
         .detach();
         let owner = cx.entity().downgrade();
-        let chrome = cx.new(|cx| chrome::Chrome::new(owner, &surface, cx));
+        let chrome = cx.new(|cx| chrome::Chrome::new(owner.clone(), &surface, cx));
+        let zoom_corner = cx.new(|cx| chrome::ZoomCorner::new(owner, &surface, cx));
         Self {
             canvas,
             source,
@@ -192,8 +231,12 @@ impl CanvasView {
             _events: None,
             exporting_image: false,
             chrome,
+            zoom_corner,
             error,
             pages,
+            hand: false,
+            pan_from: None,
+            shape: Shape::Rect,
         }
     }
 
@@ -284,7 +327,36 @@ impl CanvasView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        Navigation::apply(&self.surface, command, window, cx);
+        self.surface
+            .update(cx, |surface, cx| surface.update_editor(cx, command));
+        window.focus(&self.surface.focus_handle(cx), cx);
+    }
+
+    /// Take the zoom menu's step `zoom`.
+    fn zoom(&mut self, zoom: Zoom, window: &mut Window, cx: &mut Context<Self>) {
+        self.surface.update(cx, |surface, cx| {
+            surface.update_editor(cx, |editor| match zoom {
+                Zoom::In => editor.zoom_in(),
+                Zoom::Out => editor.zoom_out(),
+                Zoom::Fit => editor.fit(),
+                Zoom::To(scale) => editor.set_zoom(scale),
+            })
+        });
+        window.focus(&self.surface.focus_handle(cx), cx);
+    }
+}
+
+impl canvas_kit::Pans for CanvasView {
+    fn pan_from(&mut self) -> &mut Option<gpui::Point<gpui::Pixels>> {
+        &mut self.pan_from
+    }
+
+    fn pan(&mut self, delta: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+        self.surface.update(cx, |surface, cx| {
+            surface.update_editor(cx, |editor| {
+                editor.pan_by(delta.x.as_f32(), delta.y.as_f32())
+            })
+        });
     }
 }
 
@@ -366,7 +438,31 @@ impl Render for CanvasView {
             .size_full()
             .min_h_0()
             .relative()
+            .on_action(cx.listener(|this, _: &SelectTool, window, cx| {
+                this.use_tool(CanvasTool::Select, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &HandTool, window, cx| {
+                this.use_tool(CanvasTool::Hand, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &NoteTool, window, cx| {
+                this.use_tool(CanvasTool::Note, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShapeTool, window, cx| {
+                this.use_tool(CanvasTool::Shape, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ArrowTool, window, cx| {
+                this.use_tool(CanvasTool::Arrow, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &TextTool, window, cx| {
+                this.use_tool(CanvasTool::Text, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FrameTool, window, cx| {
+                this.use_tool(CanvasTool::Frame, window, cx)
+            }))
             .child(self.surface.clone())
+            .when(self.hand, |view| {
+                view.child(canvas_kit::hand("canvas-hand", self.pan_from.is_some(), cx))
+            })
             .children(self.reference_picker(cx))
             .child(
                 div()
@@ -379,6 +475,13 @@ impl Render for CanvasView {
                             .clone()
                             .cached(StyleRefinement::default().w_full().h(px(chrome::HEIGHT))),
                     ),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(GUTTER))
+                    .right(px(GUTTER))
+                    .child(self.zoom_corner.clone()),
             )
             .when(self.exporting_image, |element| {
                 element.child(
