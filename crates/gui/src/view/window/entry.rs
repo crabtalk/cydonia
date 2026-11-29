@@ -305,6 +305,21 @@ impl Cydonia {
             };
             held.push(export_rows(design, None, Cydonia::export_design));
         }
+        if let Row::Entry {
+            project,
+            showing: Showing::Table(key),
+        } = entry
+        {
+            let table = Entry {
+                project: *project,
+                kind: Kind::Table,
+                id: key.clone(),
+            };
+            held.push(menu::row::<Cydonia>(
+                Item::action("Export as XLSX…").with_icon(icons::arrows::Download),
+                move |this, window, cx| this.export_table(table.clone(), window, cx),
+            ));
+        }
         // Only for an entry still in hand: what is put away is not held at
         // the top of anything.
         if !archived && !app && entry.showing().is_some() {
@@ -776,6 +791,62 @@ impl Cydonia {
                 ),
                 Ok(_) => {}
             });
+        })
+        .detach();
+    }
+}
+
+impl Cydonia {
+    /// Write table `entry` as an `.xlsx` where the person picks, in the order
+    /// it is sorted in on screen, off the main thread. A failure is said in
+    /// the window's error dialog.
+    pub(crate) fn export_table(
+        &mut self,
+        entry: Entry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let workspace = self.workspace.read(cx);
+        let Some(project) = workspace.project(entry.project) else {
+            return;
+        };
+        let Some(table) = workspace.table_entity(&entry).map(|table| table.read(cx)) else {
+            return;
+        };
+        let key = table.record.key.clone();
+        let sort = table
+            .sort
+            .as_ref()
+            .map(|sort| (sort.column.clone(), sort.descending));
+        let name = format!("{}.xlsx", table.record.name.replace(['/', '\\', ':'], "-"));
+        let home = crate::data::Home::Project(project.path.clone());
+        let picked = cx.prompt_for_new_path(&project.path, Some(&name));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(to))) = picked.await else {
+                return;
+            };
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let (column, desc) = sort.unzip();
+                    crate::data::Data::open(&home)?.export_xlsx(
+                        &key,
+                        column.as_deref(),
+                        desc.unwrap_or_default(),
+                        &to,
+                    )
+                })
+                .await;
+            if let Err(error) = result {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.show_error(
+                        "Cannot export table".into(),
+                        format!("{error:#}"),
+                        window,
+                        cx,
+                    )
+                });
+            }
         })
         .detach();
     }

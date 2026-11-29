@@ -34,6 +34,15 @@ extends the selection, as does dragging over cells.
 selected cell; ⌘Z takes back a paste. A block that does not fit in the table is
 refused.
 
+## Exporting
+
+**Export as XLSX** in a table's menu writes it as a workbook for Excel, Numbers
+or Google Sheets: one sheet named after the table, its header row bold and
+frozen, the columns in their order and widths, and the rows in the order the
+table is sorted in. Each cell keeps its type: a number with the column's decimal
+places, a date as a date, a checkbox as TRUE or FALSE, a URL as a link, and a
+choice as its text with the column's options to pick from.
+
 ## Agents
 
 Agents work tables through the `table_*` tools: list and create them, add,

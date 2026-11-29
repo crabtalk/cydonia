@@ -24,6 +24,7 @@ mod row_order;
 mod rows;
 mod schema;
 mod sql;
+mod xlsx;
 
 static CONNECTION: AtomicU64 = AtomicU64::new(1);
 

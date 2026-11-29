@@ -391,3 +391,81 @@ fn schema_changes_cannot_shadow_every_row_identifier() {
     );
     std::fs::remove_dir_all(path).unwrap();
 }
+
+/// A table exports as a workbook whose sheet holds the table as shown: the
+/// header first, the columns in their saved order, and each cell its type —
+/// a number, a date, a TRUE or FALSE, a link, a choice with its options.
+#[test]
+fn a_table_exports_as_a_typed_workbook() {
+    use cydonia_artifact::table::ColumnFormat;
+    use std::io::Read as _;
+    let path = std::env::temp_dir().join(format!("cydonia-xlsx-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&path);
+    let mut data = Data::open(&Home::App(path.clone())).unwrap();
+    let column = |name: &str, kind| Column {
+        name: name.into(),
+        kind,
+    };
+    let key = data
+        .create(
+            "Tasks: Q1",
+            None,
+            &[
+                column("Name", ColType::Text),
+                column("Cost", ColType::Number),
+                column("Due", ColType::Date),
+                column("Done", ColType::Check),
+                column("Link", ColType::Url),
+                column("Stage", ColType::Select),
+            ],
+            None,
+        )
+        .unwrap()
+        .key;
+    data.write_option(&key, "Stage", None, "Doing").unwrap();
+    data.set_column_format(&key, "Cost", ColumnFormat::DecimalPlaces(Some(2)))
+        .unwrap();
+    data.move_column(&key, "Stage", None, Some("Name")).unwrap();
+    data.insert(
+        &key,
+        &[serde_json::json!({
+            "Name": "Ship",
+            "Cost": 3.5,
+            "Due": 86400,
+            "Done": 1,
+            "Link": "https://cydonia.sh",
+            "Stage": "Doing",
+        })
+        .as_object()
+        .unwrap()
+        .clone()],
+    )
+    .unwrap();
+
+    let to = path.join("tasks.xlsx");
+    data.export_xlsx(&key, None, false, &to).unwrap();
+    let mut book = zip::ZipArchive::new(std::fs::File::open(&to).unwrap()).unwrap();
+    let mut part = |name: &str| {
+        let mut text = String::new();
+        book.by_name(name)
+            .unwrap()
+            .read_to_string(&mut text)
+            .unwrap();
+        text
+    };
+    let workbook = part("xl/workbook.xml");
+    assert!(workbook.contains("name=\"Tasks Q1\""), "{workbook}");
+    let strings = part("xl/sharedStrings.xml");
+    let sheet = part("xl/worksheets/sheet1.xml");
+    // The header, in the saved order: Stage moved to the front.
+    let first = strings.find("Stage").unwrap();
+    assert!(first < strings.find("Name").unwrap(), "{strings}");
+    assert!(sheet.contains("<v>3.5</v>"), "{sheet}");
+    // 2 January 1970, as Excel counts days.
+    assert!(sheet.contains("<v>25570</v>"), "{sheet}");
+    assert!(sheet.contains("t=\"b\"><v>1</v>"), "{sheet}");
+    assert!(sheet.contains("<hyperlink"), "{sheet}");
+    assert!(sheet.contains("<dataValidation"), "{sheet}");
+    assert!(sheet.contains("<pane"), "{sheet}");
+    std::fs::remove_dir_all(path).unwrap();
+}

@@ -19,6 +19,7 @@ notify.workspace = true
 pulldown-cmark.workspace = true
 regex.workspace = true
 rusqlite.workspace = true
+rust_xlsxwriter.workspace = true
 cydonia-acp.workspace = true
 dirs.workspace = true
 image.workspace = true
