@@ -1,5 +1,36 @@
 [
   {
+    "version": "0.2.15",
+    "date": "2026-11-29",
+    "summary": "Canvases become whiteboards with a dock of tools, designs and tables export to files, and agents speak the newest MCP.",
+    "new": [
+      "Put notes, shapes, arrows, text and frames on a canvas from the tools on its dock, or with N, R, A, T and F; Select is V and Hand is H",
+      "Give any canvas card an outline: rectangle, rounded, stadium, circle, diamond, hexagon, parallelogram or cylinder, and pick the mark at each end of an edge",
+      "Let agents draw outlines and end marks on canvases, for flowcharts and diagrams",
+      "Export a design or one artboard as a folder, a ZIP, one standalone HTML page or a PDF",
+      "Export a table as an Excel workbook that keeps numbers, dates, checks, links and choices typed",
+      "Place artboards in rows and columns, by dragging them or by asking an agent",
+      "Let agents rename and remove artboards",
+      "Open, reveal, copy as an image, rename, export or delete an artboard from its right-click menu, and add an artboard, zoom or export the whole design from the background",
+      "Serve MCP 2026-07-28 statelessly beside 2025-06-18, offer the reference documents as MCP skills, and run `session_send` as an MCP task for clients that support tasks"
+    ],
+    "changed": [
+      "Canvases use the same glass dock and zoom as designs, zoom out to 2% and step by halves and doubles",
+      "Actual size in a design is ⌘0",
+      "An artboard's title row drops its buttons below 12% zoom",
+      "What's New introduces whiteboards and exports",
+      "Use Bezel 0.2.34 from crates.io"
+    ],
+    "fixed": [
+      "Open the artboard and design menus on a right click, from a trackpad too",
+      "Make the pane the focus lands in the focused one, so Ctrl+Tab works in stacked spaces",
+      "Stop design previews from failing with “script timed out”",
+      "Keep a selected sidebar row's glass shadow from being cut at the rail's edge",
+      "Fail a call made after an agent's output has ended instead of waiting on it",
+      "Leave tables' internal bookkeeping out of the entry list"
+    ]
+  },
+  {
     "version": "0.2.14",
     "date": "2026-11-27",
     "summary": "Design entries: agents draw pages as live artboards, and you review them on a canvas at each device's size.",

@@ -39,7 +39,7 @@ use chrome::CanvasTool;
 use std::path::PathBuf;
 
 mod actions;
-mod chrome;
+pub(crate) mod chrome;
 mod embed;
 pub(crate) mod entry_picker;
 mod image;

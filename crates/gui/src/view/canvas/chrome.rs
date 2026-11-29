@@ -27,14 +27,14 @@ use canvas::{
 pub(super) const HEIGHT: f32 = Theme::BUTTON_HEIGHT + 2. * (TOOL_PADDING + 1.);
 /// A note's side, and its colour: the yellow preset.
 const NOTE_SIZE: i64 = 240;
-const NOTE_COLOR: &str = "3";
+pub(crate) const NOTE_COLOR: &str = "3";
 const SHAPE_WIDTH: i64 = 240;
 const SHAPE_HEIGHT: i64 = 160;
 const LABEL_WIDTH: i64 = 240;
 const LABEL_HEIGHT: i64 = 40;
 /// The dock's tools in order: the tool, its button's id, its name and key,
 /// and its mark.
-const TOOLS: [(CanvasTool, &str, &str, &str, &[u8]); 7] = [
+pub(crate) const TOOLS: [(CanvasTool, &str, &str, &str, &[u8]); 7] = [
     (
         CanvasTool::Select,
         "canvas-tool-select",
@@ -332,7 +332,7 @@ impl CanvasView {
 
 /// What a press on the canvas does, as the dock picks it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum CanvasTool {
+pub(crate) enum CanvasTool {
     Select,
     Hand,
     Note,
