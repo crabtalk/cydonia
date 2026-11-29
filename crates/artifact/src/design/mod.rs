@@ -2,6 +2,9 @@ use crate::{stamp, web::Viewport};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, path::PathBuf};
 
+mod export;
+pub use export::Package;
+
 pub const DIR: &str = "designs";
 pub const FILE: &str = "design.toml";
 pub const INDEX: &str = "index.html";

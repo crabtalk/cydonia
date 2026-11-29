@@ -34,6 +34,14 @@ opens it in the system browser. A design reopens where you last looked at it.
 An artboard's menu renames or deletes it, and **New artboard** adds one. An
 artboard with no `index.html` yet says it is waiting for one.
 
+## Exporting
+
+**Export** in a design's menu writes it as static site files, as a folder or a
+ZIP: each artboard's directory as it is, named after its title, and an
+`index.html` at the root that shows every artboard in its row and column.
+Upload the folder as it is to a host such as Vercel or Netlify. **Export** in an
+artboard's menu writes that artboard alone, its `index.html` at the root.
+
 ## Agents
 
 Agents work designs with `design_list`, `design_add`, `design_read`,

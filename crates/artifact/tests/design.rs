@@ -128,3 +128,76 @@ fn placing_an_artboard_makes_room_along_its_row_and_is_saved() {
     saved.place(&sign_in, cell(1, 0));
     assert_eq!(saved.cells(), [cell(0, 1), cell(0, 2), cell(1, 0)]);
 }
+
+/// A design exports as static site files: each artboard's directory as it is,
+/// named after its title, under a root `index.html` that frames them all; and
+/// one artboard alone with its `index.html` at the root. The ZIP holds what
+/// the folder would.
+#[test]
+fn a_design_exports_as_site_files() {
+    use cydonia_artifact::design::Package;
+    let scratch = Scratch::new("design-export");
+    let store = scratch.store();
+    let mut design = store.create_design("Settings").unwrap();
+    let account = store.add_design_artboard(&mut design, "Account").unwrap();
+    let billing = store.add_design_artboard(&mut design, "Account").unwrap();
+    let dir = store.design_dir(&design.id).unwrap();
+    std::fs::write(dir.join(&account.id).join("index.html"), "<p>Account</p>").unwrap();
+    std::fs::create_dir_all(dir.join(&account.id).join("css")).unwrap();
+    std::fs::write(dir.join(&account.id).join("css/site.css"), "p{}").unwrap();
+    std::fs::write(dir.join(&billing.id).join("index.html"), "<p>Billing</p>").unwrap();
+
+    let out = scratch.path().join("out");
+    let site = out.join("site");
+    design.export(&dir, None, &site, Package::Folder).unwrap();
+    let index = std::fs::read_to_string(site.join("index.html")).unwrap();
+    assert!(index.contains("src=\"account/index.html\""), "{index}");
+    assert!(index.contains("src=\"account-2/index.html\""), "{index}");
+    assert_eq!(
+        std::fs::read_to_string(site.join("account/css/site.css")).unwrap(),
+        "p{}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(site.join("account-2/index.html")).unwrap(),
+        "<p>Billing</p>"
+    );
+    assert!(
+        design.export(&dir, None, &site, Package::Folder).is_err(),
+        "an export does not write over what is there"
+    );
+
+    let one = out.join("one");
+    design
+        .export(&dir, Some(&account.id), &one, Package::Folder)
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(one.join("index.html")).unwrap(),
+        "<p>Account</p>"
+    );
+    assert!(one.join("css/site.css").is_file());
+
+    let zipped = out.join("site.zip");
+    design.export(&dir, None, &zipped, Package::Zip).unwrap();
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(&zipped).unwrap()).unwrap();
+    let mut names: Vec<String> = archive
+        .file_names()
+        .map(|name| name.unwrap().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "account-2/index.html",
+            "account/css/site.css",
+            "account/index.html",
+            "index.html"
+        ]
+    );
+    let mut page = String::new();
+    std::io::Read::read_to_string(
+        &mut archive.by_name("account/index.html").unwrap(),
+        &mut page,
+    )
+    .unwrap();
+    assert_eq!(page, "<p>Account</p>");
+}

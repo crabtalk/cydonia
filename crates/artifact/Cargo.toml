@@ -30,3 +30,7 @@ manifest = { workspace = true, features = ["cargo"] }
 toml.workspace = true
 toml_edit.workspace = true
 url.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+zip = { workspace = true, features = ["deflate"] }

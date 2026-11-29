@@ -13,6 +13,7 @@ use crate::{
 };
 use artifact::{
     board::{Page, View},
+    design::Package,
     kind::Kind,
 };
 use bezel::{
@@ -291,6 +292,18 @@ impl Cydonia {
                     this.edit_agent_action(&edit, window, cx)
                 },
             ));
+        }
+        if let Row::Entry {
+            project,
+            showing: Showing::Design(id),
+        } = entry
+        {
+            let design = Entry {
+                project: *project,
+                kind: Kind::Design,
+                id: id.clone(),
+            };
+            held.push(export_rows(design, None, Cydonia::export_design));
         }
         // Only for an entry still in hand: what is put away is not held at
         // the top of anything.
@@ -690,4 +703,89 @@ impl Cydonia {
         self.open_row(&top, Opening::Preview, window, cx);
         Some(top)
     }
+}
+
+impl Cydonia {
+    /// Write design `entry` — or its artboard `artboard` alone — as `package`
+    /// where the person picks, off the main thread. A failure is said in the
+    /// window's error dialog.
+    pub(crate) fn export_design(
+        &mut self,
+        entry: Entry,
+        artboard: Option<String>,
+        package: Package,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let workspace = self.workspace.read(cx);
+        let Some(project) = workspace.project(entry.project) else {
+            return;
+        };
+        let Some(design) = workspace
+            .design_entity(&entry)
+            .map(|held| held.read(cx).clone())
+        else {
+            return;
+        };
+        let dir = match project.store().design_dir(&entry.id) {
+            Ok(dir) => dir,
+            Err(error) => {
+                self.show_error("Cannot export design".into(), error.to_string(), window, cx);
+                return;
+            }
+        };
+        let title = match &artboard {
+            Some(id) => design
+                .artboards
+                .iter()
+                .find(|held| held.id == *id)
+                .map_or_else(|| design.label().to_owned(), |held| held.title.clone()),
+            None => design.label().to_owned(),
+        };
+        let name = title.replace(['/', '\\', ':'], "-");
+        let name = match package {
+            Package::Folder => name,
+            Package::Zip => format!("{name}.zip"),
+        };
+        let picked = cx.prompt_for_new_path(&project.path, Some(&name));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(to))) = picked.await else {
+                return;
+            };
+            let result = cx
+                .background_executor()
+                .spawn(async move { design.export(&dir, artboard.as_deref(), &to, package) })
+                .await;
+            if let Err(error) = result {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.show_error(
+                        "Cannot export design".into(),
+                        format!("{error:#}"),
+                        window,
+                        cx,
+                    )
+                });
+            }
+        })
+        .detach();
+    }
+}
+
+/// The Export submenu over design `entry`, or its artboard `artboard` alone,
+/// for a view that reaches the window through `reach`.
+pub(crate) fn export_rows<V: 'static>(
+    entry: Entry,
+    artboard: Option<String>,
+    reach: fn(&mut V, Entry, Option<String>, Package, &mut Window, &mut Context<V>),
+) -> (Item, menu::Act<V>) {
+    let rows = [("Folder…", Package::Folder), ("ZIP…", Package::Zip)]
+        .into_iter()
+        .map(|(label, package)| {
+            let (entry, artboard) = (entry.clone(), artboard.clone());
+            menu::row::<V>(Item::action(label), move |this, window, cx| {
+                reach(this, entry.clone(), artboard.clone(), package, window, cx)
+            })
+        })
+        .collect();
+    menu::submenu("Export", icons::arrows::Download, rows)
 }

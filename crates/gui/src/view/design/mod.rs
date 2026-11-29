@@ -11,6 +11,7 @@ use crate::{
             rename::{Rename, Renaming},
         },
         window::{
+            entry::export_rows,
             reach::InWindow,
             root::{Cydonia, NewDesign},
         },
@@ -298,6 +299,15 @@ impl DesignView {
                 Item::action("Rename").with_icon(icons::text::SquarePen),
                 move |this: &mut Self, window, cx| {
                     this.rename_artboard(renamed.clone(), window, cx)
+                },
+            ),
+            export_rows(
+                self.entry.clone(),
+                Some(id.clone()),
+                |this: &mut Self, entry, artboard, package, window, cx| {
+                    this.defer_window(window, cx, move |root, window, cx| {
+                        root.export_design(entry, artboard, package, window, cx)
+                    });
                 },
             ),
             menu::row(

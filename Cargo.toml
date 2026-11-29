@@ -60,6 +60,7 @@ unicode-segmentation = "1"
 ureq = "3"
 url = { version = "2", features = ["serde"] }
 uuid = { version = "1", features = ["v7"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 which = "8"
 
 [profile.dev]
