@@ -69,7 +69,6 @@ which = "8"
 debug = "line-tables-only"
 
 [profile.release]
-opt-level = "z"
 lto = "fat"
 codegen-units = 1
 strip = "symbols"

@@ -1,15 +1,20 @@
 use crate::table::{self, ColType};
 use anyhow::{Result, anyhow, bail};
 use regex::Regex;
+use std::sync::LazyLock;
+
+static LEXER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?s)--[^\n]*(?:\n|$)|/\*.*?\*/|"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]|[^\s(),]+|[(),]"#,
+    )
+    .unwrap()
+});
 
 pub(crate) struct Schema(pub String);
 
 impl Schema {
     pub fn retype(&self, table: &str, column: &str, kind: ColType) -> Result<String> {
-        let lexer = Regex::new(
-            r#"(?s)--[^\n]*(?:\n|$)|/\*.*?\*/|"(?:""|[^"])*"|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]|[^\s(),]+|[(),]"#,
-        )?;
-        let tokens: Vec<_> = lexer
+        let tokens: Vec<_> = LEXER
             .find_iter(&self.0)
             .filter(|token| !token.as_str().starts_with("--") && !token.as_str().starts_with("/*"))
             .collect();
