@@ -237,7 +237,6 @@ fn command_w_closes_right_terminal_tabs_and_returns_to_launcher(cx: &mut gpui::T
 
 #[gpui::test]
 fn toggling_files_collapses_and_reopens_the_same_browser(cx: &mut gpui::TestAppContext) {
-    let _files = held(cx);
     cx.update(|cx| Theme::install(Appearance::Dark, cx));
     let window = cx.add_window(|window, cx| Panel::new(std::env::temp_dir(), window, cx));
     window

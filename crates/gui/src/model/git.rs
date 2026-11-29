@@ -1,7 +1,6 @@
 //! Read-only Git queries with literal, non-UTF-8 path support.
 
 use anyhow::{Context as _, Result, bail};
-use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use std::{
     ffi::OsString,
     io::Read as _,
@@ -65,55 +64,6 @@ fn os_path(bytes: &[u8]) -> PathBuf {
     #[cfg(not(unix))]
     {
         OsString::from(String::from_utf8_lossy(bytes).into_owned()).into()
-    }
-}
-
-/// Which changes on disk can move a repository's [`status`]: anything under
-/// its root that the root's `.gitignore` and `info/exclude` do not ignore, and
-/// in its Git directory anything but objects, logs and lock files. Ignore
-/// files below the root, and the global one, are not read.
-#[derive(Clone)]
-pub struct Watched {
-    pub root: PathBuf,
-    pub git_dir: PathBuf,
-    ignore: Gitignore,
-}
-
-impl Watched {
-    pub fn of(root: &Path) -> Result<Self> {
-        let output = command(root)
-            .args(["rev-parse", "--absolute-git-dir"])
-            .output()
-            .context("Could not run Git")?;
-        if !output.status.success() {
-            bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
-        }
-        let git_dir = os_path(output.stdout.strip_suffix(b"\n").unwrap_or(&output.stdout));
-        let mut ignore = GitignoreBuilder::new(root);
-        ignore.add(root.join(".gitignore"));
-        ignore.add(git_dir.join("info").join("exclude"));
-        Ok(Self {
-            root: root.to_path_buf(),
-            ignore: ignore.build().unwrap_or_else(|_| Gitignore::empty()),
-            git_dir,
-        })
-    }
-
-    /// Whether a change at `path`, relative to the root, can move the status.
-    pub fn in_root(&self, path: &Path) -> bool {
-        !path.starts_with(".git")
-            && !self
-                .ignore
-                .matched_path_or_any_parents(path, false)
-                .is_ignore()
-    }
-
-    /// Whether a change at `path`, relative to the Git directory, can move
-    /// the status.
-    pub fn in_git_dir(path: &Path) -> bool {
-        !path.starts_with("objects")
-            && !path.starts_with("logs")
-            && path.extension().is_none_or(|extension| extension != "lock")
     }
 }
 

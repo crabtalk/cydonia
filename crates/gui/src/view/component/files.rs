@@ -1,6 +1,6 @@
 //! Project-root file navigation, loaded off the UI thread.
 
-use crate::model::{disk, watch};
+use crate::model::disk;
 use bezel::{
     gpui::{
         self, Context, Entity, EventEmitter, Focusable, Render, Subscription, Task,
@@ -107,19 +107,17 @@ pub struct Files {
     scroll: UniformListScrollHandle,
     _filter: Subscription,
     load: Option<Task<()>>,
-    _watch: Task<()>,
 }
 impl EventEmitter<Open> for Files {}
 
 impl Files {
     pub fn new(root: PathBuf, cx: &mut Context<Self>) -> Self {
         let filter = cx.new(|cx| TextField::new(cx).with_placeholder("Filter files…"));
-        let filtered = cx.subscribe(&filter, |this, _, event: &FieldEvent, cx| {
+        let watch = cx.subscribe(&filter, |this, _, event: &FieldEvent, cx| {
             if matches!(event, FieldEvent::Changed(_)) {
                 this.refresh(cx);
             }
         });
-        let watch = watch::tree::pump(root.clone(), |_| true, Self::moved, cx);
         let mut this = Self {
             root,
             focus: cx.focus_handle(),
@@ -132,9 +130,8 @@ impl Files {
             loading: false,
             truncated: false,
             scroll: UniformListScrollHandle::new(),
-            _filter: filtered,
+            _filter: watch,
             load: None,
-            _watch: watch,
         };
         this.refresh(cx);
         this
@@ -152,20 +149,9 @@ impl Files {
         cx.notify();
     }
 
-    /// Read the tree again when a path that moved is in a directory it shows,
-    /// or, while it is filtered, anywhere.
-    fn moved(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        let filtered = !self.filter.read(cx).content().is_empty();
-        let shown = |path: &PathBuf| {
-            let dir = self.root.join(path.parent().unwrap_or(Path::new("")));
-            dir == self.root || self.expanded.contains(&dir)
-        };
-        if paths.is_empty() || filtered || paths.iter().any(shown) {
-            self.refresh(cx);
-        }
-    }
-
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    /// Read the tree again. Nothing watches it: it is read when it is shown
+    /// and when the user acts on it.
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let root = self.root.clone();
         let expanded = self.expanded.clone();
         let query = self.filter.read(cx).content().to_string();

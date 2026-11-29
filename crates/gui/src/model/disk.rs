@@ -67,18 +67,6 @@ pub trait Files: Send + Sync {
         None
     }
 
-    /// Call `knock` with the paths that moved whenever something under `root`
-    /// may have changed, an empty list where the platform could not say
-    /// which, for as long as the answer is held. The paths are under
-    /// [`Self::resolve`] of `root`.
-    fn watch_tree(
-        &self,
-        _root: &Path,
-        _knock: Box<dyn Fn(Vec<PathBuf>) + Send>,
-    ) -> Option<artifact::project::Watching> {
-        None
-    }
-
     /// Put `bytes` where `path` is. `check` runs before the file is replaced;
     /// an error from it, or a failed write, leaves the file as it was.
     fn replace(
@@ -176,26 +164,6 @@ impl Files for Disk {
         Some(artifact::project::Watching::new(settled, watcher))
     }
 
-    fn watch_tree(
-        &self,
-        root: &Path,
-        knock: Box<dyn Fn(Vec<PathBuf>) + Send>,
-    ) -> Option<artifact::project::Watching> {
-        use notify::{RecursiveMode, Watcher as _};
-        let mut watcher =
-            notify::recommended_watcher(move |event: notify::Result<notify::Event>| match event {
-                Ok(event) if event.need_rescan() => knock(Vec::new()),
-                Ok(event) if !event.kind.is_access() => knock(event.paths),
-                Ok(_) => {}
-                Err(_) => knock(Vec::new()),
-            })
-            .ok()?;
-        watcher
-            .watch(&self.resolve(root), RecursiveMode::Recursive)
-            .ok()?;
-        Some(artifact::project::Watching::new(true, watcher))
-    }
-
     fn replace(
         &self,
         path: &Path,
@@ -244,27 +212,10 @@ impl Memory {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         for (_, watched, knock) in watches.iter() {
-            match knock {
-                Knock::File(knock) if watched == path => knock(),
-                Knock::Tree(knock) if path.starts_with(watched) => knock(vec![path.to_owned()]),
-                _ => {}
+            if watched == path {
+                knock();
             }
         }
-    }
-
-    fn add(&self, path: &Path, knock: Knock) -> Option<artifact::project::Watching> {
-        let id = self.next.fetch_add(1, Ordering::Relaxed);
-        self.watches
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push((id, path.to_owned(), knock));
-        Some(artifact::project::Watching::new(
-            true,
-            Unwatch {
-                watches: self.watches.clone(),
-                id,
-            },
-        ))
     }
 }
 
@@ -337,15 +288,18 @@ impl Files for Memory {
         path: &Path,
         knock: Box<dyn Fn() + Send>,
     ) -> Option<artifact::project::Watching> {
-        self.add(path, Knock::File(knock))
-    }
-
-    fn watch_tree(
-        &self,
-        root: &Path,
-        knock: Box<dyn Fn(Vec<PathBuf>) + Send>,
-    ) -> Option<artifact::project::Watching> {
-        self.add(root, Knock::Tree(knock))
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        self.watches
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push((id, path.to_owned(), knock));
+        Some(artifact::project::Watching::new(
+            true,
+            Unwatch {
+                watches: self.watches.clone(),
+                id,
+            },
+        ))
     }
 
     fn replace(
@@ -362,14 +316,7 @@ impl Files for Memory {
 
 /// The watches a [`Memory`] knocks: each one's id, the path it is on, and
 /// what it calls.
-type Watches = Arc<Mutex<Vec<(u64, PathBuf, Knock)>>>;
-
-/// What a [`Memory`] watch calls: a file's, when that file is written, or a
-/// tree's, with each path written under it.
-enum Knock {
-    File(Box<dyn Fn() + Send>),
-    Tree(Box<dyn Fn(Vec<PathBuf>) + Send>),
-}
+type Watches = Arc<Mutex<Vec<(u64, PathBuf, Box<dyn Fn() + Send>)>>>;
 
 /// Takes a [`Memory`] watch off when the [`artifact::project::Watching`]
 /// holding it goes.

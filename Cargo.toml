@@ -33,7 +33,6 @@ gui = { version = "0.2.0", path = "crates/gui", package = "cydonia-gui", default
 global-hotkey = "0.8"
 gpui = { version = "0.3.34", package = "bezel-gpui" }
 gpui_platform = { version = "0.3.34", package = "bezel-gpui-platform" }
-ignore = "0.4"
 image = "0.25"
 lopdf = { git = "https://github.com/crabtalk/lopdf", branch = "main", default-features = false }
 manifest = { version = "0.2.0", path = "crates/manifest", package = "cydonia-manifest" }

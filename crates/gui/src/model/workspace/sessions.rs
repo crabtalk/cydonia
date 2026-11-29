@@ -92,6 +92,7 @@ impl Workspace {
             })
             .detach();
         }
+        self.follow_turns(&chat, cx);
         let project = &mut self.projects[ix];
         project.sessions.push(HeldSession { id, chat });
         if front {
@@ -146,6 +147,7 @@ impl Workspace {
         self.next_id += 1;
         fork.flush();
         let fork = HeldSession::new(fork, cx);
+        self.follow_turns(&fork.chat, cx);
         self.projects[ix].sessions.push(fork);
         self.select_session(id, cx);
         Some(id)
@@ -255,7 +257,7 @@ impl Workspace {
     /// mean nothing across a launch, so a reloaded one is as new as any. The
     /// agent is resolved by name; a session whose agent has since left
     /// `settings.toml` comes back readable but cannot reconnect.
-    pub(super) fn restore_sessions(&mut self, ix: usize, cx: &mut App) {
+    pub(super) fn restore_sessions(&mut self, ix: usize, cx: &mut Context<Self>) {
         let path = self.projects[ix].path.clone();
         let records = self.projects[ix].store().sessions();
         let _ = session_preferences::keep_sessions(&path, records.iter().map(|r| r.id.as_str()));
@@ -269,7 +271,7 @@ impl Workspace {
         &mut self,
         ix: usize,
         stored: artifact::session::summary::Summary,
-        cx: &mut App,
+        cx: &mut Context<Self>,
     ) {
         let path = self.projects[ix].path.clone();
         let id = self.next_id;
@@ -304,6 +306,7 @@ impl Workspace {
             chat.adopt(identity);
         }
         let chat = HeldSession::new(chat, cx);
+        self.follow_turns(&chat.chat, cx);
         self.projects[ix].sessions.push(chat);
     }
 
@@ -390,6 +393,7 @@ impl Workspace {
         self.next_id += 1;
         let cwd = self.projects[ix].path.clone();
         let chat = cx.new(|cx| ChatSession::connect_article(id, entry, cwd, article, choices, cx));
+        self.follow_turns(&chat, cx);
         self.projects[ix].sessions.push(HeldSession { id, chat });
         cx.notify();
         Some(id)
@@ -787,6 +791,13 @@ impl Workspace {
 
     /// Run `f` on the session, where it still exists, and tell the views
     /// drawing it.
+    /// Pass on the session's [`TurnEnded`] as the workspace's, for as long as
+    /// the session is held.
+    fn follow_turns(&self, chat: &Entity<ChatSession>, cx: &mut Context<Self>) {
+        cx.subscribe(chat, |_, _, event: &TurnEnded, cx| cx.emit(event.clone()))
+            .detach();
+    }
+
     pub fn with_session(&self, id: u64, cx: &mut App, f: impl FnOnce(&mut ChatSession)) {
         if let Some(chat) = self.session_entity(id).cloned() {
             chat.update(cx, |chat, cx| {

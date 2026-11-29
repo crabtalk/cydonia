@@ -1,11 +1,9 @@
-//! Session Git changes panel, read again when the repository changes.
+//! Session Git changes panel. Nothing watches the repository: it is read when
+//! the panel is shown and when the user acts on it.
 
-use crate::model::{
-    git::{
-        self, Change, Repository, Watched,
-        preview::{Kind, Preview},
-    },
-    watch,
+use crate::model::git::{
+    self, Change, Repository,
+    preview::{Kind, Preview},
 };
 use bezel::{
     gpui::{
@@ -44,10 +42,6 @@ pub struct Changes {
     files_scroll: UniformListScrollHandle,
     diff_scroll: UniformListScrollHandle,
     load: Option<Task<()>>,
-    /// The directory the watches below are on: the repository's root, or
-    /// the working directory while it is in none.
-    watching: Option<PathBuf>,
-    _watches: Vec<Task<()>>,
 }
 
 impl Changes {
@@ -70,50 +64,21 @@ impl Changes {
             files_scroll: UniformListScrollHandle::new(),
             diff_scroll: UniformListScrollHandle::new(),
             load: None,
-            watching: None,
-            _watches: Vec::new(),
         };
         this.refresh(cx);
         this
     }
 
-    /// Read the repository again whenever something its status reads moves:
-    /// see [`Watched`]. Outside a repository, whenever one is made.
-    fn watch(&mut self, root: PathBuf, watched: Option<Watched>, cx: &mut Context<Self>) {
-        let moved = |this: &mut Self, _: Vec<PathBuf>, cx: &mut Context<Self>| this.refresh(cx);
-        self._watches = match watched {
-            Some(watched) => vec![
-                watch::tree::pump(watched.git_dir.clone(), Watched::in_git_dir, moved, cx),
-                watch::tree::pump(root.clone(), move |path| watched.in_root(path), moved, cx),
-            ],
-            None => vec![watch::tree::pump(
-                root.clone(),
-                |path| path.starts_with(".git"),
-                moved,
-                cx,
-            )],
-        };
-        self.watching = Some(root);
-    }
-
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let cwd = self.cwd.clone();
         let selected = self.selected.clone();
         let previous = self.preview.clone();
-        let watching = self.watching.clone();
         self.loading = true;
         self.load = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
                     let repository = git::status(&cwd)?;
-                    let root = repository.as_ref().map_or(cwd.as_path(), |repo| &repo.root);
-                    let rewatch = (watching.as_deref() != Some(root)).then(|| {
-                        let watched = repository
-                            .as_ref()
-                            .and_then(|repo| Watched::of(&repo.root).ok());
-                        (root.to_path_buf(), watched)
-                    });
                     let selected = repository.as_ref().and_then(|repo| {
                         selected
                             .and_then(|selected| {
@@ -133,7 +98,7 @@ impl Changes {
                         },
                         _ => Arc::default(),
                     };
-                    anyhow::Ok((repository, selected, preview, rewatch))
+                    anyhow::Ok((repository, selected, preview))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -141,10 +106,7 @@ impl Changes {
                 let mut changed = !this.ready;
                 this.ready = true;
                 match result {
-                    Ok((repository, selected, preview, rewatch)) => {
-                        if let Some((root, watched)) = rewatch {
-                            this.watch(root, watched, cx);
-                        }
+                    Ok((repository, selected, preview)) => {
                         changed |= this.repository != repository
                             || this.selected != selected
                             || !Arc::ptr_eq(&this.preview, &preview)
@@ -335,6 +297,10 @@ impl Changes {
         };
         super::status::bar(&theme)
             .child(super::status::path(&path, label))
+            .child(
+                tool(&theme, "git-refresh", "Refresh", icons::arrows::RefreshCw)
+                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+            )
             .when(self.selected.is_some(), |bar| {
                 bar.child(
                     tool(&theme, "git-open-file", "Open file", icons::files::File).on_click(

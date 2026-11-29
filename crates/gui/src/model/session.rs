@@ -26,7 +26,7 @@ use artifact::{
 };
 use bezel::{
     agent::orbs::engine::Frame,
-    gpui::{App, AppContext as _, Context, Entity, Task},
+    gpui::{App, AppContext as _, Context, Entity, EventEmitter, Task},
 };
 use cydonia_acp::proto::{
     ContentBlock, MaybeUndefined, PermissionOptionKind, PlanEntryStatus, RequestPermissionRequest,
@@ -143,6 +143,15 @@ pub struct PermissionPrompt {
     pub always: bool,
     reply: Reply<RequestPermissionResponse>,
 }
+
+/// A turn of the session's has finished, or its agent went away mid-turn. In
+/// `cwd`, the directory the session runs in.
+#[derive(Clone)]
+pub struct TurnEnded {
+    pub cwd: PathBuf,
+}
+
+impl EventEmitter<TurnEnded> for ChatSession {}
 
 pub struct ChatSession {
     pub number: Option<u64>,
@@ -1579,8 +1588,14 @@ fn pump(entry: &settings::Agent, launch: Launch, cx: &mut Context<ChatSession>) 
                 batch.push(event);
             }
             let streaming = this.update(cx, |chat, cx| {
+                let was = chat.streaming;
                 for event in batch {
                     chat.apply(event);
+                }
+                if was && !chat.streaming {
+                    cx.emit(TurnEnded {
+                        cwd: chat.cwd.clone(),
+                    });
                 }
                 cx.notify();
                 chat.streaming

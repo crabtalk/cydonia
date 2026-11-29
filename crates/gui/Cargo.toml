@@ -29,7 +29,6 @@ dirs.workspace = true
 editor.workspace = true
 futures.workspace = true
 global-hotkey.workspace = true
-ignore.workspace = true
 image.workspace = true
 markdown.workspace = true
 mcp.workspace = true
