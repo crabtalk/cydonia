@@ -1,9 +1,9 @@
-//! A design written out as static site files: each artboard's directory as it
-//! is, and for a whole design an `index.html` at the root that lays the
-//! artboards out in their rows and columns.
+//! A design written out: as static site files — each artboard's directory as
+//! it is, and for a whole design an `index.html` at the root that lays the
+//! artboards out in their rows and columns — or as one standalone page.
 
 use crate::{
-    design::{Cell, Design, INDEX},
+    design::{Cell, Design, INDEX, inline},
     fs,
 };
 use std::{
@@ -20,6 +20,17 @@ pub enum Package {
     Folder,
     /// One `.zip` file at the path, holding what the folder would.
     Zip,
+    /// One `.html` file at the path that opens with nothing beside it: an
+    /// artboard with everything it loads written in, or for a whole design
+    /// the root page with each artboard so written into its frame.
+    Html,
+}
+
+/// How the root page frames an artboard: by the path of its page, or the
+/// page itself.
+enum Frame {
+    Src(String),
+    Doc(String),
 }
 
 /// One file of an export: where it goes inside it, and its bytes.
@@ -33,26 +44,52 @@ impl Design {
     /// With `artboard`, that artboard alone, its `index.html` at the root;
     /// without, every artboard in a directory of its own named after its
     /// title, and an `index.html` at the root showing them all.
+    ///
+    /// Answers the references a [`Package::Html`] left as they were: files
+    /// not in the artboard's directory.
     pub fn export(
         &self,
         dir: &Path,
         artboard: Option<&str>,
         to: &Path,
         package: Package,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Vec<String>> {
+        // A folder is never written into; a file is replaced.
+        anyhow::ensure!(
+            package != Package::Folder || !to.exists(),
+            "{} is already there",
+            to.display()
+        );
+        if let Some(id) = artboard {
+            anyhow::ensure!(
+                self.artboards.iter().any(|artboard| artboard.id == id),
+                "no artboard {id} in this design"
+            );
+        }
+        if package == Package::Html {
+            let mut left = Vec::new();
+            let page = match artboard {
+                Some(id) => inline::page(&dir.join(id), &mut left)?,
+                None => {
+                    let mut boards = Vec::new();
+                    for (artboard, cell) in self.artboards.iter().zip(self.cells()) {
+                        let page = inline::page(&dir.join(&artboard.id), &mut left)?;
+                        boards.push((Frame::Doc(page), artboard.title.as_str(), cell));
+                    }
+                    self.gallery(&boards)
+                }
+            };
+            left.sort();
+            left.dedup();
+            fs::save(to, page.as_bytes())?;
+            return Ok(left);
+        }
         let files = match artboard {
-            Some(id) => {
-                anyhow::ensure!(
-                    self.artboards.iter().any(|artboard| artboard.id == id),
-                    "no artboard {id} in this design"
-                );
-                collect(&dir.join(id), Path::new(""))?
-            }
+            Some(id) => collect(&dir.join(id), Path::new(""))?,
             None => self.site(dir)?,
         };
         match package {
-            Package::Folder => {
-                anyhow::ensure!(!to.exists(), "{} is already there", to.display());
+            Package::Folder | Package::Html => {
                 for file in files {
                     fs::save(&to.join(&file.at), &file.bytes)?;
                 }
@@ -74,7 +111,7 @@ impl Design {
                 zip.finish()?;
             }
         }
-        Ok(())
+        Ok(Vec::new())
     }
 
     /// Every artboard's files under a directory named after its title, and
@@ -86,7 +123,11 @@ impl Design {
         for (artboard, cell) in self.artboards.iter().zip(self.cells()) {
             let name = unique(slug(&artboard.title), &mut taken);
             files.extend(collect(&dir.join(&artboard.id), Path::new(&name))?);
-            boards.push((name, artboard.title.as_str(), cell));
+            boards.push((
+                Frame::Src(format!("{name}/{INDEX}")),
+                artboard.title.as_str(),
+                cell,
+            ));
         }
         files.push(File {
             at: PathBuf::from(INDEX),
@@ -97,16 +138,22 @@ impl Design {
 
     /// The root page: each artboard live in a frame at the design's viewport,
     /// in its row and column, under its title.
-    fn gallery(&self, boards: &[(String, &str, Cell)]) -> String {
+    fn gallery(&self, boards: &[(Frame, &str, Cell)]) -> String {
         let (width, height) = (self.viewport.width, self.viewport.height);
         let cells: String = boards
             .iter()
-            .map(|(name, title, cell)| {
+            .map(|(frame, title, cell)| {
+                let (caption, source) = match frame {
+                    Frame::Src(path) => (
+                        format!("<a href=\"{path}\">{}</a>", escape(title)),
+                        format!("src=\"{path}\""),
+                    ),
+                    Frame::Doc(page) => (escape(title), format!("srcdoc=\"{}\"", escape(page))),
+                };
                 format!(
-                    "<figure style=\"grid-row:{};grid-column:{}\"><figcaption><a href=\"{name}/{INDEX}\">{}</a></figcaption><iframe src=\"{name}/{INDEX}\" width=\"{width}\" height=\"{height}\" loading=\"lazy\" title=\"{}\"></iframe></figure>",
+                    "<figure style=\"grid-row:{};grid-column:{}\"><figcaption>{caption}</figcaption><iframe {source} width=\"{width}\" height=\"{height}\" loading=\"lazy\" title=\"{}\"></iframe></figure>",
                     cell.row + 1,
                     cell.column + 1,
-                    escape(title),
                     escape(title),
                 )
             })

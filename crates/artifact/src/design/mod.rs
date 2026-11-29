@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, path::PathBuf};
 
 mod export;
+mod inline;
 pub use export::Package;
 
 pub const DIR: &str = "designs";

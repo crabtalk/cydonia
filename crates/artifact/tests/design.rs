@@ -201,3 +201,63 @@ fn a_design_exports_as_site_files() {
     .unwrap();
     assert_eq!(page, "<p>Account</p>");
 }
+
+/// A standalone page opens with nothing beside it: what the artboard loads
+/// from its own directory is written into the page, what is on the web stays
+/// a link, and what is missing is named back. A whole design is one page with
+/// each artboard written into its frame.
+#[test]
+fn an_artboard_exports_as_one_standalone_page() {
+    use cydonia_artifact::design::Package;
+    let scratch = Scratch::new("design-standalone");
+    let store = scratch.store();
+    let mut design = store.create_design("Settings").unwrap();
+    let account = store.add_design_artboard(&mut design, "Account").unwrap();
+    let dir = store.design_dir(&design.id).unwrap();
+    let board = dir.join(&account.id);
+    std::fs::create_dir_all(board.join("css")).unwrap();
+    std::fs::write(
+        board.join("index.html"),
+        r#"<!doctype html><html><head>
+<link rel="stylesheet" href="css/site.css">
+<link rel="stylesheet" href="https://example.com/font.css">
+<script src="app.js"></script>
+</head><body><img src="logo.png" alt=""><img src="gone.png" alt=""><a href="other.html">next</a></body></html>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        board.join("css/site.css"),
+        "@import \"base.css\";\nbody{background:url(../bg.png)}",
+    )
+    .unwrap();
+    std::fs::write(board.join("css/base.css"), "p{margin:0}").unwrap();
+    std::fs::write(board.join("app.js"), "console.log('</script>')").unwrap();
+    std::fs::write(board.join("logo.png"), [137, 80, 78, 71]).unwrap();
+    std::fs::write(board.join("bg.png"), [1, 2, 3]).unwrap();
+
+    let out = scratch.path().join("account.html");
+    let left = design
+        .export(&dir, Some(&account.id), &out, Package::Html)
+        .unwrap();
+    let page = std::fs::read_to_string(&out).unwrap();
+    assert!(page.contains("<style>p{margin:0}"), "{page}");
+    assert!(
+        page.contains("url(\"data:image/png;base64,AQID\")"),
+        "{page}"
+    );
+    assert!(
+        page.contains("src=\"data:image/png;base64,iVBORw==\""),
+        "{page}"
+    );
+    assert!(page.contains("console.log('<\\/script>')"), "{page}");
+    assert!(page.contains("https://example.com/font.css"), "{page}");
+    assert!(page.contains("href=\"other.html\""), "{page}");
+    assert!(!page.contains("css/site.css"), "{page}");
+    assert_eq!(left, ["gone.png"]);
+
+    let whole = scratch.path().join("settings.html");
+    design.export(&dir, None, &whole, Package::Html).unwrap();
+    let page = std::fs::read_to_string(&whole).unwrap();
+    assert!(page.contains("srcdoc=\""), "{page}");
+    assert!(page.contains("data:image/png;base64,iVBORw=="), "{page}");
+}

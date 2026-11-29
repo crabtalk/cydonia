@@ -746,6 +746,7 @@ impl Cydonia {
         let name = match package {
             Package::Folder => name,
             Package::Zip => format!("{name}.zip"),
+            Package::Html => format!("{name}.html"),
         };
         let picked = cx.prompt_for_new_path(&project.path, Some(&name));
         cx.spawn_in(window, async move |this, cx| {
@@ -756,16 +757,25 @@ impl Cydonia {
                 .background_executor()
                 .spawn(async move { design.export(&dir, artboard.as_deref(), &to, package) })
                 .await;
-            if let Err(error) = result {
-                let _ = this.update_in(cx, |this, window, cx| {
-                    this.show_error(
-                        "Cannot export design".into(),
-                        format!("{error:#}"),
-                        window,
-                        cx,
-                    )
-                });
-            }
+            let _ = this.update_in(cx, |this, window, cx| match result {
+                Err(error) => this.show_error(
+                    "Cannot export design".into(),
+                    format!("{error:#}"),
+                    window,
+                    cx,
+                ),
+                // A standalone page that still points at files beside it.
+                Ok(left) if !left.is_empty() => this.show_error(
+                    "Some files were not written into the page".into(),
+                    format!(
+                        "These are not in the artboard's folder, and stay as links: {}",
+                        left.join(", ")
+                    ),
+                    window,
+                    cx,
+                ),
+                Ok(_) => {}
+            });
         })
         .detach();
     }
@@ -778,14 +788,18 @@ pub(crate) fn export_rows<V: 'static>(
     artboard: Option<String>,
     reach: fn(&mut V, Entry, Option<String>, Package, &mut Window, &mut Context<V>),
 ) -> (Item, menu::Act<V>) {
-    let rows = [("Folder…", Package::Folder), ("ZIP…", Package::Zip)]
-        .into_iter()
-        .map(|(label, package)| {
-            let (entry, artboard) = (entry.clone(), artboard.clone());
-            menu::row::<V>(Item::action(label), move |this, window, cx| {
-                reach(this, entry.clone(), artboard.clone(), package, window, cx)
-            })
+    let rows = [
+        ("Folder…", Package::Folder),
+        ("ZIP…", Package::Zip),
+        ("HTML file…", Package::Html),
+    ]
+    .into_iter()
+    .map(|(label, package)| {
+        let (entry, artboard) = (entry.clone(), artboard.clone());
+        menu::row::<V>(Item::action(label), move |this, window, cx| {
+            reach(this, entry.clone(), artboard.clone(), package, window, cx)
         })
-        .collect();
+    })
+    .collect();
     menu::submenu("Export", icons::arrows::Download, rows)
 }

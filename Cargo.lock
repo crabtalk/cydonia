@@ -2698,6 +2698,7 @@ name = "cydonia-artifact"
 version = "0.2.14"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "bezel-canvas",
  "cydonia-acp",
  "cydonia-manifest",

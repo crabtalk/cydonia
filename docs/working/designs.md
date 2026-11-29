@@ -42,6 +42,12 @@ ZIP: each artboard's directory as it is, named after its title, and an
 Upload the folder as it is to a host such as Vercel or Netlify. **Export** in an
 artboard's menu writes that artboard alone, its `index.html` at the root.
 
+**HTML file** writes one page that opens with nothing beside it: the CSS,
+scripts, images and fonts an artboard loads from its folder are written into
+it, and a whole design is one page with every artboard in its frame. Links to
+the web stay links. A file the page names that is not in the artboard's folder,
+or one a script fetches as it runs, is not written in; the export says which.
+
 ## Agents
 
 Agents work designs with `design_list`, `design_add`, `design_read`,
