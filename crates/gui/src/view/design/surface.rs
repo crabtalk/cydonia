@@ -12,8 +12,8 @@ use artifact::{
 };
 use bezel::{
     gpui::{
-        AnyElement, AppContext as _, Context, Entity, MouseButton, ObjectFit, SharedString,
-        StyledImage as _, Window, div, img, prelude::*, px,
+        AnyElement, AppContext as _, Context, Entity, ObjectFit, SharedString, StyledImage as _,
+        Window, div, img, prelude::*, px,
     },
     theme::{TextStyle, Theme, Typeset as _},
     ui::{
@@ -23,7 +23,7 @@ use bezel::{
     },
 };
 use canvas::{
-    CanvasEvent, CanvasView as Surface, Change, Document,
+    CanvasEvent, CanvasView as Surface, Change, Document, Item,
     kind::{self, Capabilities, Card, Kinds},
     layout,
     model::{Canvas, Node},
@@ -96,17 +96,30 @@ impl DesignView {
         (document, surface)
     }
 
-    /// Moves each artboard dropped on the canvas to the cell it landed in.
-    pub(super) fn watch_moves(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.moves.is_some() {
+    /// Moves each artboard dropped on the canvas to the cell it landed in, and
+    /// opens the menu of what was right-pressed: an artboard's, or the
+    /// design's over the background.
+    pub(super) fn watch_surface(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.surface_events.is_some() {
             return;
         }
-        self.moves = Some(cx.subscribe_in(
+        self.surface_events = Some(cx.subscribe_in(
             &self.surface,
             window,
             |this, _, event: &CanvasEvent, window, cx| {
-                let CanvasEvent::Changed(changes) = event else {
-                    return;
+                let changes = match event {
+                    CanvasEvent::Changed(changes) => changes,
+                    CanvasEvent::ContextMenu { position, item, .. } => {
+                        match item {
+                            Some(Item::Node(id)) => {
+                                this.artboard_menu(id.clone(), *position, window, cx)
+                            }
+                            Some(Item::Edge(_)) => {}
+                            None => this.design_menu(*position, window, cx),
+                        }
+                        return;
+                    }
+                    _ => return,
                 };
                 let dropped: Vec<(String, Cell)> = changes
                     .iter()
@@ -256,8 +269,6 @@ impl DesignView {
         let expand = weak.clone();
         let external = owner.downgrade();
         let path = artboard.path();
-        let pressed = owner.downgrade();
-        let pressed_id = id.clone();
         let body = div()
             .id(SharedString::from(id.clone()))
             .size_full()
@@ -266,12 +277,6 @@ impl DesignView {
             .border_1()
             .border_color(theme.border)
             .bg(theme.surface_card)
-            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                cx.stop_propagation();
-                let _ = pressed.update(cx, |view, cx| {
-                    view.artboard_menu(pressed_id.clone(), event.position, window, cx)
-                });
-            })
             .on_hover(move |over, window, cx| {
                 let _ = weak.update(cx, |view, cx| {
                     view.hover_artboard(&hover_id, *over, window, cx)

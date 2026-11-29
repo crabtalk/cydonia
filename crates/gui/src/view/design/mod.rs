@@ -120,7 +120,7 @@ pub(crate) struct DesignView {
     pan_from: Option<gpui::Point<gpui::Pixels>>,
     error: Option<String>,
     grid: surface::Grid,
-    moves: Option<Subscription>,
+    surface_events: Option<Subscription>,
 }
 
 /// What a press on the design does.
@@ -138,6 +138,8 @@ pub(crate) enum DesignMenu {
     Zoom,
     /// One artboard's, by its id, where it was right-pressed.
     Artboard(String),
+    /// The whole design's, right-pressed on the background.
+    Design,
 }
 
 #[derive(Clone, Copy)]
@@ -264,7 +266,7 @@ impl DesignView {
             pan_from: None,
             error: None,
             grid: surface::Grid::default(),
-            moves: None,
+            surface_events: None,
         }
     }
 
@@ -334,6 +336,32 @@ impl DesignView {
             ),
         ];
         self.toggle_menu(key, Place::At(at), |_, _, _| rows, window, cx);
+    }
+
+    /// The whole design's menu, at the window point `at`.
+    fn design_menu(
+        &mut self,
+        at: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rows: Vec<(Item, Act<Self>)> = vec![export_rows(
+            self.entry.clone(),
+            None,
+            Some(|this: &mut Self, _, artboard, window, cx| this.export_pdf(artboard, window, cx)),
+            |this: &mut Self, entry, artboard, package, window, cx| {
+                this.defer_window(window, cx, move |root, window, cx| {
+                    root.export_design(entry, artboard, package, window, cx)
+                });
+            },
+        )];
+        self.toggle_menu(
+            DesignMenu::Design,
+            Place::At(at),
+            |_, _, _| rows,
+            window,
+            cx,
+        );
     }
 
     /// Write the design — or its artboard `artboard` alone — as a PDF where the
@@ -768,7 +796,7 @@ impl Focusable for DesignView {
 
 impl Render for DesignView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.watch_moves(window, cx);
+        self.watch_surface(window, cx);
         if !self.source.read(cx).revisions_loaded {
             let entry = self.entry.clone();
             self.defer_window(window, cx, move |root, _, cx| {
@@ -933,10 +961,12 @@ impl Render for DesignView {
                     .children(
                         self.menu()
                             .key()
-                            .filter(|key| matches!(key, DesignMenu::Artboard(_)))
+                            .filter(|key| {
+                                matches!(key, DesignMenu::Artboard(_) | DesignMenu::Design)
+                            })
                             .cloned()
                             .and_then(|key| {
-                                self.menu_here(&key, "design-artboard-menu", window, cx)
+                                self.menu_here(&key, "design-surface-menu", window, cx)
                             }),
                     )
                     .children(
