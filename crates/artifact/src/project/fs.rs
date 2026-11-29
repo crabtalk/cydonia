@@ -1116,6 +1116,45 @@ fn stem(path: &Path) -> String {
         .map_or_else(id::mint, str::to_owned)
 }
 
+/// What a path [`Project::watch`] knocks with names: a path under `.cydonia/`,
+/// relative to it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Touched {
+    Articles,
+    /// The board in `boards/<id>/`.
+    Board(String),
+    /// The boards directory itself, or a board in the flat layout.
+    Boards,
+    Canvases,
+    Designs,
+    /// The SQL tables.
+    Data,
+    /// `.cydonia/` itself, or a path the platform could not name.
+    Everything,
+}
+
+impl Touched {
+    pub fn of(path: &Path) -> Self {
+        let mut parts = path
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy());
+        let Some(head) = parts.next() else {
+            return Self::Everything;
+        };
+        match head.as_ref() {
+            article::DIR => Self::Articles,
+            canvas_artifact::DIR => Self::Canvases,
+            design::DIR => Self::Designs,
+            BOARDS => match parts.next() {
+                Some(id) if !id.ends_with(".toml") => Self::Board(id.into_owned()),
+                _ => Self::Boards,
+            },
+            head if head.starts_with(DATA) => Self::Data,
+            _ => Self::Everything,
+        }
+    }
+}
+
 /// Whether a path that moved under `dir` (a project's `.cydonia/`) is one this
 /// backend reads back.
 ///
