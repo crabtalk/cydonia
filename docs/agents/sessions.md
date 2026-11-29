@@ -28,6 +28,23 @@ gets a turn. For more than one at a time, see
 - A session can work in any project Cydonia has open, not only the one it
   started in.
 
+## Terminal runs
+
+An agent can also run in a terminal of its own, its own interface rather than
+Cydonia's transcript. **Session** in the agent's editor is **GUI**, **Terminal**
+or **Choose on creation**, where the agent's `+` offers both; dragging an agent
+onto a pane always starts a GUI session.
+
+Cydonia knows the command for the agents it recognizes, and starts them with
+the first prompt. For any other, give the command under **Terminal**;
+**Advanced terminal settings** override the command, its arguments and its
+environment. Claude Code and Codex started in a terminal are given Cydonia's
+MCP server.
+
+A terminal run has no number and keeps no transcript in the project.
+**Terminate** in its menu stops it, and it leaves the sidebar when its process
+exits. `session_wait` refuses one.
+
 ## The rail
 
 A session pane wide enough to leave a gutter beside the text carries a column

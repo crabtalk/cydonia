@@ -55,8 +55,9 @@ offered where the design is open in a pane, which it renders the pages in.
 ## Agents
 
 Agents work designs with `design_list`, `design_add`, `design_read`,
-`design_add_artboard` and `design_move_artboard`. `design_add_artboard` answers
-the directory to write the page in, and the browser tools read, inspect and
-screenshot an artboard at the design's size — see [MCP](../agents/mcp.md). The
-`design` resource agents are given lays out a flow per row and a step per
-column, a screen's variants in the row under it.
+`design_add_artboard`, `design_move_artboard`, `design_rename_artboard` and
+`design_remove_artboard`, which takes the artboard's files with it.
+`design_add_artboard` answers the directory to write the page in, and the
+browser tools read, inspect and screenshot an artboard at the design's size —
+see [MCP](../agents/mcp.md). The `design` resource agents are given lays out a
+flow per row and a step per column, a screen's variants in the row under it.

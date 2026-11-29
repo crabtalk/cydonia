@@ -22,10 +22,10 @@ delete = false
 The changing tools are left out of the list rather than refused on the call: a tool an agent can see is one it will spend a turn trying.
 
 `delete` is read after `write`: `article_remove`, `board_remove`,
-`board_remove_card`, `table_delete`, `table_delete_rows` and
-`table_delete_column` are offered only where both switches are on. Archiving
-needs `write` alone — an archived entry is listed in the library rather than
-gone.
+`board_remove_card`, `table_delete`, `table_delete_rows`, `table_delete_column`
+and `design_remove_artboard` are offered only where both switches are on.
+Archiving needs `write` alone — an archived entry is listed in the library
+rather than gone.
 
 ### Connecting a client
 
@@ -52,7 +52,7 @@ A client on MCP 2026-07-28 that supports the tasks extension (`io.modelcontextpr
 | Boards | `board_list`, `board_search`, `board_search_cards`, `board_read`, `board_read_card`, `board_add`, `board_rename`, `board_describe`, `board_archive`, `board_remove`, `board_add_column`, `board_rename_column`, `board_move_column`, `board_remove_column`, `board_add_card`, `board_rewrite_card`, `board_move_card`, `board_remove_card`, `board_set_card_busy`, `board_set_card_blockers` |
 | Tables | `table_list`, `table_create`, `table_read`, `table_query`, `table_rename`, `table_write_column`, `table_insert`, `table_write_cells`, `table_delete_rows`, `table_delete_column`, `table_delete` |
 | Canvases | `canvas_add`, `canvas_read`, `canvas_edit` |
-| Designs | `design_list`, `design_add`, `design_read`, `design_add_artboard`, `design_move_artboard` |
+| Designs | `design_list`, `design_add`, `design_read`, `design_add_artboard`, `design_move_artboard`, `design_rename_artboard`, `design_remove_artboard` |
 | Sessions | `session_send`, `session_wait`, `session_read`, `session_search`, `session_rename` |
 | Workspace | `workspace_focus` |
 | Browser | `browser_tabs`, `browser_open`, `browser_read`, `browser_screenshot`, `browser_scroll`, `browser_console`, `browser_inspect`, `browser_evaluate`, `browser_click`, `browser_type` |

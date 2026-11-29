@@ -22,7 +22,8 @@ variant of a screen in the next row, in the same column as the screen.
 `column` to `design_add_artboard` to place a new artboard; without them it
 follows the last artboard in its row. Call `design_move_artboard` to move one.
 An artboard already in that cell moves right, with the artboards after it in
-that row.
+that row. `design_rename_artboard` changes an artboard's title, and
+`design_remove_artboard` takes an artboard out of the design with its files.
 
 ## Create an artboard
 

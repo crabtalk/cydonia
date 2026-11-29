@@ -1,4 +1,4 @@
-use crate::{stamp, web::Viewport};
+use crate::{error::Error, stamp, web::Viewport};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, path::PathBuf};
 
@@ -131,6 +131,24 @@ impl Design {
     /// Put artboard `id` at `cell`, every other artboard keeping the cell it
     /// has now. One already there, and those right of it along the row, move
     /// one column right to make room.
+    /// Call artboard `id` `title`, trimmed.
+    pub fn rename_artboard(&mut self, id: &str, title: &str) -> Result<(), Error> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err(Error::TitleEmpty);
+        }
+        let artboard = self
+            .artboards
+            .iter_mut()
+            .find(|held| held.id == id)
+            .ok_or_else(|| Error::NotFound {
+                what: "artboard",
+                named: id.to_owned(),
+            })?;
+        artboard.title = title.to_owned();
+        Ok(())
+    }
+
     pub fn place(&mut self, id: &str, cell: Cell) {
         let cells = self.cells();
         let Some(moving) = self.artboards.iter().position(|artboard| artboard.id == id) else {

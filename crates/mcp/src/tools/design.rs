@@ -31,7 +31,7 @@ const COLUMN: Arg = Arg {
     about: "The column in its row, from 0 at the left. One column per step of the flow.",
 };
 
-pub static TOOLS: [Tool; 5] = [
+pub static TOOLS: [Tool; 7] = [
     Tool {
         name: "design_add",
         description: "Create a Design entry for artboards to review.",
@@ -81,6 +81,22 @@ pub static TOOLS: [Tool; 5] = [
         writes: true,
         deletes: false,
         call: move_artboard,
+    },
+    Tool {
+        name: "design_rename_artboard",
+        description: "Change an artboard's title.",
+        schema: |bound| tools::fields(bound, &[PROJECT, DESIGN, ARTBOARD, TITLE]),
+        writes: true,
+        deletes: false,
+        call: rename_artboard,
+    },
+    Tool {
+        name: "design_remove_artboard",
+        description: "Remove an artboard from the design, and its directory with its files.",
+        schema: |bound| tools::fields(bound, &[PROJECT, DESIGN, ARTBOARD]),
+        writes: true,
+        deletes: true,
+        call: remove_artboard,
     },
 ];
 
@@ -146,6 +162,19 @@ fn move_artboard(args: Args<'_>) -> Outcome {
     };
     design.place(id, cell);
     store.save_design(&mut design)?;
+    Ok(answer(data(&store, &root, &design)?))
+}
+
+fn rename_artboard(args: Args<'_>) -> Outcome {
+    let (root, store, mut design) = find(&args)?;
+    design.rename_artboard(args.text(ARTBOARD)?, args.text(TITLE)?)?;
+    store.save_design(&mut design)?;
+    Ok(answer(data(&store, &root, &design)?))
+}
+
+fn remove_artboard(args: Args<'_>) -> Outcome {
+    let (root, store, mut design) = find(&args)?;
+    store.remove_design_artboard(&mut design, args.text(ARTBOARD)?)?;
     Ok(answer(data(&store, &root, &design)?))
 }
 
