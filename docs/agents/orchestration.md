@@ -8,9 +8,9 @@ the boards are for.
 
 ## Starting more than one
 
-⌘N talks to whichever agent the project last used, so it is the same agent
-every time. ⌥⌘N starts a session on the next agent installed — that is how a
-second one gets a turn while the first is still working.
+⌘N starts another session as the agent in front, so it is the same agent every
+time. **+** on another agent's row, or ⌥⌘N for the next agent installed, is how
+a second one gets a turn while the first is still working.
 
 Sessions run independently. A turn in one does not queue behind a turn in
 another, and each reports its own progress.

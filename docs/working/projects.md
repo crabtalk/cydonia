@@ -25,12 +25,9 @@ the article and board tools accept `#12` wherever they take an entry. See
 
 ### Skills
 
-The library's **Skills** tab lists the skills your agents read from disk — each
-a folder holding a `SKILL.md` — with its description, agent, project and
-folder. A skill of Claude Code, Codex, Gemini CLI, OpenCode or pi can be
-switched off or back on there; the switch is written to that agent's own
-settings. Cursor's skills, and those of the Claude Code plugins that are on, are
-listed without one.
+The library's **Skills** tab lists the skills your agents read from disk, and
+switches one off or back on in that agent's own settings. See
+[Skills](../agents/skills.md).
 
 ## Labels
 

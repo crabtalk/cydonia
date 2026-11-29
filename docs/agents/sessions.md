@@ -7,14 +7,28 @@ A session is one agent working in one project. It is the only thing that starts
 an agent; turning `sessions` off in [Features](./../general/features.md) stops
 them all.
 
-| Chord | What it starts |
+## Agents
+
+Sessions are listed under their agent, in the sidebar's **Agents** section, not
+under a project. Projects hold the artifacts: articles, boards, canvases,
+designs and tables.
+
+An agent is a name, a program from **Settings › Agents**, and a **Workspace**:
+the open project its sessions run in. **+** on the Agents heading makes one;
+**Edit agent…** in an agent's menu changes it. A session's transcript is kept
+in its project's `.cydonia/`.
+
+To work in a particular project, start the session from an agent whose
+workspace is that project. Several agents can run the same program, one per
+project.
+
+| Start | Where |
 | --- | --- |
-| ⌘N | A session in the focused project, on the agent it last talked to |
+| **+** on an agent's row | A session as that agent, in its workspace |
+| ⌘N | A session as the agent of the session in front; with none, on the agent last used |
 | ⌥⌘N | A session on the next agent installed |
 
-⌘N stays with whoever the project last talked to, so ⌥⌘N is how a second agent
-gets a turn. For more than one at a time, see
-[Running several agents](./orchestration.md).
+For more than one at a time, see [Running several agents](./orchestration.md).
 
 ## Working
 
@@ -23,6 +37,8 @@ gets a turn. For more than one at a time, see
 - Quote what an agent said to answer a particular line of it.
 - Attach an image to a message, or drop pictures anywhere on the session pane.
 - Type `@` in the message field to link a session, article or board of the project, as in an article — see [Articles](../working/articles.md#links-to-sessions-articles-and-boards).
+- Type `/` for the agent's commands, its skills among them — see
+  [Skills](./skills.md).
 - Fork a session to take a conversation in a second direction without losing
   the first.
 - A session can work in any project Cydonia has open, not only the one it

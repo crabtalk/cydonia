@@ -25,6 +25,7 @@
 
 - [Sessions](./agents/sessions.md)
 - [Installing agents](./agents/install.md)
+- [Skills](./agents/skills.md)
 - [Running several agents](./agents/orchestration.md)
 - [MCP](./agents/mcp.md)
 - [What agents are told](./agents/prompts.md)
