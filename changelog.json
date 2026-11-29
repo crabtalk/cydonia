@@ -2,11 +2,10 @@
   {
     "version": "0.2.16",
     "date": "2026-11-30",
-    "summary": "The bottom terminal panel's tabs use the whole row again.",
-    "changed": [
-      "A project's views share one connection to its entry numbers"
-    ],
+    "summary": "Article titles come back, and the bottom terminal panel's tabs use the whole row again.",
+    "changed": [],
     "fixed": [
+      "Show every article's title, number and labels again: since 0.2.15 each article held a database connection of its own, and a project with many articles ran out of open files, so the rest listed as Untitled",
       "Spread the bottom terminal panel's tabs across its whole row, so a fifth tab no longer scrolls out of sight at half width"
     ]
   },
