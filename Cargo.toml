@@ -1,5 +1,5 @@
 [workspace]
-members = ["acp/*", "apps/*", "crates/*"]
+members = ["acp/*", "apps/*", "crates/*", "cupola/*"]
 resolver = "3"
 
 [workspace.package]
@@ -18,9 +18,13 @@ cydonia-acp-proto = { version = "0.2.0", path = "acp/proto" }
 artifact = { version = "0.2.0", path = "crates/artifact", package = "cydonia-artifact", default-features = false }
 runtime = { version = "0.2.0", path = "crates/runtime", package = "cydonia-runtime" }
 anyhow = "1"
+async-io = "2"
+async-net = "2"
+async-process = "2"
 axum = "0.8"
 base64 = "0.22"
 bezel = "0.2.35"
+blocking = "1"
 browser = { version = "0.2.35", package = "bezel-browser", features = ["inspector"] }
 canvas = { version = "0.2.35", package = "bezel-canvas", default-features = false }
 chrono = "0.4"
@@ -42,6 +46,7 @@ mcp = { version = "0.2.0", path = "crates/mcp", package = "cydonia-mcp", default
 notify = "8"
 portable-pty = "0.9"
 process-wrap = { version = "10", default-features = false, features = ["std", "process-group", "job-object"] }
+postcard = { version = "1", default-features = false, features = ["use-std"] }
 pulldown-cmark = { version = "0.13", default-features = false }
 regex = "1"
 rusqlite = { version = "0.40", features = ["bundled"] }
@@ -55,6 +60,7 @@ skills = { version = "0.2.0", path = "crates/skills", package = "cydonia-skills"
 thiserror = "2"
 syntax = { version = "0.2.35", package = "bezel-syntax", features = ["wasm"] }
 prompts = { version = "0.2.0", path = "crates/prompts", package = "cydonia-prompts" }
+tempfile = "3"
 terminal = { version = "0.2.35", package = "bezel-terminal" }
 tokio = "1"
 toml = "0.8"
