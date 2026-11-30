@@ -1,9 +1,8 @@
-use artifact::project::fs::Project as Store;
 use artifact::{
     article::Article,
     canvas::{Canvas as Record, Properties},
     kind::Kind,
-    project::Project as _,
+    project::{Project as _, fs::Project as Store},
     reference::Reference,
 };
 use bezel::gpui::{AppContext as _, Context, Entity, Subscription};

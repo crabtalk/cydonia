@@ -6,12 +6,11 @@
 use anyhow::Result;
 use bezel::{gpui::App, gpui_platform};
 use gui::{
-    agent, boot,
+    boot,
     model::{media, migrate, settings, state, update, welcome},
     view::{
         keymap::hotkey::{self, Hotkey as _},
-        window::menubar,
-        window::root,
+        window::{menubar, root},
     },
 };
 
@@ -29,7 +28,7 @@ fn main() -> Result<()> {
     // First of all, and while this is still the only thread: it writes the
     // process environment, and everything downstream of it — an agent spawned
     // by name, an `npm` the installer runs — resolves against what it leaves.
-    agent::path::adopt();
+    runtime::agent::path::adopt();
     // Ahead of both readers: it moves keys between the two files, and either
     // one read first would be read from before the move.
     migrate::run();

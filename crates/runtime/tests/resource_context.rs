@@ -1,5 +1,5 @@
 use cydonia_acp::proto::{ContentBlock, EmbeddedResourceResource};
-use cydonia_gui::agent::context;
+use cydonia_runtime::agent::context;
 use std::path::Path;
 
 fn text(block: &ContentBlock) -> &str {
@@ -34,7 +34,7 @@ fn mcp_sessions_receive_the_catalog_alongside_unchanged_user_content() {
     assert_eq!(resource.mime_type.as_deref(), Some("text/plain"));
     assert!(text(&blocks[1]).contains("/projects/example"));
     assert!(text(&blocks[1]).contains(&prompts::resources::catalog(
-        &cydonia_gui::agent::serve::hidden_resources()
+        &cydonia_runtime::agent::serve::hidden_resources()
     )));
     assert!(text(&blocks[1]).contains("skill://markdown/SKILL.md"));
     assert!(!text(&blocks[1]).contains("![Architecture overview|480]"));
@@ -67,6 +67,6 @@ fn text_only_agents_keep_user_blocks_first() {
     assert_eq!(&blocks[..user.len()], user.as_slice());
     assert!(matches!(&blocks[2], ContentBlock::Text(_)));
     assert!(text(&blocks[2]).contains(&prompts::resources::catalog(
-        &cydonia_gui::agent::serve::hidden_resources()
+        &cydonia_runtime::agent::serve::hidden_resources()
     )));
 }

@@ -3,10 +3,7 @@
 //! name meant.
 
 use crate::{
-    model::{
-        session::ChatSession,
-        workspace::{Entry, Showing, Workspace},
-    },
+    model::workspace::{Entry, Showing, Workspace},
     view::sidebar::{Group, Row},
 };
 use artifact::kind::Kind;
@@ -112,7 +109,7 @@ impl Renaming {
         match self {
             Self::Session(id) => workspace
                 .session(*id, cx)
-                .map(ChatSession::label)
+                .map(|chat| chat.label())
                 .unwrap_or_default(),
             Self::Canvas(entry) => workspace
                 .canvas_entity(entry)

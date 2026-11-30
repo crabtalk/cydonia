@@ -8,7 +8,6 @@ use super::{
 };
 use crate::{
     model::{
-        identity::launch::Creation,
         project::ProjectId,
         session::Status,
         state,
@@ -49,6 +48,7 @@ use bezel::{
         widgets::{ButtonStyle, Buttons, Content, Layout},
     },
 };
+use runtime::identity::launch::Creation;
 use std::{rc::Rc, time::Duration};
 
 /// What a busy agent's blob is drawn on, claimed while its row is drawn — see

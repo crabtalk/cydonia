@@ -199,8 +199,14 @@ Rules:
   on its `Article`. A write updates that entity and notifies it, not the
   `Workspace`. The `Workspace` notifies for what the sidebar and the library
   list: an entry made, deleted, renamed, archived or labelled.
-- A session's agent pump runs in the session's own context and writes only to
-  it.
+- A session is the runtime's (`crates/runtime`, no GPUI): its state, its agent
+  process and every change to it. A change is a call on `runtime::Runtime`
+  through `model::host::Host::run`, which hands the events it made to the
+  session's `ChatSession`. A `ChatSession` changes only by applying those
+  events with `runtime::session::State::apply`; what it holds beyond the
+  state is for drawing.
+- `Host::run` updates the `ChatSession` of every session its call changed. It
+  is never called while one of those is being updated.
 - A view observes every entity it draws from: `cx.observe` when it is made, or
   `kit::watch::Watch` where which entity it draws can change.
 - A piece drawn inside another view from an entity that view does not observe is

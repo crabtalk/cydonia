@@ -1,9 +1,9 @@
 //! What an install does to a session that was opened before it.
 
-use cydonia_gui::model::{settings, workspace::readopt};
+use cydonia_gui::model::workspace::readopt;
 
-fn agent(name: &str, command: &str) -> settings::Agent {
-    settings::Agent {
+fn agent(name: &str, command: &str) -> runtime::agent::Agent {
+    runtime::agent::Agent {
         name: name.to_owned(),
         id: None,
         command: command.to_owned(),
@@ -14,7 +14,7 @@ fn agent(name: &str, command: &str) -> settings::Agent {
 
 /// The placeholder a session restored without its agent is holding: a name to
 /// show, and nothing to start.
-fn placeholder(name: &str) -> settings::Agent {
+fn placeholder(name: &str) -> runtime::agent::Agent {
     agent(name, "")
 }
 

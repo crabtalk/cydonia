@@ -2,7 +2,8 @@
 //! back out, and scaled for the agent.
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use cydonia_gui::model::media::{LONG_EDGE, attached, encode, line, store};
+use cydonia_gui::model::media::{line, store};
+use runtime::attachment::{LONG_EDGE, attached, encode};
 use std::path::PathBuf;
 
 fn scratch(name: &str) -> PathBuf {
@@ -56,7 +57,7 @@ fn a_large_picture_is_scaled_down() {
 
 #[test]
 fn detached_images_round_trip_without_duplication() {
-    use cydonia_gui::model::media::detach;
+    use runtime::attachment::detach;
     let source = "**Look** at this\n\n![](</tmp/first image.png>)\n\n![](</tmp/second.png>)";
     let (text, images) = detach(source);
     assert_eq!(text, "**Look** at this");

@@ -5,10 +5,10 @@
 //! Without the `desktop` feature there is no config directory, and identities
 //! are held in memory for as long as the process runs.
 
-use crate::model::{
+use crate::{
+    config,
     identity::launch::{Creation, Interactive},
-    session_preferences::Choices,
-    settings,
+    preferences::Choices,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -158,7 +158,7 @@ pub struct Disk;
 
 impl Disk {
     fn dir() -> Option<PathBuf> {
-        settings::dir().ok().map(|dir| dir.join("agents"))
+        config::dir().ok().map(|dir| dir.join("agents"))
     }
 
     fn home(handle: &str) -> Option<PathBuf> {
@@ -193,7 +193,7 @@ impl Store for Disk {
             return;
         };
         if std::fs::create_dir_all(&home).is_ok() {
-            let _ = settings::write_toml(&home.join(FILE), identity);
+            let _ = config::write_toml(&home.join(FILE), identity);
         }
     }
 

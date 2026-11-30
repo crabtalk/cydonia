@@ -3,7 +3,6 @@
 //! The list is fetched at runtime and cached in [`settings::data_dir`]; it is
 //! not built into the binary.
 
-use crate::model::settings;
 use anyhow::{Context as _, Result};
 use serde_json::Value;
 use std::{collections::HashMap, path::PathBuf, time::Duration};
@@ -114,7 +113,7 @@ impl Prices {
 }
 
 fn cache() -> Result<PathBuf> {
-    Ok(settings::data_dir()?.join("prices"))
+    Ok(runtime::config::data_dir()?.join("prices"))
 }
 
 /// The price list: the cache when it is fresh, otherwise upstream with the

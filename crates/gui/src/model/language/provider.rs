@@ -136,9 +136,7 @@ fn set_status(name: &str, status: Status) {
 }
 
 fn directory() -> Result<PathBuf> {
-    Ok(super::super::settings::data_dir()?
-        .join("grammars")
-        .join(VERSION))
+    Ok(runtime::config::data_dir()?.join("grammars").join(VERSION))
 }
 
 pub(super) fn initialize() {

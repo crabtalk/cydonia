@@ -9,7 +9,7 @@
 //! [`crate::model::settings::Appearance`], and [`crate::model::migrate`] for
 //! the move.
 
-use crate::model::{settings, version::Version, workspace::Slot};
+use crate::model::{version::Version, workspace::Slot};
 use artifact::kind::Kind;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
@@ -184,7 +184,9 @@ pub enum Mode {
 
 /// `~/.config/cydonia/state.toml`, beside the settings it is not.
 pub(crate) fn path() -> Option<PathBuf> {
-    settings::dir().ok().map(|dir| dir.join("state.toml"))
+    runtime::config::dir()
+        .ok()
+        .map(|dir| dir.join("state.toml"))
 }
 
 /// Paths that have since vanished are dropped — a renamed folder would
@@ -195,7 +197,7 @@ pub(crate) fn path() -> Option<PathBuf> {
 /// version's What's New as seen.
 pub fn restore() -> State {
     let first = path().is_none_or(|path| !path.exists());
-    let stored: State = settings::read_toml(path());
+    let stored: State = runtime::config::read_toml(path());
     let active = stored.projects.get(stored.active).cloned();
     let projects: Vec<PathBuf> = stored
         .projects
@@ -220,6 +222,6 @@ pub fn restore() -> State {
 /// click over.
 pub fn save(state: &State) {
     if let Some(path) = path() {
-        let _ = settings::write_toml(&path, state);
+        let _ = runtime::config::write_toml(&path, state);
     }
 }

@@ -6,7 +6,7 @@
 //! embedded rather than fetched: a launch that cannot reach the network is
 //! still a first launch, and the welcome describes the build it ships in.
 
-use crate::model::{settings, state, state::State};
+use crate::model::{state, state::State};
 use artifact::{kind::Kind, project::fs};
 use std::{
     io::{self, Write as _},
@@ -82,7 +82,9 @@ pub fn files() -> impl Iterator<Item = File> {
 /// Cydonia's own directory rather than one of the user's: this is content the
 /// app shipped, and deleting it costs nobody their work.
 pub fn path() -> Option<PathBuf> {
-    settings::data_dir().ok().map(|dir| dir.join("welcome"))
+    runtime::config::data_dir()
+        .ok()
+        .map(|dir| dir.join("welcome"))
 }
 
 /// Put the welcome project on disk and name it in `state`, on the launch that

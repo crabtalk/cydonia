@@ -1,8 +1,7 @@
 //! Personal session choices, scoped to a project and agent, outside the repository.
 
-use super::settings::{self, Agent};
+use crate::{agent::Agent, config};
 use anyhow::Result;
-use bezel::gpui::{App, Global};
 use cydonia_acp::proto::{
     SessionConfigKind, SessionConfigOption, SessionConfigOptionValue, SessionConfigSelectOption,
     SessionConfigSelectOptions, SessionModeState,
@@ -122,11 +121,9 @@ impl Offers {
 #[derive(Default)]
 pub struct OfferCache(BTreeMap<String, BTreeMap<PathBuf, Offers>>);
 
-impl Global for OfferCache {}
-
 impl OfferCache {
     /// Read the cache in, once, at launch.
-    pub fn load(cx: &mut App) {
+    pub fn load() -> Self {
         let mut cache = Self::default();
         for (cwd, agents) in path().and_then(|path| read(&path)).unwrap_or_default() {
             for (key, agent) in agents {
@@ -139,16 +136,13 @@ impl OfferCache {
                 }
             }
         }
-        cx.set_global(cache);
+        cache
     }
 
     /// What `agent` offers in the project at `cwd`: its offers there, else
     /// its offers in another project, else nothing.
-    pub fn get(cx: &App, cwd: &Path, agent: &Agent) -> Offers {
-        let Some(projects) = cx
-            .try_global::<Self>()
-            .and_then(|cache| cache.0.get(&agent_key(agent)))
-        else {
+    pub fn get(&self, cwd: &Path, agent: &Agent) -> Offers {
+        let Some(projects) = self.0.get(&agent_key(agent)) else {
             return Offers::default();
         };
         projects
@@ -159,10 +153,9 @@ impl OfferCache {
     }
 
     /// Keep what `agent` offered on connecting in the project at `cwd`.
-    pub fn remember(cx: &mut App, cwd: &Path, agent: &Agent, offers: Offers) -> Result<()> {
+    pub fn remember(&mut self, cwd: &Path, agent: &Agent, offers: Offers) -> Result<()> {
         edit(cwd, agent, |agent| agent.offers = offers.clone())?;
-        cx.default_global::<Self>()
-            .0
+        self.0
             .entry(agent_key(agent))
             .or_default()
             .insert(cwd.to_path_buf(), offers);
@@ -181,7 +174,7 @@ struct AgentChoices {
 type Stored = BTreeMap<PathBuf, BTreeMap<String, AgentChoices>>;
 
 fn path() -> Result<PathBuf> {
-    Ok(settings::dir()?.join("session-preferences.json"))
+    Ok(config::dir()?.join("session-preferences.json"))
 }
 
 pub fn agent_key(agent: &Agent) -> String {
@@ -280,7 +273,3 @@ pub fn remember_session(cwd: &Path, agent: &Agent, id: &str, choices: &Choices) 
         agent.sessions.insert(id.into(), choices.clone());
     })
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/session_offers.rs"]
-mod offers_tests;

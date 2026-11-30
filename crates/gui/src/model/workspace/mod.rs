@@ -13,7 +13,6 @@ use crate::{
     model::{
         article::{self, Article},
         fonts,
-        identity::{self, Identity},
         project::{Project, ProjectId, ProjectIds},
         session::{ChatSession, TurnEnded},
         settings::{self, Feature, Settings},
@@ -35,6 +34,10 @@ use editor::AppExt as _;
 use futures::{StreamExt as _, channel::mpsc};
 use markdown::AppExt as _;
 use mcp::rail::{self, Change};
+use runtime::{
+    agent::Agent,
+    identity::{self, Identity},
+};
 use skills::Harness;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -105,7 +108,6 @@ pub struct Workspace {
     pub cursor_blink: bool,
     /// Session ids are minted here and never reused, so a card's link to the
     /// session it opened stays unambiguous for the life of the process.
-    next_id: u64,
     /// The body size the type ladder is scaled against, in points.
     pub text_size: f32,
     pub article_font_size: Option<f32>,
@@ -154,7 +156,7 @@ pub struct Workspace {
     /// one is shown is the strip's `front`.
     pub spaces: Vec<Space>,
     /// Every agent identity on this machine, read at launch — see
-    /// [`crate::model::identity`].
+    /// [`runtime::identity`].
     pub identities: Vec<Identity>,
     /// The window's tabs, and which is in front — see [`tabs`].
     strip: Vec<Slot>,
@@ -243,7 +245,7 @@ impl Workspace {
         });
         crate::model::typography::set_terminal_size(look.mono_font_size, cx);
         crate::model::typography::set_file_size(look.mono_font_size, cx);
-        crate::model::session_preferences::OfferCache::load(cx);
+        cx.set_global(crate::model::host::Host::new(runtime::Runtime::load()));
         let mut this = Self {
             settings,
             projects,
@@ -261,7 +263,6 @@ impl Workspace {
             wrap_code: look.wrap_code,
             meter: false,
             ids,
-            next_id: 0,
             agent_icons: HashMap::new(),
             icon_pass: 0,
             last,
@@ -588,7 +589,7 @@ impl Workspace {
     /// moves under it — an agent uninstalled leaves a session pointing at a
     /// command that is gone, and handing that back opens a second session
     /// that cannot start either.
-    pub fn preferred_agent(&self, cx: &App) -> Option<settings::Agent> {
+    pub fn preferred_agent(&self, cx: &App) -> Option<Agent> {
         self.active_session(cx)
             .and_then(|chat| self.agent_for(&chat.entry))
             .or_else(|| self.settings.agents.first())
@@ -617,7 +618,7 @@ impl Workspace {
     /// The entry `settings.toml` files for the agent this one is a copy of —
     /// see [`named`], and [`Self::restore_sessions`] for where the copy comes
     /// from.
-    pub(super) fn agent_for(&self, held: &settings::Agent) -> Option<&settings::Agent> {
+    pub(super) fn agent_for(&self, held: &Agent) -> Option<&Agent> {
         named(&self.settings.agents, held.id.as_deref(), &held.name)
     }
 
@@ -641,8 +642,10 @@ impl Workspace {
         let agents = &self.settings.agents;
         for project in &self.projects {
             for held in &project.sessions {
-                held.chat
-                    .update(cx, |chat, _| readopt(agents, &mut chat.entry));
+                let mut entry = held.chat.read(cx).entry.clone();
+                readopt(agents, &mut entry);
+                let id = held.id;
+                crate::model::host::Host::run(cx, |runtime| runtime.set_entry(id, entry));
             }
         }
     }
@@ -762,13 +765,13 @@ impl Workspace {
     /// Open or close the door to match the two switches that decide it. One
     /// place, called from launch and from either of them.
     fn refresh_door(&self) {
-        agent::serve::serve(self.settings.mcp.serve && self.settings.features.sessions);
-        agent::serve::set_write(self.settings.mcp.write);
-        agent::serve::set_browser(
+        runtime::agent::serve::serve(self.settings.mcp.serve && self.settings.features.sessions);
+        runtime::agent::serve::set_write(self.settings.mcp.write);
+        runtime::agent::serve::set_browser(
             self.settings.features.panel.browser && self.settings.browser.agents_read,
             self.settings.browser.agents_act,
         );
-        agent::serve::set_delete(self.settings.mcp.delete);
+        runtime::agent::serve::set_delete(self.settings.mcp.delete);
     }
 
     pub fn set_mcp_serve(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -858,7 +861,7 @@ impl Workspace {
 
     /// Where the tools answer, while they do.
     pub fn mcp_url(&self) -> Option<String> {
-        agent::serve::url()
+        runtime::agent::serve::url()
     }
 
     // ── releases ─────────────────────────────────────────────────
@@ -1175,7 +1178,7 @@ impl EventEmitter<TurnEnded> for Workspace {}
 ///
 /// A session whose agent the file still does not name keeps what it has. That
 /// is the one nothing here can help, and it is what the notice is for.
-pub fn readopt(agents: &[settings::Agent], entry: &mut settings::Agent) {
+pub fn readopt(agents: &[Agent], entry: &mut Agent) {
     if let Some(found) = named(agents, entry.id.as_deref(), &entry.name) {
         *entry = found.clone();
     }
@@ -1189,11 +1192,7 @@ pub fn readopt(agents: &[settings::Agent], entry: &mut settings::Agent) {
 /// `settings.toml` under its new name and nothing matching it. The name is
 /// still tried, for a session written before the id was stored and for an
 /// entry somebody hand-wrote into the file, which carries no id at all.
-pub fn named<'a>(
-    agents: &'a [settings::Agent],
-    id: Option<&str>,
-    name: &str,
-) -> Option<&'a settings::Agent> {
+pub fn named<'a>(agents: &'a [Agent], id: Option<&str>, name: &str) -> Option<&'a Agent> {
     id.and_then(|id| agents.iter().find(|agent| agent.id.as_deref() == Some(id)))
         .or_else(|| agents.iter().find(|agent| agent.name == name))
 }

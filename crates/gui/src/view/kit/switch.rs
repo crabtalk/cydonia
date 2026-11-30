@@ -1,12 +1,12 @@
 //! What a session's agent can be switched between — its mode and its config
 //! options — in one shape, for the composer's agent menu and the agent modal.
 
-use crate::model::session_preferences::{self, Offers};
 use bezel::gpui::SharedString;
 use cydonia_acp::proto::{
     SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory,
     SessionConfigSelectOptions, SessionModeState,
 };
+use runtime::preferences::Offers;
 
 /// Which request a [`Switch`] is, since the agent offers two shapes of the
 /// same idea.
@@ -115,7 +115,7 @@ fn covered_by_config(config: &[SessionConfigOption], modes: &SessionModeState) -
 /// A select's values, with a group's rows folded in beside the ungrouped ones.
 /// A switch gets one flat card, and a group is a heading it has nowhere to put.
 fn select_options(options: &SessionConfigSelectOptions) -> Vec<SwitchOption> {
-    session_preferences::select_values(options)
+    runtime::preferences::select_values(options)
         .into_iter()
         .map(|option| SwitchOption {
             id: option.value.to_string().into(),

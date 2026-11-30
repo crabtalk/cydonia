@@ -17,19 +17,14 @@
 //! in whatever `text_color` the row already sets — the same path every other
 //! icon in the app takes.
 
-use crate::model::settings::{self, Agent};
+use crate::model::settings;
 use bezel::ui::icons::Icon;
 use cydonia_acp::agents::{Distribution, Installed, program::Program, registry};
+use runtime::agent::Agent;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
 };
-
-pub mod acp;
-pub mod context;
-pub mod mcp;
-pub mod path;
-pub mod serve;
 
 /// How many of an installer's last output lines are kept.
 pub const OUTPUT_KEEP: usize = 40;
@@ -37,7 +32,7 @@ pub const OUTPUT_KEEP: usize = 40;
 /// Where the fetched catalog and the icons beside it are kept — a cache under
 /// the config directory, not among the files a person edits.
 pub fn cache_dir() -> Option<PathBuf> {
-    settings::dir().ok().map(|dir| dir.join("cache"))
+    runtime::config::dir().ok().map(|dir| dir.join("cache"))
 }
 
 /// The registry's mark for each configured agent, by name.
@@ -45,7 +40,7 @@ pub fn cache_dir() -> Option<PathBuf> {
 /// Blocking: this reaches the network on a cold cache. Call it off the UI
 /// thread. An empty map is the honest answer offline — every caller falls
 /// back to what it drew before.
-pub fn icons(configured: &[settings::Agent]) -> HashMap<String, Icon> {
+pub fn icons(configured: &[Agent]) -> HashMap<String, Icon> {
     let Some(cache) = cache_dir() else {
         return HashMap::new();
     };
@@ -137,8 +132,8 @@ impl Listing {
 /// but never on an icon: a mark is used only if it is already on disk, so the
 /// list arrives in one round trip rather than forty. [`prefetch_icons`] is
 /// what fills the gaps in.
-pub fn listings(configured: &[settings::Agent]) -> Vec<Listing> {
-    let (Some(cache), Ok(data)) = (cache_dir(), settings::data_dir()) else {
+pub fn listings(configured: &[Agent]) -> Vec<Listing> {
+    let (Some(cache), Ok(data)) = (cache_dir(), runtime::config::data_dir()) else {
         return Vec::new();
     };
     let Some(catalog) = registry::catalog(&cache) else {
@@ -263,7 +258,7 @@ fn archive_host(archive: &str) -> &str {
 }
 
 pub fn install(agent: &registry::Agent, on_line: impl FnMut(&str)) -> anyhow::Result<()> {
-    let installed = agent.install(&settings::data_dir()?, on_line)?;
+    let installed = agent.install(&runtime::config::data_dir()?, on_line)?;
     let entry = Agent {
         name: agent.name.clone(),
         id: Some(agent.id.clone()),
@@ -280,7 +275,7 @@ pub fn install(agent: &registry::Agent, on_line: impl FnMut(&str)) -> anyhow::Re
 
 /// Take it off disk and out of `settings.toml`.
 pub fn remove(id: &str) -> anyhow::Result<()> {
-    Installed::remove(&settings::data_dir()?, id)?;
+    Installed::remove(&runtime::config::data_dir()?, id)?;
     settings::remove_agent(id)
 }
 

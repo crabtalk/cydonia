@@ -1,9 +1,10 @@
 //! Naming an installed agent in `settings.toml`.
 
-use cydonia_gui::model::settings::{self, Agent};
+use cydonia_gui::model::settings;
+use runtime::agent::Agent;
 
 fn file() -> String {
-    std::fs::read_to_string(settings::dir().unwrap().join("settings.toml")).unwrap()
+    std::fs::read_to_string(runtime::config::dir().unwrap().join("settings.toml")).unwrap()
 }
 
 /// A generated file names no agents at all, rather than an empty inline list
@@ -20,7 +21,7 @@ fn a_fresh_file_has_no_agents_key() {
 #[test]
 fn the_first_install_lands_beside_an_empty_list() {
     assert!(settings::read().unwrap().agents.is_empty());
-    let path = settings::dir().unwrap().join("settings.toml");
+    let path = runtime::config::dir().unwrap().join("settings.toml");
     std::fs::write(&path, format!("agents = []\n{}", file())).unwrap();
     let agent = Agent {
         name: "Claude".into(),

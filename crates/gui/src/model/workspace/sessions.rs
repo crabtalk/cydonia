@@ -4,15 +4,16 @@
 //! `use super::*`: these methods work on the same struct and reach the same
 //! names as the rest of it.
 use super::*;
-use crate::model::{
-    project::HeldSession,
-    session::Connection,
-    session_preferences::{self, OfferCache},
-    terminal::Exited,
-    workspace::Member,
-};
+use crate::model::{host::Host, project::HeldSession, terminal::Exited, workspace::Member};
 use artifact::{kind::Kind, project::Project as _, session::mode::Mode};
 use bezel::gpui::Entity;
+use runtime::{
+    agent::{Agent, serve},
+    identity::launch::Interactive,
+    preferences::{self as session_preferences, Choices, Offers},
+    session::Connection,
+    sessions::Opening,
+};
 
 /// One pick on an article's composer before its session exists, which is
 /// kept as the article's agent's — see [`Workspace::article_identity`].
@@ -30,7 +31,7 @@ impl Workspace {
     /// bites: nothing spawns an agent until it has been turned on.
     pub fn new_session(
         &mut self,
-        entry: settings::Agent,
+        entry: Agent,
         seed: Option<String>,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
@@ -51,32 +52,59 @@ impl Workspace {
     pub fn new_session_in(
         &mut self,
         ix: usize,
-        entry: settings::Agent,
+        entry: Agent,
         seed: Option<String>,
         front: bool,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
-        self.start_session(ix, front, cx, |id, cwd, cx| {
-            ChatSession::connect(id, entry, cwd, seed, cx)
-        })
+        let cwd = self.projects.get(ix)?.path.clone();
+        let preferences = session_preferences::load(&cwd, &entry, None);
+        let opening = Opening {
+            entry,
+            cwd,
+            mode: Mode::Gui,
+            preferences,
+            seed,
+            identity: None,
+            article: None,
+        };
+        self.start_session(ix, front, opening, None, cx)
     }
 
-    /// Put the session `make` opens, given its id and its project's directory,
-    /// in the project at `ix`. `front` puts it in front of its project.
+    /// Open `opening` in the project at `ix`. `front` puts it in front of its
+    /// project. A terminal run is started as `terminal`, the identity it runs
+    /// as.
     pub(super) fn start_session(
         &mut self,
         ix: usize,
         front: bool,
+        opening: Opening,
+        terminal: Option<&Identity>,
         cx: &mut Context<Self>,
-        make: impl FnOnce(u64, PathBuf, &mut Context<ChatSession>) -> ChatSession,
     ) -> Option<u64> {
         if !self.settings.features.sessions || ix >= self.projects.len() {
             return None;
         }
-        let id = self.next_id;
-        self.next_id += 1;
-        let cwd = self.projects[ix].path.clone();
-        let chat = cx.new(|cx| make(id, cwd, cx));
+        let seed = opening.seed.clone();
+        let opening = match opening.mode {
+            Mode::Terminal => Opening {
+                seed: None,
+                ..opening
+            },
+            Mode::Gui => opening,
+        };
+        let id = Host::run(cx, |runtime| runtime.open(opening));
+        let chat = Host::show(cx, id)?;
+        if let Some(identity) = terminal {
+            let launch = self.terminal_launch(id, identity, seed, cx);
+            chat.update(cx, |chat, cx| chat.start_terminal(launch.as_ref(), cx));
+            let failed = chat
+                .read(cx)
+                .terminal
+                .as_ref()
+                .is_some_and(|buffer| buffer.read(cx).state.failed());
+            Host::run(cx, |runtime| runtime.terminal(id, failed));
+        }
         if let Some(buffer) = chat.read(cx).terminal.clone() {
             cx.subscribe(&buffer, move |_, _, _: &Exited, cx| {
                 let workspace = cx.weak_entity();
@@ -102,6 +130,37 @@ impl Workspace {
         Some(id)
     }
 
+    /// What a terminal run as `identity` launches: its interactive command
+    /// with the identity's choices, attached to our MCP server, `seed` as its
+    /// first prompt.
+    fn terminal_launch(
+        &self,
+        id: u64,
+        identity: &Identity,
+        seed: Option<String>,
+        cx: &App,
+    ) -> Option<Interactive> {
+        let state = Host::session(cx, id)?;
+        let offers = cx
+            .global::<Host>()
+            .runtime
+            .offers
+            .get(&state.cwd, &state.entry)
+            .with(&identity.choices);
+        let choices = match offers.config.is_empty() {
+            true => identity.choices.clone(),
+            false => Choices::capture(offers.modes.as_ref(), &offers.config),
+        };
+        let mut launch = Interactive::resolve(&state.entry, &choices, identity.terminal.as_ref())?;
+        if let (Some(program), Some(url)) = (state.entry.program(), serve::url()) {
+            launch.attach_mcp(program, &url, &state.cwd);
+        }
+        if let Some(seed) = seed.filter(|seed| !seed.is_empty()) {
+            launch.prompt(state.entry.program(), seed);
+        }
+        Some(launch)
+    }
+
     /// The member that names a session wherever it is open — what finds the
     /// tab holding it.
     pub fn member_of_session(&self, id: u64, cx: &App) -> Option<Member> {
@@ -111,7 +170,7 @@ impl Workspace {
     /// Give a session the name that keeps, and write its file — what anything
     /// pointing at a session from outside the process needs.
     pub fn retain_session(&mut self, id: u64, cx: &mut Context<Self>) -> Option<String> {
-        let record = self.update_session(id, cx, ChatSession::retain_panel)??;
+        let record = Host::run(cx, |runtime| runtime.retain(id))?;
         cx.notify();
         Some(record)
     }
@@ -141,26 +200,18 @@ impl Workspace {
         }
         let ix = self.project_of(source)?;
         self.mint_record(source, cx)?;
-        let id = self.next_id;
-        let mut fork = self.session(source, cx)?.fork_at(id, before)?;
-        self.next_id += 1;
-        fork.flush();
-        let fork = HeldSession::new(fork, cx);
+        let id = Host::run(cx, |runtime| runtime.fork(source, before))?;
+        let fork = HeldSession::show(id, cx)?;
         self.follow_turns(&fork.chat, cx);
         self.projects[ix].sessions.push(fork);
         self.select_session(id, cx);
         Some(id)
     }
 
-    /// See [`ChatSession::rewind`].
+    /// See [`runtime::Runtime::rewind`].
     pub fn rewind_session(&mut self, id: u64, at: usize, cx: &mut Context<Self>) -> Option<String> {
-        let chat = self.session_entity(id)?.clone();
-        let text = chat.update(cx, |chat, cx| {
-            let text = chat.rewind(at, cx);
-            cx.notify();
-            text
-        })?;
-        Some(text)
+        self.session_entity(id)?;
+        Host::run(cx, |runtime| runtime.rewind(id, at))
     }
 
     pub fn set_draft(&mut self, id: u64, draft: String, cx: &mut Context<Self>) {
@@ -176,10 +227,7 @@ impl Workspace {
                 .timer(std::time::Duration::from_millis(500))
                 .await;
             let write = workspace
-                .update(cx, |workspace, cx| {
-                    let chat = workspace.session_entity(id).cloned()?;
-                    chat.update(cx, |chat, _| chat.save_draft())
-                })
+                .update(cx, |_, cx| Host::run(cx, |runtime| runtime.save_draft(id)))
                 .ok()
                 .flatten();
             if let Some(write) = write {
@@ -190,10 +238,8 @@ impl Workspace {
                 workspace.prune_archived(cx);
             });
         });
-        self.with_session(id, cx, |chat| {
-            chat.draft = draft;
-            chat.draft_save = Some(save);
-        });
+        Host::run(cx, |runtime| runtime.set_draft(id, draft));
+        self.with_session(id, cx, |chat| chat.draft_save = Some(save));
     }
 
     /// Every project's sessions are on show, so picking one brings its project
@@ -234,15 +280,12 @@ impl Workspace {
         if !self.settings.features.sessions {
             return;
         }
-        let Some(chat) = self.session_entity(id).cloned() else {
-            return;
-        };
-        chat.update(cx, |chat, cx| {
-            if chat.idle() && chat.resumable() && !chat.closed {
-                chat.resume(cx);
-                cx.notify();
-            }
-        });
+        if self
+            .session(id, cx)
+            .is_some_and(|chat| chat.idle() && chat.resumable() && !chat.closed)
+        {
+            Host::run(cx, |runtime| runtime.resume(id));
+        }
     }
 
     /// Where the open project holding session `id` is listed.
@@ -273,8 +316,6 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let path = self.projects[ix].path.clone();
-        let id = self.next_id;
-        self.next_id += 1;
         let entry = super::named(
             &self.settings.agents,
             stored.agent_id.as_deref(),
@@ -285,26 +326,32 @@ impl Workspace {
         // name to show and no command to start, which is what
         // `Workspace::reachable` reads as stranded — and it keeps the
         // id, so the record is written back as findable as it arrived.
-        .unwrap_or_else(|| settings::Agent {
+        .unwrap_or_else(|| Agent {
             name: stored.agent.clone(),
             id: stored.agent_id.clone(),
             command: String::new(),
             args: Vec::new(),
             env: Default::default(),
         });
-        let identity = stored.identity.clone();
+        let identity = stored
+            .identity
+            .as_deref()
+            .and_then(|id| self.identity(id))
+            .map(|identity| (identity.id.clone(), identity.choices.clone()));
         // An archived session's transcript stays on disk until it is opened.
-        let record = (!stored.closed)
+        let stored = match (!stored.closed)
             .then(|| self.projects[ix].store().session(&stored.id))
-            .flatten();
-        let mut chat = match record {
-            Some(record) => ChatSession::restore(id, path.clone(), entry, record),
-            None => ChatSession::restore_unloaded(id, path.clone(), entry, stored),
+            .flatten()
+        {
+            Some(record) => Ok(record),
+            None => Err(stored),
         };
-        if let Some(identity) = identity.as_deref().and_then(|id| self.identity(id)) {
-            chat.adopt(identity);
-        }
-        let chat = HeldSession::new(chat, cx);
+        let identity = identity
+            .as_ref()
+            .map(|(id, choices)| (id.as_str(), choices));
+        let Some(chat) = HeldSession::restore(path, entry, stored, identity, cx) else {
+            return;
+        };
         self.follow_turns(&chat.chat, cx);
         self.projects[ix].sessions.push(chat);
     }
@@ -318,25 +365,18 @@ impl Workspace {
         // This is the second place an agent process starts, so it is the
         // second half of the gate.
         let enabled = self.settings.features.sessions;
-        let Some(chat) = self.session_entity(id).cloned() else {
-            return;
-        };
-        let record = chat.update(cx, |chat, cx| {
-            cx.notify();
+        let record = Host::run(cx, |runtime| {
+            let chat = runtime.session(id)?;
             // Said out loud rather than queued: with no agent to drain it, a
             // prompt pushed onto the queue reads as a message that went
             // nowhere.
             if !enabled && !chat.live() {
-                chat.notice(
+                runtime.notice(
+                    id,
                     true,
                     "sessions are off — turn them on in Settings › Features",
                 );
                 return None;
-            }
-            // Sending explicitly brings an archived conversation back into use.
-            chat.closed = false;
-            if chat.idle() && chat.resumable() {
-                chat.resume(cx);
             }
             // A message opening with a command the agent offers sends it.
             let command = content
@@ -344,8 +384,18 @@ impl Workspace {
                 .and_then(|rest| rest.split_whitespace().next())
                 .filter(|name| chat.commands.iter().any(|command| command.name == *name))
                 .map(|name| (chat.entry.name.clone(), name.to_owned()));
-            chat.send(content);
-            Some((chat.filed().map(str::to_owned), command))
+            // Sending explicitly brings an archived conversation back into use.
+            if chat.closed {
+                runtime.unarchive(id);
+            }
+            if runtime
+                .session(id)
+                .is_some_and(|chat| chat.idle() && chat.resumable())
+            {
+                runtime.resume(id);
+            }
+            runtime.send(id, content);
+            Some((runtime.session(id)?.filed().map(str::to_owned), command))
         });
         let Some((record, command)) = record else {
             return;
@@ -388,15 +438,19 @@ impl Workspace {
         let (ix, article) = self.thread_article(path)?;
         let identity = self.article_identity(path)?.clone();
         let entry = named(&self.settings.agents, Some(&identity.acp), &identity.acp)?.clone();
-        let id = self.next_id;
-        self.next_id += 1;
-        let chat = cx.new(|cx| {
-            let mut chat = ChatSession::connect_as(id, entry, &identity, None, Mode::Gui, cx);
-            chat.article = Some(article);
-            chat
-        });
-        self.follow_turns(&chat, cx);
-        self.projects[ix].sessions.push(HeldSession { id, chat });
+        let opening = Opening {
+            entry,
+            cwd: identity.workspace.clone(),
+            mode: Mode::Gui,
+            preferences: identity.choices.clone(),
+            seed: None,
+            identity: Some(identity.id.clone()),
+            article: Some(article),
+        };
+        let id = Host::run(cx, |runtime| runtime.open(opening));
+        let chat = HeldSession::show(id, cx)?;
+        self.follow_turns(&chat.chat, cx);
+        self.projects[ix].sessions.push(chat);
         cx.notify();
         Some(id)
     }
@@ -415,14 +469,15 @@ impl Workspace {
     /// What an article's session would start with before one is: its agent's
     /// program, and that program's offers in the article's project with the
     /// agent's choices on.
-    pub fn article_offer(
-        &self,
-        path: &Path,
-        cx: &App,
-    ) -> Option<(settings::Agent, session_preferences::Offers)> {
+    pub fn article_offer(&self, path: &Path, cx: &App) -> Option<(Agent, Offers)> {
         let identity = self.article_identity(path)?;
         let entry = named(&self.settings.agents, Some(&identity.acp), &identity.acp)?;
-        let offers = OfferCache::get(cx, &identity.workspace, entry).with(&identity.choices);
+        let offers = cx
+            .global::<Host>()
+            .runtime
+            .offers
+            .get(&identity.workspace, entry)
+            .with(&identity.choices);
         Some((entry.clone(), offers))
     }
 
@@ -506,7 +561,7 @@ impl Workspace {
     /// Cancel the turn in flight in the session filed under `record`.
     pub fn cancel_record(&mut self, record: &str, cx: &mut Context<Self>) {
         if let Some(id) = self.session_by_key(record, cx).map(|chat| chat.id) {
-            self.update_session(id, cx, |chat| chat.cancel());
+            Host::run(cx, |runtime| runtime.cancel(id));
         }
     }
 
@@ -518,7 +573,7 @@ impl Workspace {
                 .send(Err("the session is not open in Cydonia".to_owned()));
             return;
         };
-        self.update_session(id, cx, |chat| chat.wait(wait.reply));
+        Host::run(cx, |runtime| runtime.wait(id, wait.reply));
     }
 
     /// Open a session on the agent named `agent` in the project at `path`,
@@ -550,21 +605,24 @@ impl Workspace {
         }
         .ok_or_else(|| format!("could not start a session on {agent}"))?;
 
-        self.update_session(id, cx, |chat| {
+        Host::run(cx, |runtime| {
+            let chat = runtime.session(id)?;
             if chat.mode == Mode::Terminal {
-                if matches!(chat.connection, Connection::Lost) {
-                    return Err(format!("could not start a terminal run on {agent}"));
+                if chat.connection == Connection::Lost {
+                    return Some(Err(format!("could not start a terminal run on {agent}")));
                 }
-                return chat
-                    .navigation_key()
-                    .map(|key| rail::Started {
-                        id: key.into_owned(),
-                        number: None,
-                    })
-                    .ok_or_else(|| "the terminal run has no ID".to_owned());
+                return Some(
+                    chat.navigation_key()
+                        .map(|key| rail::Started {
+                            id: key.into_owned(),
+                            number: None,
+                        })
+                        .ok_or_else(|| "the terminal run has no ID".to_owned()),
+                );
             }
-            chat.mint_record();
-            match (chat.filed(), chat.number) {
+            runtime.mint_record(id);
+            let chat = runtime.session(id)?;
+            Some(match (chat.filed(), chat.number) {
                 (Some(id), Some(number)) => Ok(rail::Started {
                     id: id.to_owned(),
                     number: Some(number),
@@ -572,7 +630,7 @@ impl Workspace {
                 _ => Err(
                     "the session opened but its project reference could not be saved".to_owned(),
                 ),
-            }
+            })
         })
         .ok_or_else(|| "the new session is no longer open".to_owned())?
     }
@@ -616,25 +674,17 @@ impl Workspace {
         if archived && let Some(chat) = self.session_entity(id).cloned() {
             chat.update(cx, |chat, cx| chat.stop_terminal(cx));
         }
-        self.with_session(id, cx, |chat| match archived {
-            true => chat.close(),
-            false => {
-                if !chat.load_history() {
-                    return;
-                }
-                chat.closed = false;
-                chat.flush();
-            }
+        Host::run(cx, |runtime| match archived {
+            true => runtime.close(id),
+            false => runtime.unarchive(id),
         });
         self.prune_archived(cx);
     }
 
     pub fn rename_session(&mut self, id: u64, name: String, cx: &mut Context<Self>) {
-        self.with_session(id, cx, |chat| {
-            let name = name.trim();
-            chat.name = (!name.is_empty()).then(|| name.to_owned());
-            chat.flush();
-        });
+        let name = name.trim();
+        let name = (!name.is_empty()).then(|| name.to_owned());
+        Host::run(cx, |runtime| runtime.rename(id, name));
         self.prune_archived(cx);
     }
 
@@ -644,13 +694,7 @@ impl Workspace {
         let Some(id) = self.session_by_key(record, cx).map(|chat| chat.id) else {
             return;
         };
-        self.with_session(id, cx, |chat| {
-            match chat.name {
-                Some(_) => chat.name = Some(title),
-                None => chat.title = title,
-            }
-            chat.flush();
-        });
+        Host::run(cx, |runtime| runtime.retitle(id, title));
     }
 
     pub fn close_session(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -667,6 +711,7 @@ impl Workspace {
             let _ = session_preferences::forget_session(&project.path, &record);
         }
         project.sessions.retain(|held| held.id != id);
+        Host::forget(cx, id);
         if project.active == Some(id) {
             // The view chooses the next entry in sidebar order, across all
             // kinds. Storage order can put an archived session first.
@@ -675,8 +720,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Any session, in whichever project holds it — the pump that feeds a
-    /// session knows only its id, and must not care which tab it sits behind.
+    /// Any session, in whichever project holds it.
     pub fn session<'a>(&self, id: u64, cx: &'a App) -> Option<&'a ChatSession> {
         Some(self.session_entity(id)?.read(cx))
     }
@@ -708,9 +752,7 @@ impl Workspace {
     /// `false` for no such session, or turns that would not read. Loading
     /// does not notify: nothing drawn changes until the turns are read.
     pub fn load_history(&self, id: u64, cx: &mut App) -> bool {
-        self.session_entity(id)
-            .cloned()
-            .is_some_and(|chat| chat.update(cx, |chat, _| chat.load_history()))
+        self.session_entity(id).is_some() && Host::run(cx, |runtime| runtime.load_history(id))
     }
 
     pub fn session_by_key<'a>(&'a self, record: &str, cx: &'a App) -> Option<&'a ChatSession> {
@@ -721,23 +763,10 @@ impl Workspace {
     /// The id a session is filed under, minted if it has none — what a
     /// card sent to it writes down.
     pub fn mint_record(&self, id: u64, cx: &mut App) -> Option<String> {
-        self.update_session(id, cx, |chat| chat.mint_record().map(str::to_owned))?
+        self.session_entity(id)?;
+        Host::run(cx, |runtime| runtime.mint_record(id))
     }
 
-    /// Run `f` on the session, where it still exists, without telling the
-    /// views drawing it.
-    fn update_session<T>(
-        &self,
-        id: u64,
-        cx: &mut App,
-        f: impl FnOnce(&mut ChatSession) -> T,
-    ) -> Option<T> {
-        let chat = self.session_entity(id)?.clone();
-        Some(chat.update(cx, |chat, _| f(chat)))
-    }
-
-    /// Run `f` on the session, where it still exists, and tell the views
-    /// drawing it.
     /// Pass on the session's [`TurnEnded`] as the workspace's, for as long as
     /// the session is held.
     fn follow_turns(&self, chat: &Entity<ChatSession>, cx: &mut Context<Self>) {
@@ -755,26 +784,17 @@ impl Workspace {
     }
 
     /// Switch a session's mode — what the composer's mode picker reports.
-    /// See [`ChatSession::set_mode`]. A pick in a session an identity owns
+    /// See [`runtime::Runtime::set_mode`]. A pick in a session an identity owns
     /// becomes the identity's; one in any other session, the project's
     /// default for its agent.
     pub fn set_session_mode(&mut self, id: u64, mode_id: String, cx: &mut Context<Self>) {
-        let Some(chat) = self.session_entity(id).cloned() else {
+        let Some((identity, cwd, entry)) = Host::run(cx, |runtime| {
+            let taken = runtime.set_mode(id, &mode_id);
+            let chat = runtime.session(id).filter(|_| taken)?;
+            Some((chat.identity.clone(), chat.cwd.clone(), chat.entry.clone()))
+        }) else {
             return;
         };
-        let (taken, identity, cwd, entry) = chat.update(cx, |chat, cx| {
-            let taken = chat.set_mode(&mode_id, cx);
-            cx.notify();
-            (
-                taken,
-                chat.identity.clone(),
-                chat.cwd.clone(),
-                chat.entry.clone(),
-            )
-        });
-        if !taken {
-            return;
-        }
         if let Some(identity) = identity.filter(|id| self.identity(id).is_some()) {
             self.edit_identity(
                 &identity,
@@ -782,10 +802,8 @@ impl Workspace {
                 cx,
             );
         } else if let Err(error) = session_preferences::remember_mode(&cwd, &entry, &mode_id) {
-            chat.update(cx, |chat, cx| {
-                chat.default_unsaved(error);
-                cx.notify();
-            });
+            let text = format!("Could not save session default: {error}");
+            Host::run(cx, |runtime| runtime.notice(id, true, &text));
         }
     }
 
@@ -797,22 +815,13 @@ impl Workspace {
         value: SessionConfigOptionValue,
         cx: &mut Context<Self>,
     ) {
-        let Some(chat) = self.session_entity(id).cloned() else {
+        let Some((identity, cwd, entry)) = Host::run(cx, |runtime| {
+            let taken = runtime.set_config(id, &config_id, value.clone());
+            let chat = runtime.session(id).filter(|_| taken)?;
+            Some((chat.identity.clone(), chat.cwd.clone(), chat.entry.clone()))
+        }) else {
             return;
         };
-        let (taken, identity, cwd, entry) = chat.update(cx, |chat, cx| {
-            let taken = chat.set_config(&config_id, value.clone(), cx);
-            cx.notify();
-            (
-                taken,
-                chat.identity.clone(),
-                chat.cwd.clone(),
-                chat.entry.clone(),
-            )
-        });
-        if !taken {
-            return;
-        }
         if let Some(identity) = identity.filter(|id| self.identity(id).is_some()) {
             self.edit_identity(
                 &identity,
@@ -824,10 +833,8 @@ impl Workspace {
         } else if let Err(error) =
             session_preferences::remember_config(&cwd, &entry, &config_id, value)
         {
-            chat.update(cx, |chat, cx| {
-                chat.default_unsaved(error);
-                cx.notify();
-            });
+            let text = format!("Could not save session default: {error}");
+            Host::run(cx, |runtime| runtime.notice(id, true, &text));
         }
     }
 
@@ -850,7 +857,7 @@ impl Workspace {
     /// Whether the session in front has anywhere to send: it is talking to an
     /// agent already, or `settings.toml` still names the one it would start.
     ///
-    /// Stronger than [`ChatSession::resumable`], which asks only whether the
+    /// Stronger than [`runtime::session::State::resumable`], which asks only whether the
     /// session was handed a command. A session outlives the agent it was
     /// opened on — uninstalled in Settings › Agents, or edited out of the
     /// file — and the copy of the entry it is holding says nothing about

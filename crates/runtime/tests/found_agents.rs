@@ -1,7 +1,7 @@
 //! Agents whose own CLI speaks ACP, found where they are installed.
 
 use cydonia_acp::agents::program::Program;
-use cydonia_gui::model::settings::Agent;
+use cydonia_runtime::agent::Agent;
 use std::path::PathBuf;
 
 fn everywhere(program: Program) -> Option<PathBuf> {

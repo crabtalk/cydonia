@@ -1,0 +1,32 @@
+[package]
+name = "cydonia-runtime"
+description = "Cydonia's state and logic without a window: sessions and the agents they run"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords = ["acp", "agents"]
+
+[lib]
+name = "cydonia_runtime"
+
+[dependencies]
+artifact.workspace = true
+anyhow.workspace = true
+base64.workspace = true
+cydonia-acp = { workspace = true, features = ["agents", "client", "install"] }
+cydonia-acp-events.workspace = true
+image.workspace = true
+markdown.workspace = true
+mcp.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+skills.workspace = true
+tokio = { workspace = true, features = ["io-util", "process", "rt-multi-thread", "sync", "time"] }
+toml.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+prompts.workspace = true

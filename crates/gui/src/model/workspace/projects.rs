@@ -308,7 +308,8 @@ impl Workspace {
             let active = self.active == Some(ix);
             for held in &project.sessions {
                 if !(active && kind == Some(Kind::Session) && project.active == Some(held.id)) {
-                    held.chat.update(cx, |chat, _| chat.unload_history());
+                    let (id, saving) = (held.id, held.chat.read(cx).draft_save.is_some());
+                    crate::model::host::Host::run(cx, |runtime| runtime.unload_history(id, saving));
                 }
             }
             for (at, article) in project.articles.iter_mut().enumerate() {

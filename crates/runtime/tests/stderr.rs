@@ -1,9 +1,11 @@
 //! The agent's own output, on its way into the block that carries it: what
 //! the block is headed with, and what is dropped when it will not all fit.
 
-use artifact::session::chat::ChatItem;
-use cydonia_gui::model::session::{command_line, nothing_said, trim_front};
-use cydonia_gui::model::settings::Agent;
+use artifact::session::chat::{ChatItem, nothing_said};
+use cydonia_runtime::{
+    agent::Agent,
+    session::{command_line, trim_front},
+};
 use std::collections::BTreeMap;
 
 /// A block of whatever the agent process wrote to its stderr.
@@ -109,7 +111,7 @@ fn repeated_trims_hold_the_ceiling() {
 /// line survives the error.
 #[test]
 fn a_launch_that_dies_still_hands_back_what_it_printed() {
-    use cydonia_gui::agent::acp::{self, Event, Launch, Session};
+    use cydonia_runtime::agent::acp::{self, Event, Launch, Session};
     use std::time::Duration;
 
     let entry = agent(

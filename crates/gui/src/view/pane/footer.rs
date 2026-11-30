@@ -5,7 +5,7 @@
 
 use super::Tab;
 use crate::{
-    model::workspace::Workspace,
+    model::{host::Host, workspace::Workspace},
     view::{
         component::{composer, ribbon, transcript},
         detail::{adrift, agent_missing, footer},
@@ -119,7 +119,7 @@ impl Band {
         let chat = self.workspace.read(cx).session(self.session?, cx)?;
         let prompt = chat.permission.as_ref()?;
         let (title, options, always_allowed) =
-            (prompt.title.clone(), prompt.options.clone(), prompt.always);
+            (prompt.title.clone(), prompt.options.clone(), chat.always);
         let id = chat.id;
         let painter = Painter::of(cx);
         let workspace = self.workspace.clone();
@@ -132,17 +132,12 @@ impl Band {
                 // so the session is in it too.
                 let answer = |key: &str, option_id: String, label: &str, style| {
                     let fade = Fade::new(painter, format!("permission-{id}-{key}"));
-                    let workspace = workspace.clone();
                     theme
                         .button(label.to_owned(), style, Some(fade))
                         .id(SharedString::from(key.to_owned()))
                         .on_click(move |_, _, cx| {
                             let option_id = option_id.clone();
-                            workspace.update(cx, |workspace, cx| {
-                                workspace.with_session(id, cx, |chat| {
-                                    chat.respond_permission(option_id)
-                                });
-                            });
+                            Host::run(cx, |runtime| runtime.respond_permission(id, option_id));
                         })
                 };
                 let always = workspace.clone();
@@ -547,11 +542,12 @@ impl Tab {
             if workspace.active_id() != Some(id) {
                 return;
             }
-            workspace.with_session(id, cx, |chat| {
-                if chat.queue.get(ix).is_some_and(|queued| queued == expected) {
-                    text = chat.queue.remove(ix);
-                }
-            });
+            let queued = workspace
+                .session(id, cx)
+                .is_some_and(|chat| chat.queue.get(ix).is_some_and(|queued| queued == expected));
+            if queued {
+                text = Host::run(cx, |runtime| runtime.unqueue(id, ix));
+            }
         });
         text
     }

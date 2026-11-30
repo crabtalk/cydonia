@@ -1,10 +1,7 @@
 use super::*;
-use crate::model::{
-    project::Project,
-    settings::{Agent, Settings},
-    state,
-};
+use crate::model::{project::Project, settings::Settings, state};
 use bezel::gpui::{self, Entity, Render};
+use runtime::agent::Agent;
 
 /// The queue of one session, drawn the way a pane on it draws it.
 struct QueueView(Entity<Cydonia>, u64);
@@ -34,8 +31,7 @@ fn pending_image_only_message_has_a_gallery_and_retains_preview(cx: &mut gpui::T
                     "id":"test", "agent":"test", "title":"", "name":null, "updated":1, "items":[]
                 }))
                 .unwrap();
-                let mut chat = ChatSession::restore(
-                    1,
+                let chat = crate::model::project::HeldSession::restore(
                     cwd,
                     Agent {
                         name: "test".into(),
@@ -44,12 +40,16 @@ fn pending_image_only_message_has_a_gallery_and_retains_preview(cx: &mut gpui::T
                         args: vec![],
                         env: Default::default(),
                     },
-                    record,
-                );
-                chat.queue.push_back("![](</tmp/queued.png>)".into());
-                project
-                    .sessions
-                    .push(crate::model::project::HeldSession::new(chat, cx));
+                    Ok(record),
+                    None,
+                    cx,
+                )
+                .expect("held");
+                let held = chat.id;
+                crate::model::host::Host::run(cx, |runtime| {
+                    runtime.send(held, "![](</tmp/queued.png>)".into())
+                });
+                project.sessions.push(chat);
                 project.active = Some(1);
                 workspace.projects.push(project);
                 workspace.active = Some(0);
@@ -96,8 +96,7 @@ fn a_queue_is_drawn_only_under_the_session_it_is_waiting_in(cx: &mut gpui::TestA
                         "updated":1, "items":[]
                     }))
                     .unwrap();
-                    let mut chat = ChatSession::restore(
-                        id,
+                    let chat = crate::model::project::HeldSession::restore(
                         cwd.clone(),
                         Agent {
                             name: "test".into(),
@@ -106,15 +105,19 @@ fn a_queue_is_drawn_only_under_the_session_it_is_waiting_in(cx: &mut gpui::TestA
                             args: vec![],
                             env: Default::default(),
                         },
-                        record,
-                    );
+                        Ok(record),
+                        None,
+                        cx,
+                    )
+                    .expect("held");
                     // Only the first is waiting on anything.
                     if id == 1 {
-                        chat.queue.push_back("hold this".into());
+                        let held = chat.id;
+                        crate::model::host::Host::run(cx, |runtime| {
+                            runtime.send(held, "hold this".into())
+                        });
                     }
-                    project
-                        .sessions
-                        .push(crate::model::project::HeldSession::new(chat, cx));
+                    project.sessions.push(chat);
                 }
                 // And the window is on the one that is.
                 project.active = Some(1);
@@ -157,26 +160,22 @@ fn pending_cross_session_markdown_stays_within_its_bubble(cx: &mut gpui::TestApp
                     "id":"test", "agent":"test", "title":"", "name":null, "updated":1, "items":[]
                 }))
                 .unwrap();
-                let mut chat = ChatSession::restore(
-                    1,
-                    cwd,
-                    Agent {
+                let chat = crate::model::project::HeldSession::restore(cwd, Agent {
                         name: "test".into(),
                         id: None,
                         command: String::new(),
                         args: vec![],
                         env: Default::default(),
-                    },
-                    record,
-                );
-                chat.queue.push_back(format!(
+                    }, Ok(record), None, cx).expect("held");
+                let held = chat.id;
+ crate::model::host::Host::run(cx, |runtime| runtime.send(held, format!(
                     "from [cydonia://test#2:1](cydonia://test#2:1 \"chip\")\n\n{}\n\n- {}\n- Remove the `../../blueprint/src/lib/StepNode.svelte` import.",
                     "Please fix the remaining workflow references before continuing. ".repeat(4),
                     "Rewrite the docs for checkpoints and real graph nodes. ".repeat(3),
-                ));
+                )));
                 project
                     .sessions
-                    .push(crate::model::project::HeldSession::new(chat, cx));
+                    .push(chat);
                 project.active = Some(1);
                 workspace.projects.push(project);
                 workspace.active = Some(0);

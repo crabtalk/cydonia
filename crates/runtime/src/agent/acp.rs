@@ -3,12 +3,9 @@
 //! ACP connections run on Tokio; GPUI uses a separate executor.
 
 use crate::{
-    agent::{context, mcp, path, serve},
-    model::{
-        media,
-        session_preferences::{self, Choices},
-        settings,
-    },
+    agent::{Agent, context, mcp, path, serve},
+    attachment,
+    preferences::{self, Choices},
 };
 use ::mcp::Server;
 use anyhow::{Result, anyhow};
@@ -38,10 +35,6 @@ use tokio::{
     runtime::Runtime,
     sync::{Mutex, mpsc, oneshot},
 };
-
-#[cfg(test)]
-#[path = "../../tests/unit/acp_events.rs"]
-mod event_tests;
 
 /// `CREATE_NO_WINDOW` from the Win32 process creation flags.
 #[cfg(windows)]
@@ -159,7 +152,7 @@ impl Session {
     /// With [`Launch::previous`] set and the agent capable, `session/load`
     /// replays that session's history instead of starting fresh; a failed
     /// load (stale id, agent restart) falls back to a new session.
-    pub async fn spawn(entry: &settings::Agent, launch: Launch, tx: Sender) -> Result<Self> {
+    pub async fn spawn(entry: &Agent, launch: Launch, tx: Sender) -> Result<Self> {
         let mut command = Command::new(path::program(&entry.command));
         command.args(&entry.args).envs(&entry.env);
         // A console program started from a GUI process opens a console window
@@ -287,13 +280,17 @@ impl Session {
                                     .content
                                     .iter()
                                     .flat_map(|block| match block {
-                                        ContentBlock::Text(text) => media::attached(&text.text),
+                                        ContentBlock::Text(text) => {
+                                            attachment::attached(&text.text)
+                                        }
                                         _ => Vec::new(),
                                     })
                                     .collect();
                                 entry.content.extend(
-                                    paths.iter().filter_map(|path| media::encode(path)).map(
-                                        |(data, mime)| {
+                                    paths
+                                        .iter()
+                                        .filter_map(|path| attachment::encode(path))
+                                        .map(|(data, mime)| {
                                             ContentBlock::Image(ImageContent {
                                                 data,
                                                 mime_type: mime.to_owned(),
@@ -301,8 +298,7 @@ impl Session {
                                                 annotations: None,
                                                 meta: None,
                                             })
-                                        },
-                                    ),
+                                        }),
                                 );
                             }
                         }
@@ -393,9 +389,7 @@ impl Session {
             else {
                 continue;
             };
-            if !session_preferences::supports(option, value)
-                || session_preferences::current(option) == *value
-            {
+            if !preferences::supports(option, value) || preferences::current(option) == *value {
                 continue;
             }
             let response = self
@@ -435,7 +429,7 @@ impl Session {
     pub fn prompt(&self, content: &str, number: Option<u64>, article: Option<u64>) {
         let capabilities = &self.init.agent_capabilities.prompt_capabilities;
         let pictures = match capabilities.image {
-            true => media::attached(content),
+            true => attachment::attached(content),
             false => Vec::new(),
         };
         let mut blocks = context::prompt(
@@ -456,7 +450,7 @@ impl Session {
                 let images = tokio::task::spawn_blocking(move || {
                     pictures
                         .iter()
-                        .filter_map(|path| media::encode(path))
+                        .filter_map(|path| attachment::encode(path))
                         .map(|(data, mime)| {
                             ContentBlock::Image(ImageContent {
                                 data,
@@ -554,10 +548,10 @@ pub fn history(items: &[artifact::session::chat::ChatItem]) -> Vec<HistoryEntry>
 }
 
 #[derive(Clone)]
-struct Bridge(mpsc::UnboundedSender<oneshot::Sender<()>>);
+pub struct Bridge(mpsc::UnboundedSender<oneshot::Sender<()>>);
 
 impl Bridge {
-    fn spawn(mut events: acp_events::Events, tx: Sender) -> Self {
+    pub fn spawn(mut events: acp_events::Events, tx: Sender) -> Self {
         let (flush, mut barriers) = mpsc::unbounded_channel::<oneshot::Sender<()>>();
         runtime().spawn(async move {
             loop {
@@ -599,7 +593,7 @@ impl Bridge {
     }
 
     // Responses can arrive before this task forwards their preceding notifications.
-    async fn flush(&self) {
+    pub async fn flush(&self) {
         let (tx, rx) = oneshot::channel();
         if self.0.send(tx).is_ok() {
             let _ = rx.await;
@@ -611,7 +605,7 @@ impl Bridge {
 ///
 /// `cydonia_acp::spawn` sets `kill_on_drop`, so letting the child field drop on its own
 /// is an immediate SIGKILL — mid-request, if the agent was answering one.
-/// [`crate::model::session::ChatSession::close`] sends `session/cancel` ahead
+/// Closing a session sends `session/cancel` ahead
 /// of this, and the pause here is what gives that notification time to be read.
 ///
 /// It is not a clean shutdown, and cannot be until cydonia-acp can close an agent's

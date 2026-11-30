@@ -9,12 +9,9 @@ use bezel::{
     ui::color::SystemColor,
 };
 use cydonia_acp::agents::{self, program::Program};
+use runtime::agent::Agent;
 use serde::{Deserialize, Serialize};
-use skills::Harness;
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeMap, path::PathBuf};
 
 /// What the file is called inside [`dir`].
 const FILE: &str = "settings.toml";
@@ -50,9 +47,6 @@ pub const SEARCH_ENGINES: [(&str, &str); 4] = [
     ("Bing", "https://www.bing.com/search?q=%s"),
     ("Kagi", "https://kagi.com/search?q=%s"),
 ];
-
-/// The launchers that resolve a package name on every run.
-const RUNNERS: [&str; 3] = ["npx", "bunx", "pnpx"];
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Settings {
@@ -996,21 +990,6 @@ impl Feature {
     }
 }
 
-/// One launchable ACP agent: `command args...` spawned over stdio.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Agent {
-    pub name: String,
-    /// The registry agent this was installed from, when it came from there.
-    /// A hand-written entry has none, and is never touched by the installer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub id: Option<String>,
-    pub command: String,
-    #[serde(default)]
-    pub args: Vec<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub env: BTreeMap<String, String>,
-}
-
 /// And the watch's bounce, which the watch itself owns.
 fn watch_bounce() -> u64 {
     watch::BOUNCE
@@ -1038,73 +1017,6 @@ fn paste_images_in_source() -> bool {
 
 fn drawer_composer() -> bool {
     true
-}
-
-impl Agent {
-    /// An entry for each program whose own CLI speaks ACP and is where
-    /// `lookup` says, among those no entry in `held` already names: the
-    /// command found, under the program's first registry id. Found on every
-    /// load and never written to `settings.toml`.
-    pub fn found(held: &[Agent], lookup: impl Fn(Program) -> Option<PathBuf>) -> Vec<Agent> {
-        Program::ALL
-            .into_iter()
-            .filter(|program| !held.iter().any(|agent| agent.program() == Some(*program)))
-            .filter_map(|program| {
-                let (_, args) = program.native()?;
-                let command = lookup(program)?;
-                Some(Agent {
-                    name: program.title().to_owned(),
-                    id: program.registry_ids().first().map(|id| (*id).to_owned()),
-                    command: command.to_string_lossy().into_owned(),
-                    args: args.iter().map(|arg| (*arg).to_owned()).collect(),
-                    env: BTreeMap::new(),
-                })
-            })
-            .collect()
-    }
-
-    pub fn program(&self) -> Option<Program> {
-        Program::ALL
-            .into_iter()
-            .find(|program| match self.id.as_deref() {
-                Some(id) => program.registry_ids().contains(&id),
-                None => {
-                    program.recognizes_command(Path::new(&self.command))
-                        || self
-                            .args
-                            .iter()
-                            .any(|arg| Some(agents::package_name(arg)) == program.package())
-                }
-            })
-    }
-
-    pub fn harness(&self) -> Option<Harness> {
-        self.program()
-            .and_then(|program| Harness::try_from(program).ok())
-    }
-
-    /// What an agent identity names it by: its registry id, or its name for a
-    /// hand-written entry.
-    pub fn reference(&self) -> &str {
-        self.id.as_deref().unwrap_or(&self.name)
-    }
-
-    /// Whether every npm package this entry names carries an exact version.
-    /// `npx pkg@latest` resolves against the registry on every launch, which is
-    /// a different program each time.
-    pub fn pinned(&self) -> bool {
-        if !RUNNERS.contains(&self.command.as_str()) {
-            return true;
-        }
-        self.args
-            .iter()
-            .filter(|arg| !arg.starts_with('-'))
-            .all(|spec| {
-                let name = agents::package_name(spec);
-                spec.len() > name.len()
-                    && spec[name.len() + 1..].starts_with(|c: char| c.is_ascii_digit())
-            })
-    }
 }
 
 impl Settings {
@@ -1150,21 +1062,6 @@ impl Default for Settings {
     }
 }
 
-/// Where installed agents are put — `$XDG_DATA_HOME/cydonia`, defaulting to
-/// `~/.local/share/cydonia`. Programs, not preferences, so they do not belong
-/// beside the files a person edits.
-pub fn data_dir() -> Result<PathBuf> {
-    artifact::backup::data_dir()
-}
-
-/// Cydonia's config directory: `$XDG_CONFIG_HOME/cydonia`, defaulting to
-/// `~/.config/cydonia` — on macOS too, so a hand-edited settings.toml sits
-/// where its neighbours do rather than in Application Support. Under a test,
-/// a directory of the test process's own — see [`artifact::backup`].
-pub fn dir() -> Result<PathBuf> {
-    artifact::backup::config_dir()
-}
-
 /// The settings the app runs with: [`read`], and an agent for each program
 /// whose own CLI on the `PATH` speaks ACP and no entry names — see
 /// [`Agent::found`].
@@ -1175,27 +1072,14 @@ pub fn load() -> Result<Settings> {
     Ok(settings)
 }
 
-/// What the TOML file at `path` holds, or the default for one that is missing
-/// or does not read.
-pub(crate) fn read_toml<T: serde::de::DeserializeOwned + Default>(path: Option<PathBuf>) -> T {
-    path.and_then(|path| std::fs::read_to_string(path).ok())
-        .and_then(|body| toml::from_str(&body).ok())
-        .unwrap_or_default()
-}
-
-/// `value` as TOML at `path`, written whole — see [`artifact::fs::save`].
-pub(crate) fn write_toml(path: &std::path::Path, value: &impl Serialize) -> Result<()> {
-    Ok(artifact::fs::save(path, toml::to_string_pretty(value)?)?)
-}
-
 /// `~/.config/cydonia/settings.toml`.
 pub(crate) fn path() -> Result<PathBuf> {
-    Ok(dir()?.join(FILE))
+    Ok(runtime::config::dir()?.join(FILE))
 }
 
 /// `settings.toml` as written, made with the defaults where there is none.
 pub fn read() -> Result<Settings> {
-    let dir = dir()?;
+    let dir = runtime::config::dir()?;
     let path = dir.join(FILE);
     if !path.exists() {
         let settings = Settings::default();

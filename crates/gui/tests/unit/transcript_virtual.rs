@@ -1,10 +1,7 @@
 use super::*;
-use crate::model::{
-    project::Project,
-    settings::{Agent, Settings},
-    state,
-};
+use crate::model::{project::Project, settings::Settings, state};
 use bezel::gpui::{self, Render};
+use runtime::agent::Agent;
 struct ChatView {
     view: gpui::Entity<SessionView>,
     width: f32,
@@ -28,10 +25,10 @@ fn long_session_renders_nearby_turns_and_navigates_without_losing_selection(
     workspace.update(cx, |workspace, cx| {
         let cwd = std::path::PathBuf::from("/nonexistent/cydonia-virtual-test");
         let mut project = Project::new(workspace.intern(&cwd), cwd.clone(), cx);
-        let record = serde_json::from_value(serde_json::json!({"id":"test", "agent":"test", "title":"", "name":null, "updated":1, "items":[]})).unwrap();
-        let mut chat = ChatSession::restore(1, cwd, Agent {name:"test".into(), id:None, command:String::new(), args:vec![], env:Default::default()}, record);
-        for i in 0..1000 { chat.items.push(ChatItem::User(format!("Question {i}"))); chat.items.push(ChatItem::Agent(format!("Answer {i}\n\nAnother paragraph with **bold** text."))); }
-        project.sessions.push(crate::model::project::HeldSession::new(chat, cx)); workspace.projects.push(project);
+        let mut record: artifact::session::record::Record = serde_json::from_value(serde_json::json!({"id":"test", "agent":"test", "title":"", "name":null, "updated":1, "items":[]})).unwrap();
+        for i in 0..1000 { record.items.push(ChatItem::User(format!("Question {i}"))); record.items.push(ChatItem::Agent(format!("Answer {i}\n\nAnother paragraph with **bold** text."))); }
+        let chat = crate::model::project::HeldSession::restore(cwd, Agent {name:"test".into(), id:None, command:String::new(), args:vec![], env:Default::default()}, Ok(record), None, cx).expect("held");
+        project.sessions.push(chat); workspace.projects.push(project);
     });
     let window = cx.add_window(|_, cx| ChatView {
         view: cx.new(|cx| {
@@ -92,9 +89,8 @@ fn long_session_renders_nearby_turns_and_navigates_without_losing_selection(
         assert_eq!(view.state.list.state.logical_scroll_top().item_ix, 600);
     });
     workspace.update(&mut visual, |workspace, cx| {
-        workspace.with_session(1, cx, |chat| {
-            chat.items.push(ChatItem::Agent("More output".into()))
-        })
+        let chat = workspace.session_entity(1).cloned().expect("held");
+        chat.update(cx, |chat, cx| chat.apply(&[notice("More output")], cx));
     });
     visual.run_until_parked();
     view.read_with(&visual, |view, _| {
@@ -146,19 +142,30 @@ fn a_running_turn_lists_its_work_a_step_at_a_time(cx: &mut gpui::TestAppContext)
         let cwd = std::path::PathBuf::from("/nonexistent/cydonia-running-test");
         let mut project = Project::new(workspace.intern(&cwd), cwd.clone(), cx);
         let record = serde_json::from_value(serde_json::json!({"id":"test", "agent":"test", "title":"", "name":null, "updated":1, "items":[]})).unwrap();
-        let mut chat = ChatSession::restore(1, cwd, Agent {name:"test".into(), id:None, command:String::new(), args:vec![], env:Default::default()}, record);
-        chat.items.push(ChatItem::User("Do a lot".into()));
-        for ix in 0..600 {
-            chat.items.push(ChatItem::Tool {
-                id: ix.to_string(),
-                kind: cydonia_acp::proto::ToolKind::Read,
-                label: format!("Read file {ix}"),
-                status: artifact::session::chat::ToolStatus::Success,
-                output: String::new(),
-            });
-        }
-        chat.streaming = true;
-        project.sessions.push(crate::model::project::HeldSession::new(chat, cx));
+        let chat = crate::model::project::HeldSession::restore(cwd, Agent {name:"test".into(), id:None, command:String::new(), args:vec![], env:Default::default()}, Ok(record), None, cx).expect("held");
+        // A turn in flight, as the runtime reports one.
+        let mut events = vec![runtime::session::Event::Prompted {
+            content: "Do a lot".into(),
+            at: 1,
+            flight: runtime::session::Flight {
+                at: std::time::SystemTime::now(),
+                used: 0,
+            },
+        }];
+        events.extend((0..600).map(|ix| {
+            runtime::session::Event::Update(Box::new(
+                serde_json::from_value(serde_json::json!({
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": ix.to_string(),
+                    "title": format!("Read file {ix}"),
+                    "kind": "read",
+                    "status": "completed",
+                }))
+                .expect("a tool call"),
+            ))
+        }));
+        chat.chat.update(cx, |chat, cx| chat.apply(&events, cx));
+        project.sessions.push(chat);
         workspace.projects.push(project);
     });
     let window = cx.add_window(|_, cx| ChatView {
@@ -193,13 +200,20 @@ fn a_running_turn_lists_its_work_a_step_at_a_time(cx: &mut gpui::TestAppContext)
         assert!(visible < 50, "{visible} rows on screen");
     });
     workspace.update(&mut visual, |workspace, cx| {
-        workspace.with_session(1, cx, |chat| {
-            chat.items.push(ChatItem::Agent("Done".into()))
-        })
+        let chat = workspace.session_entity(1).cloned().expect("held");
+        chat.update(cx, |chat, cx| chat.apply(&[notice("Done")], cx));
     });
     visual.run_until_parked();
     view.read_with(&visual, |view, _| {
         let (_, visible) = listed(view);
         assert!(visible < 50, "{visible} rows on screen after an update");
     });
+}
+
+/// Something said in the transcript after it was drawn.
+fn notice(text: &str) -> runtime::session::Event {
+    runtime::session::Event::Notice {
+        failed: false,
+        text: text.into(),
+    }
 }

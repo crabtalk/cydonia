@@ -1,4 +1,3 @@
-use crate::agent::acp::{self, Bridge, Event};
 use cydonia_acp::{
     Client as _,
     proto::{
@@ -8,6 +7,7 @@ use cydonia_acp::{
     },
 };
 use cydonia_acp_events as acp_events;
+use cydonia_runtime::agent::acp::{self, Bridge, Event};
 use std::{fs, time::Duration};
 
 #[test]

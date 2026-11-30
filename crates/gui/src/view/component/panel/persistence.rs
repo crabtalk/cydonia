@@ -89,7 +89,7 @@ struct SavedPanels {
 }
 
 fn path() -> Option<PathBuf> {
-    crate::model::settings::dir()
+    runtime::config::dir()
         .ok()
         .map(|dir| dir.join("right-panels.json"))
 }

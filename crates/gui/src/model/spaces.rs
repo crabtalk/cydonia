@@ -14,7 +14,6 @@
 //! Without the `desktop` feature there is no config directory, and spaces are
 //! held in memory for as long as the process runs.
 
-use crate::model::settings;
 use artifact::{
     space::{Member, Space},
     stamp,
@@ -66,7 +65,7 @@ pub struct Disk;
 
 impl Disk {
     fn dir() -> Option<PathBuf> {
-        settings::dir().ok().map(|dir| dir.join("spaces"))
+        runtime::config::dir().ok().map(|dir| dir.join("spaces"))
     }
 
     fn file(id: &str) -> Option<PathBuf> {
@@ -107,7 +106,7 @@ impl Store for Disk {
         let Some(path) = Self::file(&space.id) else {
             return;
         };
-        if settings::write_toml(&path, &*space).is_ok() {
+        if runtime::config::write_toml(&path, &*space).is_ok() {
             space.touched = stamp::now();
         }
     }

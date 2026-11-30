@@ -1,7 +1,7 @@
 use artifact::session::chat::ChatItem;
-use cydonia_gui::{
+use cydonia_runtime::{
+    Runtime,
     agent::acp::{self, Event, Launch, Session},
-    model::settings,
 };
 use std::time::Duration;
 
@@ -33,8 +33,8 @@ for line in sys.stdin:
     print(json.dumps({'jsonrpc': '2.0', 'id': req['id'], 'result': result}), flush=True)
 "#;
 
-fn agent() -> settings::Agent {
-    settings::Agent {
+fn agent() -> cydonia_runtime::agent::Agent {
+    cydonia_runtime::agent::Agent {
         name: "fake".into(),
         id: None,
         command: "/usr/bin/python3".into(),
@@ -169,7 +169,6 @@ fn an_empty_fork_is_saved_with_its_draft_before_any_prompt() {
         project::{Project as _, fs::Project},
         session::record::Record,
     };
-    use cydonia_gui::model::session::ChatSession;
     let path = std::env::temp_dir().join(format!(
         "cydonia-fork-{}-{}",
         std::process::id(),
@@ -181,15 +180,16 @@ fn an_empty_fork_is_saved_with_its_draft_before_any_prompt() {
         "updated": 1, "items": [{"User": "editable prompt"}]
     }))
     .unwrap();
-    let source = ChatSession::restore(1, path.clone(), agent(), record);
-    let mut fork = source.fork_at(2, 0).unwrap();
-    fork.flush();
+    let mut runtime = Runtime::load();
+    let source = runtime.restore(path.clone(), agent(), Ok(record), None);
+    runtime.fork(source, 0).unwrap();
     let records = Project::new(&path).sessions();
     assert_eq!(records.len(), 1);
     let saved = records.into_iter().next().unwrap();
     assert_ne!(saved.id, "source");
     let saved = Project::new(&path).session(&saved.id).unwrap();
-    let restored = ChatSession::restore(3, path.clone(), agent(), saved);
+    let restored = runtime.restore(path.clone(), agent(), Ok(saved), None);
+    let restored = runtime.session(restored).unwrap();
     assert!(restored.items.is_empty());
     assert_eq!(restored.draft, "editable prompt");
     assert!(restored.fork.is_some());

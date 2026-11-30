@@ -1,7 +1,7 @@
 //! What the login shell's answer is worth: reading a PATH out of it, and
 //! what that PATH is joined with.
 
-use cydonia_gui::agent::path::{merge, parse, resolve};
+use cydonia_runtime::agent::path::{merge, parse, resolve};
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},

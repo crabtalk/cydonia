@@ -12,7 +12,7 @@ use bezel::{
 use std::{cell::Cell, path::Path, rc::Rc, sync::Arc};
 
 pub(crate) fn document(text: &str) -> (markdown::Doc, Vec<String>) {
-    crate::model::media::lift_pictures(text, |_| true)
+    runtime::attachment::lift_pictures(text, |_| true)
 }
 
 /// Where an image URL in a message points: a `file:` URL or a path against

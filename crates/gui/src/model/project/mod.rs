@@ -80,11 +80,24 @@ pub struct HeldSession {
 }
 
 impl HeldSession {
-    pub fn new(chat: ChatSession, cx: &mut App) -> Self {
-        Self {
-            id: chat.id,
-            chat: cx.new(|_| chat),
-        }
+    /// Hold session `id`, as the window shows it.
+    pub fn show(id: u64, cx: &mut App) -> Option<Self> {
+        let chat = crate::model::host::Host::show(cx, id)?;
+        Some(Self { id, chat })
+    }
+
+    /// Hold a filed session, idle — see [`runtime::Runtime::restore`].
+    pub fn restore(
+        cwd: PathBuf,
+        entry: runtime::agent::Agent,
+        stored: Result<artifact::session::record::Record, artifact::session::summary::Summary>,
+        identity: Option<(&str, &runtime::preferences::Choices)>,
+        cx: &mut App,
+    ) -> Option<Self> {
+        let id = crate::model::host::Host::run(cx, |runtime| {
+            runtime.restore(cwd, entry, stored, identity)
+        });
+        Self::show(id, cx)
     }
 }
 

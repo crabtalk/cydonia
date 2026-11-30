@@ -1,12 +1,7 @@
 use super::*;
-use crate::model::{
-    project::Project,
-    session::ChatSession,
-    settings::{Agent, Settings},
-    state,
-    workspace::Showing,
-};
+use crate::model::{project::Project, settings::Settings, state, workspace::Showing};
 use bezel::gpui::{self, Entity, Render};
+use runtime::agent::Agent;
 
 struct PaneView(Entity<Cydonia>, Member);
 
@@ -33,9 +28,9 @@ fn arranged_session_measures_its_own_composer(cx: &mut gpui::TestAppContext) {
                     let record = serde_json::from_value(serde_json::json!({
                         "id":id.to_string(), "agent":"test", "title":"", "name":null, "updated":1, "items":[]
                     })).unwrap();
-                    project.sessions.push(crate::model::project::HeldSession::new(ChatSession::restore(id, cwd.clone(), Agent {
+                    project.sessions.push(crate::model::project::HeldSession::restore(cwd.clone(), Agent {
                         name: "test".into(), id: None, command: String::new(), args: vec![], env: Default::default(),
-                    }, record), cx));
+                    }, Ok(record), None, cx).expect("held"));
                 }
                 project.active = Some(1);
                 workspace.projects.push(project);

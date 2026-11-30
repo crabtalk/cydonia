@@ -1,8 +1,9 @@
 //! The agent identities the workspace holds, and the sessions started as one.
 
 use super::*;
-use crate::model::identity::Store as _;
+use crate::model::host::Host;
 use artifact::session::mode::Mode;
+use runtime::identity::Store as _;
 
 impl Workspace {
     /// The identity with this id. Nothing for an id no identity holds: an
@@ -118,9 +119,17 @@ impl Workspace {
         }
         let ix = self.project_ix(project)?;
         let mode = identity.creation.resolve(explicit);
-        self.start_session(ix, front, cx, |id, _, cx| {
-            ChatSession::connect_as(id, entry, &identity, seed, mode, cx)
-        })
+        let opening = runtime::sessions::Opening {
+            entry,
+            cwd: identity.workspace.clone(),
+            mode,
+            preferences: identity.choices.clone(),
+            seed,
+            identity: Some(identity.id.clone()),
+            article: None,
+        };
+        let terminal = (mode == Mode::Terminal).then_some(&identity);
+        self.start_session(ix, front, opening, terminal, cx)
     }
 
     /// Keep a new identity. Answers its id; nothing where it could not be
@@ -192,9 +201,9 @@ impl Workspace {
         let Some(identity) = self.identity(identity).cloned() else {
             return;
         };
-        self.with_session(session, cx, |chat| {
-            chat.adopt(&identity);
-            chat.flush();
+        Host::run(cx, |runtime| {
+            runtime.adopt(session, identity.id.clone(), identity.choices.clone());
+            runtime.flush(session);
         });
         cx.notify();
     }
@@ -251,12 +260,12 @@ impl Workspace {
         rail::set_agents(self.rail_agents());
         for project in &self.projects {
             for held in &project.sessions {
-                held.chat.update(cx, |chat, cx| {
-                    if chat.identity.as_deref() == Some(identity.id.as_str()) {
-                        chat.adopt(&identity);
-                        cx.notify();
-                    }
-                });
+                if held.chat.read(cx).identity.as_deref() == Some(identity.id.as_str()) {
+                    let id = held.id;
+                    Host::run(cx, |runtime| {
+                        runtime.adopt(id, identity.id.clone(), identity.choices.clone())
+                    });
+                }
             }
         }
     }

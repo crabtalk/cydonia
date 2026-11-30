@@ -2651,6 +2651,7 @@ dependencies = [
  "anyhow",
  "bezel",
  "cydonia-gui",
+ "cydonia-runtime",
  "embed-resource",
  "image",
 ]
@@ -2778,6 +2779,7 @@ dependencies = [
  "cydonia-guest",
  "cydonia-mcp",
  "cydonia-prompts",
+ "cydonia-runtime",
  "cydonia-skills",
  "dirs 6.0.0",
  "futures",
@@ -2840,6 +2842,27 @@ dependencies = [
  "serde_json",
  "serde_yaml_ng",
  "sha2",
+]
+
+[[package]]
+name = "cydonia-runtime"
+version = "0.2.17"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "bezel-markdown",
+ "cydonia-acp",
+ "cydonia-acp-events",
+ "cydonia-artifact",
+ "cydonia-mcp",
+ "cydonia-prompts",
+ "cydonia-skills",
+ "image",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml 0.8.23",
+ "uuid",
 ]
 
 [[package]]

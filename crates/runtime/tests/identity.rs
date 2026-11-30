@@ -1,7 +1,7 @@
 use cydonia_acp::proto::SessionConfigOptionValue;
-use cydonia_gui::model::{
+use cydonia_runtime::{
     identity::{Avatar, Identity, Shelf, Store as _},
-    session_preferences::Choices,
+    preferences::Choices,
 };
 use std::path::PathBuf;
 

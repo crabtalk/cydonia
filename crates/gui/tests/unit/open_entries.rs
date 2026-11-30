@@ -9,7 +9,6 @@
 use super::*;
 use crate::{
     model::{
-        identity::Identity,
         settings::Settings,
         state,
         workspace::{Opening, Showing, Slot, Workspace},
@@ -24,6 +23,7 @@ use bezel::{
     gpui,
     ui::surface::{Backdrop, BackdropKind},
 };
+use runtime::identity::Identity;
 
 /// A scratch project, and a config directory beside it that the test's writes
 /// land in — see the same guard in `tests/unit/spaces.rs`.
@@ -318,7 +318,7 @@ fn starting_a_session_inside_a_space_lands_in_the_focused_pane(cx: &mut gpui::Te
         .update(cx, |root, window, cx| {
             let (a, b) = root.workspace.update(cx, |workspace, cx| {
                 workspace.settings.features.sessions = true;
-                workspace.settings.agents = vec![crate::model::settings::Agent {
+                workspace.settings.agents = vec![runtime::agent::Agent {
                     name: "test".into(),
                     id: Some("test-acp".into()),
                     command: String::new(),
@@ -453,29 +453,30 @@ fn syncing_the_composers_leaves_the_focus_where_it_was(cx: &mut gpui::TestAppCon
                 let board = workspace.board_member(0, 0).expect("a member");
 
                 let path = workspace.projects[0].path.clone();
-                let mut chat = crate::model::session::ChatSession::restore(
-                    7,
+                let chat = crate::model::project::HeldSession::restore(
                     path,
-                    crate::model::settings::Agent {
+                    runtime::agent::Agent {
                         name: "test".into(),
                         id: None,
                         command: String::new(),
                         args: Vec::new(),
                         env: Default::default(),
                     },
-                    serde_json::from_value(serde_json::json!({
+                    Ok(serde_json::from_value(serde_json::json!({
                         "id": "test", "agent": "test", "title": "", "name": null,
-                        "updated": 1, "items": []
+                        "updated": 1, "items": [],
+                        // A draft to write in, which is what the sync does to
+                        // the field and what the field reports as a change.
+                        "draft": "half a thought"
                     }))
-                    .expect("a record"),
-                );
-                // A draft to write in, which is what the sync does to the
-                // field and what the field reports as a change.
-                chat.draft = "half a thought".into();
-                workspace.projects[0]
-                    .sessions
-                    .push(crate::model::project::HeldSession::new(chat, cx));
-                let session = workspace.member_of_session(7, cx).expect("a member");
+                    .expect("a record")),
+                    None,
+                    cx,
+                )
+                .expect("held");
+                let id = chat.id;
+                workspace.projects[0].sessions.push(chat);
+                let session = workspace.member_of_session(id, cx).expect("a member");
                 (board, session)
             });
 
@@ -527,7 +528,7 @@ fn an_agent_lands_as_a_session_started_as_it(cx: &mut gpui::TestAppContext) {
             let project = scratch.project("one");
             let id = root.workspace.update(cx, |workspace, cx| {
                 workspace.settings.features.sessions = true;
-                workspace.settings.agents = vec![crate::model::settings::Agent {
+                workspace.settings.agents = vec![runtime::agent::Agent {
                     name: "test".into(),
                     id: Some("test-acp".into()),
                     command: String::new(),
@@ -692,7 +693,7 @@ fn an_article_session_starts_as_its_projects_agent(cx: &mut gpui::TestAppContext
             root.workspace.update(cx, |workspace, cx| {
                 workspace.settings.features.sessions = true;
                 workspace.settings.features.article_threads = true;
-                workspace.settings.agents = vec![crate::model::settings::Agent {
+                workspace.settings.agents = vec![runtime::agent::Agent {
                     name: "test".into(),
                     id: Some("test-acp".into()),
                     command: String::new(),

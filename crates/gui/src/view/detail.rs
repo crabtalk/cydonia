@@ -2,8 +2,8 @@
 
 use crate::{
     model::{
-        session::{ChatSession, Choice, Command, Usage},
-        session_preferences::Offers,
+        host::Host,
+        session::ChatSession,
         workspace::{AgentChoice, Member, Showing, Workspace},
     },
     view::{
@@ -43,6 +43,10 @@ use bezel::{
     },
 };
 use cydonia_acp::proto::{PermissionOptionKind, SessionConfigOptionValue};
+use runtime::{
+    preferences::Offers,
+    session::{Choice, Command, Usage},
+};
 use std::path::{Path, PathBuf};
 
 /// What the chat keeps for itself while the panel stands beside it.
@@ -318,9 +322,7 @@ impl Cydonia {
                     ComposerEvent::Submit(text, attachments) => {
                         self.submit(id, text.clone(), attachments.clone(), cx)
                     }
-                    ComposerEvent::Cancel => self.workspace.update(cx, |workspace, cx| {
-                        workspace.with_session(id, cx, |chat| chat.cancel())
-                    }),
+                    ComposerEvent::Cancel => Host::run(cx, |runtime| runtime.cancel(id)),
                     ComposerEvent::Reconnect => self
                         .workspace
                         .update(cx, |workspace, cx| workspace.wake_session(id, cx)),
@@ -841,7 +843,9 @@ impl Pointing {
                     .iter()
                     .position(|agent| agent.name == chat.entry.name)
             }),
-            switches: chat.map_or_else(Vec::new, |chat| Switch::of(&chat.offered(cx))),
+            switches: chat.map_or_else(Vec::new, |chat| {
+                Switch::of(&cx.global::<Host>().runtime.offered(chat.id))
+            }),
             usage: live.and_then(|chat| chat.usage),
         }
     }

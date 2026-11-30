@@ -1,6 +1,6 @@
 use crate::{
-    agent::mcp as agent_mcp,
-    model::{session_preferences::Choices, settings::Agent},
+    agent::{Agent, mcp as agent_mcp},
+    preferences::Choices,
 };
 use artifact::session::mode::Mode;
 use cydonia_acp::{agents::program::Program, proto::SessionConfigOptionValue};

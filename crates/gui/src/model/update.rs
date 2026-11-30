@@ -27,7 +27,7 @@
 //! (`update/macos.rs`), the tarball on Linux (`update/linux.rs`), the installer
 //! on Windows (`update/windows.rs`).
 
-use crate::model::{settings, version::Version};
+use crate::model::version::Version;
 #[cfg(unix)]
 use anyhow::bail;
 use anyhow::{Context as _, Result};
@@ -630,7 +630,7 @@ pub fn spent(name: &str) -> bool {
 /// keeps the fetched catalog in. Two things of ours live under it: the images,
 /// and the point an image is mounted at while it is read.
 fn cache() -> Result<PathBuf> {
-    Ok(settings::dir()?.join("cache"))
+    Ok(runtime::config::dir()?.join("cache"))
 }
 
 /// Where an image waits. Nothing but images is kept here — [`sweep`] deletes

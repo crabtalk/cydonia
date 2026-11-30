@@ -1,4 +1,4 @@
-use crate::agent::mcp::loopback_bypass;
+use cydonia_runtime::agent::mcp::loopback_bypass;
 
 #[test]
 fn loopback_is_exempt_without_existing_bypasses() {

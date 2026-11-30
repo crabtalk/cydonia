@@ -47,10 +47,10 @@ impl Workspace {
             return;
         }
         match showing {
-            Showing::Session(id) => self.with_session(*id, cx, |chat| {
-                chat.labels = labels;
-                chat.flush();
-            }),
+            Showing::Session(id) => {
+                let id = *id;
+                crate::model::host::Host::run(cx, |runtime| runtime.label(id, labels));
+            }
             Showing::Article(id) => {
                 let open = &mut self.projects[project];
                 if let Some(ix) = open.article_ix(id) {

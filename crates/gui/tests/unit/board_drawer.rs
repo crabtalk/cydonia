@@ -889,31 +889,33 @@ fn list_drawer_reveals_lower_rows_and_restores_scroll(cx: &mut TestAppContext) {
 #[gpui::test]
 fn busy_orb_opens_its_session_without_opening_the_card(cx: &mut TestAppContext) {
     let (_scratch, root, _, cards, mut cx) = open("busy-orb", cx);
-    cx.update(|window, cx| {
+    let held = cx.update(|window, cx| {
         root.update(cx, |root, cx| {
             root.close_drawer(None, window, cx);
-            root.workspace.update(cx, |workspace, cx| {
+            let held = root.workspace.update(cx, |workspace, cx| {
                 workspace.settings.features.sessions = true;
                 let project = &mut workspace.projects[0];
-                let chat = ChatSession::restore(
-                    77,
+                let chat = crate::model::project::HeldSession::restore(
                     project.path.clone(),
-                    crate::model::settings::Agent {
+                    runtime::agent::Agent {
                         name: "test".into(),
                         id: None,
                         command: String::new(),
                         args: Vec::new(),
                         env: Default::default(),
                     },
-                    serde_json::from_value(serde_json::json!({
+                    Ok(serde_json::from_value(serde_json::json!({
                         "id": "orb-session", "agent": "test", "title": "Polish boards",
                         "name": null, "updated": 1, "items": []
                     }))
-                    .unwrap(),
-                );
-                project
-                    .sessions
-                    .push(crate::model::project::HeldSession::new(chat, cx));
+                    .unwrap()),
+                    None,
+                    cx,
+                )
+                .expect("held");
+                let id = chat.id;
+                project.sessions.push(chat);
+                id
             });
             root.workspace.read(cx).projects[0].boards[0]
                 .board
@@ -936,7 +938,7 @@ fn busy_orb_opens_its_session_without_opening_the_card(cx: &mut TestAppContext) 
             )
             .unwrap();
             assert!(!idle.busy);
-            assert_eq!(idle.session, Some((77, "Polish boards".into())));
+            assert_eq!(idle.session, Some((held, "Polish boards".into())));
             root.workspace.read(cx).projects[0].boards[0]
                 .board
                 .clone()
@@ -956,15 +958,16 @@ fn busy_orb_opens_its_session_without_opening_the_card(cx: &mut TestAppContext) 
             )
             .unwrap();
             assert!(working.busy);
-            assert_eq!(working.session, Some((77, "Polish boards".into())));
+            assert_eq!(working.session, Some((held, "Polish boards".into())));
             cx.notify();
-        });
+            held
+        })
     });
     settle(&mut cx);
     click("card-busy-orb", &mut cx);
     cx.update(|_, cx| {
         let root = root.read(cx);
-        assert_eq!(root.workspace.read(cx).projects[0].active, Some(77));
+        assert_eq!(root.workspace.read(cx).projects[0].active, Some(held));
         assert_eq!(root.showing(cx), Some(Kind::Session));
         assert!(root.leaf().unwrap().read(cx).drawer.is_none());
     });

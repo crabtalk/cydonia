@@ -1,6 +1,5 @@
 use crate::{
     model::{
-        media::Png as _,
         project::ProjectId,
         workspace::{Member, Opening},
     },
@@ -15,6 +14,7 @@ use crate::{
 use artifact::{canvas::bundle::Bundle, kind::Kind};
 use bezel::gpui::{Context, PathPromptOptions, Window};
 use image::DynamicImage;
+use runtime::attachment::Png as _;
 
 impl Cydonia {
     pub(crate) fn import_canvas_action(

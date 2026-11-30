@@ -76,23 +76,20 @@ fn terminal_run_tabs_use_runtime_keys_without_saved_conversations(cx: &mut gpui:
     let scratch = Scratch::new("terminal-run");
     let (workspace, _, _) = two_boards(&scratch, cx);
     let (id, buffer, member, identity_id) = workspace.update(cx, |workspace, cx| {
-        let identity = crate::model::identity::Identity::new(
+        let identity = runtime::identity::Identity::new(
             "Terminal",
             workspace.projects[0].path.clone(),
             "custom",
             Default::default(),
         );
         workspace.settings.features.sessions = true;
-        workspace
-            .settings
-            .agents
-            .push(crate::model::settings::Agent {
-                name: "custom".into(),
-                id: None,
-                command: "".into(),
-                args: Vec::new(),
-                env: Default::default(),
-            });
+        workspace.settings.agents.push(runtime::agent::Agent {
+            name: "custom".into(),
+            id: None,
+            command: "".into(),
+            args: Vec::new(),
+            env: Default::default(),
+        });
         let identity_id = identity.id.clone();
         workspace.identities.push(identity);
         let id = workspace
@@ -535,21 +532,18 @@ fn sending_into_a_pane_stays_in_the_space(cx: &mut gpui::TestAppContext) {
         // starts an agent, and what is under test is the bookkeeping `send`
         // does around one.
         let path = workspace.projects[0].path.clone();
-        workspace.projects[0]
-            .sessions
-            .push(crate::model::project::HeldSession::new(
-                resting_session(7, &path),
-                cx,
-            ));
-        workspace.projects[0].active = Some(7);
+        let held = resting_session(&path, cx);
+        let id = held.id;
+        workspace.projects[0].sessions.push(held);
+        workspace.projects[0].active = Some(id);
         let chat = workspace
-            .member_of(0, Showing::Session(7), cx)
+            .member_of(0, Showing::Session(id), cx)
             .expect("a member");
 
         workspace.arrange(&board, &chat, Side::Right, cx);
         assert!(workspace.active_space().is_some(), "arranged to start");
 
-        workspace.send(7, "ship it".into(), cx);
+        workspace.send(id, "ship it".into(), cx);
 
         assert!(
             workspace.active_space().is_some(),
@@ -561,24 +555,29 @@ fn sending_into_a_pane_stays_in_the_space(cx: &mut gpui::TestAppContext) {
 /// A session with a record and no agent behind it — and none it could start,
 /// since `send` resumes a session whose entry names a command and that would
 /// put a process behind a unit test.
-fn resting_session(id: u64, project: &std::path::Path) -> crate::model::session::ChatSession {
+fn resting_session(
+    project: &std::path::Path,
+    cx: &mut gpui::App,
+) -> crate::model::project::HeldSession {
     let record = serde_json::from_value(serde_json::json!({
         "id": "test", "agent": "test", "title": "", "name": null,
         "updated": 1, "items": []
     }))
     .expect("a record");
-    crate::model::session::ChatSession::restore(
-        id,
+    crate::model::project::HeldSession::restore(
         project.to_path_buf(),
-        crate::model::settings::Agent {
+        runtime::agent::Agent {
             name: "test".into(),
             id: None,
             command: String::new(),
             args: Vec::new(),
             env: Default::default(),
         },
-        record,
+        Ok(record),
+        None,
+        cx,
     )
+    .expect("held")
 }
 
 /// An entry moved to a tab of its own opens in the strip, and starts no
@@ -728,44 +727,6 @@ fn leaving_the_space_is_remembered(cx: &mut gpui::TestAppContext) {
     });
 
     assert_eq!(state::restore().space, None);
-}
-
-/// A session that has had no turn has no file, and a space names its members
-/// by file. Dropping its sidebar row into an arrangement mints the file first.
-#[gpui::test]
-fn a_session_with_no_file_can_be_given_one_and_arranged(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("fresh-session");
-    cx.update(|cx| bezel::theme::Theme::install(bezel::theme::Appearance::Light, cx));
-    let mut settings = Settings::default();
-    settings.features.sessions = true;
-    let workspace = cx.new(|cx| Workspace::new(settings, state::State::default(), cx));
-
-    workspace.update(cx, |workspace, cx| {
-        workspace.open_project(scratch.project("one"), cx);
-        workspace.new_board(0, "First".into(), "ONE", cx).ok();
-        let board = workspace.board_member(0, 0).expect("a member");
-
-        let path = workspace.projects[0].path.clone();
-        let mut chat = resting_session(7, &path);
-        chat.record = None;
-        workspace.projects[0]
-            .sessions
-            .push(crate::model::project::HeldSession::new(chat, cx));
-
-        assert!(
-            workspace.member_of_session(7, cx).is_none(),
-            "nothing for a space to name yet",
-        );
-
-        workspace.retain_session(7, cx).expect("a file is minted");
-        let session = workspace
-            .member_of_session(7, cx)
-            .expect("and now it names one");
-
-        workspace.arrange(&board, &session, Side::Right, cx);
-        let space = workspace.active_space().expect("arranged");
-        assert!(space.contains(&session), "with the session in it");
-    });
 }
 
 /// Closing a pane in a space of two. The space goes with it — one pane left

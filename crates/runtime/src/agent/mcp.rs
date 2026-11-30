@@ -1,6 +1,6 @@
 //! The MCP servers offered to every agent, and the registry they come from.
 //!
-//! `mcp.toml` is machine-written, like [`crate::model::state`]: the settings
+//! `mcp.toml` is machine-written, like the app's `state.toml`: the settings
 //! window owns it and rewrites it whole. Everything the file can hold is a
 //! field on [`McpServer`], so a hand-added `env` survives that round trip —
 //! comments do not.
@@ -8,7 +8,7 @@
 //! Searching is not cached because [`registry::search`] is not cacheable: the
 //! catalog runs to thousands of entries and the query is answered server-side.
 
-use crate::model::settings;
+use crate::config;
 use anyhow::{Context, Result};
 use cydonia_acp::agents::mcp::{self as registry, Distribution};
 use serde::{Deserialize, Serialize};
@@ -62,17 +62,17 @@ struct Store {
 }
 
 fn path() -> Option<PathBuf> {
-    settings::dir().ok().map(|dir| dir.join("mcp.toml"))
+    config::dir().ok().map(|dir| dir.join("mcp.toml"))
 }
 
 /// Every MCP server the user has added, enabled or not.
 pub fn servers() -> Vec<McpServer> {
-    settings::read_toml::<Store>(path()).servers
+    config::read_toml::<Store>(path()).servers
 }
 
 fn save(servers: Vec<McpServer>) -> Result<()> {
     let path = path().context("no config directory on this system")?;
-    settings::write_toml(&path, &Store { servers })
+    config::write_toml(&path, &Store { servers })
         .with_context(|| format!("writing {}", path.display()))
 }
 
@@ -96,7 +96,7 @@ pub fn remove(name: &str) -> Result<()> {
 /// Put the server where an agent can reach it and name it in `mcp.toml`.
 /// Blocking: an npm-distributed server is installed here.
 pub fn install(server: &registry::Server) -> Result<()> {
-    let command = server.install(&settings::data_dir()?, |_| {})?;
+    let command = server.install(&config::data_dir()?, |_| {})?;
     let url = match &server.distribution {
         Distribution::Remote { url } => Some(url.clone()),
         _ => None,
@@ -119,7 +119,7 @@ pub fn bypass_environment(env: &BTreeMap<String, String>) -> [(&'static str, Str
     BYPASS_ENV.map(|key| (key, bypass.clone()))
 }
 
-pub(crate) fn loopback_bypass(existing: [Option<String>; 2]) -> String {
+pub fn loopback_bypass(existing: [Option<String>; 2]) -> String {
     let mut entries = Vec::new();
     for value in existing
         .iter()
@@ -139,7 +139,3 @@ pub(crate) fn loopback_bypass(existing: [Option<String>; 2]) -> String {
     }
     entries.join(",")
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/agent_proxy.rs"]
-mod proxy_tests;
