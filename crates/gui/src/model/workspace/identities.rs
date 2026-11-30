@@ -24,13 +24,20 @@ impl Workspace {
     }
 
     /// The agent a new session starts as: the agent of the session in front,
-    /// else the agent of the most recently used session, else the first in
-    /// [`Self::listed_identities`]' order. A session with no agent, or whose
-    /// agent is gone, names none.
+    /// else the first in [`Self::listed_identities`] whose workspace is the
+    /// project in front, else the agent of the most recently used session,
+    /// else the first listed. A session with no agent, or whose agent is gone,
+    /// names none.
     pub fn session_identity(&self, cx: &App) -> Option<&Identity> {
         let held = |chat: &ChatSession| chat.identity.as_deref().and_then(|id| self.identity(id));
         self.active_session(cx)
             .and_then(held)
+            .or_else(|| {
+                let home = &self.active_project()?.path;
+                self.listed_identities()
+                    .into_iter()
+                    .find(|identity| identity.workspace == *home)
+            })
             .or_else(|| {
                 self.projects
                     .iter()

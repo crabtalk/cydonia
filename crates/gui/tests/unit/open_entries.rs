@@ -12,7 +12,7 @@ use crate::{
         identity::Identity,
         settings::Settings,
         state,
-        workspace::{Opening, Showing, Slot},
+        workspace::{Opening, Showing, Slot, Workspace},
     },
     view::{
         sidebar::{self, Group, Row},
@@ -714,6 +714,49 @@ fn an_article_session_starts_as_its_projects_agent(cx: &mut gpui::TestAppContext
                 let chat = workspace.session(session, cx).expect("held");
                 assert_eq!(chat.identity.as_deref(), Some(id.as_str()));
                 assert!(chat.article.is_some());
+            });
+        })
+        .unwrap();
+}
+
+/// With no session in front, a new session starts as the first agent working
+/// in the project in front.
+#[gpui::test]
+fn a_new_session_starts_as_the_front_projects_agent(cx: &mut gpui::TestAppContext) {
+    let scratch = Scratch::new("front-agent");
+    cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
+    let window = cx.add_window(|window, cx| {
+        Cydonia::new(Settings::default(), state::State::default(), window, cx)
+    });
+    window
+        .update(cx, |root, _, cx| {
+            let (one, two) = (scratch.project("one"), scratch.project("two"));
+            root.workspace.update(cx, |workspace, cx| {
+                workspace.settings.features.sessions = true;
+                workspace.open_project(one.clone(), cx);
+                workspace.open_project(two.clone(), cx);
+                let alice = workspace
+                    .create_identity(
+                        Identity::new("Alice", one, "test-acp", Default::default()),
+                        cx,
+                    )
+                    .expect("kept");
+                let bob = workspace
+                    .create_identity(
+                        Identity::new("Bob", two, "test-acp", Default::default()),
+                        cx,
+                    )
+                    .expect("kept");
+                let starts = |workspace: &Workspace| {
+                    workspace
+                        .session_identity(cx)
+                        .map(|identity| identity.id.clone())
+                };
+
+                workspace.active = Some(1);
+                assert_eq!(starts(workspace), Some(bob));
+                workspace.active = Some(0);
+                assert_eq!(starts(workspace), Some(alice));
             });
         })
         .unwrap();
