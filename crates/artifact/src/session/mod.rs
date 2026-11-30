@@ -6,6 +6,8 @@
 //! one reads its [`record`].
 
 pub mod chat;
+#[cfg(feature = "store")]
+pub mod index;
 pub mod mode;
 pub mod record;
 pub mod summary;

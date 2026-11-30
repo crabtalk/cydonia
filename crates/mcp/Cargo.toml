@@ -12,7 +12,7 @@ categories = ["development-tools"]
 
 [dependencies]
 anyhow.workspace = true
-artifact.workspace = true
+artifact = { workspace = true, features = ["store"] }
 axum.workspace = true
 chrono.workspace = true
 serde.workspace = true

@@ -17,10 +17,7 @@ use crate::{
     document, entry, id,
     kind::Kind,
     project::{self, Project as _, layout},
-    session::{
-        record::Record,
-        summary::{self, Summary},
-    },
+    session::{index, record::Record, summary::Summary},
     stamp,
 };
 use anyhow::Result;
@@ -732,7 +729,7 @@ impl super::Project for Project {
         let Ok(entries) = std::fs::read_dir(self.sessions_dir()) else {
             return Vec::new();
         };
-        let mut index = summary::Index::open(self).ok();
+        let mut index = index::Index::open(self).ok();
         let mut files = HashSet::new();
         let mut fresh = Vec::new();
         let mut found: Vec<Summary> = entries
@@ -741,7 +738,7 @@ impl super::Project for Project {
             .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
             .filter_map(|path| {
                 let file = path.file_name()?.to_string_lossy().into_owned();
-                let stamp = summary::Stamp::of(&path)?;
+                let stamp = index::Stamp::of(&path)?;
                 files.insert(file.clone());
                 if let Some(summary) = index.as_ref().and_then(|index| index.get(&file, stamp)) {
                     return Some(summary);
