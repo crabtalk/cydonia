@@ -703,9 +703,9 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bezel"
-version = "0.2.34"
+version = "0.2.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "10475451b346a55f5df27b2250e18e138ee56e09a39d95001f7e187c3b455ef4"
+checksum = "6c76a646ffffd106d5c63e222b87922442d6a88bfdd93e744af1aab9db642843"
 dependencies = [
  "bezel-agent",
  "bezel-gpui",
@@ -718,9 +718,9 @@ dependencies = [
 
 [[package]]
 name = "bezel-agent"
-version = "0.2.34"
+version = "0.2.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7480ad3c291346e80945d061138dbdec00a92199bde2a183f1d4730067fe1e50"
+checksum = "12daac13f18a5e6f183fc4b0923e0779145ecdaab1b146cfe4638bafc6902ac4"
 dependencies = [
  "bezel-gpui",
  "bezel-theme",
@@ -729,9 +729,9 @@ dependencies = [
 
 [[package]]
 name = "bezel-browser"
-version = "0.2.34"
+version = "0.2.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "45f14732f21a9a393561dabd3e742b343ac419db08cf3e463f860ca889a8923f"
+checksum = "7d0ebf32cb94fbda0e156863b36f077ef80b1d9b26318832aaa8aa72beafb9c8"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -761,9 +761,9 @@ dependencies = [
 
 [[package]]
 name = "bezel-canvas"
-version = "0.2.34"
+version = "0.2.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aaff41be7e9ea08bf819d85a95fe18a704d3d40fe2dffe4cb72a4f6ad4f5f160"
+checksum = "37c03e27ea2cd8cff791878f7483c54606228e01d94325bf4bb9db0b8adb45ad"
 dependencies = [
  "bezel-editor",
  "bezel-gpui",
@@ -780,9 +780,9 @@ dependencies = [
 
 [[package]]
 name = "bezel-editor"
-version = "0.2.34"
+version = "0.2.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "46ef61bd70be9ea17b86d4993ce9f33d420897a9a0fec411b97b54c230d23eeb"
+checksum = "e6de707168f42e8aababe2297fb205aedc4bfbde9ff40c911f83065bb543bdf9"
 dependencies = [
  "bezel-gpui",
  "bezel-icons",
@@ -1155,18 +1155,18 @@ dependencies = [
 
 [[package]]
 name = "bezel-icons"
-version = "0.2.34"
+version = "0.2.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b9f50c49ce2afb441ce2761c38aac89f80a879e5ac477ee49977430233fdf42"
+checksum = "11b25f16eb603f61fba475161e768bbfd2ca08558ff6e827879aadb38b5e00be"
 dependencies = [
  "bezel-gpui",
 ]
 
 [[package]]
 name = "bezel-markdown"
-version = "0.2.34"
+version = "0.2.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "89e1b5e833694a97fed991dc0aab1dd01b10e2fb4f4ae6dc7bd82b6fa7c74f75"
+checksum = "478a7c1d7ea849b7d8e59df359318083894fd819ad59a224bdbd648ac7af50a9"
 dependencies = [
  "bezel-gpui",
  "bezel-gpui-shared-string",
@@ -1178,13 +1178,14 @@ dependencies = [
  "resvg",
  "rustybuzz",
  "usvg",
+ "web-time",
 ]
 
 [[package]]
 name = "bezel-mermaid"
-version = "0.2.34"
+version = "0.2.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f51d39ce225d0756d497b3c5b5b5a219c32b40230d83e9cc82a7a7ef01d5061"
+checksum = "a61f96aa40d740e8304ee659a6f3bdc551f54c1337a164c5db87983adfeb467b"
 dependencies = [
  "chrono",
  "indexmap 2.14.2",
@@ -1197,9 +1198,9 @@ dependencies = [
 
 [[package]]
 name = "bezel-motion"
-version = "0.2.34"
+version = "0.2.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "96f3e486f15898f06c4a819bddae7e27085a708cede391da876fa2025a9b8ea5"
+checksum = "37d02ac259b8233083e1cc2efb8ef799a917cb0eb756ee4c6d0d37f0c6768d15"
 dependencies = [
  "bezel-gpui",
  "web-time",
@@ -1245,9 +1246,9 @@ dependencies = [
 
 [[package]]
 name = "bezel-syntax"
-version = "0.2.34"
+version = "0.2.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea719b418e4926abb3f47db6a0ac71dabb11fab0eb337efb874cd922765e7198"
+checksum = "5f8fa6dfbfde6be7b7e1bc1761f486901a98ff7c317a77e47b52beb8bea24b7b"
 dependencies = [
  "bezel-theme",
  "tree-sitter",
@@ -1258,9 +1259,9 @@ dependencies = [
 
 [[package]]
 name = "bezel-terminal"
-version = "0.2.34"
+version = "0.2.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "023eabc34344898409148a3742f34de9ad93f0119b21dca4851a93f64667a0b8"
+checksum = "538beb94100e4b3dff5c83b3ac88ca65a377fa381bd9a792955861a4fb743333"
 dependencies = [
  "alacritty_terminal",
  "bezel-gpui",
@@ -1273,9 +1274,9 @@ dependencies = [
 
 [[package]]
 name = "bezel-theme"
-version = "0.2.34"
+version = "0.2.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "52d850be9bbbc393e44c1a6b2b28b5eabdc92572b6f5b8a6e47b986e1f5b8ea6"
+checksum = "38136a9f91794391195560db3b7fc309c8b8c9412b3456238c7fbaaccfbd4e7f"
 dependencies = [
  "bezel-gpui",
  "serde",
@@ -1286,9 +1287,9 @@ dependencies = [
 
 [[package]]
 name = "bezel-ui"
-version = "0.2.34"
+version = "0.2.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "62ec07968de52c495dbc6ce07453a8b880c25f963d0a820f118fc7045616a07a"
+checksum = "1bb3c338de327359caf3ce673deffd08fb60cac0dd5af534355e96c320daf9de"
 dependencies = [
  "bezel-gpui",
  "bezel-icons",
@@ -2645,7 +2646,7 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
 name = "cydonia"
-version = "0.2.16"
+version = "0.2.17"
 dependencies = [
  "anyhow",
  "bezel",
@@ -2656,7 +2657,7 @@ dependencies = [
 
 [[package]]
 name = "cydonia-acp"
-version = "0.2.16"
+version = "0.2.17"
 dependencies = [
  "cydonia-acp-agents",
  "cydonia-acp-proto",
@@ -2667,7 +2668,7 @@ dependencies = [
 
 [[package]]
 name = "cydonia-acp-agents"
-version = "0.2.16"
+version = "0.2.17"
 dependencies = [
  "anyhow",
  "serde",
@@ -2679,7 +2680,7 @@ dependencies = [
 
 [[package]]
 name = "cydonia-acp-events"
-version = "0.2.16"
+version = "0.2.17"
 dependencies = [
  "cydonia-acp",
  "cydonia-acp-proto",
@@ -2689,7 +2690,7 @@ dependencies = [
 
 [[package]]
 name = "cydonia-acp-interop"
-version = "0.2.16"
+version = "0.2.17"
 dependencies = [
  "agent-client-protocol",
  "cydonia-acp",
@@ -2701,7 +2702,7 @@ dependencies = [
 
 [[package]]
 name = "cydonia-acp-proto"
-version = "0.2.16"
+version = "0.2.17"
 dependencies = [
  "serde",
  "serde_json",
@@ -2709,7 +2710,7 @@ dependencies = [
 
 [[package]]
 name = "cydonia-artifact"
-version = "0.2.16"
+version = "0.2.17"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2737,7 +2738,7 @@ dependencies = [
 
 [[package]]
 name = "cydonia-guest"
-version = "0.2.16"
+version = "0.2.17"
 dependencies = [
  "base64 0.22.1",
  "cydonia-guest-macros",
@@ -2748,7 +2749,7 @@ dependencies = [
 
 [[package]]
 name = "cydonia-guest-macros"
-version = "0.2.16"
+version = "0.2.17"
 dependencies = [
  "cydonia-manifest",
  "serde_json",
@@ -2756,7 +2757,7 @@ dependencies = [
 
 [[package]]
 name = "cydonia-gui"
-version = "0.2.16"
+version = "0.2.17"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2805,7 +2806,7 @@ dependencies = [
 
 [[package]]
 name = "cydonia-manifest"
-version = "0.2.16"
+version = "0.2.17"
 dependencies = [
  "cydonia-manifest",
  "serde",
@@ -2815,7 +2816,7 @@ dependencies = [
 
 [[package]]
 name = "cydonia-mcp"
-version = "0.2.16"
+version = "0.2.17"
 dependencies = [
  "anyhow",
  "axum",
@@ -2833,7 +2834,7 @@ dependencies = [
 
 [[package]]
 name = "cydonia-prompts"
-version = "0.2.16"
+version = "0.2.17"
 dependencies = [
  "cydonia-skills",
  "serde_json",
@@ -2843,7 +2844,7 @@ dependencies = [
 
 [[package]]
 name = "cydonia-skills"
-version = "0.2.16"
+version = "0.2.17"
 dependencies = [
  "anyhow",
  "cydonia-acp-agents",

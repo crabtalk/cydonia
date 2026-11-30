@@ -1,5 +1,28 @@
 [
   {
+    "version": "0.2.17",
+    "date": "2026-11-30",
+    "summary": "Every session starts as an agent: pick one from a palette page, and ⌘N and a project's + start as the project's own.",
+    "new": [
+      "Choose the agent a new session starts as from a page of the palette, with ⌥⌘N or File › New Session As: each agent shows its project, typing narrows by name or project, and Esc, or ⌫ in an empty search, goes back",
+      "Make an agent for a project that has none from New Agent in ‹project›… on that page and in File › New Session As",
+      "Start a session from a project's + as an agent working in it, or make its first agent there",
+      "A submenu in the palette opens as a page of its own"
+    ],
+    "changed": [
+      "Every new session starts as an agent. ⌘N starts as the agent of the session in front, else the first agent working in the project in front, else the agent used last; with no agent it opens New agent",
+      "A card's ▶ › New session and the launch view list agents, the board's or project's own first",
+      "An article's first send starts as the agent working in the article's project, with that agent's mode and model; with none there, the article offers New agent… in that project. The Article session section of Settings is gone",
+      "File › New Session With is replaced by New Session As, and Next Agent by Choose Agent…",
+      "The bottom and right panels' tab close buttons sit at the tab's edge, where the window's own tabs put theirs",
+      "Use Bezel 0.2.35 from crates.io"
+    ],
+    "fixed": [
+      "Dragging a selection past the side of a code block in a session or an article scrolls the block, so the selection can reach text past its edge",
+      "A bookmark's cover keeps its image's shape instead of a fixed height, and the mark shown without one is centred"
+    ]
+  },
+  {
     "version": "0.2.16",
     "date": "2026-11-30",
     "summary": "Article titles come back, and the bottom terminal panel's tabs use the whole row again.",
