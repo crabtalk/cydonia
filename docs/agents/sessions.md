@@ -25,6 +25,7 @@ project.
 | Start | Where |
 | --- | --- |
 | **+** on an agent's row | A session as that agent, in its workspace |
+| **+** on a project's heading | A session as an agent working in that project; with none, **New agent…** in it |
 | ⌘N | A session as the agent of the session in front; with none, as the first agent working in the project in front, else the agent used last, else the first agent listed |
 | ⌥⌘N | The palette's page of agents, the one ⌘N would start as selected |
 
