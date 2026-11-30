@@ -3,6 +3,7 @@ use cydonia_runtime::{
     Runtime,
     agent::acp::{self, Event, Launch, Session},
 };
+use protocol::sessions::Handler as _;
 use std::time::Duration;
 
 const AGENT: &str = r#"
@@ -33,8 +34,8 @@ for line in sys.stdin:
     print(json.dumps({'jsonrpc': '2.0', 'id': req['id'], 'result': result}), flush=True)
 "#;
 
-fn agent() -> cydonia_runtime::agent::Agent {
-    cydonia_runtime::agent::Agent {
+fn agent() -> protocol::agent::Agent {
+    protocol::agent::Agent {
         name: "fake".into(),
         id: None,
         command: "/usr/bin/python3".into(),

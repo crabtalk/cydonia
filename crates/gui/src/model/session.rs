@@ -8,10 +8,11 @@ use bezel::{
     gpui::{App, AppContext as _, Context, Entity, EventEmitter, Subscription, Task},
 };
 use cydonia_acp::proto::SessionUpdate;
-use runtime::{
-    identity::launch::Interactive,
+use protocol::{
     session::{Connection, Event, State},
+    sessions::Handler as _,
 };
+use runtime::identity::launch::Interactive;
 use std::{cell::RefCell, collections::BTreeMap, ops::Deref, path::PathBuf, rc::Rc, time::Instant};
 
 /// What a session's notification tag starts with — see

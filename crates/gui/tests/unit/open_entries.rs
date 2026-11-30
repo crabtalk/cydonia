@@ -318,7 +318,7 @@ fn starting_a_session_inside_a_space_lands_in_the_focused_pane(cx: &mut gpui::Te
         .update(cx, |root, window, cx| {
             let (a, b) = root.workspace.update(cx, |workspace, cx| {
                 workspace.settings.features.sessions = true;
-                workspace.settings.agents = vec![runtime::agent::Agent {
+                workspace.settings.agents = vec![protocol::agent::Agent {
                     name: "test".into(),
                     id: Some("test-acp".into()),
                     command: String::new(),
@@ -455,7 +455,7 @@ fn syncing_the_composers_leaves_the_focus_where_it_was(cx: &mut gpui::TestAppCon
                 let path = workspace.projects[0].path.clone();
                 let chat = crate::model::project::HeldSession::restore(
                     path,
-                    runtime::agent::Agent {
+                    protocol::agent::Agent {
                         name: "test".into(),
                         id: None,
                         command: String::new(),
@@ -528,7 +528,7 @@ fn an_agent_lands_as_a_session_started_as_it(cx: &mut gpui::TestAppContext) {
             let project = scratch.project("one");
             let id = root.workspace.update(cx, |workspace, cx| {
                 workspace.settings.features.sessions = true;
-                workspace.settings.agents = vec![runtime::agent::Agent {
+                workspace.settings.agents = vec![protocol::agent::Agent {
                     name: "test".into(),
                     id: Some("test-acp".into()),
                     command: String::new(),
@@ -693,7 +693,7 @@ fn an_article_session_starts_as_its_projects_agent(cx: &mut gpui::TestAppContext
             root.workspace.update(cx, |workspace, cx| {
                 workspace.settings.features.sessions = true;
                 workspace.settings.features.article_threads = true;
-                workspace.settings.agents = vec![runtime::agent::Agent {
+                workspace.settings.agents = vec![protocol::agent::Agent {
                     name: "test".into(),
                     id: Some("test-acp".into()),
                     command: String::new(),

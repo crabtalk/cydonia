@@ -1,8 +1,6 @@
 use cydonia_acp::proto::SessionConfigOptionValue;
-use cydonia_runtime::{
-    identity::{Avatar, Identity, Shelf, Store as _},
-    preferences::Choices,
-};
+use cydonia_runtime::identity::{Avatar, Identity, Shelf, Store as _};
+use protocol::choices::Choices;
 use std::path::PathBuf;
 
 fn choices() -> Choices {

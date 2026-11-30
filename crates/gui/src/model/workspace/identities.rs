@@ -119,7 +119,7 @@ impl Workspace {
         }
         let ix = self.project_ix(project)?;
         let mode = identity.creation.resolve(explicit);
-        let opening = runtime::sessions::Opening {
+        let opening = protocol::session::Opening {
             entry,
             cwd: identity.workspace.clone(),
             mode,

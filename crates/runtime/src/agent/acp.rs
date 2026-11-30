@@ -3,9 +3,8 @@
 //! ACP connections run on Tokio; GPUI uses a separate executor.
 
 use crate::{
-    agent::{Agent, context, mcp, path, serve},
+    agent::{context, mcp, path, serve},
     attachment,
-    preferences::{self, Choices},
 };
 use ::mcp::Server;
 use anyhow::{Result, anyhow};
@@ -23,6 +22,10 @@ use cydonia_acp::{
     },
 };
 use cydonia_acp_events::{self as acp_events, Reply};
+use protocol::{
+    agent::Agent,
+    choices::{self, Choices},
+};
 use std::{
     path::PathBuf,
     process::Stdio,
@@ -389,7 +392,7 @@ impl Session {
             else {
                 continue;
             };
-            if !preferences::supports(option, value) || preferences::current(option) == *value {
+            if !choices::supports(option, value) || choices::current(option) == *value {
                 continue;
             }
             let response = self

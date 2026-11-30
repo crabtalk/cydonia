@@ -21,10 +21,10 @@ fn rail_requires_clear_space_in_the_conversation_pane() {
 use super::*;
 use bezel::gpui::{self, Render};
 
-struct RailView(runtime::session::State, f32, State, Rc<Rows>);
+struct RailView(protocol::session::State, f32, State, Rc<Rows>);
 
 impl RailView {
-    fn new(chat: runtime::session::State, height: f32) -> Self {
+    fn new(chat: protocol::session::State, height: f32) -> Self {
         let state = State::default();
         let rows = Rc::new(Rows::of(&chat, &state, true));
         state.list.sync(rows.rows.clone());
@@ -125,10 +125,10 @@ fn only_the_reading_tick_is_brightest_during_hover_and_navigation(cx: &mut gpui:
             "id":"rail", "agent":"test", "title":"", "name":null, "updated":1, "items":[]
         }))
         .unwrap();
-        let chat = runtime::session::State::restore(
+        let chat = protocol::session::State::restore(
             1,
             "/nonexistent/rail-test".into(),
-            runtime::agent::Agent {
+            protocol::agent::Agent {
                 name: "test".into(),
                 id: None,
                 command: String::new(),
@@ -270,15 +270,15 @@ fn a_column_taller_than_the_rail_slides_the_read_mark_into_it() {
 }
 
 /// A harness session of seven short turns, each one a question and an answer.
-fn session() -> runtime::session::State {
+fn session() -> protocol::session::State {
     let record = serde_json::from_value(serde_json::json!({
         "id":"rail", "agent":"test", "title":"", "name":null, "updated":1, "items":[]
     }))
     .unwrap();
-    let mut chat = runtime::session::State::restore(
+    let mut chat = protocol::session::State::restore(
         1,
         "/nonexistent/rail-test".into(),
-        runtime::agent::Agent {
+        protocol::agent::Agent {
             name: "test".into(),
             id: None,
             command: String::new(),

@@ -34,10 +34,8 @@ use editor::AppExt as _;
 use futures::{StreamExt as _, channel::mpsc};
 use markdown::AppExt as _;
 use mcp::rail::{self, Change};
-use runtime::{
-    agent::Agent,
-    identity::{self, Identity},
-};
+use protocol::{agent::Agent, sessions::Handler as _};
+use runtime::identity::{self, Identity};
 use skills::Harness;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -245,7 +243,7 @@ impl Workspace {
         });
         crate::model::typography::set_terminal_size(look.mono_font_size, cx);
         crate::model::typography::set_file_size(look.mono_font_size, cx);
-        cx.set_global(crate::model::host::Host::new(runtime::Runtime::load()));
+        crate::model::host::Host::install(runtime::Runtime::load(), cx);
         let mut this = Self {
             settings,
             projects,
@@ -577,7 +575,12 @@ impl Workspace {
         self.settings
             .agents
             .iter()
-            .find(|agent| agent.harness() == Some(harness))
+            .find(|agent| {
+                agent
+                    .program()
+                    .and_then(|program| Harness::try_from(program).ok())
+                    == Some(harness)
+            })
             .map(|agent| agent.name.as_str())
     }
 

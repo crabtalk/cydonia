@@ -258,7 +258,7 @@ fn wait(args: Args<'_>) -> Outcome {
 /// What a settled session answers: the last message its agent wrote in its
 /// last turn, or why that turn stopped. `session_wait`'s answer, and a session
 /// task's result.
-pub(crate) fn answered(number: u64, settled: &rail::Settled) -> Answer {
+pub(crate) fn answered(number: u64, settled: &protocol::session::Settled) -> Answer {
     let turn = format!("#{number}:{}", settled.turn);
     let text = match (&settled.notice, &settled.answer) {
         (Some(notice), _) if settled.turn == 0 => format!("#{number} has no turns: {notice}"),

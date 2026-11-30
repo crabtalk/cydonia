@@ -3,15 +3,15 @@ use artifact::{
     session::{chat::ChatItem, mode::Mode, record::Record},
 };
 use cydonia_acp::proto::StopReason;
-use cydonia_runtime::{
-    Out, Runtime,
-    agent::{Agent, acp},
-    preferences::Choices,
-    session::{Connection, Event, State},
-    sessions::{Opening, Pump},
+use cydonia_runtime::{Runtime, agent::acp};
+use protocol::{
+    agent::Agent,
+    choices::Choices,
+    session::{Connection, Event, Opening, State},
+    sessions::Handler as _,
 };
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -69,33 +69,50 @@ fn update(value: serde_json::Value) -> Event {
     Event::Update(Box::new(serde_json::from_value(value).unwrap()))
 }
 
-fn acp_update(value: serde_json::Value) -> acp::Event {
-    acp::Event::Update(serde_json::from_value(value).unwrap())
-}
-
-/// The agent process the runtime asked the host to drive for `id`.
-fn pump(runtime: &mut Runtime, id: u64) -> Pump {
-    runtime
-        .take()
-        .into_iter()
-        .find_map(|out| match out {
-            Out::Pump(of, pump) if of == id => Some(pump),
-            _ => None,
-        })
-        .expect("a pump")
-}
-
-async fn wait_for_close(events: &mut acp::Events) {
+/// Poll `runtime` as it wakes until `done` holds, for up to five seconds.
+async fn poll_until(runtime: &mut Runtime, done: impl Fn(&Runtime) -> bool) {
+    let wake = runtime.waker();
     tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            match events.recv().await {
-                Some(acp::Event::Closed) | None => return,
-                _ => {}
-            }
+        while !done(runtime) {
+            wake.notified().await;
+            runtime.poll();
+        }
+    })
+    .await
+    .expect("the runtime never got there");
+}
+
+/// Whether the process with the pid written at `file` has gone.
+fn gone(file: &Path) -> bool {
+    let Ok(pid) = std::fs::read_to_string(file) else {
+        return false;
+    };
+    !std::process::Command::new("kill")
+        .args(["-0", pid.trim()])
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+async fn wait_until_gone(file: &Path) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !gone(file) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
     .await
     .expect("agent process survived closing the session");
+}
+
+/// Wait for the pid file an agent writes when it starts.
+async fn started(file: &Path) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while std::fs::read_to_string(file).is_ok_and(|pid| pid.trim().is_empty()) || !file.exists()
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("agent did not start");
 }
 
 #[test]
@@ -163,11 +180,11 @@ fn queued_submission_updates_order_immediately_and_survives_restore() {
     let state = runtime.session(id).unwrap();
     assert!(state.touched() > 1000);
     assert_eq!(state.queue.front().map(String::as_str), Some("next prompt"));
-    let submitted = state.updated;
-    runtime.ingest(id, vec![acp::Event::TurnDone(Ok(StopReason::EndTurn))]);
-    let state = runtime.session(id).unwrap();
-    assert_eq!(state.updated, submitted);
+    let mut ended = state.clone();
+    ended.apply(&Event::TurnEnded(Ok(StopReason::EndTurn)));
+    assert_eq!(ended.updated, state.updated);
     let touched = state.touched();
+    runtime.settle_writes();
     let stored = fs::Project::new(&scratch.0).sessions().pop().unwrap();
     let restored = runtime.restore(
         scratch.0.clone(),
@@ -195,16 +212,6 @@ fn archived_sessions_ignore_events_and_queued_prompts() {
     runtime.close(id);
     let before = runtime.session(id).unwrap().touched();
     runtime.send(id, "late prompt".into());
-    runtime.ingest(
-        id,
-        vec![
-            acp_update(serde_json::json!({
-                "sessionUpdate": "agent_message_chunk",
-                "content": {"type": "text", "text": "late answer"}
-            })),
-            acp::Event::Closed,
-        ],
-    );
     let state = runtime.session(id).unwrap();
     assert!(state.closed);
     assert_eq!(state.connection, Connection::Idle);
@@ -216,32 +223,24 @@ fn archived_sessions_ignore_events_and_queued_prompts() {
 #[test]
 fn cancelling_startup_terminates_an_agent_stuck_in_initialize() {
     let scratch = Scratch::new();
+    let pid = scratch.0.join("pid");
+    let script = format!("echo $$ > '{}'; exec sleep 60", pid.display());
     let mut runtime = Runtime::load();
-    let entry = agent("/bin/sh", &["-c", "echo ready >&2; exec sleep 60"]);
+    let entry = agent("/bin/sh", &["-c", &script]);
     let id = runtime.restore(scratch.0.clone(), entry, Ok(record()), None);
     runtime.resume(id);
-    let mut pump = pump(&mut runtime, id);
     acp::runtime().block_on(async {
-        tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                if let Some(acp::Event::Stderr(line)) = pump.events.recv().await {
-                    assert_eq!(line, "ready");
-                    break;
-                }
-            }
-        })
-        .await
-        .expect("agent did not start");
-        let mut events = std::mem::replace(&mut pump.events, acp::channel().1);
-        drop(pump);
-        wait_for_close(&mut events).await;
+        started(&pid).await;
+        runtime.close(id);
+        wait_until_gone(&pid).await;
     });
 }
 
 #[test]
 fn archiving_a_connected_session_terminates_its_agent() {
     const AGENT: &str = r#"
-import json, sys
+import json, os, sys
+open(sys.argv[1], 'w').write(str(os.getpid()))
 for line in sys.stdin:
     req = json.loads(line)
     if 'id' not in req:
@@ -250,30 +249,31 @@ for line in sys.stdin:
         result = {'protocolVersion': 1, 'agentCapabilities': {}, 'authMethods': []}
     elif req['method'] == 'session/new':
         result = {'sessionId': 'test'}
+    elif req['method'] == 'session/prompt':
+        result = {'stopReason': 'end_turn'}
     else:
         result = {}
     print(json.dumps({'jsonrpc': '2.0', 'id': req['id'], 'result': result}), flush=True)
 "#;
     let scratch = Scratch::new();
+    let pid = scratch.0.join("pid");
+    let pid_arg = pid.display().to_string();
     let mut runtime = Runtime::load();
-    let entry = agent("/usr/bin/python3", &["-u", "-c", AGENT]);
+    let entry = agent("/usr/bin/python3", &["-u", "-c", AGENT, &pid_arg]);
     let id = runtime.restore(scratch.0.clone(), entry, Ok(record()), None);
     runtime.resume(id);
-    let mut pump = pump(&mut runtime, id);
     acp::runtime().block_on(async {
-        let session = tokio::time::timeout(Duration::from_secs(5), &mut pump.opening)
-            .await
-            .expect("agent did not connect")
-            .unwrap()
-            .unwrap();
-        runtime.connected(id, session);
+        poll_until(&mut runtime, |runtime| runtime.session(id).unwrap().live()).await;
         runtime.send(id, "first prompt".into());
         assert!(runtime.session(id).unwrap().touched() > 1000);
         runtime.send(id, "queued prompt".into());
         let submitted = runtime.session(id).unwrap().updated;
-        runtime.ingest(id, vec![acp::Event::TurnDone(Ok(StopReason::EndTurn))]);
+        poll_until(&mut runtime, |runtime| {
+            let state = runtime.session(id).unwrap();
+            state.queue.is_empty() && !state.streaming
+        })
+        .await;
         let state = runtime.session(id).unwrap();
-        assert!(state.queue.is_empty());
         assert_eq!(
             state.updated, submitted,
             "dispatch must not reorder sessions"
@@ -282,7 +282,7 @@ for line in sys.stdin:
         let state = runtime.session(id).unwrap();
         assert!(state.closed);
         assert!(!state.live());
-        wait_for_close(&mut pump.events).await;
+        wait_until_gone(&pid).await;
     });
 }
 
@@ -305,6 +305,7 @@ fn archived_history_unloads_and_metadata_edits_preserve_the_disk_transcript() {
     assert!(state.draft.is_empty());
     assert!(!state.unsaid());
     runtime.rename(id, Some("Renamed archive".into()));
+    runtime.settle_writes();
     runtime.unload_history(id, false);
     let saved = store.session("test").unwrap();
     assert_eq!(saved.items.len(), 2);
@@ -330,6 +331,7 @@ fn missing_archive_cannot_be_overwritten_with_an_empty_transcript() {
     store.remove_session("test").unwrap();
     assert!(!runtime.load_history(id));
     runtime.flush(id);
+    runtime.settle_writes();
     assert!(store.sessions().is_empty());
 }
 
@@ -341,7 +343,7 @@ fn minting_a_record_writes_the_session() {
     let scratch = Scratch::new();
     let mut runtime = Runtime::load();
     let id = runtime.open(Opening {
-        entry: agent("", &[]),
+        entry: agent("/bin/false", &[]),
         cwd: scratch.0.clone(),
         mode: Mode::Gui,
         preferences: Choices::default(),
@@ -349,7 +351,6 @@ fn minting_a_record_writes_the_session() {
         identity: None,
         article: None,
     });
-    drop(runtime.take());
     let state = runtime.session(id).unwrap();
     assert!(state.unsaid());
     assert!(state.filed().is_none());

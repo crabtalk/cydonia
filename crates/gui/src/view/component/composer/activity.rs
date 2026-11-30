@@ -8,7 +8,7 @@ use crate::{
 };
 use artifact::session::chat::{ChatItem, ToolStatus};
 use bezel::agent::orbs::OrbState;
-use runtime::session::Connection;
+use protocol::session::Connection;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, PartialEq)]

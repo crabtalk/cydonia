@@ -1,13 +1,10 @@
 use artifact::session::mode::Mode;
 use cydonia_acp::{agents::program::Program, proto::SessionConfigOptionValue};
-use cydonia_runtime::{
-    agent::Agent,
-    identity::{
-        Identity,
-        launch::{Creation, Interactive},
-    },
-    preferences::Choices,
+use cydonia_runtime::identity::{
+    Identity,
+    launch::{Creation, Interactive},
 };
+use protocol::{agent::Agent, choices::Choices};
 use std::path::PathBuf;
 
 #[test]
@@ -205,7 +202,12 @@ fn antigravity_acp_uses_agy_with_the_selected_model_without_claiming_skills_supp
     let launch = Interactive::resolve(&agent, &choices, None).unwrap();
     assert_eq!(launch.command, "agy");
     assert_eq!(launch.args, ["--model", "chosen-model"]);
-    assert!(agent.harness().is_none());
+    assert!(
+        agent
+            .program()
+            .and_then(|program| skills::Harness::try_from(program).ok())
+            .is_none()
+    );
 }
 
 #[test]

@@ -17,6 +17,8 @@ cydonia-acp-events = { version = "0.2.0", path = "acp/events" }
 cydonia-acp-proto = { version = "0.2.0", path = "acp/proto" }
 artifact = { version = "0.2.0", path = "crates/artifact", package = "cydonia-artifact", default-features = false }
 runtime = { version = "0.2.0", path = "crates/runtime", package = "cydonia-runtime" }
+protocol = { version = "0.2.0", path = "crates/protocol", package = "cydonia-protocol" }
+cupola = { version = "0.2.0", path = "cupola/cupola" }
 anyhow = "1"
 async-io = "2"
 async-net = "2"

@@ -32,13 +32,13 @@ use bezel::{
     },
 };
 use cydonia_acp::proto::SessionConfigOptionValue;
+use protocol::{agent::Agent, choices::Choices};
 use runtime::{
-    agent::Agent,
     identity::{
         Avatar, Identity,
         launch::{Creation, Interactive},
     },
-    preferences::{self as session_preferences, Choices},
+    preferences as session_preferences,
 };
 use std::path::PathBuf;
 

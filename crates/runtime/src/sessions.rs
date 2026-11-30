@@ -1,20 +1,13 @@
 //! The sessions the runtime holds, and every change made to one.
 //!
-//! Each command applies its [`Event`]s to the runtime's own [`State`] and
-//! puts them in the outbox, in order, for whoever shows the session. An agent
-//! process runs on a [`Pump`] the host drives: it awaits the connection, then
-//! hands the agent's output back through [`Runtime::connected`],
-//! [`Runtime::unreachable`] and [`Runtime::ingest`].
+//! Each call applies its [`Event`]s to the runtime's own [`State`] and puts
+//! them in the outbox, in order, for whoever shows the session. Agent
+//! processes run on the runtime's own tasks; what they say waits in the inbox
+//! until [`Runtime::poll`], and [`Runtime::waker`] is notified when it
+//! arrives. Files are written by the runtime's writer, in the order the calls
+//! asked for them.
 
-use crate::{
-    Out, Runtime,
-    agent::{
-        Agent,
-        acp::{self, Launch},
-    },
-    preferences::{self, Choices, Offers},
-    session::{Event, Flight, History, Prompt, State},
-};
+use crate::{Runtime, agent::acp, preferences};
 use artifact::{
     kind::Kind,
     project::{Project as _, fs::Project},
@@ -24,20 +17,69 @@ use cydonia_acp::proto::{
     RequestPermissionRequest, RequestPermissionResponse, SessionConfigOptionValue, SessionUpdate,
 };
 use cydonia_acp_events::Reply;
-use mcp::rail::Settled;
-use serde::{Deserialize, Serialize};
-use std::{path::PathBuf, sync::mpsc, time::SystemTime};
-use tokio::task::JoinHandle;
+use protocol::{
+    agent::Agent,
+    choices::{self, Choices, Offers},
+    session::{
+        Change, Choice, Connection, Event, Flight, History, Opening, Prompt, Settled, State,
+    },
+    sessions::Handler,
+};
+use std::{
+    path::PathBuf,
+    sync::{Arc, mpsc},
+    time::{Duration, SystemTime},
+};
+use tokio::{
+    sync::{Notify, mpsc::UnboundedSender},
+    task::JoinHandle,
+};
+
+/// How long a failed launch is given for the last of its stderr to arrive.
+const STDERR_GRACE: Duration = Duration::from_millis(120);
 
 /// What a reply to a session's wait carries.
 pub type Waiter = mpsc::Sender<Result<Settled, String>>;
 
+/// What the runtime's tasks hand back to it: for a session, from the agent
+/// process of one generation.
+pub(crate) struct Input {
+    pub(crate) session: u64,
+    /// The [`Held::generation`] it came from. Output of an agent process that
+    /// has since been stopped carries an older one, and is dropped.
+    pub(crate) generation: u64,
+    pub(crate) kind: Inbound,
+}
+
+pub(crate) enum Inbound {
+    Opened(Box<acp::Session>),
+    Unreachable {
+        said: Vec<String>,
+        error: String,
+    },
+    Agent(Box<acp::Event>),
+    /// A write failed, with what to say about it.
+    Unsaved(String),
+}
+
+/// The task driving one agent process. Dropping it stops the task.
+struct Driver(JoinHandle<()>);
+
+impl Drop for Driver {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// One session as the runtime holds it: its state, and what only this side
-/// has — the agent process, the reply a permission request waits on, and the
-/// tool calls waiting on it to settle.
+/// has — the agent process and its task, the reply a permission request waits
+/// on, and the tool calls waiting on it to settle.
 pub(crate) struct Held {
     pub(crate) state: State,
     live: Option<acp::Session>,
+    driver: Option<Driver>,
+    /// Moved each time an agent process is started or stopped.
+    generation: u64,
     reply: Option<Reply<RequestPermissionResponse>>,
     waiters: Vec<Waiter>,
 }
@@ -47,6 +89,8 @@ impl Held {
         Self {
             state,
             live: None,
+            driver: None,
+            generation: 0,
             reply: None,
             waiters: Vec::new(),
         }
@@ -56,54 +100,32 @@ impl Held {
     fn store(&self) -> Project {
         Project::new(&self.state.cwd)
     }
-}
 
-/// An agent process being started for a session, for the host to drive: await
-/// `opening`, then read `events` until they end.
-pub struct Pump {
-    pub opening: JoinHandle<anyhow::Result<acp::Session>>,
-    pub events: acp::Events,
-    /// A sender kept open until the connection is up — see
-    /// [`acp::spend_replay`]. Drop it once that is done.
-    pub echo: Option<acp::Sender>,
-}
-
-impl Pump {
-    fn start(entry: &Agent, launch: Launch) -> Self {
-        let entry = entry.clone();
-        // Ours, not the launch's: a launch that fails still wrote to its
-        // stderr, and a receiver the launch owned would be dropped with it.
-        let (tx, events) = acp::channel();
-        let echo = Some(tx.clone());
-        let opening =
-            acp::runtime().spawn(async move { acp::Session::spawn(&entry, launch, tx).await });
-        Self {
-            opening,
-            events,
-            echo,
-        }
+    /// Let the agent process go, and anything it still had to say.
+    fn stop(&mut self) {
+        self.driver = None;
+        self.live = None;
+        self.generation += 1;
     }
 }
 
-impl Drop for Pump {
-    /// Dropping a Tokio join handle alone detaches the startup task.
-    fn drop(&mut self) {
-        self.opening.abort();
-    }
+/// Reports a failed write back to its session.
+#[derive(Clone)]
+pub(crate) struct Report {
+    session: u64,
+    sender: UnboundedSender<Input>,
+    wake: Arc<Notify>,
 }
 
-/// How a session is opened.
-#[derive(Clone, Serialize, Deserialize)]
-pub struct Opening {
-    pub entry: Agent,
-    pub cwd: PathBuf,
-    pub mode: Mode,
-    /// The choices the launch starts from.
-    pub preferences: Choices,
-    /// Its first prompt, sent as soon as the agent is up.
-    pub seed: Option<String>,
-    pub identity: Option<String>,
-    pub article: Option<String>,
+impl Report {
+    fn say(&self, text: String) {
+        let _ = self.sender.send(Input {
+            session: self.session,
+            generation: u64::MAX,
+            kind: Inbound::Unsaved(text),
+        });
+        self.wake.notify_one();
+    }
 }
 
 impl Runtime {
@@ -118,401 +140,47 @@ impl Runtime {
 
     /// Session `id` as it stands, for a window about to show it. Its events
     /// still in the outbox are taken out: the state already carries them.
-    pub fn snapshot(&mut self, id: u64) -> Option<State> {
-        self.outbox
-            .retain(|out| !matches!(out, Out::Event(of, _) if *of == id));
+    pub fn show(&mut self, id: u64) -> Option<State> {
+        self.outbox.retain(|change| change.session != id);
         self.session(id).cloned()
     }
 
-    fn mint(&mut self) -> u64 {
-        let id = self.next;
-        self.next += 1;
-        id
+    /// Apply what the agent processes and the writer have handed back since
+    /// the last poll. Answers whether a turn is in flight in any session.
+    pub fn poll(&mut self) -> bool {
+        while let Ok(input) = self.inbox.try_recv() {
+            let id = input.session;
+            let current = self
+                .sessions
+                .get(&id)
+                .is_some_and(|held| held.generation == input.generation);
+            match input.kind {
+                Inbound::Unsaved(text) => self.notice(id, true, text),
+                _ if !current => {}
+                Inbound::Opened(session) => self.connected(id, *session),
+                Inbound::Unreachable { said, error } => self.unreachable(id, said, error),
+                Inbound::Agent(event) => self.ingest(id, *event),
+            }
+        }
+        self.sessions.values().any(|held| held.state.streaming)
     }
 
-    fn emit(&mut self, id: u64, event: Event) {
-        let Some(held) = self.sessions.get_mut(&id) else {
-            return;
+    /// What the agent offers session `id`, and what it is on: the live
+    /// connection's while there is one, otherwise the last the agent offered
+    /// with the session's choices on.
+    pub fn offering(&self, id: u64) -> Offers {
+        let Some(state) = self.session(id) else {
+            return Offers::default();
         };
-        held.state.apply(&event);
-        self.outbox.push(Out::Event(id, event));
-    }
-
-    /// Open a session. One shown in the transcript is filed and gets an agent
-    /// at once; a terminal run is the window's to start.
-    pub fn open(&mut self, opening: Opening) -> u64 {
-        let id = self.mint();
-        let mut state = State::new(
-            id,
-            opening.entry,
-            opening.cwd,
-            opening.mode,
-            opening.preferences,
-        );
-        state.identity = opening.identity;
-        state.article = opening.article;
-        state.queue.extend(opening.seed);
-        if state.mode == Mode::Gui {
-            state.record = Project::new(&state.cwd).create_session().ok();
-            let launch = Launch {
-                choices: state.preferences.clone(),
-                record: state.record.clone(),
-                ..Launch::new(state.cwd.clone())
-            };
-            self.outbox
-                .push(Out::Pump(id, Pump::start(&state.entry, launch)));
-            state.connection = crate::session::Connection::Connecting;
-        }
-        self.sessions.insert(id, Held::new(state));
-        id
-    }
-
-    /// Hold a filed session, idle: a launch must not spawn an agent per
-    /// session. The transcript is read now when `record` is given, and left on
-    /// disk for [`Self::load_history`] otherwise.
-    pub fn restore(
-        &mut self,
-        cwd: PathBuf,
-        entry: Agent,
-        stored: Result<Record, Summary>,
-        identity: Option<(&str, &Choices)>,
-    ) -> u64 {
-        let id = self.mint();
-        let record = match &stored {
-            Ok(record) => record.id.clone(),
-            Err(summary) => summary.id.clone(),
-        };
-        let preferences = preferences::load(&cwd, &entry, Some(&record));
-        let mut state = match stored {
-            Ok(record) => State::restore(id, cwd, entry, record, preferences),
-            Err(summary) => State::restore_unloaded(id, cwd, entry, summary, preferences),
-        };
-        if let Some((identity, choices)) = identity {
-            state.identity = Some(identity.to_owned());
-            state.preferences = choices.clone();
-        }
-        self.sessions.insert(id, Held::new(state));
-        id
-    }
-
-    /// A new session holding `source`'s turns before `before`.
-    pub fn fork(&mut self, source: u64, before: usize) -> Option<u64> {
-        let held = self.sessions.get(&source)?;
-        let record = match held.state.history_unloaded {
-            true => held.store().session(held.state.record.as_deref()?)?,
-            false => held.state.to_record(),
-        }
-        .fork_at(before)?;
-        let (cwd, entry, choices) = (
-            held.state.cwd.clone(),
-            held.state.entry.clone(),
-            held.state.preferences.clone(),
-        );
-        let id = self.mint();
-        let mut state = State::restore(id, cwd, entry, record, choices);
-        state.record = None;
-        state.written = false;
-        self.sessions.insert(id, Held::new(state));
-        self.flush(id);
-        Some(id)
-    }
-
-    /// Let a session go, and its agent with it.
-    pub fn remove(&mut self, id: u64) {
-        if self.sessions.remove(&id).is_some() {
-            self.outbox.push(Out::Stop(id));
-        }
-    }
-
-    /// Run session `id` as `identity`, with its choices.
-    pub fn adopt(&mut self, id: u64, identity: String, preferences: Choices) {
-        self.emit(
-            id,
-            Event::Adopted {
-                identity,
-                preferences,
+        match state.live() {
+            true => Offers {
+                modes: state.modes.clone(),
+                config: state.config.clone(),
             },
-        );
-    }
-
-    /// Read the transcript back off disk, where it was left unloaded. `false`
-    /// for no such session, or turns that would not read.
-    pub fn load_history(&mut self, id: u64) -> bool {
-        let Some(held) = self.sessions.get(&id) else {
-            return false;
-        };
-        if !held.state.history_unloaded {
-            return true;
-        }
-        let Some(record) = held
-            .state
-            .record
-            .as_deref()
-            .and_then(|record| held.store().session(record))
-        else {
-            return false;
-        };
-        let history = History {
-            items: record.items,
-            sent_at: record.sent_at,
-            fork: record.fork,
-            replay: record.replay,
-            draft: record.draft,
-        };
-        self.emit(id, Event::HistoryLoaded(Box::new(history)));
-        true
-    }
-
-    /// Leave an archived session's transcript on disk, where what is on disk
-    /// is what it holds. `saving` is a draft write still on its way, which
-    /// keeps it.
-    pub fn unload_history(&mut self, id: u64, saving: bool) {
-        let Some(held) = self.sessions.get(&id) else {
-            return;
-        };
-        let state = &held.state;
-        if !state.closed || state.history_unloaded || saving {
-            return;
-        }
-        let Some(record) = state
-            .record
-            .as_deref()
-            .and_then(|record| held.store().session(record))
-        else {
-            return;
-        };
-        if serde_json::to_value(&record).ok() != serde_json::to_value(state.to_record()).ok() {
-            return;
-        }
-        let preview = state.preview();
-        self.emit(id, Event::HistoryUnloaded { preview });
-    }
-
-    /// The id this session is filed under, minted now if it has none. The
-    /// session is on disk under it before this returns: the tools find a
-    /// session by its file.
-    pub fn mint_record(&mut self, id: u64) -> Option<String> {
-        let held = self.sessions.get(&id)?;
-        if held.state.mode == Mode::Terminal {
-            return None;
-        }
-        if held.state.record.is_none()
-            && let Ok(record) = held.store().create_session()
-        {
-            self.emit(id, Event::Filed(record));
-        }
-        let held = self.sessions.get(&id)?;
-        if held.state.record.is_some() && !held.state.written {
-            self.write(id);
-        }
-        let held = self.sessions.get(&id)?;
-        if held.state.number.is_none()
-            && let Some(number) = held
-                .state
-                .record
-                .as_deref()
-                .and_then(|record| held.store().number(Kind::Session, record).ok())
-        {
-            self.emit(id, Event::Numbered(number));
-        }
-        self.session(id)?.record.clone()
-    }
-
-    /// Give a session the file that keeps, even before its first prompt.
-    pub fn retain(&mut self, id: u64) -> Option<String> {
-        if !self.load_history(id) {
-            return None;
-        }
-        self.mint_record(id)?;
-        self.write(id);
-        self.session(id)?.record.clone()
-    }
-
-    /// Save a conversation after its first prompt or fork.
-    pub fn flush(&mut self, id: u64) {
-        if self
-            .session(id)
-            .is_none_or(|state| state.mode == Mode::Terminal)
-            || !self.load_history(id)
-        {
-            return;
-        }
-        let Some(state) = self.session(id) else {
-            return;
-        };
-        if state.unsaid() && state.fork.is_none() {
-            return;
-        }
-        self.mint_record(id);
-        if self.session(id).is_some_and(|state| state.record.is_some()) {
-            self.write(id);
-        }
-    }
-
-    /// Write the transcript under the session's record, and its choices
-    /// beside it. The history must be loaded.
-    fn write(&mut self, id: u64) {
-        let Some(held) = self.sessions.get(&id) else {
-            return;
-        };
-        if held.state.mode == Mode::Terminal {
-            return;
-        }
-        let saved = held.store().save_session(&held.state.to_record()).is_ok();
-        if saved && !held.state.written {
-            self.emit(id, Event::Written);
-        }
-        self.save_preferences(id);
-    }
-
-    fn save_preferences(&mut self, id: u64) {
-        let Some(state) = self.session(id) else {
-            return;
-        };
-        if state.identity.is_none()
-            && let Some(record) = &state.record
-            && let Err(error) =
-                preferences::remember_session(&state.cwd, &state.entry, record, &state.preferences)
-        {
-            self.notice(
-                id,
-                true,
-                &format!("Could not save session choices: {error}"),
-            );
-        }
-    }
-
-    /// Take what is typed in the session's message field.
-    pub fn set_draft(&mut self, id: u64, draft: String) {
-        if self.session(id).is_some_and(|state| state.draft != draft) {
-            self.emit(id, Event::Drafted(draft));
-        }
-    }
-
-    /// Keep the draft. A session whose record is written hands back the write
-    /// of the draft alone, to run off the caller's thread; any other is
-    /// flushed here.
-    pub fn save_draft(&mut self, id: u64) -> Option<impl FnOnce() + Send + use<>> {
-        let held = self.sessions.get(&id)?;
-        if held.state.mode == Mode::Terminal {
-            return None;
-        }
-        match (&held.state.record, held.state.written) {
-            (Some(record), true) => {
-                let (store, record, draft) =
-                    (held.store(), record.clone(), held.state.draft.clone());
-                Some(move || {
-                    let _ = store.save_draft(&record, &draft);
-                })
-            }
-            _ => {
-                self.flush(id);
-                None
-            }
-        }
-    }
-
-    /// Cut the transcript back to before the user message at `at` and return
-    /// that message. The agent is restarted on a fresh session, and what is
-    /// left goes to it as history with the next prompt.
-    pub fn rewind(&mut self, id: u64, at: usize) -> Option<String> {
-        if !self.load_history(id) {
-            return None;
-        }
-        let ChatItem::User(text) = self.session(id)?.items.get(at)? else {
-            return None;
-        };
-        let text = text.clone();
-        self.cancel(id);
-        self.emit(id, Event::Rewound(at));
-        if let Some(held) = self.held(id) {
-            held.live = None;
-        }
-        self.outbox.push(Out::Stop(id));
-        self.flush(id);
-        self.resume(id);
-        Some(text)
-    }
-
-    /// Point the session at an agent again, replaying the conversation the
-    /// agent still holds when it supports `session/load`.
-    pub fn resume(&mut self, id: u64) {
-        let Some(state) = self.session(id) else {
-            return;
-        };
-        if state.mode == Mode::Terminal || state.closed || !self.load_history(id) {
-            return;
-        }
-        if let Some(held) = self.sessions.get(&id)
-            && held.state.record.is_none()
-            && let Ok(record) = held.store().create_session()
-        {
-            self.emit(id, Event::Filed(record));
-        }
-        let Some(state) = self.session(id) else {
-            return;
-        };
-        let launch = Launch {
-            previous: state.agent_session.clone(),
-            history: (state.fork.is_some() || state.replay.is_some()).then(|| {
-                let end = state.replay.unwrap_or(usize::MAX).min(state.items.len());
-                acp::history(&state.items[..end])
-            }),
-            history_pending: state.replay.is_some(),
-            choices: state.preferences.clone(),
-            record: state.record.clone(),
-            ..Launch::new(state.cwd.clone())
-        };
-        let pump = Pump::start(&state.entry, launch);
-        self.outbox.push(Out::Pump(id, pump));
-        self.emit(id, Event::Connecting);
-    }
-
-    /// Close the connection and keep the transcript. Dropping the agent's
-    /// [`acp::Session`] is what tears its process down.
-    pub fn close(&mut self, id: u64) {
-        // Before the connection goes: an agent whose stdin closes half way
-        // through answering has a request it can never finish.
-        self.cancel(id);
-        self.emit(id, Event::Archived);
-        if let Some(held) = self.held(id) {
-            held.live = None;
-            held.waiters.clear();
-        }
-        self.outbox.push(Out::Stop(id));
-        self.flush(id);
-    }
-
-    /// Bring an archived session back into use.
-    pub fn unarchive(&mut self, id: u64) {
-        if !self.load_history(id) {
-            return;
-        }
-        self.emit(id, Event::Unarchived);
-        self.flush(id);
-    }
-
-    /// Send now, or queue it for whenever there is an agent to send it to —
-    /// a turn in flight, or a connection still being made.
-    pub fn send(&mut self, id: u64, content: String) {
-        let Some(state) = self.session(id) else {
-            return;
-        };
-        if state.closed {
-            return;
-        }
-        self.emit(id, Event::Touched(SystemTime::now()));
-        let Some(state) = self.session(id) else {
-            return;
-        };
-        if state.mode == Mode::Terminal {
-            return;
-        }
-        if state.streaming || !state.live() {
-            self.emit(id, Event::Queued(content));
-            self.flush(id);
-        } else {
-            self.prompt(id, content);
+            false => self
+                .offers
+                .get(&state.cwd, &state.entry)
+                .with(&state.preferences),
         }
     }
 
@@ -528,6 +196,128 @@ impl Runtime {
             }
             None => held.waiters.push(reply),
         }
+    }
+
+    fn mint(&mut self) -> u64 {
+        let id = self.next;
+        self.next += 1;
+        id
+    }
+
+    fn emit(&mut self, id: u64, event: Event) {
+        let Some(held) = self.sessions.get_mut(&id) else {
+            return;
+        };
+        held.state.apply(&event);
+        self.outbox.push(Change { session: id, event });
+    }
+
+    fn report(&self, session: u64) -> Report {
+        Report {
+            session,
+            sender: self.sender.clone(),
+            wake: self.wake.clone(),
+        }
+    }
+
+    /// Start an agent process for session `id`, as `launch` says.
+    fn start(&mut self, id: u64, launch: acp::Launch) {
+        let (sender, wake) = (self.sender.clone(), self.wake.clone());
+        let Some(held) = self.held(id) else {
+            return;
+        };
+        held.stop();
+        let generation = held.generation;
+        let entry = held.state.entry.clone();
+        if entry.command.is_empty() {
+            let error = format!("{} has no command to start", entry.name);
+            self.unreachable(id, Vec::new(), error);
+            return;
+        }
+        let task = acp::runtime().spawn(async move {
+            let send = |kind| {
+                let _ = sender.send(Input {
+                    session: id,
+                    generation,
+                    kind,
+                });
+                wake.notify_one();
+            };
+            // Ours, not the launch's: a launch that fails still wrote to its
+            // stderr, and a receiver the launch owned would be dropped with it.
+            let (tx, mut events) = acp::channel();
+            let echo = tx.clone();
+            let session = match acp::Session::spawn(&entry, launch, tx).await {
+                Ok(session) => session,
+                Err(error) => {
+                    tokio::time::sleep(STDERR_GRACE).await;
+                    let mut said = Vec::new();
+                    while let Ok(event) = events.try_recv() {
+                        if let acp::Event::Stderr(line) = event {
+                            said.push(line);
+                        }
+                    }
+                    send(Inbound::Unreachable {
+                        said,
+                        error: format!("{error:#}"),
+                    });
+                    return;
+                }
+            };
+            if session.loaded {
+                acp::spend_replay(&mut events, &echo);
+            }
+            drop(echo);
+            send(Inbound::Opened(Box::new(session)));
+            while let Some(event) = events.recv().await {
+                send(Inbound::Agent(Box::new(event)));
+            }
+        });
+        if let Some(held) = self.held(id) {
+            held.driver = Some(Driver(task));
+        }
+    }
+
+    /// Write the transcript under the session's record, and its choices
+    /// beside it, on the writer. The history must be loaded.
+    fn write(&mut self, id: u64) {
+        let Some(held) = self.sessions.get(&id) else {
+            return;
+        };
+        if held.state.mode == Mode::Terminal {
+            return;
+        }
+        let (store, record, written) = (held.store(), held.state.to_record(), held.state.written);
+        let report = self.report(id);
+        self.writer.queue(move || {
+            if let Err(error) = store.save_session(&record) {
+                report.say(format!("Could not save the session: {error}"));
+            }
+        });
+        if !written {
+            self.emit(id, Event::Written);
+        }
+        self.save_preferences(id);
+    }
+
+    fn save_preferences(&mut self, id: u64) {
+        let Some(state) = self.session(id) else {
+            return;
+        };
+        let Some(record) = state.record.clone().filter(|_| state.identity.is_none()) else {
+            return;
+        };
+        let (cwd, entry, choices) = (
+            state.cwd.clone(),
+            state.entry.clone(),
+            state.preferences.clone(),
+        );
+        let report = self.report(id);
+        self.writer.queue(move || {
+            if let Err(error) = preferences::remember_session(&cwd, &entry, &record, &choices) {
+                report.say(format!("Could not save session choices: {error}"));
+            }
+        });
     }
 
     /// Answer every wait on this session, if it has settled.
@@ -591,170 +381,21 @@ impl Runtime {
         self.flush(id);
     }
 
-    /// Cancel the in-flight turn. A pending permission request is answered
-    /// `Cancelled` before `session/cancel` goes out, as the protocol asks.
-    pub fn cancel(&mut self, id: u64) {
-        let Some(held) = self.held(id) else {
-            return;
-        };
-        if let Some(reply) = held.reply.take() {
-            reply.send(RequestPermissionResponse::cancelled());
-            self.emit(id, Event::Answered);
-        }
-        let failed = self
-            .sessions
-            .get(&id)
-            .and_then(|held| held.live.as_ref()?.cancel().err());
-        if let Some(error) = failed {
-            let text = format!("cancel failed: {}", acp::error_text(&error));
-            self.notice(id, true, &text);
-        }
-    }
-
-    /// What the agent offers this session, and what it is on: the live
-    /// connection's while there is one, otherwise the last it offered with
-    /// this session's choices on.
-    pub fn offered(&self, id: u64) -> Offers {
-        let Some(state) = self.session(id) else {
-            return Offers::default();
-        };
-        match state.live() {
-            true => Offers {
-                modes: state.modes.clone(),
-                config: state.config.clone(),
-            },
-            false => self
-                .offers
-                .get(&state.cwd, &state.entry)
-                .with(&state.preferences),
-        }
-    }
-
-    /// Switch the agent's mode (`session/set_mode`), applied here as well as
-    /// sent: the agent's `CurrentModeUpdate` is the confirmation, and settles
-    /// any disagreement when it lands. Answers whether the agent offers it.
-    pub fn set_mode(&mut self, id: u64, mode: &str) -> bool {
-        let offered = self
-            .offered(id)
-            .modes
-            .is_some_and(|modes| modes.available_modes.iter().any(|offer| &*offer.id == mode));
-        if !offered {
-            return false;
-        }
-        if let Some(live) = self.sessions.get(&id).and_then(|held| held.live.as_ref()) {
-            live.set_mode(mode);
-        }
-        self.emit(id, Event::ModeSet(mode.to_owned()));
-        self.save_preferences(id);
-        true
-    }
-
-    /// The same for a config option, which is where the model lives
-    /// (`session/set_config_option`).
-    pub fn set_config(&mut self, id: u64, config: &str, value: SessionConfigOptionValue) -> bool {
-        let offered = self
-            .offered(id)
-            .config
-            .iter()
-            .any(|option| &*option.id == config && preferences::supports(option, &value));
-        if !offered {
-            return false;
-        }
-        if let Some(live) = self.sessions.get(&id).and_then(|held| held.live.as_ref()) {
-            live.set_config_option(config, value.clone());
-        }
-        self.emit(
-            id,
-            Event::ConfigSet {
-                id: config.to_owned(),
-                value,
-            },
-        );
-        self.save_preferences(id);
-        true
-    }
-
-    /// Say something in the session's transcript.
-    pub fn notice(&mut self, id: u64, failed: bool, text: &str) {
-        self.emit(
-            id,
-            Event::Notice {
-                failed,
-                text: text.to_owned(),
-            },
-        );
-    }
-
-    /// Answer the pending permission request with the chosen option id.
-    pub fn respond_permission(&mut self, id: u64, option: String) {
-        let Some(reply) = self.held(id).and_then(|held| held.reply.take()) else {
-            return;
-        };
-        reply.send(RequestPermissionResponse::selected(option));
-        self.emit(id, Event::Answered);
-    }
-
-    /// Take back the `ix`th waiting prompt, and answer it.
-    pub fn unqueue(&mut self, id: u64, ix: usize) -> Option<String> {
-        let content = self.session(id)?.queue.get(ix)?.clone();
-        self.emit(id, Event::Unqueued(ix));
-        Some(content)
-    }
-
-    /// Give the session your name for it, or take it off.
-    pub fn rename(&mut self, id: u64, name: Option<String>) {
-        self.emit(id, Event::Renamed(name));
-        self.flush(id);
-    }
-
-    /// An agent's rename of its own session: the user's name where the user
-    /// gave one, else the agent's title.
-    pub fn retitle(&mut self, id: u64, title: String) {
-        let Some(state) = self.session(id) else {
-            return;
-        };
-        let event = match state.name {
-            Some(_) => Event::Renamed(Some(title)),
-            None => Event::Retitled(title),
-        };
-        self.emit(id, event);
-        self.flush(id);
-    }
-
-    /// Put `labels` on the session, normalised.
-    pub fn label(&mut self, id: u64, labels: Vec<String>) {
-        self.emit(id, Event::Labelled(labels));
-        self.flush(id);
-    }
-
-    /// Point the session at `entry`, the program it runs now.
-    pub fn set_entry(&mut self, id: u64, entry: Agent) {
-        if self.session(id).is_some_and(|state| state.entry != entry) {
-            self.emit(id, Event::Reentered(entry));
-        }
-    }
-
-    /// Whether a terminal run's process failed.
-    pub fn terminal(&mut self, id: u64, failed: bool) {
-        let event = match failed {
-            true => Event::Unreachable,
-            false => Event::Idle,
-        };
-        self.emit(id, event);
-    }
-
     /// The agent never answered: what it said on its stderr first, then why.
-    pub fn unreachable(&mut self, id: u64, said: Vec<String>, error: String) {
+    fn unreachable(&mut self, id: u64, said: Vec<String>, error: String) {
+        if let Some(held) = self.held(id) {
+            held.driver = None;
+        }
         self.emit(id, Event::Unreachable);
         for line in said {
             self.emit(id, Event::Stderr(line));
         }
-        self.notice(id, true, &format!("connection failed: {error}"));
+        self.notice(id, true, format!("connection failed: {error}"));
         self.settle(id);
     }
 
     /// The agent answered and its session is open.
-    pub fn connected(&mut self, id: u64, session: acp::Session) {
+    fn connected(&mut self, id: u64, session: acp::Session) {
         let Some(held) = self.held(id) else {
             return;
         };
@@ -778,9 +419,9 @@ impl Runtime {
                 let Some(value) = pending.config.get(&*option.id) else {
                     continue;
                 };
-                if preferences::supports(option, value) && preferences::current(option) != *value {
+                if choices::supports(option, value) && choices::current(option) != *value {
                     session.set_config_option(&option.id, value.clone());
-                    preferences::adopt(option, value.clone());
+                    choices::adopt(option, value.clone());
                 }
             }
             let agent_session = session.session_id.to_string();
@@ -801,7 +442,7 @@ impl Runtime {
             );
             self.emit(id, Event::Chose(choices));
             if let Err(error) = self.offers.remember(&cwd, &entry, offers) {
-                self.notice(id, true, &format!("Could not save agent options: {error}"));
+                self.notice(id, true, format!("Could not save agent options: {error}"));
             }
         }
         // Whatever was typed while it had no agent goes now, and the agent's
@@ -810,35 +451,32 @@ impl Runtime {
         self.flush(id);
     }
 
-    /// What the agent said, in the order it said it. Answers whether a turn is
-    /// still in flight.
-    pub fn ingest(&mut self, id: u64, events: Vec<acp::Event>) -> bool {
-        for event in events {
-            if self.session(id).is_none_or(|state| state.closed) {
-                break;
+    /// One thing the agent said, in the order it said it.
+    fn ingest(&mut self, id: u64, event: acp::Event) {
+        if self.session(id).is_none_or(|state| state.closed) {
+            return;
+        }
+        match event {
+            acp::Event::Update(update) => self.update(id, update),
+            acp::Event::Permission(request, reply) => self.ask(id, request, reply),
+            acp::Event::Stderr(line) => self.emit(id, Event::Stderr(line)),
+            acp::Event::TurnDone(result) => {
+                let result = result.map_err(|error| acp::error_text(&error));
+                self.emit(id, Event::TurnEnded(result));
+                self.flush(id);
+                self.drain(id);
+                self.settle(id);
             }
-            match event {
-                acp::Event::Update(update) => self.update(id, update),
-                acp::Event::Permission(request, reply) => self.ask(id, request, reply),
-                acp::Event::Stderr(line) => self.emit(id, Event::Stderr(line)),
-                acp::Event::TurnDone(result) => {
-                    let result = result.map_err(|error| acp::error_text(&error));
-                    self.emit(id, Event::TurnEnded(result));
-                    self.flush(id);
-                    self.drain(id);
-                    self.settle(id);
+            acp::Event::Closed => {
+                if let Some(held) = self.held(id) {
+                    held.live = None;
+                    held.driver = None;
                 }
-                acp::Event::Closed => {
-                    if let Some(held) = self.held(id) {
-                        held.live = None;
-                    }
-                    self.emit(id, Event::Lost);
-                    self.flush(id);
-                    self.settle(id);
-                }
+                self.emit(id, Event::Lost);
+                self.flush(id);
+                self.settle(id);
             }
         }
-        self.session(id).is_some_and(|state| state.streaming)
     }
 
     fn update(&mut self, id: u64, update: SessionUpdate) {
@@ -867,7 +505,7 @@ impl Runtime {
         let options: Vec<_> = request
             .options
             .into_iter()
-            .map(|option| crate::session::Choice {
+            .map(|option| Choice {
                 id: option.option_id.to_string(),
                 name: option.name,
                 kind: option.kind,
@@ -898,5 +536,495 @@ impl Runtime {
                 options,
             }),
         );
+    }
+}
+
+impl Handler for Runtime {
+    fn open(&mut self, opening: Opening) -> u64 {
+        let id = self.mint();
+        let mut state = State::new(
+            id,
+            opening.entry,
+            opening.cwd,
+            opening.mode,
+            opening.preferences,
+        );
+        state.identity = opening.identity;
+        state.article = opening.article;
+        state.queue.extend(opening.seed);
+        let gui = state.mode == Mode::Gui;
+        if gui {
+            state.record = Project::new(&state.cwd).create_session().ok();
+            state.connection = Connection::Connecting;
+        }
+        let launch = acp::Launch {
+            choices: state.preferences.clone(),
+            record: state.record.clone(),
+            ..acp::Launch::new(state.cwd.clone())
+        };
+        self.sessions.insert(id, Held::new(state));
+        if gui {
+            self.start(id, launch);
+        }
+        id
+    }
+
+    fn restore(
+        &mut self,
+        cwd: PathBuf,
+        entry: Agent,
+        stored: Result<Record, Summary>,
+        identity: Option<(String, Choices)>,
+    ) -> u64 {
+        let id = self.mint();
+        let record = match &stored {
+            Ok(record) => record.id.clone(),
+            Err(summary) => summary.id.clone(),
+        };
+        let preferences = preferences::load(&cwd, &entry, Some(&record));
+        let mut state = match stored {
+            Ok(record) => State::restore(id, cwd, entry, record, preferences),
+            Err(summary) => State::restore_unloaded(id, cwd, entry, summary, preferences),
+        };
+        if let Some((identity, choices)) = identity {
+            state.identity = Some(identity);
+            state.preferences = choices;
+        }
+        self.sessions.insert(id, Held::new(state));
+        id
+    }
+
+    fn fork(&mut self, source: u64, before: usize) -> Option<u64> {
+        let held = self.sessions.get(&source)?;
+        let record = match held.state.history_unloaded {
+            true => held.store().session(held.state.record.as_deref()?)?,
+            false => held.state.to_record(),
+        }
+        .fork_at(before)?;
+        let (cwd, entry, choices) = (
+            held.state.cwd.clone(),
+            held.state.entry.clone(),
+            held.state.preferences.clone(),
+        );
+        let id = self.mint();
+        let mut state = State::restore(id, cwd, entry, record, choices);
+        state.record = None;
+        state.written = false;
+        self.sessions.insert(id, Held::new(state));
+        self.flush(id);
+        Some(id)
+    }
+
+    fn remove(&mut self, session: u64) {
+        self.sessions.remove(&session);
+    }
+
+    fn delete(&mut self, session: u64) {
+        let Some(held) = self.sessions.remove(&session) else {
+            return;
+        };
+        let Some(record) = held.state.record.clone() else {
+            return;
+        };
+        let (store, cwd) = (held.store(), held.state.cwd.clone());
+        drop(held);
+        self.writer.queue(move || {
+            let _ = store.remove_session(&record);
+            let _ = preferences::forget_session(&cwd, &record);
+        });
+    }
+
+    fn adopt(&mut self, session: u64, identity: String, preferences: Choices) {
+        self.emit(
+            session,
+            Event::Adopted {
+                identity,
+                preferences,
+            },
+        );
+    }
+
+    fn load_history(&mut self, session: u64) -> bool {
+        let Some(held) = self.sessions.get(&session) else {
+            return false;
+        };
+        if !held.state.history_unloaded {
+            return true;
+        }
+        let Some(record) = held
+            .state
+            .record
+            .as_deref()
+            .and_then(|record| held.store().session(record))
+        else {
+            return false;
+        };
+        let history = History {
+            items: record.items,
+            sent_at: record.sent_at,
+            fork: record.fork,
+            replay: record.replay,
+            draft: record.draft,
+        };
+        self.emit(session, Event::HistoryLoaded(Box::new(history)));
+        true
+    }
+
+    fn unload_history(&mut self, session: u64, saving: bool) {
+        let Some(held) = self.sessions.get(&session) else {
+            return;
+        };
+        let state = &held.state;
+        if !state.closed || state.history_unloaded || saving {
+            return;
+        }
+        let Some(record) = state
+            .record
+            .as_deref()
+            .and_then(|record| held.store().session(record))
+        else {
+            return;
+        };
+        if serde_json::to_value(&record).ok() != serde_json::to_value(state.to_record()).ok() {
+            return;
+        }
+        let preview = state.preview();
+        self.emit(session, Event::HistoryUnloaded { preview });
+    }
+
+    /// The session is on disk under the record before this returns: the tools
+    /// find a session by its file. This first write is the one made on the
+    /// caller's thread.
+    fn mint_record(&mut self, session: u64) -> Option<String> {
+        let held = self.sessions.get(&session)?;
+        if held.state.mode == Mode::Terminal {
+            return None;
+        }
+        if held.state.record.is_none()
+            && let Ok(record) = held.store().create_session()
+        {
+            self.emit(session, Event::Filed(record));
+        }
+        let held = self.sessions.get(&session)?;
+        if held.state.record.is_some()
+            && !held.state.written
+            && held.store().save_session(&held.state.to_record()).is_ok()
+        {
+            self.emit(session, Event::Written);
+            self.save_preferences(session);
+        }
+        let held = self.sessions.get(&session)?;
+        if held.state.number.is_none()
+            && let Some(number) = held
+                .state
+                .record
+                .as_deref()
+                .and_then(|record| held.store().number(Kind::Session, record).ok())
+        {
+            self.emit(session, Event::Numbered(number));
+        }
+        self.session(session)?.record.clone()
+    }
+
+    fn retain(&mut self, session: u64) -> Option<String> {
+        if !self.load_history(session) {
+            return None;
+        }
+        self.mint_record(session)?;
+        self.write(session);
+        self.session(session)?.record.clone()
+    }
+
+    fn flush(&mut self, session: u64) {
+        if self
+            .session(session)
+            .is_none_or(|state| state.mode == Mode::Terminal)
+            || !self.load_history(session)
+        {
+            return;
+        }
+        let Some(state) = self.session(session) else {
+            return;
+        };
+        if state.unsaid() && state.fork.is_none() {
+            return;
+        }
+        self.mint_record(session);
+        if self
+            .session(session)
+            .is_some_and(|state| state.record.is_some())
+        {
+            self.write(session);
+        }
+    }
+
+    fn set_draft(&mut self, session: u64, draft: String) {
+        if self
+            .session(session)
+            .is_some_and(|state| state.draft != draft)
+        {
+            self.emit(session, Event::Drafted(draft));
+        }
+    }
+
+    /// A session whose record is written has its draft alone written; any
+    /// other is flushed.
+    fn save_draft(&mut self, session: u64) {
+        let Some(held) = self.sessions.get(&session) else {
+            return;
+        };
+        if held.state.mode == Mode::Terminal {
+            return;
+        }
+        match (&held.state.record, held.state.written) {
+            (Some(record), true) => {
+                let (store, record, draft) =
+                    (held.store(), record.clone(), held.state.draft.clone());
+                let report = self.report(session);
+                self.writer.queue(move || {
+                    if let Err(error) = store.save_draft(&record, &draft) {
+                        report.say(format!("Could not save the draft: {error}"));
+                    }
+                });
+            }
+            _ => self.flush(session),
+        }
+    }
+
+    /// The agent is restarted on a fresh session, and what is left goes to it
+    /// as history with the next prompt.
+    fn rewind(&mut self, session: u64, at: usize) -> Option<String> {
+        if !self.load_history(session) {
+            return None;
+        }
+        let ChatItem::User(text) = self.session(session)?.items.get(at)? else {
+            return None;
+        };
+        let text = text.clone();
+        self.cancel(session);
+        self.emit(session, Event::Rewound(at));
+        if let Some(held) = self.held(session) {
+            held.stop();
+        }
+        self.flush(session);
+        self.resume(session);
+        Some(text)
+    }
+
+    /// Replays the conversation the agent still holds when it supports
+    /// `session/load`.
+    fn resume(&mut self, session: u64) {
+        let Some(state) = self.session(session) else {
+            return;
+        };
+        if state.mode == Mode::Terminal || state.closed || !self.load_history(session) {
+            return;
+        }
+        if let Some(held) = self.sessions.get(&session)
+            && held.state.record.is_none()
+            && let Ok(record) = held.store().create_session()
+        {
+            self.emit(session, Event::Filed(record));
+        }
+        let Some(state) = self.session(session) else {
+            return;
+        };
+        let launch = acp::Launch {
+            previous: state.agent_session.clone(),
+            history: (state.fork.is_some() || state.replay.is_some()).then(|| {
+                let end = state.replay.unwrap_or(usize::MAX).min(state.items.len());
+                acp::history(&state.items[..end])
+            }),
+            history_pending: state.replay.is_some(),
+            choices: state.preferences.clone(),
+            record: state.record.clone(),
+            ..acp::Launch::new(state.cwd.clone())
+        };
+        self.start(session, launch);
+        self.emit(session, Event::Connecting);
+    }
+
+    /// Dropping the agent's [`acp::Session`] is what tears its process down.
+    fn close(&mut self, session: u64) {
+        // Before the connection goes: an agent whose stdin closes half way
+        // through answering has a request it can never finish.
+        self.cancel(session);
+        self.emit(session, Event::Archived);
+        if let Some(held) = self.held(session) {
+            held.stop();
+            held.waiters.clear();
+        }
+        self.flush(session);
+    }
+
+    fn unarchive(&mut self, session: u64) {
+        if !self.load_history(session) {
+            return;
+        }
+        self.emit(session, Event::Unarchived);
+        self.flush(session);
+    }
+
+    fn send(&mut self, session: u64, content: String) {
+        let Some(state) = self.session(session) else {
+            return;
+        };
+        if state.closed {
+            return;
+        }
+        self.emit(session, Event::Touched(SystemTime::now()));
+        let Some(state) = self.session(session) else {
+            return;
+        };
+        if state.mode == Mode::Terminal {
+            return;
+        }
+        if state.streaming || !state.live() {
+            self.emit(session, Event::Queued(content));
+            self.flush(session);
+        } else {
+            self.prompt(session, content);
+        }
+    }
+
+    fn settled(&mut self, session: u64) -> Option<Settled> {
+        self.session(session)?.settled()
+    }
+
+    /// A pending permission request is answered `Cancelled` before
+    /// `session/cancel` goes out, as the protocol asks.
+    fn cancel(&mut self, session: u64) {
+        let Some(held) = self.held(session) else {
+            return;
+        };
+        if let Some(reply) = held.reply.take() {
+            reply.send(RequestPermissionResponse::cancelled());
+            self.emit(session, Event::Answered);
+        }
+        let failed = self
+            .sessions
+            .get(&session)
+            .and_then(|held| held.live.as_ref()?.cancel().err());
+        if let Some(error) = failed {
+            let text = format!("cancel failed: {}", acp::error_text(&error));
+            self.notice(session, true, text);
+        }
+    }
+
+    fn offered(&mut self, session: u64) -> Offers {
+        self.offering(session)
+    }
+
+    /// Applied here as well as sent: the agent's `CurrentModeUpdate` is the
+    /// confirmation, and settles any disagreement when it lands.
+    fn set_mode(&mut self, session: u64, mode: String) -> bool {
+        let offered = self
+            .offered(session)
+            .modes
+            .is_some_and(|modes| modes.available_modes.iter().any(|offer| *offer.id == *mode));
+        if !offered {
+            return false;
+        }
+        if let Some(live) = self
+            .sessions
+            .get(&session)
+            .and_then(|held| held.live.as_ref())
+        {
+            live.set_mode(&mode);
+        }
+        self.emit(session, Event::ModeSet(mode));
+        self.save_preferences(session);
+        true
+    }
+
+    fn set_config(
+        &mut self,
+        session: u64,
+        config: String,
+        value: SessionConfigOptionValue,
+    ) -> bool {
+        let offered = self
+            .offered(session)
+            .config
+            .iter()
+            .any(|option| *option.id == *config && choices::supports(option, &value));
+        if !offered {
+            return false;
+        }
+        if let Some(live) = self
+            .sessions
+            .get(&session)
+            .and_then(|held| held.live.as_ref())
+        {
+            live.set_config_option(&config, value.clone());
+        }
+        self.emit(session, Event::ConfigSet { id: config, value });
+        self.save_preferences(session);
+        true
+    }
+
+    fn notice(&mut self, session: u64, failed: bool, text: String) {
+        self.emit(session, Event::Notice { failed, text });
+    }
+
+    fn respond_permission(&mut self, session: u64, option: String) {
+        let Some(reply) = self.held(session).and_then(|held| held.reply.take()) else {
+            return;
+        };
+        reply.send(RequestPermissionResponse::selected(option));
+        self.emit(session, Event::Answered);
+    }
+
+    fn unqueue(&mut self, session: u64, ix: usize) -> Option<String> {
+        let content = self.session(session)?.queue.get(ix)?.clone();
+        self.emit(session, Event::Unqueued(ix));
+        Some(content)
+    }
+
+    fn rename(&mut self, session: u64, name: Option<String>) {
+        self.emit(session, Event::Renamed(name));
+        self.flush(session);
+    }
+
+    /// The user's name where the user gave one, else the agent's title.
+    fn retitle(&mut self, session: u64, title: String) {
+        let Some(state) = self.session(session) else {
+            return;
+        };
+        let event = match state.name {
+            Some(_) => Event::Renamed(Some(title)),
+            None => Event::Retitled(title),
+        };
+        self.emit(session, event);
+        self.flush(session);
+    }
+
+    fn label(&mut self, session: u64, labels: Vec<String>) {
+        self.emit(session, Event::Labelled(labels));
+        self.flush(session);
+    }
+
+    fn set_entry(&mut self, session: u64, entry: Agent) {
+        if self
+            .session(session)
+            .is_some_and(|state| state.entry != entry)
+        {
+            self.emit(session, Event::Reentered(entry));
+        }
+    }
+
+    fn terminal(&mut self, session: u64, failed: bool) {
+        let event = match failed {
+            true => Event::Unreachable,
+            false => Event::Idle,
+        };
+        self.emit(session, event);
+    }
+
+    fn snapshot(&mut self) -> Vec<State> {
+        self.sessions
+            .values()
+            .map(|held| held.state.clone())
+            .collect()
     }
 }

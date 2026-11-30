@@ -28,6 +28,7 @@ use bezel::{
     },
 };
 use cydonia_acp::proto::PermissionOptionKind;
+use protocol::sessions::Handler as _;
 use std::{cell::Cell, rc::Rc};
 
 /// What a press on the band does.

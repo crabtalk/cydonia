@@ -2,7 +2,7 @@ use crate::model::{project::Project, settings::Settings, state::State, workspace
 use bezel::{gpui, theme::Theme};
 use gpui::{div, prelude::*};
 use markdown::AppExt as _;
-use runtime::agent::Agent;
+use protocol::agent::Agent;
 use std::{
     path::{Path, PathBuf},
     sync::Mutex,

@@ -35,7 +35,7 @@ use bezel::{
 };
 use commands::Commands;
 use editor::Mention;
-use runtime::session::{Command, Usage};
+use protocol::session::{Command, Usage};
 use std::{collections::HashMap, sync::Arc};
 
 /// Claimed on top of `TextField`/`TextArea`, so `enter` sends here and stays a

@@ -83,7 +83,7 @@ fn terminal_run_tabs_use_runtime_keys_without_saved_conversations(cx: &mut gpui:
             Default::default(),
         );
         workspace.settings.features.sessions = true;
-        workspace.settings.agents.push(runtime::agent::Agent {
+        workspace.settings.agents.push(protocol::agent::Agent {
             name: "custom".into(),
             id: None,
             command: "".into(),
@@ -566,7 +566,7 @@ fn resting_session(
     .expect("a record");
     crate::model::project::HeldSession::restore(
         project.to_path_buf(),
-        runtime::agent::Agent {
+        protocol::agent::Agent {
             name: "test".into(),
             id: None,
             command: String::new(),

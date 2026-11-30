@@ -4,7 +4,7 @@ use bezel::{
     gpui::SharedString,
     ui::{menu::Item, popover},
 };
-use runtime::session::Command;
+use protocol::session::Command;
 
 /// Between a Claude Code plugin's name and its skill's: `plugin:skill`.
 const PLUGIN_SEPARATOR: char = ':';

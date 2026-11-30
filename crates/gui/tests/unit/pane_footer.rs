@@ -1,7 +1,7 @@
 use super::*;
 use crate::model::{project::Project, settings::Settings, state, workspace::Showing};
 use bezel::gpui::{self, Entity, Render};
-use runtime::agent::Agent;
+use protocol::agent::Agent;
 
 struct PaneView(Entity<Cydonia>, Member);
 

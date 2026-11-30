@@ -2,7 +2,7 @@
 //! the block is headed with, and what is dropped when it will not all fit.
 
 use artifact::session::chat::{ChatItem, nothing_said};
-use cydonia_runtime::{
+use protocol::{
     agent::Agent,
     session::{command_line, trim_front},
 };

@@ -20,7 +20,7 @@
 use crate::model::settings;
 use bezel::ui::icons::Icon;
 use cydonia_acp::agents::{Distribution, Installed, program::Program, registry};
-use runtime::agent::Agent;
+use protocol::agent::Agent;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},

@@ -21,12 +21,13 @@ cydonia-acp-events.workspace = true
 image.workspace = true
 markdown.workspace = true
 mcp.workspace = true
+protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-skills.workspace = true
 tokio = { workspace = true, features = ["io-util", "process", "rt-multi-thread", "sync", "time"] }
 toml.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
 prompts.workspace = true
+skills.workspace = true

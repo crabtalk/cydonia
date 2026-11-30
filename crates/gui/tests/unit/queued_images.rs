@@ -1,7 +1,7 @@
 use super::*;
 use crate::model::{project::Project, settings::Settings, state};
 use bezel::gpui::{self, Entity, Render};
-use runtime::agent::Agent;
+use protocol::agent::Agent;
 
 /// The queue of one session, drawn the way a pane on it draws it.
 struct QueueView(Entity<Cydonia>, u64);

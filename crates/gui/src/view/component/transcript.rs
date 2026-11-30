@@ -1284,7 +1284,7 @@ fn range_menu<V: 'static>(
 
 /// One clickable mark per turn, with its question as the tooltip.
 fn rail<V: 'static>(
-    chat: &runtime::session::State,
+    chat: &protocol::session::State,
     hold: &Hold,
     rows: &Rc<Rows>,
     room: Pixels,

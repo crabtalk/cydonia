@@ -1,5 +1,5 @@
 use cydonia_acp::proto::SessionModeState;
-use cydonia_runtime::preferences::{Choices, Offers};
+use protocol::choices::{Choices, Offers};
 use std::collections::BTreeMap;
 
 fn modes(current: &str) -> SessionModeState {

@@ -1,10 +1,8 @@
-use crate::{
-    agent::{Agent, mcp as agent_mcp},
-    preferences::Choices,
-};
+use crate::agent::mcp as agent_mcp;
 use artifact::session::mode::Mode;
 use cydonia_acp::{agents::program::Program, proto::SessionConfigOptionValue};
 use mcp::{Server, http};
+use protocol::{agent::Agent, choices::Choices};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
 

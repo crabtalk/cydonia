@@ -4,6 +4,7 @@
 use crate::model::workspace::{Entry, Showing, Workspace};
 use artifact::kind::Kind;
 use bezel::gpui::{App, Context};
+use protocol::sessions::Handler as _;
 use std::collections::BTreeMap;
 
 impl Workspace {

@@ -1,7 +1,7 @@
 //! Naming an installed agent in `settings.toml`.
 
 use cydonia_gui::model::settings;
-use runtime::agent::Agent;
+use protocol::agent::Agent;
 
 fn file() -> String {
     std::fs::read_to_string(runtime::config::dir().unwrap().join("settings.toml")).unwrap()

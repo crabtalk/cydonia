@@ -897,7 +897,7 @@ fn busy_orb_opens_its_session_without_opening_the_card(cx: &mut TestAppContext) 
                 let project = &mut workspace.projects[0];
                 let chat = crate::model::project::HeldSession::restore(
                     project.path.clone(),
-                    runtime::agent::Agent {
+                    protocol::agent::Agent {
                         name: "test".into(),
                         id: None,
                         command: String::new(),

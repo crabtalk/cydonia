@@ -25,6 +25,7 @@ use artifact::{
     text,
 };
 use bezel::gpui::{App, AppContext as _, Context, Entity};
+use protocol::sessions::Handler as _;
 use std::{
     cell::RefCell,
     cmp::Reverse,
@@ -89,9 +90,9 @@ impl HeldSession {
     /// Hold a filed session, idle — see [`runtime::Runtime::restore`].
     pub fn restore(
         cwd: PathBuf,
-        entry: runtime::agent::Agent,
+        entry: protocol::agent::Agent,
         stored: Result<artifact::session::record::Record, artifact::session::summary::Summary>,
-        identity: Option<(&str, &runtime::preferences::Choices)>,
+        identity: Option<(String, protocol::choices::Choices)>,
         cx: &mut App,
     ) -> Option<Self> {
         let id = crate::model::host::Host::run(cx, |runtime| {

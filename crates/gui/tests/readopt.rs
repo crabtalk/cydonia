@@ -2,8 +2,8 @@
 
 use cydonia_gui::model::workspace::readopt;
 
-fn agent(name: &str, command: &str) -> runtime::agent::Agent {
-    runtime::agent::Agent {
+fn agent(name: &str, command: &str) -> protocol::agent::Agent {
+    protocol::agent::Agent {
         name: name.to_owned(),
         id: None,
         command: command.to_owned(),
@@ -14,7 +14,7 @@ fn agent(name: &str, command: &str) -> runtime::agent::Agent {
 
 /// The placeholder a session restored without its agent is holding: a name to
 /// show, and nothing to start.
-fn placeholder(name: &str) -> runtime::agent::Agent {
+fn placeholder(name: &str) -> protocol::agent::Agent {
     agent(name, "")
 }
 

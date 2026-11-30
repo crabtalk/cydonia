@@ -9,7 +9,7 @@ use bezel::{
     ui::color::SystemColor,
 };
 use cydonia_acp::agents::{self, program::Program};
-use runtime::agent::Agent;
+use protocol::agent::Agent;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
 

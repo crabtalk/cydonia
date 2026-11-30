@@ -16,6 +16,7 @@
 
 use crate::tool::{Answer, Trouble};
 use artifact::{board::View, kind::Kind, session::mode::Mode};
+use protocol::session::Settled;
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
@@ -100,17 +101,6 @@ pub struct Started {
 pub struct Wait {
     pub session: String,
     pub reply: mpsc::Sender<Result<Settled, String>>,
-}
-
-/// The turn a session settled on.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Settled {
-    /// Counted from 1, as `session_read` counts. 0 when nothing was said.
-    pub turn: u64,
-    /// The agent's last message in that turn.
-    pub answer: Option<String>,
-    /// The last notice in that turn: why it stopped short, where it did.
-    pub notice: Option<String>,
 }
 
 /// A named agent or installed ACP program offered for session creation.

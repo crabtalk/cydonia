@@ -1,5 +1,5 @@
 //! The list's thumb under the "while scrolling" setting, on a real transcript.
-use runtime::agent::Agent;
+use protocol::agent::Agent;
 
 use super::*;
 use crate::model::{project::Project, settings::Settings, state};

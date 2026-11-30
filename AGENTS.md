@@ -200,11 +200,12 @@ Rules:
   `Workspace`. The `Workspace` notifies for what the sidebar and the library
   list: an entry made, deleted, renamed, archived or labelled.
 - A session is the runtime's (`crates/runtime`, no GPUI): its state, its agent
-  process and every change to it. A change is a call on `runtime::Runtime`
-  through `model::host::Host::run`, which hands the events it made to the
-  session's `ChatSession`. A `ChatSession` changes only by applying those
-  events with `runtime::session::State::apply`; what it holds beyond the
-  state is for drawing.
+  process and every change to it. A change is a call on the runtime's
+  `protocol::sessions::Handler` through `model::host::Host::run`, which hands
+  the events it made to the session's `ChatSession`. A `ChatSession` changes
+  only by applying those events with `protocol::session::State::apply`; what
+  it holds beyond the state is for drawing. The runtime writes its files on
+  its own thread, and `Host` polls it when its `waker` is notified.
 - `Host::run` updates the `ChatSession` of every session its call changed. It
   is never called while one of those is being updated.
 - A view observes every entity it draws from: `cx.observe` when it is made, or

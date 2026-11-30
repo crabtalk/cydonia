@@ -3,7 +3,7 @@
 
 use crate::view::component::transcript::{State, Turn, interim, turns};
 use artifact::session::chat::ChatItem;
-use runtime::session;
+use protocol::session;
 use std::ops::Range;
 
 /// One row of the transcript's list, keyed by the item it starts at.

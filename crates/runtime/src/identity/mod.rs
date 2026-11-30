@@ -8,8 +8,8 @@
 use crate::{
     config,
     identity::launch::{Creation, Interactive},
-    preferences::Choices,
 };
+use protocol::choices::Choices;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 

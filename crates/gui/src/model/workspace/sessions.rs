@@ -7,13 +7,12 @@ use super::*;
 use crate::model::{host::Host, project::HeldSession, terminal::Exited, workspace::Member};
 use artifact::{kind::Kind, project::Project as _, session::mode::Mode};
 use bezel::gpui::Entity;
-use runtime::{
-    agent::{Agent, serve},
-    identity::launch::Interactive,
-    preferences::{self as session_preferences, Choices, Offers},
-    session::Connection,
-    sessions::Opening,
+use protocol::{
+    agent::Agent,
+    choices::{Choices, Offers},
+    session::{Connection, Opening},
 };
+use runtime::{agent::serve, identity::launch::Interactive, preferences as session_preferences};
 
 /// One pick on an article's composer before its session exists, which is
 /// kept as the article's agent's — see [`Workspace::article_identity`].
@@ -226,13 +225,7 @@ impl Workspace {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(500))
                 .await;
-            let write = workspace
-                .update(cx, |_, cx| Host::run(cx, |runtime| runtime.save_draft(id)))
-                .ok()
-                .flatten();
-            if let Some(write) = write {
-                cx.background_executor().spawn(async move { write() }).await;
-            }
+            let _ = workspace.update(cx, |_, cx| Host::run(cx, |runtime| runtime.save_draft(id)));
             let _ = workspace.update(cx, |workspace, cx| {
                 workspace.with_session(id, cx, |chat| chat.draft_save = None);
                 workspace.prune_archived(cx);
@@ -346,9 +339,6 @@ impl Workspace {
             Some(record) => Ok(record),
             None => Err(stored),
         };
-        let identity = identity
-            .as_ref()
-            .map(|(id, choices)| (id.as_str(), choices));
         let Some(chat) = HeldSession::restore(path, entry, stored, identity, cx) else {
             return;
         };
@@ -374,7 +364,7 @@ impl Workspace {
                 runtime.notice(
                     id,
                     true,
-                    "sessions are off — turn them on in Settings › Features",
+                    "sessions are off — turn them on in Settings › Features".to_owned(),
                 );
                 return None;
             }
@@ -789,7 +779,7 @@ impl Workspace {
     /// default for its agent.
     pub fn set_session_mode(&mut self, id: u64, mode_id: String, cx: &mut Context<Self>) {
         let Some((identity, cwd, entry)) = Host::run(cx, |runtime| {
-            let taken = runtime.set_mode(id, &mode_id);
+            let taken = runtime.set_mode(id, mode_id.clone());
             let chat = runtime.session(id).filter(|_| taken)?;
             Some((chat.identity.clone(), chat.cwd.clone(), chat.entry.clone()))
         }) else {
@@ -803,7 +793,7 @@ impl Workspace {
             );
         } else if let Err(error) = session_preferences::remember_mode(&cwd, &entry, &mode_id) {
             let text = format!("Could not save session default: {error}");
-            Host::run(cx, |runtime| runtime.notice(id, true, &text));
+            Host::run(cx, |runtime| runtime.notice(id, true, text));
         }
     }
 
@@ -816,7 +806,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let Some((identity, cwd, entry)) = Host::run(cx, |runtime| {
-            let taken = runtime.set_config(id, &config_id, value.clone());
+            let taken = runtime.set_config(id, config_id.clone(), value.clone());
             let chat = runtime.session(id).filter(|_| taken)?;
             Some((chat.identity.clone(), chat.cwd.clone(), chat.entry.clone()))
         }) else {
@@ -834,7 +824,7 @@ impl Workspace {
             session_preferences::remember_config(&cwd, &entry, &config_id, value)
         {
             let text = format!("Could not save session default: {error}");
-            Host::run(cx, |runtime| runtime.notice(id, true, &text));
+            Host::run(cx, |runtime| runtime.notice(id, true, text));
         }
     }
 
@@ -857,7 +847,7 @@ impl Workspace {
     /// Whether the session in front has anywhere to send: it is talking to an
     /// agent already, or `settings.toml` still names the one it would start.
     ///
-    /// Stronger than [`runtime::session::State::resumable`], which asks only whether the
+    /// Stronger than [`protocol::session::State::resumable`], which asks only whether the
     /// session was handed a command. A session outlives the agent it was
     /// opened on — uninstalled in Settings › Agents, or edited out of the
     /// file — and the copy of the entry it is holding says nothing about

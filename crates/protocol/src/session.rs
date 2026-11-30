@@ -7,19 +7,21 @@
 //! sent, in the order it sent them, and nothing else: [`State::apply`] reads
 //! nothing but the state and the event.
 
-use crate::{agent::Agent, preferences::Choices};
+use crate::{
+    agent::Agent,
+    choices::{self, Choices},
+};
 use artifact::session::{
     chat::{self, ChatItem, PlanStatus, ToolStatus},
     mode::Mode,
     record::{ForkOrigin, Record},
     summary::Summary,
 };
-use cydonia_acp::proto::{
+use cydonia_acp_proto::{
     ContentBlock, MaybeUndefined, PermissionOptionKind, PlanEntryStatus, SessionConfigOption,
     SessionConfigOptionValue, SessionModeState, SessionUpdate, StopReason, ToolCallContent,
     ToolCallStatus,
 };
-use mcp::rail::Settled;
 use serde::{Deserialize, Serialize};
 use std::{
     borrow::Cow,
@@ -33,6 +35,17 @@ use std::{
 /// the tail is the half worth keeping: what a process said last is what it
 /// said about dying.
 const STDERR_KEEP: usize = 16 * 1024;
+
+/// The turn a session settled on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settled {
+    /// Counted from 1, as `session_read` counts. 0 when nothing was said.
+    pub turn: u64,
+    /// The agent's last message in that turn.
+    pub answer: Option<String>,
+    /// The last notice in that turn: why it stopped short, where it did.
+    pub notice: Option<String>,
+}
 
 /// How much of the context window the conversation has taken, as the agent
 /// counts it. Not written to the record: whichever agent reads the transcript
@@ -237,6 +250,27 @@ pub enum Event {
     HistoryUnloaded {
         preview: String,
     },
+}
+
+/// A change to the session with this id.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Change {
+    pub session: u64,
+    pub event: Event,
+}
+
+/// How a session is opened.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Opening {
+    pub entry: Agent,
+    pub cwd: PathBuf,
+    pub mode: Mode,
+    /// The choices the launch starts from.
+    pub preferences: Choices,
+    /// Its first prompt, sent as soon as the agent is up.
+    pub seed: Option<String>,
+    pub identity: Option<String>,
+    pub article: Option<String>,
 }
 
 impl State {
@@ -553,7 +587,7 @@ impl State {
                 if self.live()
                     && let Some(option) = self.config.iter_mut().find(|option| &*option.id == id)
                 {
-                    crate::preferences::adopt(option, value.clone());
+                    choices::adopt(option, value.clone());
                 }
                 self.preferences.config.insert(id.clone(), value.clone());
             }

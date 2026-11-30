@@ -1,7 +1,7 @@
 use super::*;
 use crate::model::{project::Project, settings::Settings, state};
 use bezel::gpui::{self, Render};
-use runtime::agent::Agent;
+use protocol::agent::Agent;
 struct ChatView {
     view: gpui::Entity<SessionView>,
     width: f32,
@@ -144,16 +144,16 @@ fn a_running_turn_lists_its_work_a_step_at_a_time(cx: &mut gpui::TestAppContext)
         let record = serde_json::from_value(serde_json::json!({"id":"test", "agent":"test", "title":"", "name":null, "updated":1, "items":[]})).unwrap();
         let chat = crate::model::project::HeldSession::restore(cwd, Agent {name:"test".into(), id:None, command:String::new(), args:vec![], env:Default::default()}, Ok(record), None, cx).expect("held");
         // A turn in flight, as the runtime reports one.
-        let mut events = vec![runtime::session::Event::Prompted {
+        let mut events = vec![protocol::session::Event::Prompted {
             content: "Do a lot".into(),
             at: 1,
-            flight: runtime::session::Flight {
+            flight: protocol::session::Flight {
                 at: std::time::SystemTime::now(),
                 used: 0,
             },
         }];
         events.extend((0..600).map(|ix| {
-            runtime::session::Event::Update(Box::new(
+            protocol::session::Event::Update(Box::new(
                 serde_json::from_value(serde_json::json!({
                     "sessionUpdate": "tool_call",
                     "toolCallId": ix.to_string(),
@@ -211,8 +211,8 @@ fn a_running_turn_lists_its_work_a_step_at_a_time(cx: &mut gpui::TestAppContext)
 }
 
 /// Something said in the transcript after it was drawn.
-fn notice(text: &str) -> runtime::session::Event {
-    runtime::session::Event::Notice {
+fn notice(text: &str) -> protocol::session::Event {
+    protocol::session::Event::Notice {
         failed: false,
         text: text.into(),
     }

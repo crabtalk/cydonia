@@ -96,7 +96,7 @@ macro_rules! service {
             }
 
             #[allow(non_camel_case_types)]
-            #[derive(Debug, ::serde::Serialize, ::serde::Deserialize)]
+            #[derive(::serde::Serialize, ::serde::Deserialize)]
             pub enum Request {
                 $(
                     $(#[$op_meta])*
@@ -106,7 +106,7 @@ macro_rules! service {
             }
 
             #[allow(non_camel_case_types)]
-            #[derive(Debug, ::serde::Serialize, ::serde::Deserialize)]
+            #[derive(::serde::Serialize, ::serde::Deserialize)]
             pub enum Response {
                 $(
                     $(#[$op_meta])*

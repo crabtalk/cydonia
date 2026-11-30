@@ -3,7 +3,7 @@
 
 use cydonia_acp::proto::PermissionOptionKind;
 use cydonia_gui::view::detail::{adrift, agent_missing, alert};
-use runtime::session::Choice;
+use protocol::session::Choice;
 
 fn choice(id: &str, kind: PermissionOptionKind) -> Choice {
     Choice {

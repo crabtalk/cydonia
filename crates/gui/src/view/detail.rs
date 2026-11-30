@@ -43,9 +43,10 @@ use bezel::{
     },
 };
 use cydonia_acp::proto::{PermissionOptionKind, SessionConfigOptionValue};
-use runtime::{
-    preferences::Offers,
+use protocol::{
+    choices::Offers,
     session::{Choice, Command, Usage},
+    sessions::Handler as _,
 };
 use std::path::{Path, PathBuf};
 
@@ -844,7 +845,7 @@ impl Pointing {
                     .position(|agent| agent.name == chat.entry.name)
             }),
             switches: chat.map_or_else(Vec::new, |chat| {
-                Switch::of(&cx.global::<Host>().runtime.offered(chat.id))
+                Switch::of(&cx.global::<Host>().runtime.offering(chat.id))
             }),
             usage: live.and_then(|chat| chat.usage),
         }
