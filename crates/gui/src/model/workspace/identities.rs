@@ -23,6 +23,63 @@ impl Workspace {
         identities
     }
 
+    /// The agent a new session starts as: the agent of the session in front,
+    /// else the first in [`Self::listed_identities`] whose workspace is the
+    /// project in front, else the agent of the most recently used session,
+    /// else the first listed. A session with no agent, or whose agent is gone,
+    /// names none.
+    pub fn session_identity(&self, cx: &App) -> Option<&Identity> {
+        let held = |chat: &ChatSession| chat.identity.as_deref().and_then(|id| self.identity(id));
+        self.active_session(cx)
+            .and_then(held)
+            .or_else(|| {
+                let home = &self.active_project()?.path;
+                self.listed_identities()
+                    .into_iter()
+                    .find(|identity| identity.workspace == *home)
+            })
+            .or_else(|| {
+                self.projects
+                    .iter()
+                    .flat_map(|project| project.chats(cx))
+                    .filter(|chat| held(chat).is_some())
+                    .max_by_key(|chat| chat.touched())
+                    .and_then(held)
+            })
+            .or_else(|| self.listed_identities().first().copied())
+    }
+
+    /// The agent a new session over `home`'s work starts as: the first in
+    /// [`Self::listed_identities`] whose workspace is `home`, else
+    /// [`Self::session_identity`].
+    pub fn identity_for(&self, home: &Path, cx: &App) -> Option<&Identity> {
+        self.listed_identities()
+            .into_iter()
+            .find(|identity| identity.workspace == home)
+            .or_else(|| self.session_identity(cx))
+    }
+
+    /// The open projects no agent works in, in the sidebar's order.
+    pub fn agentless_projects(&self) -> Vec<PathBuf> {
+        self.projects
+            .iter()
+            .map(|project| &project.path)
+            .filter(|path| {
+                !self
+                    .identities
+                    .iter()
+                    .any(|identity| identity.workspace == **path)
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// The registry's mark for the program `identity` runs.
+    pub fn identity_icon(&self, identity: &Identity) -> Option<Icon> {
+        named(&self.settings.agents, Some(&identity.acp), &identity.acp)
+            .and_then(|entry| self.agent_icon(&entry.name))
+    }
+
     pub fn move_agent(&mut self, id: &str, to: usize, cx: &mut Context<Self>) {
         let mut order = self.listed_identities();
         let Some(from) = order.iter().position(|identity| identity.id == id) else {

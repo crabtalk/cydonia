@@ -999,6 +999,7 @@ impl Sidebar {
                                 &EditAgent {
                                     id: None,
                                     from: None,
+                                    workspace: None,
                                 },
                                 window,
                                 cx,
@@ -1037,26 +1038,57 @@ impl Sidebar {
             .into_any_element()
     }
 
-    /// What the `+` makes here. No session.
+    /// What the `+` makes here: a session as an agent working in the project,
+    /// or a new agent in it where none does, then a row a kind.
     fn add_rows(&self, project: ProjectId, cx: &App) -> Vec<(Item, Act)> {
         let workspace = self.workspace.read(cx);
         let Some(ix) = workspace.project_ix(project) else {
             return Vec::new();
         };
-        let offered = new::Offered {
-            sessions: false,
-            ..new::offered(workspace)
+        let home = workspace.projects[ix].path.clone();
+        let mut offered = new::offered(workspace, Some(&home));
+        offered.agents.retain(|(id, ..)| {
+            workspace
+                .identity(id)
+                .is_some_and(|identity| identity.workspace == home)
+        });
+        let agentless = offered.sessions && offered.agents.is_empty();
+        offered.sessions &= !agentless;
+        // A lone agent is a plain "New session" row, which names none.
+        let lone = match offered.agents.as_slice() {
+            [(id, ..)] => Some(id.clone()),
+            _ => None,
         };
-        new::rows(offered, |kind| {
-            Box::new(move |this: &mut Cydonia, window, cx| match kind {
-                New::Session(_) => {}
+        let mut rows = new::rows(offered, |kind| {
+            let lone = lone.clone();
+            Box::new(move |this: &mut Cydonia, window, cx| match &kind {
+                New::Session(id) => {
+                    if let Some(id) = id.as_ref().or(lone.as_ref()) {
+                        this.new_session_as(id, None, window, cx)
+                    }
+                }
                 New::Board => this.ask_new_board(ix, window, cx),
                 New::Article => this.new_article(ix, window, cx),
                 New::Canvas => this.new_canvas(ix, window, cx),
                 New::Design => this.new_design(ix, window, cx),
                 New::Table => this.new_table(ix, window, cx),
             })
-        })
+        });
+        if agentless {
+            let new = EditAgent {
+                id: None,
+                from: None,
+                workspace: Some(home),
+            };
+            rows.insert(
+                0,
+                menu::row::<Cydonia>(
+                    Item::action("New agent…").with_icon(icons::development::Bot),
+                    move |root, window, cx| root.edit_agent_action(&new, window, cx),
+                ),
+            );
+        }
+        rows
     }
 
     /// The `+` menu of `project`, while it is up.
@@ -1185,6 +1217,7 @@ impl Sidebar {
                     let edit = EditAgent {
                         id: Some(edit.clone()),
                         from: None,
+                        workspace: None,
                     };
                     root.edit_agent_action(&edit, window, cx)
                 },

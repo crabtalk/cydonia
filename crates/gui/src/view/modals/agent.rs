@@ -105,9 +105,9 @@ impl Cydonia {
         self.close_menu(cx);
         let workspace = self.workspace.clone();
         let root = cx.entity().downgrade();
-        let (id, from) = (edit.id.clone(), edit.from);
+        let (id, from, home) = (edit.id.clone(), edit.from, edit.workspace.clone());
         self.toggle_modal(window, cx, |window, cx| {
-            AgentModal::new(id.as_deref(), from, workspace, root, window, cx)
+            AgentModal::new(id.as_deref(), from, home, workspace, root, window, cx)
         });
     }
 }
@@ -116,6 +116,7 @@ impl AgentModal {
     fn new(
         id: Option<&str>,
         from: Option<u64>,
+        home: Option<PathBuf>,
         workspace_model: Entity<Workspace>,
         root: WeakEntity<Cydonia>,
         window: &mut Window,
@@ -144,9 +145,12 @@ impl AgentModal {
                 )
             });
         let draft = held.or(seed).unwrap_or_else(|| {
-            let cwd = workspace
-                .active_project()
-                .map(|project| project.path.clone())
+            let cwd = home
+                .or_else(|| {
+                    workspace
+                        .active_project()
+                        .map(|project| project.path.clone())
+                })
                 .or_else(|| workspaces.first().cloned())
                 .unwrap_or_default();
             let program = workspace
@@ -329,7 +333,6 @@ impl AgentModal {
                     },
                 );
             }
-            SwitchId::Agent => {}
         }
     }
 

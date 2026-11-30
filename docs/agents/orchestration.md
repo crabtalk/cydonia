@@ -8,16 +8,19 @@ the boards are for.
 
 ## Starting more than one
 
-⌘N talks to whichever agent the project last used, so it is the same agent
-every time. ⌥⌘N starts a session on the next agent installed — that is how a
-second one gets a turn while the first is still working.
+⌘N starts another session as the agent in front, so it is the same agent every
+time. **+** on another agent's row, or ⌥⌘N to pick one, is how a second one
+gets a turn while the first is still working.
 
 Sessions run independently. A turn in one does not queue behind a turn in
 another, and each reports its own progress.
 
 ## Sending cards to a session
 
-▶ on a card, or on a column's heading, opens a menu of sessions to send it to: the session that last held the card, then the project's sessions most recently used, then New session.
+▶ on a card, or on a column's heading, opens a menu of sessions to send it to:
+the session that last held the card, then the project's sessions most recently
+used, then New session, as an agent: those working in the board's project
+first.
 
 - What is sent is a link to each card. A column sends its cards that are neither busy nor blocked, under the column's name.
 - The session picked is written down on each card as the one that last held it, the way a session that made a card or tagged it busy is.

@@ -31,7 +31,9 @@ else you want an agent working in. Cydonia creates `.cydonia/` inside it the
 first time something is written, and that directory carries a `.gitignore`:
 none of what Cydonia writes there is your project's source.
 
-Several projects can be open at once, and one session can work in any of them.
+Several projects can be open at once. A project holds articles, boards,
+canvases, designs and tables; sessions are listed under the agent that ran
+them.
 
 ## Sessions
 
@@ -56,8 +58,10 @@ See [Installing agents](./../agents/install.md).
 
 ## Put it to work
 
-⌘N starts a session in the focused project, with whichever agent that project
-last talked to. Type what you want done.
+Make an agent under **Agents** in the sidebar: a name, the program it runs and
+the project it works in. **+** on its row starts a session there, and ⌘N starts
+another as the agent in front. Type what you want done. See
+[Sessions](./../agents/sessions.md#agents).
 
 While it works, its edits land in the window you are already looking at. When
 the turn finishes with Cydonia in the background, the system says so.

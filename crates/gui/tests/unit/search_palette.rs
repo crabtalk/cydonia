@@ -1,7 +1,7 @@
 //! Palette commands and applied workspace search.
 
 use crate::view::{
-    modals::palette::{ApplySearch, Filter, Palette, Pick, ToggleSearch},
+    modals::palette::{ApplySearch, Back, Filter, Palette, Pick, ToggleSearch},
     window::{menubar, root::Cydonia},
 };
 use artifact::kind::Kind;
@@ -67,6 +67,75 @@ fn applying_search_hands_the_draft_to_the_workspace(cx: &mut gpui::TestAppContex
 }
 
 #[gpui::test]
+fn a_submenu_opens_a_page_of_its_commands_and_escape_goes_back(cx: &mut gpui::TestAppContext) {
+    use crate::model::{settings::Settings, state::State};
+    use bezel::theme::Appearance;
+    cx.update(|cx| Theme::install(Appearance::Dark, cx));
+    let command = |name: &str, menu: &str| menubar::Command {
+        name: name.to_owned().into(),
+        menu: menu.to_owned().into(),
+        run: menubar::Run::Action(Box::new(ToggleSearch)),
+        shortcut: None,
+        keys: None,
+    };
+    let page = menubar::Command {
+        run: menubar::Run::Page(vec![
+            command("Alice", "File › Agents"),
+            command("Bob", "File › Agents"),
+        ]),
+        ..command("Agents", "File")
+    };
+    let window =
+        cx.add_window(|window, cx| Cydonia::new(Settings::default(), State::default(), window, cx));
+    window
+        .update(cx, |this, window, cx| {
+            let workspace = this.workspace.clone();
+            let root = cx.entity().downgrade();
+            let palette = cx.new(|cx| Palette::new(workspace, root, Vec::new(), window, cx));
+            palette.update(cx, |palette, cx| {
+                palette.commands = vec![command("Close", "File"), page];
+                let names = |palette: &Palette, cx: &App| -> Vec<String> {
+                    palette
+                        .shown(cx)
+                        .iter()
+                        .filter_map(|pick| match pick {
+                            Pick::Command(command) => Some(command.name.to_string()),
+                            Pick::Hit(_) => None,
+                        })
+                        .collect()
+                };
+                palette.open_page_named("File", "Agents", cx);
+                assert_eq!(names(palette, cx), ["Alice", "Bob"]);
+                palette
+                    .field
+                    .update(cx, |field, cx| field.set_content("bo", cx));
+                palette.refresh(cx);
+                assert_eq!(names(palette, cx), ["Bob"]);
+            });
+            palette.update(cx, |palette, cx| palette.back(&Back, window, cx));
+            palette.update(cx, |palette, cx| {
+                assert!(palette.pages.is_empty());
+                palette
+                    .field
+                    .update(cx, |field, cx| field.set_content(">", cx));
+                palette.refresh(cx);
+                assert_eq!(
+                    palette
+                        .shown(cx)
+                        .iter()
+                        .filter_map(|pick| match pick {
+                            Pick::Command(command) => Some(command.name.to_string()),
+                            Pick::Hit(_) => None,
+                        })
+                        .collect::<Vec<_>>(),
+                    ["Close", "Agents"]
+                );
+            });
+        })
+        .unwrap();
+}
+
+#[gpui::test]
 fn commands_run_last_lead_and_a_prefix_lists_commands_alone(cx: &mut gpui::TestAppContext) {
     use crate::model::{settings::Settings, state::State};
     use bezel::theme::Appearance;
@@ -74,7 +143,7 @@ fn commands_run_last_lead_and_a_prefix_lists_commands_alone(cx: &mut gpui::TestA
     let command = |name: &str| menubar::Command {
         name: name.to_owned().into(),
         menu: "File".into(),
-        action: Box::new(ToggleSearch),
+        run: menubar::Run::Action(Box::new(ToggleSearch)),
         shortcut: None,
         keys: None,
     };
@@ -158,7 +227,7 @@ fn slash_entry_kinds_follow_features_and_keep_their_picker_filter(cx: &mut gpui:
                 assert_eq!(labels.iter().any(|label| label == "Canvas"), enabled);
                 assert_eq!(labels.iter().any(|label| label == "Design"), enabled);
                 assert_eq!(
-                    new::offered(root.workspace.read(cx))
+                    new::offered(root.workspace.read(cx), None)
                         .kinds
                         .iter()
                         .any(|kind| matches!(kind, New::Design)),

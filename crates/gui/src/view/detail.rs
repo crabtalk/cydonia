@@ -4,14 +4,14 @@ use crate::{
     model::{
         session::{ChatSession, Choice, Command, Usage},
         session_preferences::Offers,
-        workspace::{ArticleChange, Member, Showing, Workspace},
+        workspace::{AgentChoice, Member, Showing, Workspace},
     },
     view::{
         component::{composer, transcript},
         kit::{
             menu::{self, Menu, MenuHost as _},
             new::{self, New},
-            switch::{Switch, SwitchId, SwitchOption},
+            switch::{Switch, SwitchId},
             text::ShownPath as _,
             title::Title,
         },
@@ -331,22 +331,6 @@ impl Cydonia {
         }
     }
 
-    /// The composer's agent chip. An ACP session is bound to the process that
-    /// serves it, so picking another agent opens a session rather than
-    /// swapping one out from under a transcript.
-    pub(crate) fn pick_agent(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let entry = self.workspace.read(cx).settings.agents.get(ix).cloned();
-        let Some(entry) = entry else {
-            return;
-        };
-        let id = self
-            .workspace
-            .update(cx, |workspace, cx| workspace.new_session(entry, None, cx));
-        if let Some(id) = id {
-            self.land_session(id, window, cx);
-        }
-    }
-
     /// What the composer needs from the session it is pointed at: the agent's
     /// name, its commands, whether a turn is in flight, and the agents it can
     /// be swapped for.
@@ -354,12 +338,6 @@ impl Cydonia {
         let workspace = self.workspace.read(cx);
         let arranged = workspace.active_space().is_some();
         let agents = composer_agents(workspace);
-        // The agent an article's first send opens its session on.
-        let first = workspace.article_agent(cx).and_then(|entry| {
-            agents
-                .iter()
-                .position(|agent| agent.name.as_ref() == entry.name)
-        });
         let articles: Vec<Option<PathBuf>> = self
             .leaves
             .iter()
@@ -375,9 +353,16 @@ impl Cydonia {
                 if let Some(path) = article {
                     let id = workspace.article_thread(path, cx);
                     let chat = id.and_then(|id| workspace.session(id, cx));
+                    // The agent the article's first send starts as.
+                    let offer = workspace.article_offer(path, cx);
+                    let first = offer.as_ref().and_then(|(entry, _)| {
+                        agents
+                            .iter()
+                            .position(|agent| agent.name.as_ref() == entry.name)
+                    });
                     let point = Pointing::of(chat, workspace, &agents, cx).under_article(first);
-                    return match (chat, workspace.article_offer(path, cx)) {
-                        (None, Some((_, offers))) => point.offering(&agents, first, &offers),
+                    return match (chat, offer) {
+                        (None, Some((_, offers))) => point.offering(&offers),
                         _ => point,
                     };
                 }
@@ -449,20 +434,16 @@ impl Cydonia {
         if let composer::ComposerEvent::Switch(id, value) = event
             && session.is_none()
         {
-            let change = match id {
-                SwitchId::Agent => value.parse().ok().map(ArticleChange::Agent),
-                SwitchId::Mode => Some(ArticleChange::Mode(value.to_string())),
-                SwitchId::Config(config) => Some(ArticleChange::Config {
+            let choice = match id {
+                SwitchId::Mode => AgentChoice::Mode(value.to_string()),
+                SwitchId::Config(config) => AgentChoice::Config {
                     id: config.to_string(),
                     value: value.to_string(),
-                }),
+                },
             };
-            let cwd = self.workspace.read(cx).article_cwd(path);
-            if let (Some(change), Some(cwd)) = (change, cwd) {
-                self.workspace.update(cx, |workspace, cx| {
-                    workspace.set_article_default(&cwd, change, cx)
-                });
-            }
+            self.workspace.update(cx, |workspace, cx| {
+                workspace.set_article_choice(path, choice, cx)
+            });
             return;
         }
         self.composer_event(session, event, window, cx);
@@ -875,28 +856,9 @@ impl Pointing {
         self
     }
 
-    /// Pointed at an article with no session yet: its default agent's offers,
-    /// with the agent itself as a switch in front of them.
-    pub(crate) fn offering(
-        mut self,
-        agents: &[composer::Agent],
-        current: Option<usize>,
-        offers: &Offers,
-    ) -> Self {
-        let agent = Switch {
-            id: SwitchId::Agent,
-            name: "Agent".into(),
-            current: current.map(|ix| ix.to_string().into()),
-            options: agents
-                .iter()
-                .enumerate()
-                .map(|(ix, agent)| SwitchOption {
-                    id: ix.to_string().into(),
-                    name: agent.name.clone(),
-                })
-                .collect(),
-        };
-        self.switches = std::iter::once(agent).chain(Switch::of(offers)).collect();
+    /// Pointed at an article with no session yet: its agent's offers.
+    pub(crate) fn offering(mut self, offers: &Offers) -> Self {
+        self.switches = Switch::of(offers);
         self
     }
 
@@ -991,14 +953,17 @@ impl Cydonia {
     /// The agents a new session can run on, from the front door's session
     /// row.
     fn launch_rows(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<(Item, menu::Act)> {
-        new::offered(self.workspace.read(cx))
+        let workspace = self.workspace.read(cx);
+        let home = workspace
+            .active_project()
+            .map(|project| project.path.as_path());
+        new::offered(workspace, home)
             .agents
             .into_iter()
-            .enumerate()
-            .map(|(at, (name, icon))| {
+            .map(|(id, name, icon)| {
                 menu::row::<Self>(
                     Item::action(name).with_icon(icon),
-                    move |this, window, cx| this.pick_agent(at, window, cx),
+                    move |this, window, cx| this.new_session_as(&id, None, window, cx),
                 )
             })
             .collect()
@@ -1017,7 +982,11 @@ impl Cydonia {
             .get(ix)
             .map(|project| project.path.shown())
             .unwrap_or_default();
-        let offered = new::offered(workspace);
+        let home = workspace
+            .projects
+            .get(ix)
+            .map(|project| project.path.as_path());
+        let offered = new::offered(workspace, home);
         let mut rows: Vec<AnyElement> = Vec::new();
         // One row, and a panel of agents under it once there is a choice to
         // make: a bare "New session" opens on whichever agent is first, and
@@ -1224,8 +1193,6 @@ impl Cydonia {
                 },
                 cx,
             ),
-            // Only offered before a session exists; see `thread_event`.
-            SwitchId::Agent => {}
         });
         cx.notify();
     }

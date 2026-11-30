@@ -949,11 +949,12 @@ impl ArticleView {
         let stale = article.stale.then(|| article.path.clone());
         let path = article.path.clone();
         // What the composer under the article covers of the pane's foot.
-        let covered =
-            match workspace.settings.features.threads() && workspace.thread_reachable(&path, cx) {
-                true => f32::from(self.composer.get()) + crate::view::window::root::COMPOSER_BOTTOM,
-                false => 0.,
-            };
+        let covered = match workspace.settings.features.threads()
+            && (workspace.thread_reachable(&path, cx) || workspace.article_wants_agent(&path, cx))
+        {
+            true => f32::from(self.composer.get()) + crate::view::window::root::COMPOSER_BOTTOM,
+            false => 0.,
+        };
         let notes = article.comments_shown(workspace.settings.appearance.comments)
             == crate::model::settings::CommentDisplay::Full;
         let source_offset = source_offset(editor.read(cx), cx);

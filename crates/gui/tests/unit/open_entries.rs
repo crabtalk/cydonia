@@ -12,9 +12,12 @@ use crate::{
         identity::Identity,
         settings::Settings,
         state,
-        workspace::{Opening, Showing, Slot},
+        workspace::{Opening, Showing, Slot, Workspace},
     },
-    view::sidebar::{self, Group, Row},
+    view::{
+        sidebar::{self, Group, Row},
+        window::root::NewSession,
+    },
 };
 use artifact::{kind::Kind, space::Side};
 use bezel::{
@@ -317,12 +320,19 @@ fn starting_a_session_inside_a_space_lands_in_the_focused_pane(cx: &mut gpui::Te
                 workspace.settings.features.sessions = true;
                 workspace.settings.agents = vec![crate::model::settings::Agent {
                     name: "test".into(),
-                    id: None,
+                    id: Some("test-acp".into()),
                     command: String::new(),
                     args: vec![],
                     env: Default::default(),
                 }];
                 workspace.open_project(scratch.project("one"), cx);
+                let identity = Identity::new(
+                    "Alice",
+                    scratch.project("one"),
+                    "test-acp",
+                    Default::default(),
+                );
+                workspace.create_identity(identity, cx).expect("kept");
                 workspace.new_board(0, "First".into(), "ONE", cx).ok();
                 workspace.new_board(0, "Second".into(), "TWO", cx).ok();
                 (
@@ -336,7 +346,7 @@ fn starting_a_session_inside_a_space_lands_in_the_focused_pane(cx: &mut gpui::Te
             root.sync_leaves(window, cx);
             root.focus_pane(&b, window, cx);
 
-            root.pick_agent(0, window, cx);
+            root.new_session_action(&NewSession, window, cx);
 
             assert!(
                 root.workspace.read(cx).active_space().is_some(),
@@ -663,6 +673,118 @@ fn the_focus_landing_in_a_pane_makes_it_the_focused_one(cx: &mut gpui::TestAppCo
     window
         .update(&mut visual, |root, _, cx| {
             assert_eq!(root.focused_entry(cx), Some(b.clone()));
+        })
+        .unwrap();
+}
+
+/// An article's first send starts as the agent working in its project, and
+/// with none there it starts nothing.
+#[gpui::test]
+fn an_article_session_starts_as_its_projects_agent(cx: &mut gpui::TestAppContext) {
+    let scratch = Scratch::new("article-agent");
+    cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
+    let window = cx.add_window(|window, cx| {
+        Cydonia::new(Settings::default(), state::State::default(), window, cx)
+    });
+    window
+        .update(cx, |root, _, cx| {
+            let project = scratch.project("one");
+            root.workspace.update(cx, |workspace, cx| {
+                workspace.settings.features.sessions = true;
+                workspace.settings.features.article_threads = true;
+                workspace.settings.agents = vec![crate::model::settings::Agent {
+                    name: "test".into(),
+                    id: Some("test-acp".into()),
+                    command: String::new(),
+                    args: vec![],
+                    env: Default::default(),
+                }];
+                workspace.open_project(project.clone(), cx);
+                let at = workspace.create_article().expect("an article");
+                let path = workspace.projects[0].articles[at].path.clone();
+
+                assert!(workspace.article_wants_agent(&path, cx));
+                assert!(workspace.article_session(&path, cx).is_none());
+
+                let identity =
+                    Identity::new("Alice", project.clone(), "test-acp", Default::default());
+                let id = workspace.create_identity(identity, cx).expect("kept");
+                assert!(!workspace.article_wants_agent(&path, cx));
+                let session = workspace.article_session(&path, cx).expect("a session");
+                let chat = workspace.session(session, cx).expect("held");
+                assert_eq!(chat.identity.as_deref(), Some(id.as_str()));
+                assert!(chat.article.is_some());
+            });
+        })
+        .unwrap();
+}
+
+/// With no session in front, a new session starts as the first agent working
+/// in the project in front.
+#[gpui::test]
+fn a_new_session_starts_as_the_front_projects_agent(cx: &mut gpui::TestAppContext) {
+    let scratch = Scratch::new("front-agent");
+    cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
+    let window = cx.add_window(|window, cx| {
+        Cydonia::new(Settings::default(), state::State::default(), window, cx)
+    });
+    window
+        .update(cx, |root, _, cx| {
+            let (one, two) = (scratch.project("one"), scratch.project("two"));
+            root.workspace.update(cx, |workspace, cx| {
+                workspace.settings.features.sessions = true;
+                workspace.open_project(one.clone(), cx);
+                workspace.open_project(two.clone(), cx);
+                let alice = workspace
+                    .create_identity(
+                        Identity::new("Alice", one, "test-acp", Default::default()),
+                        cx,
+                    )
+                    .expect("kept");
+                let bob = workspace
+                    .create_identity(
+                        Identity::new("Bob", two, "test-acp", Default::default()),
+                        cx,
+                    )
+                    .expect("kept");
+                let starts = |workspace: &Workspace| {
+                    workspace
+                        .session_identity(cx)
+                        .map(|identity| identity.id.clone())
+                };
+
+                workspace.active = Some(1);
+                assert_eq!(starts(workspace), Some(bob));
+                workspace.active = Some(0);
+                assert_eq!(starts(workspace), Some(alice));
+            });
+        })
+        .unwrap();
+}
+
+/// A project is agentless until an agent works in it.
+#[gpui::test]
+fn a_project_is_agentless_until_an_agent_works_in_it(cx: &mut gpui::TestAppContext) {
+    let scratch = Scratch::new("agentless");
+    cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
+    let window = cx.add_window(|window, cx| {
+        Cydonia::new(Settings::default(), state::State::default(), window, cx)
+    });
+    window
+        .update(cx, |root, _, cx| {
+            let (one, two) = (scratch.project("one"), scratch.project("two"));
+            root.workspace.update(cx, |workspace, cx| {
+                workspace.open_project(one.clone(), cx);
+                workspace.open_project(two.clone(), cx);
+                assert_eq!(workspace.agentless_projects(), [one.clone(), two.clone()]);
+                workspace
+                    .create_identity(
+                        Identity::new("Alice", one, "test-acp", Default::default()),
+                        cx,
+                    )
+                    .expect("kept");
+                assert_eq!(workspace.agentless_projects(), [two]);
+            });
         })
         .unwrap();
 }

@@ -3,7 +3,9 @@
 //! the workspace — see [`crate::view::search`].
 //!
 //! A query also lists the menu bar's commands, matched by name or by the chord
-//! bound to them; an empty one lists the commands run last. A query starting
+//! bound to them; an empty one lists the commands run last. A submenu is one
+//! command that opens a page of its own commands; `escape`, or `backspace` in
+//! an empty query, goes back. A query starting
 //! with `>` lists commands alone, and one starting with a kind's prefix,
 //! `s:`, `a:` or `b:`, that kind's entries alone. A label's prefix, `l:` and
 //! the label, after it or alone, lists the entries carrying that label.
@@ -20,10 +22,13 @@ use crate::{
     model::workspace::{Opening, Showing, Workspace},
     view::{
         keymap,
-        kit::{entry_search::Hit, link::mention},
+        kit::{entry_search::Hit, link::mention, text::ShownPath as _},
         search::{SETTLE, search_all},
         sidebar::Row,
-        window::{menubar, root::Cydonia},
+        window::{
+            menubar::{self, Run},
+            root::{ChooseAgent, Cydonia, EditAgent, NewSessionAs},
+        },
     },
 };
 use artifact::{kind::Kind, search::Query};
@@ -36,7 +41,7 @@ use bezel::{
     theme::{TextStyle, Theme, Typeset as _},
     ui::{
         icons,
-        input::{FieldEvent, TextField},
+        input::{Backspace, FieldEvent, TextField},
         popover,
     },
 };
@@ -82,7 +87,8 @@ actions!(
         SelectPrev,
         OpenHit,
         NextFilter,
-        PrevFilter
+        PrevFilter,
+        Back
     ]
 );
 
@@ -107,6 +113,7 @@ pub fn bindings(cx: &App) -> Vec<KeyBinding> {
             cx,
         )
         .expect("valid key binding"),
+        KeyBinding::new("escape", Back, ctx),
         KeyBinding::new("tab", NextFilter, ctx),
         KeyBinding::new("shift-tab", PrevFilter, ctx),
     ]
@@ -135,11 +142,19 @@ pub(crate) enum Filter {
     Commands,
 }
 
+/// A submenu's commands, open in the palette.
+struct Page {
+    name: SharedString,
+    commands: Vec<menubar::Command>,
+}
+
 /// The palette, as a modal.
 pub(crate) struct Palette {
     field: Entity<TextField>,
     /// The commands the focused surface could run when the palette opened.
     commands: Vec<menubar::Command>,
+    /// The submenus open over [`Self::commands`], innermost last.
+    pages: Vec<Page>,
     /// Which of [`Self::commands`] the field's query matches, in order.
     matched: Vec<usize>,
     /// What was touched last when the palette opened, listed for an empty
@@ -205,6 +220,27 @@ impl Cydonia {
         });
     }
 
+    /// Raise the palette on File › New Session As: the agents, the one ⌘N
+    /// would start as selected.
+    pub(crate) fn choose_agent_action(
+        &mut self,
+        _: &ChooseAgent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let commands = menubar::commands(window, cx);
+        let recent = self.list(cx).recent_rows();
+        let workspace = self.workspace.clone();
+        let root = cx.entity().downgrade();
+        self.toggle_modal(window, cx, |window, cx| {
+            let mut palette = Palette::new(workspace, root, recent, window, cx);
+            palette.commands = commands;
+            palette.refresh(cx);
+            palette.open_page_named("File", menubar::NEW_SESSION_AS, cx);
+            palette
+        });
+    }
+
     /// Raise the palette to open an entry in a tab of its own.
     pub(crate) fn new_tab(&mut self, _: &NewTab, window: &mut Window, cx: &mut Context<Self>) {
         let recent = self.list(cx).recent_rows();
@@ -266,6 +302,7 @@ impl Palette {
         Self {
             field,
             commands: Vec::new(),
+            pages: Vec::new(),
             matched: Vec::new(),
             recent,
             hits: Vec::new(),
@@ -283,6 +320,13 @@ impl Palette {
         }
     }
 
+    /// The commands listed: the open page's, else the menu bar's.
+    fn listed(&self) -> &[menubar::Command] {
+        self.pages
+            .last()
+            .map_or(&self.commands, |page| &page.commands)
+    }
+
     /// The rows the filter leaves, in order: commands, then the entries.
     fn shown(&self, cx: &App) -> Vec<Pick<'_>> {
         let only_commands = self.only_commands(cx);
@@ -290,7 +334,7 @@ impl Palette {
             .matched
             .iter()
             .filter(|_| self.kind(cx).is_none() || only_commands)
-            .map(|&ix| Pick::Command(&self.commands[ix]));
+            .map(|&ix| Pick::Command(&self.listed()[ix]));
         let kind = self.kind(cx);
         let features = &self.workspace.read(cx).settings.features;
         let hits = self
@@ -309,7 +353,8 @@ impl Palette {
     /// filter, or a query starting with [`COMMAND_PREFIX`].
     fn only_commands(&self, cx: &App) -> bool {
         self.linking.is_none()
-            && (self.filter == Some(Filter::Commands)
+            && (!self.pages.is_empty()
+                || self.filter == Some(Filter::Commands)
                 || self
                     .field
                     .read(cx)
@@ -330,6 +375,21 @@ impl Palette {
             .trim_start_matches(COMMAND_PREFIX)
             .trim()
             .to_lowercase();
+        if !self.pages.is_empty() {
+            self.matched = self
+                .listed()
+                .iter()
+                .enumerate()
+                .filter(|(_, command)| {
+                    command.name.to_lowercase().contains(&text)
+                        || self
+                            .detail(command, cx)
+                            .is_some_and(|detail| detail.to_lowercase().contains(&text))
+                })
+                .map(|(ix, _)| ix)
+                .collect();
+            return;
+        }
         if text.is_empty() {
             let keys: Vec<String> = self.commands.iter().map(menubar::Command::key).collect();
             let ran = recent
@@ -362,6 +422,9 @@ impl Palette {
     /// a query of commands.
     fn query(&self, cx: &App) -> Option<Query> {
         let content = self.field.read(cx).content();
+        if !self.pages.is_empty() {
+            return None;
+        }
         match self.linking.is_none() && content.trim_start().starts_with(COMMAND_PREFIX) {
             true => None,
             false => Query::literal(mention::Query::parse(content).rest),
@@ -454,6 +517,100 @@ impl Palette {
         cx.notify();
     }
 
+    /// What a command says beside its name: for starting a session as an
+    /// agent, the agent's project, and for making an agent in a project, that
+    /// project.
+    fn detail(&self, command: &menubar::Command, cx: &App) -> Option<SharedString> {
+        let Run::Action(action) = &command.run else {
+            return None;
+        };
+        let action = action.as_any();
+        if let Some(new) = action.downcast_ref::<EditAgent>() {
+            return Some(new.workspace.as_ref()?.shown().into());
+        }
+        let start = action.downcast_ref::<NewSessionAs>()?;
+        let identity = self.workspace.read(cx).identity(&start.identity)?;
+        Some(identity.workspace.shown().into())
+    }
+
+    /// Show `page`'s commands in the palette's place, the agent a new session
+    /// would start as selected.
+    fn open_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        let resolved = self
+            .workspace
+            .read(cx)
+            .session_identity(cx)
+            .map(|identity| identity.id.clone());
+        let selected = page
+            .commands
+            .iter()
+            .position(|command| match &command.run {
+                Run::Action(action) => action
+                    .as_any()
+                    .downcast_ref::<NewSessionAs>()
+                    .is_some_and(|start| Some(&start.identity) == resolved.as_ref()),
+                Run::Page(_) => false,
+            })
+            .unwrap_or(0);
+        let name = page.name.clone();
+        self.pages.push(page);
+        self.field.update(cx, |field, cx| {
+            field.set_content("", cx);
+            field.set_placeholder(name, cx);
+        });
+        self.refresh(cx);
+        self.selected = selected;
+        cx.notify();
+    }
+
+    /// Open the page of the submenu `name` under `menu` — `File` and
+    /// `New Session As` — over the menu bar's commands. Nothing where the
+    /// focused surface cannot run any of it.
+    pub(crate) fn open_page_named(&mut self, menu: &str, name: &str, cx: &mut Context<Self>) {
+        let page = self.commands.iter().find_map(|command| match &command.run {
+            Run::Page(commands)
+                if command.menu.as_ref() == menu && command.name.as_ref() == name =>
+            {
+                Some(Page {
+                    name: command.name.clone(),
+                    commands: commands.clone(),
+                })
+            }
+            _ => None,
+        });
+        if let Some(page) = page {
+            self.open_page(page, cx);
+        }
+    }
+
+    /// Go back a page, or close the palette from the first.
+    fn back(&mut self, _: &Back, _: &mut Window, cx: &mut Context<Self>) {
+        if self.pages.pop().is_none() {
+            cx.emit(DismissEvent);
+            return;
+        }
+        let placeholder: SharedString = match self.pages.last() {
+            Some(page) => page.name.clone(),
+            None => PLACEHOLDER.into(),
+        };
+        self.field.update(cx, |field, cx| {
+            field.set_content("", cx);
+            field.set_placeholder(placeholder, cx);
+        });
+        self.refresh(cx);
+    }
+
+    /// `backspace` in an empty query goes back a page; anywhere else it is
+    /// the field's.
+    fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pages.is_empty() || !self.field.read(cx).content().is_empty() {
+            cx.propagate();
+            return;
+        }
+        cx.stop_propagation();
+        self.back(&Back, window, cx);
+    }
+
     fn linked(&self, hit: &Hit, cx: &App) -> Option<Linked> {
         hit.link(self.workspace.read(cx), cx)
             .map(|url| Linked { url })
@@ -509,7 +666,17 @@ impl Palette {
         let hit = match self.shown(cx).get(ix).copied() {
             Some(Pick::Hit(hit)) => hit.clone(),
             Some(Pick::Command(command)) => {
-                let action = command.action.boxed_clone();
+                let action = match &command.run {
+                    Run::Action(action) => action.boxed_clone(),
+                    Run::Page(commands) => {
+                        let page = Page {
+                            name: command.name.clone(),
+                            commands: commands.clone(),
+                        };
+                        self.open_page(page, cx);
+                        return;
+                    }
+                };
                 let key = command.key();
                 self.workspace
                     .update(cx, |workspace, _| workspace.ran_command(key));
@@ -775,7 +942,10 @@ impl Palette {
                     .flex_none()
                     .text_style(TextStyle::Subheadline)
                     .text_color(theme.text_faint)
-                    .child(command.menu.clone()),
+                    .child(match self.pages.is_empty() {
+                        true => command.menu.clone(),
+                        false => self.detail(command, cx).unwrap_or_default(),
+                    }),
             )
             .children(
                 command
@@ -783,6 +953,13 @@ impl Palette {
                     .clone()
                     .map(|chord| popover::kbd_hint(&theme, chord)),
             )
+            .when(matches!(command.run, Run::Page(_)), |row| {
+                row.child(
+                    icons::icon(icons::arrows::ChevronRight)
+                        .size(px(14.))
+                        .text_color(theme.text_faint),
+                )
+            })
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 this.open_hit(ix, window, cx);
@@ -827,13 +1004,16 @@ impl Render for Palette {
         let mut section = None;
         for (ix, pick) in self.shown(cx).into_iter().enumerate() {
             let title = match (pick, empty) {
+                (Pick::Command(_), _) if !self.pages.is_empty() => "",
                 (Pick::Command(_), _) => "Commands",
                 (Pick::Hit(_), true) => "Recent",
                 (Pick::Hit(_), false) => "Entries",
             };
             if section != Some(title) {
                 section = Some(title);
-                rows.push(heading(title));
+                if !title.is_empty() {
+                    rows.push(heading(title));
+                }
             }
             rows.push(match pick {
                 Pick::Command(command) => self.command_row(ix, command, cx),
@@ -880,6 +1060,8 @@ impl Render for Palette {
                     .on_action(cx.listener(Self::apply))
                     .on_action(cx.listener(Self::next_filter))
                     .on_action(cx.listener(Self::prev_filter))
+                    .on_action(cx.listener(Self::back))
+                    .capture_action(cx.listener(Self::backspace))
                     .child(
                         div()
                             .flex_none()

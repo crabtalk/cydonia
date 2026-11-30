@@ -14,11 +14,10 @@ use crate::model::{
 use artifact::{kind::Kind, project::Project as _, session::mode::Mode};
 use bezel::gpui::Entity;
 
-/// One pick on an article's composer before its session exists, which changes
-/// the article's default. The agent is its index in `settings.agents`.
+/// One pick on an article's composer before its session exists, which is
+/// kept as the article's agent's — see [`Workspace::article_identity`].
 #[derive(Clone)]
-pub enum ArticleChange {
-    Agent(usize),
+pub enum AgentChoice {
     Mode(String),
     Config { id: String, value: String },
 }
@@ -382,137 +381,75 @@ impl Workspace {
             .map(|chat| chat.id)
     }
 
-    /// Open another session under the article at `path` on the article's
-    /// default agent, which the article shows from then on — see
-    /// [`Self::article_thread`].
+    /// Open another session under the article at `path`, as the article's
+    /// agent — see [`Self::article_identity`]. The article shows it from then
+    /// on — see [`Self::article_thread`].
     pub fn new_article_session(&mut self, path: &Path, cx: &mut Context<Self>) -> Option<u64> {
         let (ix, article) = self.thread_article(path)?;
-        let entry = self.article_agent(cx)?;
-        let choices = self.article_choices(&entry);
+        let identity = self.article_identity(path)?.clone();
+        let entry = named(&self.settings.agents, Some(&identity.acp), &identity.acp)?.clone();
         let id = self.next_id;
         self.next_id += 1;
-        let cwd = self.projects[ix].path.clone();
-        let chat = cx.new(|cx| ChatSession::connect_article(id, entry, cwd, article, choices, cx));
+        let chat = cx.new(|cx| {
+            let mut chat = ChatSession::connect_as(id, entry, &identity, None, Mode::Gui, cx);
+            chat.article = Some(article);
+            chat
+        });
         self.follow_turns(&chat, cx);
         self.projects[ix].sessions.push(HeldSession { id, chat });
         cx.notify();
         Some(id)
     }
 
-    /// The agent an article's session opens on: the article default's, while
-    /// it is still configured, and otherwise [`Self::preferred_agent`].
-    pub fn article_agent(&self, cx: &App) -> Option<settings::Agent> {
-        let default = self.settings.article_session.agent.as_deref();
-        self.settings
-            .agents
-            .iter()
-            .find(|agent| default == Some(session_preferences::agent_key(agent).as_str()))
-            .cloned()
-            .or_else(|| self.preferred_agent(cx))
+    /// The agent an article's session starts as: the first in
+    /// [`Self::listed_identities`] whose workspace is the article's project.
+    /// Nothing where no agent works there.
+    pub fn article_identity(&self, path: &Path) -> Option<&Identity> {
+        let (ix, _) = self.thread_article(path)?;
+        let home = &self.projects[ix].path;
+        self.listed_identities()
+            .into_iter()
+            .find(|identity| &identity.workspace == home)
     }
 
-    /// The choices a session opened on `agent` starts with: the article
-    /// default's, when the default is for that agent.
-    fn article_choices(&self, agent: &settings::Agent) -> session_preferences::Choices {
-        let article = &self.settings.article_session;
-        if article.agent.as_deref() == Some(session_preferences::agent_key(agent).as_str()) {
-            article.choices()
-        } else {
-            session_preferences::Choices::default()
-        }
-    }
-
-    /// What an article's session would open on before one is opened: its
-    /// agent, and that agent's offers in the article's project with the
-    /// default's choices on.
+    /// What an article's session would start with before one is: its agent's
+    /// program, and that program's offers in the article's project with the
+    /// agent's choices on.
     pub fn article_offer(
         &self,
         path: &Path,
         cx: &App,
     ) -> Option<(settings::Agent, session_preferences::Offers)> {
-        let (ix, _) = self.thread_article(path)?;
-        self.article_default_offers(&self.projects[ix].path, cx)
+        let identity = self.article_identity(path)?;
+        let entry = named(&self.settings.agents, Some(&identity.acp), &identity.acp)?;
+        let offers = OfferCache::get(cx, &identity.workspace, entry).with(&identity.choices);
+        Some((entry.clone(), offers))
     }
 
-    /// The same for the project at `cwd`, which the Settings screen reads the
-    /// article default's options from.
-    pub fn article_default_offers(
-        &self,
-        cwd: &Path,
-        cx: &App,
-    ) -> Option<(settings::Agent, session_preferences::Offers)> {
-        let agent = self.article_agent(cx)?;
-        let choices = self.article_choices(&agent);
-        let offers = OfferCache::get(cx, cwd, &agent).with(&choices);
-        Some((agent, offers))
-    }
-
-    /// Change the article default by one pick made on the article default's
-    /// own agent — see [`Self::remember_article`].
-    pub fn set_article_default(
-        &mut self,
-        cwd: &Path,
-        change: ArticleChange,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(current) = self.article_agent(cx) else {
+    /// Keep a pick made on an article's composer before its session exists
+    /// as the article's agent's.
+    pub fn set_article_choice(&mut self, path: &Path, choice: AgentChoice, cx: &mut Context<Self>) {
+        let Some(identity) = self
+            .article_identity(path)
+            .map(|identity| identity.id.clone())
+        else {
             return;
         };
-        self.remember_article(cwd, &current, change, cx);
-    }
-
-    /// Change the article default by one pick made on `current`, with the
-    /// offers read from the project at `cwd`. A pick the agent does not offer
-    /// is dropped. A pick on another agent than the default's, or a change of
-    /// agent, starts the choices over on that agent.
-    fn remember_article(
-        &mut self,
-        cwd: &Path,
-        current: &settings::Agent,
-        change: ArticleChange,
-        cx: &mut Context<Self>,
-    ) {
-        let key = match &change {
-            ArticleChange::Agent(ix) => match self.settings.agents.get(*ix) {
-                Some(entry) => session_preferences::agent_key(entry),
-                None => return,
+        self.edit_identity(
+            &identity,
+            |identity| match choice {
+                AgentChoice::Mode(mode) => identity.choices.mode = Some(mode),
+                AgentChoice::Config { id, value } => {
+                    identity.choices.config.insert(
+                        id,
+                        cydonia_acp::proto::SessionConfigOptionValue::ValueId {
+                            value: value.as_str().into(),
+                        },
+                    );
+                }
             },
-            _ => session_preferences::agent_key(current),
-        };
-        let mut next = self.settings.article_session.clone();
-        if next.agent.as_deref() != Some(key.as_str()) {
-            next = settings::ArticleSession {
-                agent: Some(key),
-                ..Default::default()
-            };
-        }
-        let offers = OfferCache::get(cx, cwd, current);
-        match change {
-            ArticleChange::Agent(_) => {}
-            ArticleChange::Mode(mode) => {
-                if offers.modes.is_some_and(|modes| {
-                    modes
-                        .available_modes
-                        .iter()
-                        .any(|m| &*m.id == mode.as_str())
-                }) {
-                    next.mode = Some(mode);
-                }
-            }
-            ArticleChange::Config { id, value } => {
-                let choice = cydonia_acp::proto::SessionConfigOptionValue::ValueId {
-                    value: value.as_str().into(),
-                };
-                let offered = offers.config.iter().any(|option| {
-                    &*option.id == id.as_str() && session_preferences::supports(option, &choice)
-                });
-                if offered {
-                    next.config.insert(id, value);
-                }
-            }
-        }
-        let _ = settings::set_article_session(&next);
-        self.settings.article_session = next;
+            cx,
+        );
         cx.notify();
     }
 
@@ -528,8 +465,18 @@ impl Workspace {
             .and_then(|id| self.session(id, cx))
         {
             Some(chat) => self.reachable_session(chat),
-            None => self.preferred_agent(cx).is_some(),
+            None => self.article_offer(path, cx).is_some(),
         }
+    }
+
+    /// Whether the composer under the article at `path` has nowhere to send
+    /// for want of an agent: the article has no session yet, and no agent
+    /// works in its project — see [`Self::article_identity`].
+    pub fn article_wants_agent(&self, path: &Path, cx: &App) -> bool {
+        self.settings.features.sessions
+            && self.thread_article(path).is_some()
+            && self.article_thread(path, cx).is_none()
+            && self.article_identity(path).is_none()
     }
 
     /// The directory of the project holding the article at `path`, while
@@ -808,19 +755,18 @@ impl Workspace {
     }
 
     /// Switch a session's mode — what the composer's mode picker reports.
-    /// See [`ChatSession::set_mode`]. A pick in an article's session becomes
-    /// the article default; one in a session an identity owns, the identity's;
-    /// one in any other session, the project's default for its agent.
+    /// See [`ChatSession::set_mode`]. A pick in a session an identity owns
+    /// becomes the identity's; one in any other session, the project's
+    /// default for its agent.
     pub fn set_session_mode(&mut self, id: u64, mode_id: String, cx: &mut Context<Self>) {
         let Some(chat) = self.session_entity(id).cloned() else {
             return;
         };
-        let (taken, article, identity, cwd, entry) = chat.update(cx, |chat, cx| {
+        let (taken, identity, cwd, entry) = chat.update(cx, |chat, cx| {
             let taken = chat.set_mode(&mode_id, cx);
             cx.notify();
             (
                 taken,
-                chat.article.is_some(),
                 chat.identity.clone(),
                 chat.cwd.clone(),
                 chat.entry.clone(),
@@ -829,9 +775,7 @@ impl Workspace {
         if !taken {
             return;
         }
-        if article {
-            self.remember_article(&cwd, &entry, ArticleChange::Mode(mode_id), cx);
-        } else if let Some(identity) = identity.filter(|id| self.identity(id).is_some()) {
+        if let Some(identity) = identity.filter(|id| self.identity(id).is_some()) {
             self.edit_identity(
                 &identity,
                 |identity| identity.choices.mode = Some(mode_id),
@@ -845,9 +789,7 @@ impl Workspace {
         }
     }
 
-    /// The same for a config option, which is where the model lives. Article
-    /// defaults hold select values only, so a boolean picked in an article's
-    /// session stays with that session.
+    /// The same for a config option, which is where the model lives.
     pub fn set_session_config(
         &mut self,
         id: u64,
@@ -858,12 +800,11 @@ impl Workspace {
         let Some(chat) = self.session_entity(id).cloned() else {
             return;
         };
-        let (taken, article, identity, cwd, entry) = chat.update(cx, |chat, cx| {
+        let (taken, identity, cwd, entry) = chat.update(cx, |chat, cx| {
             let taken = chat.set_config(&config_id, value.clone(), cx);
             cx.notify();
             (
                 taken,
-                chat.article.is_some(),
                 chat.identity.clone(),
                 chat.cwd.clone(),
                 chat.entry.clone(),
@@ -872,7 +813,7 @@ impl Workspace {
         if !taken {
             return;
         }
-        if !article && let Some(identity) = identity.filter(|id| self.identity(id).is_some()) {
+        if let Some(identity) = identity.filter(|id| self.identity(id).is_some()) {
             self.edit_identity(
                 &identity,
                 |identity| {
@@ -880,14 +821,6 @@ impl Workspace {
                 },
                 cx,
             );
-        } else if article {
-            if let SessionConfigOptionValue::ValueId { value } = value {
-                let change = ArticleChange::Config {
-                    id: config_id,
-                    value: value.to_string(),
-                };
-                self.remember_article(&cwd, &entry, change, cx);
-            }
         } else if let Err(error) =
             session_preferences::remember_config(&cwd, &entry, &config_id, value)
         {

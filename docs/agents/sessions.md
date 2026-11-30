@@ -7,14 +7,32 @@ A session is one agent working in one project. It is the only thing that starts
 an agent; turning `sessions` off in [Features](./../general/features.md) stops
 them all.
 
-| Chord | What it starts |
-| --- | --- |
-| ⌘N | A session in the focused project, on the agent it last talked to |
-| ⌥⌘N | A session on the next agent installed |
+## Agents
 
-⌘N stays with whoever the project last talked to, so ⌥⌘N is how a second agent
-gets a turn. For more than one at a time, see
-[Running several agents](./orchestration.md).
+Sessions are listed under their agent, in the sidebar's **Agents** section, not
+under a project. Projects hold the artifacts: articles, boards, canvases,
+designs and tables.
+
+An agent is a name, a program from **Settings › Agents**, and a **Workspace**:
+the open project its sessions run in. **+** on the Agents heading makes one;
+**Edit agent…** in an agent's menu changes it. A session's transcript is kept
+in its project's `.cydonia/`.
+
+To work in a particular project, start the session from an agent whose
+workspace is that project. Several agents can run the same program, one per
+project.
+
+| Start | Where |
+| --- | --- |
+| **+** on an agent's row | A session as that agent, in its workspace |
+| **+** on a project's heading | A session as an agent working in that project; with none, **New agent…** in it |
+| ⌘N | A session as the agent of the session in front; with none, as the first agent working in the project in front, else the agent used last, else the first agent listed |
+| ⌥⌘N | The palette's page of agents, the one ⌘N would start as selected |
+
+With no agent yet, ⌘N opens **New agent** on the focused project and an
+installed program.
+
+For more than one at a time, see [Running several agents](./orchestration.md).
 
 ## Working
 
@@ -23,6 +41,8 @@ gets a turn. For more than one at a time, see
 - Quote what an agent said to answer a particular line of it.
 - Attach an image to a message, or drop pictures anywhere on the session pane.
 - Type `@` in the message field to link a session, article or board of the project, as in an article — see [Articles](../working/articles.md#links-to-sessions-articles-and-boards).
+- Type `/` for the agent's commands, its skills among them — see
+  [Skills](./skills.md).
 - Fork a session to take a conversation in a second direction without losing
   the first.
 - A session can work in any project Cydonia has open, not only the one it
@@ -85,18 +105,21 @@ nothing is posted while the app is in front. Turn it off with `notify_turns` in
 ## Agents
 
 An agent is a name for an agent program working in one project, with that
-program's mode and model settings. Make one with **File › New Agent…**, the `+`
-on the sidebar's Agents heading, or **New agent** in Settings › Agents, where
-every agent is listed with **Edit**. **Make agent from this…** on a session's
-`···` makes one from that session's project, program and settings, and the
-session becomes the agent's.
+program's mode and model settings. Make one with **File › New Session As › New
+Agent…**, the `+` on the sidebar's Agents heading, or **New agent** in Settings
+› Agents, where every agent is listed with **Edit**. **Make agent from this…**
+on a session's `···` makes one from that session's project, program and
+settings, and the session becomes the agent's.
 
 The sidebar lists each agent under Agents with its sessions under it, most
 recently used first. The `+` on an agent starts a session as it, and its `···`
 edits, renames or removes it. Drag an agent onto a pane to start a session as it
 there: an edge of the pane opens it beside, the middle stacks it in front.
-**File › New Session As** lists every agent, and so does the palette: picking
-one starts a session as it in the focused pane. A session started any other way stays under its
+**File › New Session As** lists every agent, then **New Agent in ‹project›…**
+for each open project no agent works in, with **New Agent…** last; picking an
+agent starts a session as it in the focused pane. In the palette it is a page
+of its own: ⌥⌘N opens it, typing narrows it by name or project, and Esc, or ⌫
+in an empty search, goes back. A session started before agents stays under its
 project.
 
 - Each agent wears a pixel blob drawn from its id. Click the blob in the editor

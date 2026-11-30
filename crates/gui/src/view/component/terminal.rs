@@ -990,28 +990,27 @@ impl Render for TerminalPanel {
                                     let tab = self.tabs.iter().find(|tab| tab.id == id)?;
                                     let directory =
                                         directory_label(&tab.terminal.read(cx).directory);
-                                    let label = tabs::Label::new(directory)
-                                        .with_icon(icons::development::Terminal);
                                     let state = match self.strip.active() == Some(&id) {
                                         true => tabs::State::Focused,
                                         false => tabs::State::Resting,
                                     };
                                     let key = gpui::SharedString::from(format!("terminal-{id}"));
-                                    let tab = tabs::tab(&theme, key.clone(), label, state)
-                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                    let close =
+                                        tabs::close(&theme, key.clone(), tabs::Close::OnHover)
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                cx.stop_propagation();
+                                                this.close(id, window, cx);
+                                            }));
+                                    let label = tabs::Label::new(directory)
+                                        .with_icon(icons::development::Terminal)
+                                        .with_close(close);
+                                    let tab = tabs::tab(&theme, key, label, state).on_click(
+                                        cx.listener(move |this, _, window, cx| {
                                             this.strip.activate(&id);
                                             window.focus(&this.focus_handle(cx), cx);
                                             cx.notify();
-                                        }))
-                                        .child(
-                                            tabs::close(&theme, key, tabs::Close::OnHover)
-                                                .on_click(cx.listener(
-                                                    move |this, _, window, cx| {
-                                                        cx.stop_propagation();
-                                                        this.close(id, window, cx);
-                                                    },
-                                                )),
-                                        );
+                                        }),
+                                    );
                                     Some((id, tab))
                                 }),
                             )

@@ -29,9 +29,10 @@ use crate::{
         window::{
             menubar,
             root::{
-                self, CloseProject, GoBack, GoForward, InstallApp, LoadApp, NewArticle, NewBoard,
-                NewDesign, NewSession, NewSessionNext, NewTable, NextEntry, OpenFiles, OpenProject,
-                OpenReview, OpenSettings, PrevEntry, ToggleChanges, ToggleSidebar, ToggleTerminal,
+                self, ChooseAgent, CloseProject, GoBack, GoForward, InstallApp, LoadApp,
+                NewArticle, NewBoard, NewDesign, NewSession, NewTable, NextEntry, OpenFiles,
+                OpenProject, OpenReview, OpenSettings, PrevEntry, ToggleChanges, ToggleSidebar,
+                ToggleTerminal,
             },
         },
     },
@@ -71,7 +72,7 @@ pub(crate) const GLOBAL: Option<&str> = match NATIVE {
 pub enum Command {
     OpenSettings,
     NewSession,
-    NewSessionNext,
+    ChooseAgent,
     NewTab,
     NewBoard,
     NewArticle,
@@ -124,7 +125,7 @@ impl Command {
     pub const ALL: [Self; 27] = [
         Self::OpenSettings,
         Self::NewSession,
-        Self::NewSessionNext,
+        Self::ChooseAgent,
         Self::NewTab,
         Self::NewBoard,
         Self::NewArticle,
@@ -156,7 +157,8 @@ impl Command {
         match self {
             Self::OpenSettings => "open_settings",
             Self::NewSession => "new_session",
-            Self::NewSessionNext => "new_session_next",
+            // Written before ⌥⌘N opened the palette; the override still binds it.
+            Self::ChooseAgent => "new_session_next",
             Self::NewTab => "new_tab",
             Self::NewBoard => "new_board",
             Self::NewArticle => "new_article",
@@ -189,7 +191,7 @@ impl Command {
         match self {
             Self::OpenSettings => "Settings…",
             Self::NewSession => "New Session",
-            Self::NewSessionNext => "New Session on Next Agent",
+            Self::ChooseAgent => "Choose Agent…",
             Self::NewTab => "New Tab",
             Self::NewBoard => "New Board",
             Self::NewArticle => "New Article",
@@ -221,7 +223,7 @@ impl Command {
         match self {
             Self::OpenSettings => Menu::App,
             Self::NewSession
-            | Self::NewSessionNext
+            | Self::ChooseAgent
             | Self::NewTab
             | Self::NewBoard
             | Self::NewArticle
@@ -255,9 +257,8 @@ impl Command {
             // What macOS binds Preferences to in every other app.
             Self::OpenSettings => "secondary-,",
             Self::NewSession => "secondary-n",
-            // ⌘N's other agent: the chord a second agent needs, since ⌘N
-            // stays with whoever the project last talked to.
-            Self::NewSessionNext => "alt-secondary-n",
+            // ⌘N with a choice of agent.
+            Self::ChooseAgent => "alt-secondary-n",
             // What every browser opens a tab on.
             Self::NewTab => "secondary-t",
             Self::NewArticle => "secondary-shift-a",
@@ -297,7 +298,7 @@ impl Command {
         let (action, context): (Box<dyn Action>, _) = match self {
             Self::OpenSettings => (Box::new(OpenSettings), context),
             Self::NewSession => (Box::new(NewSession), context),
-            Self::NewSessionNext => (Box::new(NewSessionNext), context),
+            Self::ChooseAgent => (Box::new(ChooseAgent), context),
             // Everywhere but the right and bottom panels, which hold ⌘T for a
             // shell of their own.
             Self::NewTab => (
