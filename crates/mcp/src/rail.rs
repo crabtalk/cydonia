@@ -137,10 +137,11 @@ pub struct Shown {
     pub focused: bool,
 }
 
-type Hand = Box<dyn Fn(Request) + Send + Sync>;
+type Hand = Box<dyn Fn(Request) -> Result<(), String> + Send + Sync>;
 
-/// Hand the rail over. The app calls this once, at launch.
-pub fn install(hand: impl Fn(Request) + Send + Sync + 'static) {
+/// Hand the rail over. The app calls this once, at launch. A request the
+/// hand answers `Err` is refused with its text, and its reply is dropped.
+pub fn install(hand: impl Fn(Request) -> Result<(), String> + Send + Sync + 'static) {
     if let Ok(mut held) = HAND.write() {
         *held = Some(Box::new(hand));
     }
@@ -269,8 +270,7 @@ fn dispatch(request: Request) -> Result<(), Trouble> {
     let Some(hand) = held.as_ref() else {
         return Err(nobody());
     };
-    hand(request);
-    Ok(())
+    hand(request).map_err(Trouble::Refused)
 }
 
 fn nobody() -> Trouble {

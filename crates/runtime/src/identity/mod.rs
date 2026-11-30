@@ -9,6 +9,7 @@ use crate::{
     config,
     identity::launch::{Creation, Interactive},
 };
+use mcp::rail;
 use protocol::choices::Choices;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -115,6 +116,18 @@ impl Identity {
         match handle.is_empty() {
             true => FALLBACK_HANDLE.to_owned(),
             false => handle.to_owned(),
+        }
+    }
+}
+
+/// The identity as the tools offer it for a new session.
+impl From<&Identity> for rail::Agent {
+    fn from(identity: &Identity) -> Self {
+        Self {
+            name: identity.name.clone(),
+            id: Some(identity.id.clone()),
+            workspace: Some(identity.workspace.clone()),
+            mode: identity.creation.resolve(None),
         }
     }
 }

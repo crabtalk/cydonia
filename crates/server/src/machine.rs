@@ -1,0 +1,56 @@
+//! The machine's one [`Runtime`], answering the sessions service.
+
+use cupola::{Emitter, Server};
+use protocol::sessions;
+use runtime::Runtime;
+use std::{
+    future,
+    sync::{Arc, Mutex, PoisonError},
+};
+
+/// The runtime behind one lock, and where the changes it makes go. Every
+/// change a holder of the lock makes is emitted before the lock is let go:
+/// changes reach the client in the order they were made, each call's before
+/// its answer, and none is left over for a snapshot to carry twice.
+#[derive(Clone)]
+pub struct Machine {
+    runtime: Arc<Mutex<Runtime>>,
+    emitter: Emitter<sessions::Service>,
+}
+
+impl Machine {
+    /// The runtime as this machine's files leave it, answering
+    /// [`sessions::Service`] on `server`.
+    pub fn load(server: &Server) -> Self {
+        let machine = Self {
+            runtime: Arc::new(Mutex::new(Runtime::load())),
+            emitter: server.emitter(),
+        };
+        let answering = machine.clone();
+        server.register::<sessions::Service, _, _>(move |request| {
+            let response = answering.with(|runtime| sessions::dispatch(runtime, request));
+            future::ready(Ok(response))
+        });
+        machine
+    }
+
+    /// Runs `f` on the runtime, then emits the changes it made.
+    pub fn with<T>(&self, f: impl FnOnce(&mut Runtime) -> T) -> T {
+        let mut runtime = self.runtime.lock().unwrap_or_else(PoisonError::into_inner);
+        let out = f(&mut runtime);
+        for change in runtime.take() {
+            let _ = self.emitter.emit(&change);
+        }
+        out
+    }
+
+    /// Applies what the agents say each time the runtime's waker fires. Never
+    /// completes.
+    pub async fn poll(&self) {
+        let waker = self.with(|runtime| runtime.waker());
+        loop {
+            waker.notified().await;
+            self.with(Runtime::poll);
+        }
+    }
+}

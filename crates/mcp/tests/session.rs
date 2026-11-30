@@ -88,6 +88,7 @@ fn no_session_starts_one_on_the_named_agent() {
                 number: Some(17),
             }))
             .unwrap();
+        Ok(())
     });
     let call = serde_json::from_value(json!({
         "jsonrpc": "2.0",
@@ -330,6 +331,7 @@ fn a_wait_answers_the_last_message_of_the_turn_the_session_settled_on() {
                 notice: None,
             }))
             .unwrap();
+        Ok(())
     });
 
     let answer = said(server.call(
@@ -351,6 +353,7 @@ fn a_wait_past_its_timeout_says_the_session_is_still_working() {
         if let Request::Wait(wait) = request {
             HELD.lock().unwrap().push(wait);
         }
+        Ok(())
     });
 
     let answer = said(server.call(
@@ -503,6 +506,7 @@ fn a_named_terminal_agent_requests_a_run_with_the_initial_prompt_in_its_workspac
                 number: None,
             }))
             .unwrap();
+        Ok(())
     });
     let response = structured(server.call(
         "session_send",
@@ -573,10 +577,13 @@ static WAITS: std::sync::Mutex<Vec<rail::Wait>> = std::sync::Mutex::new(Vec::new
 static CHANGES: std::sync::Mutex<Vec<Change>> = std::sync::Mutex::new(Vec::new());
 
 fn holding_waits() {
-    rail::install(|request| match request {
-        Request::Wait(wait) => WAITS.lock().unwrap().push(wait),
-        Request::Change(change) => CHANGES.lock().unwrap().push(change),
-        Request::Start(_) => panic!("nothing starts here"),
+    rail::install(|request| {
+        match request {
+            Request::Wait(wait) => WAITS.lock().unwrap().push(wait),
+            Request::Change(change) => CHANGES.lock().unwrap().push(change),
+            Request::Start(_) => panic!("nothing starts here"),
+        }
+        Ok(())
     });
 }
 

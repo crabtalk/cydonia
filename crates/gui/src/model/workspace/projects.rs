@@ -24,6 +24,7 @@ impl Workspace {
         let (asked, mut asks) = mpsc::unbounded();
         rail::install(move |request| {
             let _ = asked.unbounded_send(request);
+            Ok(())
         });
         rail::set_open(self.paths());
         rail::set_agents(self.rail_agents());

@@ -603,12 +603,7 @@ impl Workspace {
     pub(super) fn rail_agents(&self) -> Vec<rail::Agent> {
         self.identities
             .iter()
-            .map(|identity| rail::Agent {
-                name: identity.name.clone(),
-                id: Some(identity.id.clone()),
-                workspace: Some(identity.workspace.clone()),
-                mode: identity.creation.resolve(None),
-            })
+            .map(rail::Agent::from)
             .chain(self.settings.agents.iter().map(|agent| rail::Agent {
                 name: agent.name.clone(),
                 id: agent.id.clone(),

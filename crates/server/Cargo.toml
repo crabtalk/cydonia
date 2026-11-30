@@ -1,0 +1,29 @@
+[package]
+name = "cydonia-server"
+description = "Cydonia's runtime on a machine, answering its sessions and serving its MCP tools over Cupola"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords = ["remote", "server", "cydonia"]
+categories = ["development-tools"]
+
+[lib]
+name = "cydonia_server"
+
+[[bin]]
+name = "cydonia-server"
+path = "bin/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+artifact = { workspace = true, features = ["store"] }
+cupola.workspace = true
+futures.workspace = true
+mcp.workspace = true
+protocol.workspace = true
+runtime.workspace = true
+sha2.workspace = true
+ureq.workspace = true

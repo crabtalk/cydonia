@@ -10,6 +10,7 @@
 use crate::{Runtime, agent::acp, preferences};
 use artifact::{
     kind::Kind,
+    label,
     project::{Project as _, fs::Project},
     session::{chat::ChatItem, mode::Mode, record::Record, summary::Summary},
 };
@@ -136,6 +137,14 @@ impl Runtime {
     /// A session's state, as the runtime holds it.
     pub fn session(&self, id: u64) -> Option<&State> {
         self.sessions.get(&id).map(|held| &held.state)
+    }
+
+    /// The session filed under `record`: its [`State::navigation_key`].
+    pub fn by_record(&self, record: &str) -> Option<u64> {
+        self.sessions
+            .values()
+            .find(|held| held.state.navigation_key().as_deref() == Some(record))
+            .map(|held| held.state.id)
     }
 
     /// Session `id` as it stands, for a window about to show it. Its events
@@ -1000,6 +1009,7 @@ impl Handler for Runtime {
     }
 
     fn label(&mut self, session: u64, labels: Vec<String>) {
+        let labels = label::normalize_all(labels);
         self.emit(session, Event::Labelled(labels));
         self.flush(session);
     }

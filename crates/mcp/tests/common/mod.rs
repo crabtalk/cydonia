@@ -111,10 +111,11 @@ impl Rail {
         ASKED.lock().unwrap().clone()
     }
 
-    fn record(request: Request) {
+    fn record(request: Request) -> Result<(), String> {
         if let Request::Change(change) = request {
             ASKED.lock().unwrap().push(change);
         }
+        Ok(())
     }
 
     pub fn was_asked(&self, change: Change) -> bool {

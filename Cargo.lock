@@ -2899,6 +2899,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "cydonia-server"
+version = "0.2.17"
+dependencies = [
+ "anyhow",
+ "cupola",
+ "cydonia-artifact",
+ "cydonia-mcp",
+ "cydonia-protocol",
+ "cydonia-runtime",
+ "futures",
+ "sha2",
+ "ureq",
+]
+
+[[package]]
 name = "cydonia-skills"
 version = "0.2.17"
 dependencies = [
