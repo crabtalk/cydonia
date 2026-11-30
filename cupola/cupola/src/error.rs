@@ -19,6 +19,14 @@ pub enum Error {
     /// client was closed.
     #[error("closed")]
     Closed,
+    /// The other side was made with another protocol version. Nothing it
+    /// sent over the connection was decoded.
+    #[error("protocol version {theirs} on the other side, {ours} on this one")]
+    Version { ours: u32, theirs: u32 },
+    /// The other side answered a request of a service's operation with the
+    /// response of another.
+    #[error("{0} answered another operation")]
+    Mismatched(String),
     /// The server was started afresh before it answered; the request may or
     /// may not have run on the one before.
     #[error("the server was restarted")]

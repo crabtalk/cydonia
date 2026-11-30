@@ -42,7 +42,7 @@ fn daemon_process() {
     let Some(dir) = std::env::var_os(DAEMON_DIR) else {
         return;
     };
-    let (server, runner) = Server::new();
+    let (server, runner) = Server::new(1);
     Fs::register(&server);
     Exec::register(&server);
     let daemon = Daemon::at(dir);
@@ -117,7 +117,7 @@ fn reconnecting_with_no_daemon_exits_with_its_own_code() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_daemon_outlives_a_proxy_and_takes_the_client_back() {
     let home = Home::new();
-    let (client, _) = Client::new();
+    let (client, _) = Client::new(1);
     let file = home.path().join("note");
 
     let first = Link::open(home.path(), home.start(), &client);
@@ -170,13 +170,13 @@ async fn the_daemon_outlives_a_proxy_and_takes_the_client_back() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_fresh_start_replaces_the_daemon_running() {
     let home = Home::new();
-    let (first_client, _) = Client::new();
+    let (first_client, _) = Client::new(1);
     let first = Link::open(home.path(), home.start(), &first_client);
     let mut command = exec::Command::new("/bin/sh");
     command.args = vec!["-c".into(), "echo $PPID".into()];
     let first_daemon = daemon_pid(&first_client, &command).await;
 
-    let (second_client, _) = Client::new();
+    let (second_client, _) = Client::new(1);
     let second = Link::open(home.path(), home.start(), &second_client);
     let second_daemon = daemon_pid(&second_client, &command).await;
     assert_ne!(first_daemon, second_daemon);
@@ -204,12 +204,12 @@ async fn processes_that_join_are_each_served_by_a_server_of_their_own() {
     let missing = Daemon::at(dir.path()).join().await;
     assert!(missing.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound));
 
-    let (server, runner) = Server::new();
+    let (server, runner) = Server::new(1);
     tokio::spawn(runner);
     let state = dir.path().to_owned();
     tokio::spawn(async move {
         let daemon = Daemon::at(state);
-        let welcomed = daemon.welcome(|local| {
+        let welcomed = daemon.welcome(1, |local| {
             local.register::<Shout, _, _>(|said: String| async move { Ok(said.to_uppercase()) })
         });
         let _ = futures::future::join(daemon.run(&server), welcomed).await;
@@ -225,7 +225,7 @@ async fn processes_that_join_are_each_served_by_a_server_of_their_own() {
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         };
-        let (client, runner) = Client::new();
+        let (client, runner) = Client::new(1);
         tokio::spawn(runner);
         let attached = client.clone();
         tokio::spawn(async move { attached.attach(connection).await });

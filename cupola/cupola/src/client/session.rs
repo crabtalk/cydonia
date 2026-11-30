@@ -20,7 +20,7 @@ use futures::{
     future::{BoxFuture, Either, select},
 };
 
-use crate::{Client, Connection, ping::Ping};
+use crate::{Client, Connection, Error, ping::Ping};
 
 /// Opens tried in a row, after a connection is lost, before the session
 /// gives up. A connection that answers a heartbeat starts the count again.
@@ -106,6 +106,8 @@ struct Served {
     /// `None` when the link was closed for missed heartbeats, or ended
     /// without telling how within a heartbeat timeout.
     exit: Option<Exit>,
+    /// The server speaks another protocol version.
+    refused: Option<Error>,
 }
 
 /// Marks the session disconnected when [`Session::run`] ends or is dropped.
@@ -165,7 +167,8 @@ impl<T: Transport> Session<T> {
 
     /// Opens a connection with [`Mode::Start`] and keeps the client attached
     /// until opening fails three times in a row, answering the last error.
-    /// Fails at once when the first open fails.
+    /// Fails at once when the first open fails, and with
+    /// [`Error::Version`] when the server speaks another protocol version.
     ///
     /// A lost connection is opened again with [`Mode::Reconnect`], and the
     /// client's unacknowledged envelopes are resent over it. When that link
@@ -180,6 +183,9 @@ impl<T: Transport> Session<T> {
         let mut attempts = 0;
         loop {
             let served = self.serve(link).await;
+            if let Some(refused) = served.refused {
+                return Err(refused.into());
+            }
             if served.answered {
                 attempts = 0;
             }
@@ -216,7 +222,12 @@ impl<T: Transport> Session<T> {
         let answered = AtomicBool::new(false);
         let attached = pin!(self.client.attach(connection));
         let beating = pin!(self.beat(&answered));
+        let mut refused = None;
         let told = match select(select(attached, beating), &mut exit).await {
+            Either::Left((Either::Left((Err(error @ Error::Version { .. }), _)), _)) => {
+                refused = Some(error);
+                Some(None)
+            }
             Either::Left((Either::Left(_), _)) => None,
             Either::Left((Either::Right(_), _)) => Some(None),
             Either::Right((exit, _)) => Some(Some(exit)),
@@ -228,6 +239,7 @@ impl<T: Transport> Session<T> {
         Served {
             answered: answered.load(Ordering::SeqCst),
             exit,
+            refused,
         }
     }
 

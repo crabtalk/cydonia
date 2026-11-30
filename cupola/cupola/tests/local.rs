@@ -59,7 +59,7 @@ async fn the_child_carries_envelopes_both_ways() {
         args: Vec::new(),
     });
     let link = local.open(Mode::Start).await.unwrap();
-    let (client, runner) = Client::new();
+    let (client, runner) = Client::new(1);
     tokio::spawn(runner);
     client.register::<Ping, _, _>(|()| async { Ok(()) });
     let attached = client.clone();

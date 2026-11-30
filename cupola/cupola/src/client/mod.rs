@@ -27,11 +27,12 @@ pub struct Client {
 }
 
 impl Client {
-    /// Requests from the server are answered only while the runner is
-    /// polled; it completes once every [`Client`] clone and every [`Handle`]
+    /// A client speaking the embedder's protocol `version`: attaching to a
+    /// server of another fails with [`Error::Version`]. Requests from the
+    /// server are answered only while the runner is polled; it completes once every [`Client`] clone and every [`Handle`]
     /// from them is dropped.
-    pub fn new() -> (Self, Runner) {
-        let (endpoint, runner) = Endpoint::new();
+    pub fn new(version: u32) -> (Self, Runner) {
+        let (endpoint, runner) = Endpoint::new(version);
         (Self { endpoint }, runner)
     }
 
@@ -60,7 +61,8 @@ impl Client {
         self.endpoint.emitter()
     }
 
-    /// Exchanges envelopes over `connection` until it ends.
+    /// Exchanges envelopes over `connection` until it ends, once the server
+    /// has said it speaks this client's version.
     pub async fn attach(&self, connection: Connection) -> Result<(), Error> {
         self.endpoint.attach(connection).await
     }

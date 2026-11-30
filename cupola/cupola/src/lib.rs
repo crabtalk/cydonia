@@ -3,7 +3,8 @@
 //! The core carries [`wire::Envelope`]s: an id, the highest id received from
 //! the peer, a service name and an opaque payload. What a payload means is
 //! the business of a [`Service`], which names its own request, response and
-//! event types. A [`Server`] and a [`Client`] alike register a handler per
+//! event types; [`service!`] defines one, with a typed client and a handler
+//! trait. A [`Server`] and a [`Client`] alike register a handler per
 //! service they answer, hand out a typed [`Handle`] per service the other
 //! side answers, and push events through an [`Emitter`]. Cupola's own
 //! services, which a server answers, are [`fs::Fs`] and [`exec::Exec`].
@@ -12,7 +13,9 @@
 //! envelope the peer has not acknowledged, and sends them again, in order,
 //! when a new connection is attached. An envelope whose id is not above the
 //! highest one received is dropped on arrival. Both sides outlive any one
-//! connection.
+//! connection. Each side is made with the embedder's protocol version; the
+//! two write it as a [`wire::Hello`] when a connection starts, and a side of
+//! another version fails the attachment with [`Error::Version`].
 //!
 //! On Unix, a server runs as a [`daemon::Daemon`], reached through a
 //! [`proxy`] on its stdio, which [`client::ssh::Remote`] starts over the
@@ -56,3 +59,6 @@ pub use error::Error;
 pub use runner::{Runner, Spawner};
 pub use server::Server;
 pub use service::Service;
+
+#[doc(hidden)]
+pub use anyhow::Result as __Result;

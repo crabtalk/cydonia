@@ -111,7 +111,7 @@ impl Transport for Mock {
 
 /// A server answering [`Echo`] with `answer`.
 fn server(answer: fn(String) -> BoxFuture<'static, String>) -> Server {
-    let (server, runner) = Server::new();
+    let (server, runner) = Server::new(1);
     tokio::spawn(runner);
     server.register::<Echo, _, _>(move |text| answer(text).map(Ok));
     server
@@ -127,7 +127,7 @@ fn never(_: String) -> BoxFuture<'static, String> {
 
 /// Runs a session over `mock`, with its statuses from before it started.
 fn start(mock: Mock) -> (Arc<Session<Mock>>, Statuses, JoinHandle<anyhow::Error>) {
-    start_with(Client::new().0, mock)
+    start_with(Client::new(1).0, mock)
 }
 
 /// [`start`], attaching `client`.
@@ -244,7 +244,7 @@ async fn no_daemon_ends_the_processes_of_the_old_one() {
     use cupola::exec::{Command, Exec, Output};
 
     fn exec_server() -> Server {
-        let (server, runner) = Server::new();
+        let (server, runner) = Server::new(1);
         tokio::spawn(runner);
         Exec::register(&server);
         server
@@ -334,7 +334,7 @@ async fn an_answer_for_the_old_server_is_never_sent_to_a_fresh_one() {
         (Some(old_entered), old_gate),
         (None, new_gate),
     ])));
-    let (client, runner) = Client::new();
+    let (client, runner) = Client::new(1);
     tokio::spawn(runner);
     client.register::<Gated, _, _>(move |()| {
         let (entered, gate) = gates.lock().unwrap().pop_front().unwrap();

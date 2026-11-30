@@ -129,7 +129,7 @@ fn open(path: &Path) -> (Controller<Mock>, Probe) {
 }
 
 fn open_with(path: &Path, refuse: bool) -> (Controller<Mock>, Probe) {
-    let (server, runner) = Server::new();
+    let (server, runner) = Server::new(1);
     tokio::spawn(runner);
     server.register::<Stall, _, _>(|()| futures::future::pending());
     let mock = Mock {
@@ -143,7 +143,7 @@ fn open_with(path: &Path, refuse: bool) -> (Controller<Mock>, Probe) {
         made: mock.made.clone(),
         wires: mock.wires.clone(),
     };
-    let (controller, runner) = Controller::open(path, mock, HEARTBEAT).unwrap();
+    let (controller, runner) = Controller::open(path, mock, HEARTBEAT, 1).unwrap();
     tokio::spawn(runner);
     (controller, probe)
 }
@@ -275,12 +275,12 @@ async fn a_bad_destination_fails_the_read() {
     let path = dir.path().join("hosts.toml");
     std::fs::write(&path, "[[host]]\nid = 1\ndestination = \"-oEvil\"\n").unwrap();
     let mock = Mock {
-        server: Server::new().0,
+        server: Server::new(1).0,
         refuse: false,
         made: Arc::default(),
         wires: Arc::default(),
     };
-    assert!(Controller::open(&path, mock, HEARTBEAT).is_err());
+    assert!(Controller::open(&path, mock, HEARTBEAT, 1).is_err());
 }
 
 #[tokio::test]

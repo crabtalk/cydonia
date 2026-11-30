@@ -27,7 +27,7 @@ async fn a_written_file_is_read_back_and_listed() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("sub")).unwrap();
     let server = builtin_server();
-    let (client, _) = Client::new();
+    let (client, _) = Client::new(1);
     let _link = attach(&client, &server);
     let fs = client.service::<Fs>();
 
@@ -69,7 +69,7 @@ async fn a_written_file_is_read_back_and_listed() {
 async fn reading_a_missing_file_names_it() {
     let dir = tempfile::tempdir().unwrap();
     let server = builtin_server();
-    let (client, _) = Client::new();
+    let (client, _) = Client::new(1);
     let _link = attach(&client, &server);
 
     let missing = dir.path().join("missing");
@@ -94,7 +94,7 @@ async fn reading_a_missing_file_names_it() {
 async fn a_limited_read_says_whether_it_was_cut() {
     let dir = tempfile::tempdir().unwrap();
     let server = builtin_server();
-    let (client, _) = Client::new();
+    let (client, _) = Client::new(1);
     let _link = attach(&client, &server);
     let fs = client.service::<Fs>();
     let file = dir.path().join("note");
@@ -127,7 +127,7 @@ async fn a_limited_read_says_whether_it_was_cut() {
 async fn a_write_expecting_other_content_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let server = builtin_server();
-    let (client, _) = Client::new();
+    let (client, _) = Client::new(1);
     let _link = attach(&client, &server);
     let fs = client.service::<Fs>();
     let file = dir.path().join("note");
@@ -152,7 +152,7 @@ async fn a_write_expecting_other_content_is_refused() {
 async fn a_write_expecting_no_file_is_refused_when_one_exists() {
     let dir = tempfile::tempdir().unwrap();
     let server = builtin_server();
-    let (client, _) = Client::new();
+    let (client, _) = Client::new(1);
     let _link = attach(&client, &server);
     let fs = client.service::<Fs>();
     let file = dir.path().join("note");
@@ -175,7 +175,7 @@ async fn a_failed_write_leaves_the_file_as_it_was() {
 
     let dir = tempfile::tempdir().unwrap();
     let server = builtin_server();
-    let (client, _) = Client::new();
+    let (client, _) = Client::new(1);
     let _link = attach(&client, &server);
     let fs = client.service::<Fs>();
     let file = dir.path().join("note");
@@ -202,7 +202,7 @@ async fn a_write_keeps_the_file_permissions_and_its_symlink() {
 
     let dir = tempfile::tempdir().unwrap();
     let server = builtin_server();
-    let (client, _) = Client::new();
+    let (client, _) = Client::new(1);
     let _link = attach(&client, &server);
     let fs = client.service::<Fs>();
     let file = dir.path().join("script");

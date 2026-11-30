@@ -12,11 +12,13 @@ pub struct Server {
 }
 
 impl Server {
-    /// A server with [`Ping`] registered. Requests are answered only while
-    /// the runner is polled; it completes once every [`Server`] clone, every
-    /// [`Handle`] from them and every [`Spawner`] from them is dropped.
-    pub fn new() -> (Self, Runner) {
-        let (endpoint, runner) = Endpoint::new();
+    /// A server with [`Ping`] registered, speaking the embedder's protocol
+    /// `version`: a client of another fails to attach with
+    /// [`Error::Version`]. Requests are answered only while the runner is
+    /// polled; it completes once every [`Server`] clone, every [`Handle`]
+    /// from them and every [`Spawner`] from them is dropped.
+    pub fn new(version: u32) -> (Self, Runner) {
+        let (endpoint, runner) = Endpoint::new(version);
         let server = Self { endpoint };
         Ping::register(&server);
         (server, runner)
@@ -48,7 +50,8 @@ impl Server {
         self.endpoint.emitter()
     }
 
-    /// Exchanges envelopes over `connection` until it ends.
+    /// Exchanges envelopes over `connection` until it ends, once the client
+    /// has said it speaks this server's version.
     pub async fn attach(&self, connection: Connection) -> Result<(), Error> {
         self.endpoint.attach(connection).await
     }

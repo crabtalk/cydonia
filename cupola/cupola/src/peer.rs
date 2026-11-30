@@ -15,10 +15,13 @@ use futures::{
 
 use crate::{
     Connection, Error,
-    wire::{Envelope, Kind},
+    wire::{Envelope, Hello, Kind},
 };
 
 pub(crate) struct Peer {
+    /// The embedder's protocol version, exchanged in a [`Hello`] at the
+    /// start of every connection.
+    version: u32,
     state: Mutex<State>,
 }
 
@@ -46,8 +49,9 @@ enum Outgoing {
 }
 
 impl Peer {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(version: u32) -> Self {
         Self {
+            version,
             state: Mutex::new(State::default()),
         }
     }
@@ -89,14 +93,31 @@ impl Peer {
         state.unacked.clear();
     }
 
-    /// Runs `connection` until either stream ends or fails, handing every
-    /// envelope not seen before to `receive`. Attaching while another
-    /// connection is attached stops writing to the earlier one.
+    /// Exchanges [`Hello`]s over `connection`, then runs it until either
+    /// stream ends or fails, handing every envelope not seen before to
+    /// `receive`. A peer of another version fails the attachment with
+    /// [`Error::Version`] before anything it sent is read past its hello.
+    /// Attaching while another connection is attached stops writing to the
+    /// earlier one once the hellos agree.
     pub(crate) async fn attach(
         &self,
         connection: Connection,
         receive: impl Fn(Envelope),
     ) -> Result<(), Error> {
+        let Connection {
+            mut reader,
+            mut writer,
+        } = connection;
+        Hello(self.version).write(&mut writer).await?;
+        let Some(Hello(theirs)) = Hello::read(&mut reader).await? else {
+            return Ok(());
+        };
+        if theirs != self.version {
+            return Err(Error::Version {
+                ours: self.version,
+                theirs,
+            });
+        }
         let (outgoing, mut queue) = mpsc::unbounded();
         let generation = {
             let mut state = self.state();
@@ -111,10 +132,6 @@ impl Peer {
             });
             state.generation
         };
-        let Connection {
-            mut reader,
-            mut writer,
-        } = connection;
 
         let write = async {
             let mut acked = 0;

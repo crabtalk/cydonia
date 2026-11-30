@@ -1,5 +1,6 @@
-//! The frames on the byte stream: a little-endian `u32` length, then a
-//! postcard-encoded [`Envelope`] of that many bytes.
+//! The byte stream: each side's [`Hello`] first, then frames, each a
+//! little-endian `u32` length and a postcard-encoded [`Envelope`] of that
+//! many bytes.
 
 use std::io;
 
@@ -15,6 +16,11 @@ pub const MAX_FRAME: u32 = 64 << 20;
 /// postcard varints of at most 10 bytes for the id, `ack_id`, a response's
 /// `to` and the two lengths, and 5 for the kind's tag.
 const OVERHEAD: usize = 5 * 10 + 5;
+
+/// What each side writes first on a connection: the embedder's protocol
+/// version, a little-endian `u32`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hello(pub u32);
 
 /// One message between a client and a server, either way.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,16 +86,9 @@ impl Envelope {
     /// The next envelope on the stream, or `None` when the stream ends
     /// between frames.
     pub async fn read(reader: &mut (impl AsyncRead + Unpin)) -> Result<Option<Self>, Error> {
-        let mut prefix = [0; 4];
-        let mut filled = 0;
-        while filled < prefix.len() {
-            match reader.read(&mut prefix[filled..]).await? {
-                0 if filled == 0 => return Ok(None),
-                0 => return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into()),
-                n => filled += n,
-            }
-        }
-        let len = u32::from_le_bytes(prefix);
+        let Some(len) = read_u32(reader).await? else {
+            return Ok(None);
+        };
         if len > MAX_FRAME {
             return Err(Error::Oversized(len as usize));
         }
@@ -110,4 +109,33 @@ impl Envelope {
         writer.flush().await?;
         Ok(())
     }
+}
+
+impl Hello {
+    /// The other side's hello, or `None` when the stream ends before it.
+    pub async fn read(reader: &mut (impl AsyncRead + Unpin)) -> Result<Option<Self>, Error> {
+        Ok(read_u32(reader).await?.map(Self))
+    }
+
+    /// Writes the hello and flushes.
+    pub async fn write(self, writer: &mut (impl AsyncWrite + Unpin)) -> Result<(), Error> {
+        writer.write_all(&self.0.to_le_bytes()).await?;
+        writer.flush().await?;
+        Ok(())
+    }
+}
+
+/// A little-endian `u32`, or `None` when the stream ends before its first
+/// byte.
+async fn read_u32(reader: &mut (impl AsyncRead + Unpin)) -> Result<Option<u32>, Error> {
+    let mut bytes = [0; 4];
+    let mut filled = 0;
+    while filled < bytes.len() {
+        match reader.read(&mut bytes[filled..]).await? {
+            0 if filled == 0 => return Ok(None),
+            0 => return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into()),
+            n => filled += n,
+        }
+    }
+    Ok(Some(u32::from_le_bytes(bytes)))
 }

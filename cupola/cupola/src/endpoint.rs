@@ -91,13 +91,14 @@ pub struct Events<S> {
 
 impl Endpoint {
     /// Handlers run on the runner; it completes once the endpoint and every
-    /// [`Spawner`] from it are dropped.
-    pub(crate) fn new() -> (Arc<Self>, Runner) {
+    /// [`Spawner`] from it are dropped. `version` is the embedder's protocol
+    /// version: a connection to a side of another one is refused.
+    pub(crate) fn new(version: u32) -> (Arc<Self>, Runner) {
         let (spawner, runner) = Runner::new();
         let endpoint = Self {
             subscribers: Mutex::default(),
             calls: Mutex::default(),
-            peer: Peer::new(),
+            peer: Peer::new(version),
             handlers: Mutex::default(),
             spawner,
         };
@@ -369,7 +370,9 @@ impl<S> Clone for Handle<S> {
 
 impl<S: Service> Emitter<S> {
     /// Queues `event` for the other side, written now if a connection is
-    /// attached and resent like any envelope.
+    /// attached and resent like any envelope. Envelopes reach the other side
+    /// in the order they were queued: an event emitted while a request's
+    /// handler runs reaches it before that request's answer.
     pub fn emit(&self, event: &S::Event) -> Result<(), Error> {
         let endpoint = self.endpoint.upgrade().ok_or(Error::Closed)?;
         let payload = postcard::to_allocvec(event).map_err(Error::Encode)?;

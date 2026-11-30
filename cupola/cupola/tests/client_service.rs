@@ -43,13 +43,13 @@ impl Service for Unregistered {
 }
 
 fn server() -> Server {
-    let (server, runner) = Server::new();
+    let (server, runner) = Server::new(1);
     tokio::spawn(runner);
     server
 }
 
 fn shouting_client() -> Client {
-    let (client, runner) = Client::new();
+    let (client, runner) = Client::new(1);
     tokio::spawn(runner);
     client.register::<Shout, _, _>(|ask| async move {
         match ask {

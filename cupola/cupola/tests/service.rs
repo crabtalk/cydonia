@@ -40,7 +40,7 @@ impl Service for Unregistered {
 }
 
 fn echo_server() -> Server {
-    let (server, runner) = Server::new();
+    let (server, runner) = Server::new(1);
     tokio::spawn(runner);
     server.register::<Echo, _, _>(|ask| async move {
         match ask {
@@ -55,7 +55,7 @@ fn echo_server() -> Server {
 #[tokio::test]
 async fn a_request_gets_its_response() {
     let server = echo_server();
-    let (client, _) = Client::new();
+    let (client, _) = Client::new(1);
     let _link = attach(&client, &server);
 
     let echo = client.service::<Echo>();
@@ -66,7 +66,7 @@ async fn a_request_gets_its_response() {
 #[tokio::test]
 async fn concurrent_requests_get_their_own_responses() {
     let server = echo_server();
-    let (client, _) = Client::new();
+    let (client, _) = Client::new(1);
     let _link = attach(&client, &server);
 
     let echo = client.service::<Echo>();
@@ -82,7 +82,7 @@ async fn concurrent_requests_get_their_own_responses() {
 #[tokio::test]
 async fn a_handler_error_reaches_the_client() {
     let server = echo_server();
-    let (client, _) = Client::new();
+    let (client, _) = Client::new(1);
     let _link = attach(&client, &server);
 
     let error = client
@@ -102,7 +102,7 @@ async fn a_handler_error_reaches_the_client() {
 #[tokio::test]
 async fn a_service_the_server_lacks_is_named() {
     let server = echo_server();
-    let (client, _) = Client::new();
+    let (client, _) = Client::new(1);
     let _link = attach(&client, &server);
 
     let error = client
@@ -116,7 +116,7 @@ async fn a_service_the_server_lacks_is_named() {
 #[tokio::test]
 async fn events_reach_every_subscriber() {
     let server = echo_server();
-    let (client, _) = Client::new();
+    let (client, _) = Client::new(1);
     let _link = attach(&client, &server);
 
     let echo = client.service::<Echo>();
@@ -135,7 +135,7 @@ async fn events_reach_every_subscriber() {
 #[tokio::test]
 async fn a_request_made_while_detached_goes_out_on_attach() {
     let server = echo_server();
-    let (client, _) = Client::new();
+    let (client, _) = Client::new(1);
 
     let echo = client.service::<Echo>();
     let answer = tokio::spawn(async move { echo.request(&Ask::Echo("later".into())).await });
@@ -149,7 +149,7 @@ async fn a_request_made_while_detached_goes_out_on_attach() {
 
 #[tokio::test]
 async fn a_response_lost_to_a_cut_link_is_resent_once_on_reattach() {
-    let (server, runner) = Server::new();
+    let (server, runner) = Server::new(1);
     tokio::spawn(runner);
     let calls = Arc::new(AtomicUsize::new(0));
     let (entered, handler_entered) = oneshot::channel::<()>();
@@ -172,7 +172,7 @@ async fn a_response_lost_to_a_cut_link_is_resent_once_on_reattach() {
             }
         }
     });
-    let (client, _) = Client::new();
+    let (client, _) = Client::new(1);
     let (wire, client_side, server_side) = attach(&client, &server);
 
     let echo = client.service::<Echo>();
@@ -197,7 +197,7 @@ async fn a_response_lost_to_a_cut_link_is_resent_once_on_reattach() {
 #[tokio::test]
 async fn a_request_over_the_frame_limit_is_refused_and_the_link_carries_on() {
     let server = echo_server();
-    let (client, _) = Client::new();
+    let (client, _) = Client::new(1);
     let _link = attach(&client, &server);
 
     let echo = client.service::<Echo>();
@@ -211,7 +211,7 @@ async fn a_request_over_the_frame_limit_is_refused_and_the_link_carries_on() {
 #[tokio::test]
 async fn a_response_over_the_frame_limit_arrives_as_a_failure() {
     let server = echo_server();
-    let (client, _) = Client::new();
+    let (client, _) = Client::new(1);
     let _link = attach(&client, &server);
 
     let echo = client.service::<Echo>();

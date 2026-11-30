@@ -35,7 +35,7 @@ async fn finish(mut process: Process) -> (Vec<u8>, Vec<u8>, Option<i32>) {
 async fn a_program_gets_stdin_and_reports_stdout_stderr_and_exit() {
     let dir = tempfile::tempdir().unwrap();
     let server = builtin_server();
-    let (client, _) = Client::new();
+    let (client, _) = Client::new(1);
     let _link = attach(&client, &server);
 
     let mut command =
@@ -58,7 +58,7 @@ async fn a_program_gets_stdin_and_reports_stdout_stderr_and_exit() {
 #[tokio::test]
 async fn processes_at_once_keep_their_own_output() {
     let server = builtin_server();
-    let (client, _) = Client::new();
+    let (client, _) = Client::new(1);
     let _link = attach(&client, &server);
     let exec = client.service::<Exec>();
 
@@ -78,7 +78,7 @@ async fn processes_at_once_keep_their_own_output() {
 #[tokio::test]
 async fn a_killed_process_exits_without_a_code() {
     let server = builtin_server();
-    let (client, _) = Client::new();
+    let (client, _) = Client::new(1);
     let _link = attach(&client, &server);
 
     let process = client
@@ -94,7 +94,7 @@ async fn a_killed_process_exits_without_a_code() {
 #[tokio::test]
 async fn a_program_that_cannot_start_is_an_error() {
     let server = builtin_server();
-    let (client, _) = Client::new();
+    let (client, _) = Client::new(1);
     let _link = attach(&client, &server);
 
     let error = client
@@ -112,7 +112,7 @@ async fn a_program_that_cannot_start_is_an_error() {
 #[tokio::test]
 async fn an_input_writes_while_its_process_streams_elsewhere() {
     let server = builtin_server();
-    let (client, _) = Client::new();
+    let (client, _) = Client::new(1);
     let _link = attach(&client, &server);
 
     let process = client.service::<Exec>().start(&shell("cat")).await.unwrap();

@@ -66,12 +66,12 @@ impl Daemon {
 
     /// Serves every process on this machine that [`Daemon::join`]s, until
     /// accepting a connection fails. Each connection gets a [`Server`] of its
-    /// own, with the services `serve` registers on it, for as long as it
-    /// lasts; a connection is never attached again.
+    /// own, speaking protocol `version`, with the services `serve` registers
+    /// on it, for as long as it lasts; a connection is never attached again.
     ///
     /// Creates the directory, then binds the local socket, replacing a file
     /// left at its path.
-    pub async fn welcome(&self, serve: impl Fn(&Server)) -> io::Result<()> {
+    pub async fn welcome(&self, version: u32, serve: impl Fn(&Server)) -> io::Result<()> {
         if let Some(dir) = self.local.parent() {
             fs::create_dir_all(dir)?;
         }
@@ -82,7 +82,7 @@ impl Daemon {
             futures::select! {
                 accepted = listener.accept().fuse() => {
                     let (stream, _) = accepted?;
-                    let (server, runner) = Server::new();
+                    let (server, runner) = Server::new(version);
                     serve(&server);
                     let attached = async move {
                         let _ = server.attach(Connection::new(stream.clone(), stream)).await;

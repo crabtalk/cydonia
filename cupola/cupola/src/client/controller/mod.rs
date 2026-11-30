@@ -84,6 +84,7 @@ struct Inner<C: Connector> {
     watch: Mutex<Watch>,
     connector: C,
     heartbeat: Heartbeat,
+    version: u32,
     spawner: Spawner,
 }
 
@@ -137,12 +138,14 @@ impl<D: Delegate> Transport for Route<D> {
 
 impl<C: Connector> Controller<C> {
     /// A controller over the hosts saved at `path`, which every change to
-    /// them replaces whole. Sessions run only while the runner is polled; it
-    /// completes once every clone of the controller is dropped.
+    /// them replaces whole, whose clients speak protocol `version`. Sessions
+    /// run only while the runner is polled; it completes once every clone of
+    /// the controller is dropped.
     pub fn open(
         path: impl Into<PathBuf>,
         connector: C,
         heartbeat: Heartbeat,
+        version: u32,
     ) -> anyhow::Result<(Self, Runner)> {
         let hosts = Hosts::load(path.into())?;
         let (spawner, runner) = Runner::new();
@@ -155,6 +158,7 @@ impl<C: Connector> Controller<C> {
             }),
             connector,
             heartbeat,
+            version,
             spawner,
         };
         Ok((
@@ -216,7 +220,7 @@ impl<C: Connector> Controller<C> {
             .reach()
             .clone();
         let transport = self.inner.connector.transport(&reach)?;
-        let (client, handlers) = Client::new();
+        let (client, handlers) = Client::new(self.inner.version);
         self.inner.connector.serve(&client);
         let session = Session::with_heartbeat(client.clone(), transport, self.inner.heartbeat);
         let session = Arc::new(session);
