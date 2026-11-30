@@ -34,11 +34,11 @@ pub(crate) enum Sent {
 }
 
 /// Where the cards go.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum To {
     Session(u64),
-    /// A new session, on the agent [`New::Session`] names.
-    New(Option<usize>),
+    /// A new session, as the agent [`New::Session`] names.
+    New(Option<SharedString>),
 }
 
 impl BoardView {
@@ -151,7 +151,7 @@ impl BoardView {
                 let icon = session_icon(&chat.entry.name, workspace);
                 menu::row::<Self>(
                     Item::action(chat.label()).with_icon(icon),
-                    move |this, _, cx| this.send(&on, &sent, to, cx),
+                    move |this, _, cx| this.send(&on, &sent, to.clone(), cx),
                 )
             };
             let recent = workspace
@@ -168,13 +168,13 @@ impl BoardView {
                 .unwrap_or_default();
             let offered = new::Offered {
                 kinds: Vec::new(),
-                ..new::offered(workspace)
+                ..new::offered(workspace, Some(workspace.path_of(this.board.project)))
             };
             let fresh = new::rows(offered, |kind| {
                 let (on, sent) = (on.clone(), sent.clone());
                 Box::new(move |this: &mut Self, _, cx| {
-                    if let New::Session(at) = kind {
-                        this.send(&on, &sent, To::New(at), cx);
+                    if let New::Session(at) = &kind {
+                        this.send(&on, &sent, To::New(at.clone()), cx);
                     }
                 })
             });
@@ -198,12 +198,13 @@ impl BoardView {
                     id
                 }
                 To::New(at) => {
-                    let (Some(ix), Some(agent)) =
-                        (workspace.project_ix(project), workspace.agent_at(at, cx))
-                    else {
-                        return;
-                    };
-                    let Some(id) = workspace.new_session_in(ix, agent, Some(text), true, cx) else {
+                    let identity = at.map(String::from).or_else(|| {
+                        let home = workspace.path_of(project).to_path_buf();
+                        Some(workspace.identity_for(&home, cx)?.id.clone())
+                    });
+                    let Some(id) = identity.and_then(|identity| {
+                        workspace.new_session_as(&identity, Some(text), None, true, cx)
+                    }) else {
                         return;
                     };
                     id

@@ -137,11 +137,6 @@ What the file view's Open button, and a picture's, open in outside the app.
 `app` is the one the main button uses, unset being the system's default;
 `hidden` are the applications left out of its `▾` menu.
 
-## `[article_session]`
-
-The agent, mode and options an article's session opens with. It is written when
-you pick them on an article's composer before its first send.
-
 ## `[shortcuts]`
 
 ```toml

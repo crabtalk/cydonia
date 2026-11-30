@@ -482,21 +482,6 @@ impl ChatSession {
         }
     }
 
-    /// [`Self::connect`] under the article `article` — see
-    /// [`Record::article`].
-    pub fn connect_article(
-        id: u64,
-        entry: settings::Agent,
-        cwd: PathBuf,
-        article: String,
-        choices: Choices,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let mut chat = Self::open(id, entry, cwd, None, choices, Mode::Gui, cx);
-        chat.article = Some(article);
-        chat
-    }
-
     /// A session read back from disk. It starts idle — a launch must not spawn
     /// an agent per session — and reconnects when it is brought to the front,
     /// or when something is sent to it.

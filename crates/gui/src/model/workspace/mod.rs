@@ -59,7 +59,7 @@ mod identities;
 mod labels;
 mod spaces;
 mod tabs;
-pub use sessions::ArticleChange;
+pub use sessions::AgentChoice;
 pub use spaces::{Entry, Member, Showing, Space};
 pub use tabs::{Opening, Slot};
 mod order;
@@ -593,15 +593,6 @@ impl Workspace {
             .and_then(|chat| self.agent_for(&chat.entry))
             .or_else(|| self.settings.agents.first())
             .cloned()
-    }
-
-    /// The agent at `at` in the settings, or the preferred one where `at` is
-    /// `None` — what a "New session" choice names.
-    pub fn agent_at(&self, at: Option<usize>, cx: &App) -> Option<settings::Agent> {
-        match at {
-            Some(at) => self.settings.agents.get(at).cloned(),
-            None => self.preferred_agent(cx),
-        }
     }
 
     /// The configured agents as the tools offer them.

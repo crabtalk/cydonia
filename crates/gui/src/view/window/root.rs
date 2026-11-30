@@ -118,7 +118,7 @@ actions!(
     cydonia,
     [
         NewSession,
-        NewSessionNext,
+        ChooseAgent,
         NewBoard,
         NewArticle,
         NewCanvas,
@@ -148,18 +148,6 @@ actions!(
         WhatsNew
     ]
 );
-
-/// File › New Session With: a session on the agent it names. By name, because
-/// that is what the menu was built from — an index would open the wrong agent
-/// the moment one was installed ahead of it and the bar not yet rebuilt.
-///
-/// No JSON: the menu is the only thing that dispatches it, and nobody writes
-/// an agent's name into a keymap.
-#[derive(Clone, Debug, PartialEq, gpui::Action)]
-#[action(namespace = cydonia, no_json)]
-pub struct NewSessionWith {
-    pub agent: String,
-}
 
 /// Start a session as the agent identity `identity` names, in the focused
 /// pane. Dispatched by the File menu, and so by the palette.
@@ -1264,83 +1252,32 @@ impl Cydonia {
         }
     }
 
-    /// Open a session on whichever agent the last one ran on, or on the first
-    /// one configured, where the focus is — see [`Cydonia::land_session`].
-    ///
-    /// With none configured there is nothing to open a session *on*. A fresh
-    /// install names no agent — see
-    /// [`crate::model::settings::Settings::default`] — so this is where most
-    /// people meet the feature: the notice it raises offers the section that
-    /// installs one, the same place the composer's own `Install an agent…`
-    /// goes.
+    /// Start a session as the agent [`Workspace::session_identity`] resolves,
+    /// where the focus is — see [`Cydonia::land_session`]. With no agent, the
+    /// New agent form on the focused project and an installed program; with
+    /// no program installed either, the notice that offers the install.
     pub(crate) fn new_session_action(
         &mut self,
         _: &NewSession,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let identity = self
-            .workspace
-            .read(cx)
-            .active_session(cx)
-            .and_then(|chat| chat.identity.clone())
-            .filter(|id| self.workspace.read(cx).identity(id).is_some());
-        if let Some(identity) = identity {
-            self.new_session_as(&identity, None, window, cx);
-            return;
-        }
-        let Some(agent) = self.workspace.read(cx).preferred_agent(cx) else {
-            // Nothing to open one on: the window says so and offers the
-            // install, rather than jumping to Settings on its own.
-            return self.no_agent(window, cx);
-        };
-        let id = self
-            .workspace
-            .update(cx, |workspace, cx| workspace.new_session(agent, None, cx));
-        if let Some(id) = id {
-            self.land_session(id, window, cx);
-        }
-    }
-
-    /// Open a session on the agent the menu named, if it is still installed.
-    pub(crate) fn new_session_with_action(
-        &mut self,
-        action: &NewSessionWith,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let at = self
-            .workspace
-            .read(cx)
-            .settings
-            .agents
-            .iter()
-            .position(|agent| agent.name == action.agent);
-        if let Some(at) = at {
-            self.pick_agent(at, window, cx);
-        }
-    }
-
-    /// Open a session on the agent after the one ⌘N would pick, wrapping — with
-    /// two installed, that is always the other one.
-    ///
-    /// With none installed it is ⌘N, which is what says so.
-    pub(crate) fn new_session_next_action(
-        &mut self,
-        _: &NewSessionNext,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
         let workspace = self.workspace.read(cx);
-        let agents = &workspace.settings.agents;
-        if agents.is_empty() {
-            return self.new_session_action(&NewSession, window, cx);
+        let identity = workspace
+            .session_identity(cx)
+            .map(|identity| identity.id.clone());
+        let installed = !workspace.settings.agents.is_empty();
+        match identity {
+            Some(identity) => self.new_session_as(&identity, None, window, cx),
+            None if installed => {
+                let new = EditAgent {
+                    id: None,
+                    from: None,
+                };
+                self.edit_agent_action(&new, window, cx)
+            }
+            None => self.no_agent(window, cx),
         }
-        let at = workspace
-            .preferred_agent(cx)
-            .and_then(|preferred| agents.iter().position(|agent| agent.name == preferred.name))
-            .map_or(0, |ix| (ix + 1) % agents.len());
-        self.pick_agent(at, window, cx);
     }
 
     /// Copy what the transcript has selected. Bound app-wide and reached only

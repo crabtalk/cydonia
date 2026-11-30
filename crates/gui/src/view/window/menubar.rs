@@ -28,10 +28,10 @@ use crate::{
         article::{ToggleOutline, TogglePlainText},
         keymap,
         window::root::{
-            CloseProject, Cydonia, EditAgent, ImportCanvas, InstallApp, LoadApp, NewArticle,
-            NewBoard, NewCanvas, NewDesign, NewSession, NewSessionAs, NewSessionNext,
-            NewSessionWith, NewTable, NextEntry, OpenProject, OpenSettings, PrevEntry,
-            ToggleChanges, ToggleSidebar, ToggleTerminal, WhatsNew,
+            ChooseAgent, CloseProject, Cydonia, EditAgent, ImportCanvas, InstallApp, LoadApp,
+            NewArticle, NewBoard, NewCanvas, NewDesign, NewSession, NewSessionAs, NewTable,
+            NextEntry, OpenProject, OpenSettings, PrevEntry, ToggleChanges, ToggleSidebar,
+            ToggleTerminal, WhatsNew,
         },
     },
 };
@@ -46,6 +46,9 @@ use bezel::{
 
 /// Whether the tree hangs on the system bar.
 const NATIVE: bool = cfg!(target_os = "macos");
+
+/// File's submenu of agents to start a session as.
+pub(crate) const NEW_SESSION_AS: &str = "New Session As";
 
 actions!(
     cydonia,
@@ -259,53 +262,33 @@ fn menus(cx: &App) -> Vec<Menu> {
 /// off `settings.toml` rather than the workspace, which at launch has no window
 /// yet to be read from.
 fn file_menu() -> Vec<MenuItem> {
-    let (agents, developer, sessions) = settings::load()
-        .map(|settings| {
-            (
-                settings.agents,
-                settings.developer_mode,
-                settings.features.sessions,
-            )
-        })
+    let (developer, sessions) = settings::load()
+        .map(|settings| (settings.developer_mode, settings.features.sessions))
         .unwrap_or_default();
     let mut file = vec![MenuItem::action("New Session", NewSession)];
-    if agents.len() > 1 {
-        file.push(MenuItem::submenu(Menu::new("New Session With").items(
-            agents.into_iter().map(|agent| {
-                MenuItem::action(agent.name.clone(), NewSessionWith { agent: agent.name })
-            }),
-        )));
-        file.push(MenuItem::action(
-            "New Session on Next Agent",
-            NewSessionNext,
-        ));
-    }
-    // One row an agent, by name: the File menu is where the palette finds them.
-    let mut identities = match sessions {
-        true => <identity::Shelf as identity::Store>::all(),
-        false => Vec::new(),
-    };
-    identities.sort_by_key(|identity| identity.name.to_lowercase());
-    if !identities.is_empty() {
-        file.push(MenuItem::submenu(Menu::new("New Session As").items(
-            identities.into_iter().map(|identity| {
-                MenuItem::action(
-                    identity.name,
-                    NewSessionAs {
-                        identity: identity.id,
-                    },
-                )
-            }),
-        )));
-    }
+    // One row an agent, by name, and the way to make one last: the File menu
+    // is where the palette finds them, as a page of their own.
     if sessions {
-        file.push(MenuItem::action(
-            "New Agent…",
-            EditAgent {
-                id: None,
-                from: None,
-            },
-        ));
+        let mut identities = <identity::Shelf as identity::Store>::all();
+        identities.sort_by_key(|identity| identity.name.to_lowercase());
+        let rows = identities.into_iter().map(|identity| {
+            MenuItem::action(
+                identity.name,
+                NewSessionAs {
+                    identity: identity.id,
+                },
+            )
+        });
+        file.push(MenuItem::submenu(Menu::new(NEW_SESSION_AS).items(
+            rows.chain([MenuItem::action(
+                "New Agent…",
+                EditAgent {
+                    id: None,
+                    from: None,
+                },
+            )]),
+        )));
+        file.push(MenuItem::action("Choose Agent…", ChooseAgent));
     }
     file.extend([
         MenuItem::action("New Tab", crate::view::modals::palette::NewTab),
@@ -412,8 +395,7 @@ impl Cydonia {
                     })
                     .when(sessions, |root| {
                         root.on_action(cx.listener(Self::new_session_action))
-                            .on_action(cx.listener(Self::new_session_with_action))
-                            .on_action(cx.listener(Self::new_session_next_action))
+                            .on_action(cx.listener(Self::choose_agent_action))
                     })
                     .when(boards, |root| {
                         root.on_action(cx.listener(Self::new_board_action))
@@ -479,11 +461,33 @@ pub(crate) struct Command {
     pub name: gpui::SharedString,
     /// The menu it sits in, outermost first.
     pub menu: gpui::SharedString,
-    pub action: Box<dyn gpui::Action>,
+    pub run: Run,
     pub shortcut: Option<gpui::SharedString>,
     /// The keys of its first chord, when it is bound to a single chord, as
     /// [`chord_keys`] names them.
     pub keys: Option<Vec<String>>,
+}
+
+/// What picking a [`Command`] does.
+pub(crate) enum Run {
+    Action(Box<dyn gpui::Action>),
+    /// A submenu: the commands it holds that can run.
+    Page(Vec<Command>),
+}
+
+impl Clone for Command {
+    fn clone(&self) -> Self {
+        Self {
+            name: self.name.clone(),
+            menu: self.menu.clone(),
+            run: match &self.run {
+                Run::Action(action) => Run::Action(action.boxed_clone()),
+                Run::Page(commands) => Run::Page(commands.clone()),
+            },
+            shortcut: self.shortcut.clone(),
+            keys: self.keys.clone(),
+        }
+    }
 }
 
 impl Command {
@@ -493,7 +497,8 @@ impl Command {
     }
 }
 
-/// Every item of the tree the focused surface can run, in menu order.
+/// Every item of the tree the focused surface can run, in menu order. A
+/// submenu inside a menu is one command, holding what it can run.
 pub(crate) fn commands(window: &Window, cx: &App) -> Vec<Command> {
     fn walk(menu: OwnedMenu, path: &str, window: &Window, cx: &App, out: &mut Vec<Command>) {
         let path = match path {
@@ -502,7 +507,20 @@ pub(crate) fn commands(window: &Window, cx: &App) -> Vec<Command> {
         };
         for item in menu.items {
             match item {
-                OwnedMenuItem::Submenu(menu) => walk(menu, &path, window, cx, out),
+                OwnedMenuItem::Submenu(menu) => {
+                    let name = menu.name.clone();
+                    let mut held = Vec::new();
+                    walk(menu, &path, window, cx, &mut held);
+                    if !held.is_empty() {
+                        out.push(Command {
+                            name,
+                            menu: path.clone().into(),
+                            run: Run::Page(held),
+                            shortcut: None,
+                            keys: None,
+                        });
+                    }
+                }
                 OwnedMenuItem::Action { name, action, .. } => {
                     if !window.is_action_available(&*action, cx) {
                         continue;
@@ -519,7 +537,7 @@ pub(crate) fn commands(window: &Window, cx: &App) -> Vec<Command> {
                         name: name.into(),
                         menu: path.clone().into(),
                         shortcut: bezel::ui::keys::shortcut(&*action, window, cx),
-                        action,
+                        run: Run::Action(action),
                         keys,
                     });
                 }

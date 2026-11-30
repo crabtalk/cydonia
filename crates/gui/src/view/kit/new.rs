@@ -1,4 +1,4 @@
-//! The "New …" choices a project offers: a session on each agent, a board, an
+//! The "New …" choices a project offers: a session as each agent, a board, an
 //! article, a canvas, a design or a table.
 
 use crate::{
@@ -10,18 +10,20 @@ use crate::{
 };
 use artifact::kind::Kind;
 use bezel::{
-    gpui::{Context, Window},
+    gpui::{Context, SharedString, Window},
     ui::{
         icons::{self, Icon},
         menu::Item,
     },
 };
+use std::path::Path;
 
 /// What a "New …" choice makes.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) enum New {
-    /// On the agent at this index of the settings, or on the preferred one.
-    Session(Option<usize>),
+    /// As the agent with this id, or as the one a new session resolves to —
+    /// see [`Workspace::session_identity`].
+    Session(Option<SharedString>),
     Board,
     Article,
     Canvas,
@@ -30,7 +32,7 @@ pub(crate) enum New {
 }
 
 impl New {
-    pub(crate) fn label(self) -> &'static str {
+    pub(crate) fn label(&self) -> &'static str {
         match self {
             Self::Session(_) => "New session",
             Self::Board => "New board",
@@ -41,7 +43,7 @@ impl New {
         }
     }
 
-    pub(crate) fn icon(self) -> Icon {
+    pub(crate) fn icon(&self) -> Icon {
         match self {
             Self::Session(_) => icons::social::MessageCirclePlus.into(),
             Self::Board => icons::development::SquareKanban.into(),
@@ -56,23 +58,25 @@ impl New {
 /// What `workspace` offers to make, in menu order.
 pub(crate) struct Offered {
     pub(crate) sessions: bool,
-    /// The agents a session can open on, by name and mark.
-    pub(crate) agents: Vec<(String, Icon)>,
+    /// The agents a session can start as: id, name and mark.
+    pub(crate) agents: Vec<(SharedString, String, Icon)>,
     /// The project entry types that are switched on.
     pub(crate) kinds: Vec<New>,
 }
 
-pub(crate) fn offered(workspace: &Workspace) -> Offered {
+/// What `workspace` offers to make, the agents whose workspace is `home`
+/// first.
+pub(crate) fn offered(workspace: &Workspace, home: Option<&Path>) -> Offered {
     let features = &workspace.settings.features;
-    let agents = workspace
-        .settings
-        .agents
-        .iter()
-        .map(|entry| {
+    let mut agents = workspace.listed_identities();
+    agents.sort_by_key(|identity| Some(identity.workspace.as_path()) != home);
+    let agents = agents
+        .into_iter()
+        .map(|identity| {
             let icon = workspace
-                .agent_icon(&entry.name)
+                .identity_icon(identity)
                 .unwrap_or_else(|| icons::social::MessageCircle.into());
-            (entry.name.clone(), icon)
+            (identity.id.clone().into(), identity.name.clone(), icon)
         })
         .collect();
     let kinds = [
@@ -104,11 +108,10 @@ pub(crate) fn rows<V: 'static>(
         let picks = offered
             .agents
             .into_iter()
-            .enumerate()
-            .map(|(at, (name, icon))| {
+            .map(|(id, name, icon)| {
                 menu::row(
                     Item::action(name).with_icon(icon),
-                    act(New::Session(Some(at))),
+                    act(New::Session(Some(id))),
                 )
             })
             .collect();
@@ -125,5 +128,6 @@ fn entry<V: 'static>(
     kind: New,
     act: &impl Fn(New) -> Box<dyn Fn(&mut V, &mut Window, &mut Context<V>)>,
 ) -> (Item, Act<V>) {
-    menu::row(Item::action(kind.label()).with_icon(kind.icon()), act(kind))
+    let item = Item::action(kind.label()).with_icon(kind.icon());
+    menu::row(item, act(kind))
 }

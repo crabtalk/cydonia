@@ -25,8 +25,11 @@ project.
 | Start | Where |
 | --- | --- |
 | **+** on an agent's row | A session as that agent, in its workspace |
-| ⌘N | A session as the agent of the session in front; with none, on the agent last used |
-| ⌥⌘N | A session on the next agent installed |
+| ⌘N | A session as the agent of the session in front; with none, as the agent used last, else the first agent listed |
+| ⌥⌘N | The palette's page of agents, the one ⌘N would start as selected |
+
+With no agent yet, ⌘N opens **New agent** on the focused project and an
+installed program.
 
 For more than one at a time, see [Running several agents](./orchestration.md).
 
@@ -101,18 +104,20 @@ nothing is posted while the app is in front. Turn it off with `notify_turns` in
 ## Agents
 
 An agent is a name for an agent program working in one project, with that
-program's mode and model settings. Make one with **File › New Agent…**, the `+`
-on the sidebar's Agents heading, or **New agent** in Settings › Agents, where
-every agent is listed with **Edit**. **Make agent from this…** on a session's
-`···` makes one from that session's project, program and settings, and the
-session becomes the agent's.
+program's mode and model settings. Make one with **File › New Session As › New
+Agent…**, the `+` on the sidebar's Agents heading, or **New agent** in Settings
+› Agents, where every agent is listed with **Edit**. **Make agent from this…**
+on a session's `···` makes one from that session's project, program and
+settings, and the session becomes the agent's.
 
 The sidebar lists each agent under Agents with its sessions under it, most
 recently used first. The `+` on an agent starts a session as it, and its `···`
 edits, renames or removes it. Drag an agent onto a pane to start a session as it
 there: an edge of the pane opens it beside, the middle stacks it in front.
-**File › New Session As** lists every agent, and so does the palette: picking
-one starts a session as it in the focused pane. A session started any other way stays under its
+**File › New Session As** lists every agent, with **New Agent…** last; picking
+one starts a session as it in the focused pane. In the palette it is a page of
+its own: ⌥⌘N opens it, typing narrows it by name or project, and Esc, or ⌫ in an
+empty search, goes back. A session started before agents stays under its
 project.
 
 - Each agent wears a pixel blob drawn from its id. Click the blob in the editor

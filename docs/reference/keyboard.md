@@ -9,7 +9,7 @@ description: The default chords, and how to change one.
 | --- | --- | --- |
 | Settings… | ⌘, | `open_settings` |
 | New Session | ⌘N | `new_session` |
-| New Session on Next Agent | ⌥⌘N | `new_session_next` |
+| Choose Agent… | ⌥⌘N | `new_session_next` |
 | New Tab | ⌘T | `new_tab` |
 | New Article | ⌘⇧A | `new_article` |
 | New Board | ⌘⇧B | `new_board` |

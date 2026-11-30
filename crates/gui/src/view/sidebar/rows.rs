@@ -1045,7 +1045,7 @@ impl Sidebar {
         };
         let offered = new::Offered {
             sessions: false,
-            ..new::offered(workspace)
+            ..new::offered(workspace, None)
         };
         new::rows(offered, |kind| {
             Box::new(move |this: &mut Cydonia, window, cx| match kind {

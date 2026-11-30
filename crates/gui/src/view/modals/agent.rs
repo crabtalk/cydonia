@@ -329,7 +329,6 @@ impl AgentModal {
                     },
                 );
             }
-            SwitchId::Agent => {}
         }
     }
 

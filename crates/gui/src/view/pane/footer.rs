@@ -299,21 +299,73 @@ impl Tab {
     pub(crate) fn thread_footer(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let path = self.thread_article(cx)?;
         let workspace = self.workspace.read(cx);
-        if !workspace.thread_reachable(&path, cx) {
-            return None;
-        }
-        let session = workspace.article_thread(&path, cx);
         // The article's own measure, not the session's: the article's page and
         // outline keep clear of it.
         let height = self
             .article_shown(cx)
             .map(|view| view.read(cx).composer.clone());
+        if !workspace.thread_reachable(&path, cx) {
+            return workspace
+                .article_wants_agent(&path, cx)
+                .then(|| self.agent_wanted(&path, height, cx));
+        }
+        let session = workspace.article_thread(&path, cx);
         Some(Band::new(self.workspace.clone(), session).render(
             self.composer.clone(),
             self.press(),
             height,
             cx,
         ))
+    }
+
+    /// In the composer's place under an article whose project no agent works
+    /// in: that it has none, and the way to make one — see
+    /// [`Workspace::article_wants_agent`].
+    fn agent_wanted(
+        &self,
+        path: &std::path::Path,
+        height: Option<Rc<Cell<Pixels>>>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let theme = Theme::of(cx).clone();
+        let project = self
+            .workspace
+            .read(cx)
+            .article_cwd(path)
+            .map(|cwd| cwd.shown())
+            .unwrap_or_default();
+        let card = popover::popover_card(&theme)
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(12.))
+            .px(px(14.))
+            .py(px(10.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_style(TextStyle::Body)
+                    .text_color(theme.text_muted)
+                    .child(format!("No agent works in {project}")),
+            )
+            .child(
+                theme
+                    .button(
+                        "New agent…",
+                        ButtonStyle::Prominent,
+                        Some(Fade::new(Painter::of(cx), "article-new-agent")),
+                    )
+                    .id("article-new-agent")
+                    .on_click(|_, window, cx| {
+                        let new = crate::view::window::root::EditAgent {
+                            id: None,
+                            from: None,
+                        };
+                        window.dispatch_action(Box::new(new), cx);
+                    }),
+            );
+        footer(card, height).into_any_element()
     }
 
     /// Session `id`'s transcript, or what stands in for it where there is

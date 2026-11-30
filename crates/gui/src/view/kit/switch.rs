@@ -17,9 +17,6 @@ pub enum SwitchId {
     /// `session/set_config_option`, by the option's own id — which is where
     /// the model lives.
     Config(SharedString),
-    /// The agent an article's session opens on, offered before there is a
-    /// session to switch. Its options are the configured agents by index.
-    Agent,
 }
 
 /// One value a switch can be set to.
