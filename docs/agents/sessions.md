@@ -114,10 +114,11 @@ The sidebar lists each agent under Agents with its sessions under it, most
 recently used first. The `+` on an agent starts a session as it, and its `···`
 edits, renames or removes it. Drag an agent onto a pane to start a session as it
 there: an edge of the pane opens it beside, the middle stacks it in front.
-**File › New Session As** lists every agent, with **New Agent…** last; picking
-one starts a session as it in the focused pane. In the palette it is a page of
-its own: ⌥⌘N opens it, typing narrows it by name or project, and Esc, or ⌫ in an
-empty search, goes back. A session started before agents stays under its
+**File › New Session As** lists every agent, then **New Agent in ‹project›…**
+for each open project no agent works in, with **New Agent…** last; picking an
+agent starts a session as it in the focused pane. In the palette it is a page
+of its own: ⌥⌘N opens it, typing narrows it by name or project, and Esc, or ⌫
+in an empty search, goes back. A session started before agents stays under its
 project.
 
 - Each agent wears a pixel blob drawn from its id. Click the blob in the editor

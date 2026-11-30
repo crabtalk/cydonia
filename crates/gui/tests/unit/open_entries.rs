@@ -761,3 +761,30 @@ fn a_new_session_starts_as_the_front_projects_agent(cx: &mut gpui::TestAppContex
         })
         .unwrap();
 }
+
+/// A project is agentless until an agent works in it.
+#[gpui::test]
+fn a_project_is_agentless_until_an_agent_works_in_it(cx: &mut gpui::TestAppContext) {
+    let scratch = Scratch::new("agentless");
+    cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
+    let window = cx.add_window(|window, cx| {
+        Cydonia::new(Settings::default(), state::State::default(), window, cx)
+    });
+    window
+        .update(cx, |root, _, cx| {
+            let (one, two) = (scratch.project("one"), scratch.project("two"));
+            root.workspace.update(cx, |workspace, cx| {
+                workspace.open_project(one.clone(), cx);
+                workspace.open_project(two.clone(), cx);
+                assert_eq!(workspace.agentless_projects(), [one.clone(), two.clone()]);
+                workspace
+                    .create_identity(
+                        Identity::new("Alice", one, "test-acp", Default::default()),
+                        cx,
+                    )
+                    .expect("kept");
+                assert_eq!(workspace.agentless_projects(), [two]);
+            });
+        })
+        .unwrap();
+}

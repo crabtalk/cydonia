@@ -38,17 +38,25 @@ use crate::{
 use artifact::kind::Kind;
 use bezel::{
     gpui::{
-        self, App, Context, Div, KeyBinding, Menu, MenuItem, OsAction, OwnedMenu, OwnedMenuItem,
-        Window, actions, prelude::*,
+        self, App, Context, Div, Global, KeyBinding, Menu, MenuItem, OsAction, OwnedMenu,
+        OwnedMenuItem, Window, actions, prelude::*,
     },
     ui::input,
 };
+use std::path::PathBuf;
 
 /// Whether the tree hangs on the system bar.
 const NATIVE: bool = cfg!(target_os = "macos");
 
 /// File's submenu of agents to start a session as.
 pub(crate) const NEW_SESSION_AS: &str = "New Session As";
+
+/// The open projects no agent works in, which File's New Session As offers to
+/// make one for. Set by the window, which sees them change.
+#[derive(Default)]
+pub(crate) struct Agentless(pub Vec<PathBuf>);
+
+impl Global for Agentless {}
 
 actions!(
     cydonia,
@@ -193,7 +201,7 @@ fn menus(cx: &App) -> Vec<Menu> {
         ]);
     }
     app.push(MenuItem::action("Quit cydonia", Quit));
-    let file = file_menu();
+    let file = file_menu(cx);
     vec![
         // Titled for the unbundled binary alone — a bundle takes the first
         // menu's name from `CFBundleName`, which is this same lowercase word.
@@ -261,13 +269,14 @@ fn menus(cx: &App) -> Vec<Menu> {
 /// "New Session", and a second is what brings in the rest. The agents are read
 /// off `settings.toml` rather than the workspace, which at launch has no window
 /// yet to be read from.
-fn file_menu() -> Vec<MenuItem> {
+fn file_menu(cx: &App) -> Vec<MenuItem> {
     let (developer, sessions) = settings::load()
         .map(|settings| (settings.developer_mode, settings.features.sessions))
         .unwrap_or_default();
     let mut file = vec![MenuItem::action("New Session", NewSession)];
-    // One row an agent, by name, and the way to make one last: the File menu
-    // is where the palette finds them, as a page of their own.
+    // One row an agent, by name, then one for each open project no agent works
+    // in, and the way to make one last: the File menu is where the palette
+    // finds them, as a page of their own.
     if sessions {
         let mut identities = <identity::Shelf as identity::Store>::all();
         identities.sort_by_key(|identity| identity.name.to_lowercase());
@@ -279,12 +288,30 @@ fn file_menu() -> Vec<MenuItem> {
                 },
             )
         });
+        let agentless = cx
+            .try_global::<Agentless>()
+            .map(|agentless| agentless.0.clone());
+        let agentless = agentless.into_iter().flatten().map(|path| {
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            MenuItem::action(
+                format!("New Agent in {name}…"),
+                EditAgent {
+                    id: None,
+                    from: None,
+                    workspace: Some(path),
+                },
+            )
+        });
         file.push(MenuItem::submenu(Menu::new(NEW_SESSION_AS).items(
-            rows.chain([MenuItem::action(
+            rows.chain(agentless).chain([MenuItem::action(
                 "New Agent…",
                 EditAgent {
                     id: None,
                     from: None,
+                    workspace: None,
                 },
             )]),
         )));

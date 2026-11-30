@@ -59,6 +59,21 @@ impl Workspace {
             .or_else(|| self.session_identity(cx))
     }
 
+    /// The open projects no agent works in, in the sidebar's order.
+    pub fn agentless_projects(&self) -> Vec<PathBuf> {
+        self.projects
+            .iter()
+            .map(|project| &project.path)
+            .filter(|path| {
+                !self
+                    .identities
+                    .iter()
+                    .any(|identity| identity.workspace == **path)
+            })
+            .cloned()
+            .collect()
+    }
+
     /// The registry's mark for the program `identity` runs.
     pub fn identity_icon(&self, identity: &Identity) -> Option<Icon> {
         named(&self.settings.agents, Some(&identity.acp), &identity.acp)

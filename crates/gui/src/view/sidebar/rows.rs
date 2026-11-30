@@ -999,6 +999,7 @@ impl Sidebar {
                                 &EditAgent {
                                     id: None,
                                     from: None,
+                                    workspace: None,
                                 },
                                 window,
                                 cx,
@@ -1185,6 +1186,7 @@ impl Sidebar {
                     let edit = EditAgent {
                         id: Some(edit.clone()),
                         from: None,
+                        workspace: None,
                     };
                     root.edit_agent_action(&edit, window, cx)
                 },

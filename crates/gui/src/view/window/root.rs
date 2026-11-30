@@ -49,7 +49,7 @@ use bezel::{
         widgets::{ButtonStyle, Buttons, Content, SplitDrag},
     },
 };
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 pub(crate) const SIDEBAR_WIDTH: f32 = 200.;
 
@@ -168,12 +168,13 @@ pub struct SwitchTab {
 
 /// Raise the agent modal on the identity `id` names, or on a new one for
 /// `None`: filled from the session `from` names, which saving makes the new
-/// identity's.
+/// identity's, and working in `workspace` when it names one.
 #[derive(Clone, Debug, PartialEq, gpui::Action)]
 #[action(namespace = cydonia, no_json)]
 pub struct EditAgent {
     pub id: Option<String>,
     pub from: Option<u64>,
+    pub workspace: Option<PathBuf>,
 }
 
 /// The pill at rest, and the agent mark beside it. Half of it is the stadium's
@@ -566,8 +567,8 @@ pub struct Cydonia {
     /// [`crate::view::kit::menu`].
     pub(crate) menu: ContextMenu<Cydonia, Menu>,
     /// The agent identities the File menu was last built with, by id and
-    /// name.
-    menu_agents: Vec<(String, String)>,
+    /// name, and the open projects none of them works in.
+    menu_agents: (Vec<(String, String)>, Vec<PathBuf>),
     /// The sidebar's search across projects — see [`crate::view::search`].
     pub(crate) search: Entity<crate::view::search::Search>,
     meter: Entity<Stats>,
@@ -598,14 +599,17 @@ impl Cydonia {
     fn model_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.watch_sessions(window, cx);
         self.sync_library(window, cx);
-        let agents: Vec<(String, String)> = self
-            .workspace
-            .read(cx)
-            .identities
-            .iter()
-            .map(|identity| (identity.id.clone(), identity.name.clone()))
-            .collect();
+        let workspace = self.workspace.read(cx);
+        let agents = (
+            workspace
+                .identities
+                .iter()
+                .map(|identity| (identity.id.clone(), identity.name.clone()))
+                .collect(),
+            workspace.agentless_projects(),
+        );
         if agents != self.menu_agents {
+            cx.set_global(menubar::Agentless(agents.1.clone()));
             self.menu_agents = agents;
             menubar::refresh(cx);
         }
@@ -1179,7 +1183,7 @@ impl Cydonia {
             modals: cx.new(|_| ModalLayer::default()),
             library: None,
             menu: ContextMenu::default(),
-            menu_agents: Vec::new(),
+            menu_agents: Default::default(),
             search,
             focus: cx.focus_handle(),
         };
@@ -1273,6 +1277,7 @@ impl Cydonia {
                 let new = EditAgent {
                     id: None,
                     from: None,
+                    workspace: None,
                 };
                 self.edit_agent_action(&new, window, cx)
             }

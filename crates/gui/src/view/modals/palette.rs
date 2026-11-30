@@ -27,7 +27,7 @@ use crate::{
         sidebar::Row,
         window::{
             menubar::{self, Run},
-            root::{ChooseAgent, Cydonia, NewSessionAs},
+            root::{ChooseAgent, Cydonia, EditAgent, NewSessionAs},
         },
     },
 };
@@ -518,12 +518,17 @@ impl Palette {
     }
 
     /// What a command says beside its name: for starting a session as an
-    /// agent, the agent's project.
+    /// agent, the agent's project, and for making an agent in a project, that
+    /// project.
     fn detail(&self, command: &menubar::Command, cx: &App) -> Option<SharedString> {
         let Run::Action(action) = &command.run else {
             return None;
         };
-        let start = action.as_any().downcast_ref::<NewSessionAs>()?;
+        let action = action.as_any();
+        if let Some(new) = action.downcast_ref::<EditAgent>() {
+            return Some(new.workspace.as_ref()?.shown().into());
+        }
+        let start = action.downcast_ref::<NewSessionAs>()?;
         let identity = self.workspace.read(cx).identity(&start.identity)?;
         Some(identity.workspace.shown().into())
     }

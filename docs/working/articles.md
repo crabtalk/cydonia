@@ -119,8 +119,8 @@ An article's session starts as the agent working in the article's project —
 see [Agents](../agents/sessions.md#agents) — with that agent's mode and options.
 A mode or option picked on the article's composer before the first send is
 kept as the agent's. With no agent working in the project, the composer says so
-and offers **New agent…**. `article_read` answers the numbers of the sessions
-opened under an article, newest first.
+and offers **New agent…** in that project. `article_read` answers the numbers
+of the sessions opened under an article, newest first.
 
 ## Comments
 

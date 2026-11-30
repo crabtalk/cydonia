@@ -328,12 +328,8 @@ impl Tab {
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = Theme::of(cx).clone();
-        let project = self
-            .workspace
-            .read(cx)
-            .article_cwd(path)
-            .map(|cwd| cwd.shown())
-            .unwrap_or_default();
+        let cwd = self.workspace.read(cx).article_cwd(path);
+        let project = cwd.as_ref().map(|cwd| cwd.shown()).unwrap_or_default();
         let card = popover::popover_card(&theme)
             .flex()
             .flex_row()
@@ -357,10 +353,11 @@ impl Tab {
                         Some(Fade::new(Painter::of(cx), "article-new-agent")),
                     )
                     .id("article-new-agent")
-                    .on_click(|_, window, cx| {
+                    .on_click(move |_, window, cx| {
                         let new = crate::view::window::root::EditAgent {
                             id: None,
                             from: None,
+                            workspace: cwd.clone(),
                         };
                         window.dispatch_action(Box::new(new), cx);
                     }),

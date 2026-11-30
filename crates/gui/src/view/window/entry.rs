@@ -289,6 +289,7 @@ impl Cydonia {
                     let edit = EditAgent {
                         id: None,
                         from: Some(from),
+                        workspace: None,
                     };
                     this.edit_agent_action(&edit, window, cx)
                 },
