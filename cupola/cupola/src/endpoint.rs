@@ -21,7 +21,7 @@ use futures::{
 };
 
 use crate::{
-    Connection, Error, Runner, Service, Spawner,
+    Connection, Error, Runner, Service, Spawner, payload,
     peer::Peer,
     wire::{Envelope, Fault, Kind},
 };
@@ -116,14 +116,14 @@ impl Endpoint {
     {
         let handler: Handler =
             Arc::new(
-                move |payload: Vec<u8>| match postcard::from_bytes::<S::Request>(&payload) {
+                move |bytes: Vec<u8>| match payload::decode::<S::Request>(&bytes) {
                     Ok(request) => {
                         let response = handler(request);
                         async move {
                             let response = response
                                 .await
                                 .map_err(|error| Fault::Failed(format!("{error:#}")))?;
-                            postcard::to_allocvec(&response)
+                            payload::encode(&response)
                                 .map_err(|error| Fault::Failed(format!("encode response: {error}")))
                         }
                         .boxed()
@@ -209,7 +209,7 @@ impl Endpoint {
             Kind::Request => self.serve(envelope),
             Kind::Response { to } => self.answer(to, Answer::Payload(envelope.payload)),
             Kind::Failure { to } => {
-                let fault = postcard::from_bytes(&envelope.payload)
+                let fault = payload::decode(&envelope.payload)
                     .unwrap_or_else(|error| Fault::Failed(format!("decode failure: {error}")));
                 self.answer(to, Answer::Fault(fault));
             }
@@ -272,8 +272,8 @@ impl Endpoint {
             },
             Err(fault) => fault,
         };
-        let payload = postcard::to_allocvec(&fault).expect("a fault encodes");
-        let _ = self.peer.send(service, Kind::Failure { to }, payload);
+        let bytes = payload::encode(&fault).expect("a fault encodes");
+        let _ = self.peer.send(service, Kind::Failure { to }, bytes);
     }
 
     fn answer(&self, to: u64, answer: Answer) {
@@ -318,7 +318,7 @@ impl<S: Service> Handle<S> {
         request: &S::Request,
         within: Option<Epoch>,
     ) -> Result<(oneshot::Receiver<Answer>, Epoch), Error> {
-        let payload = postcard::to_allocvec(request).map_err(Error::Encode)?;
+        let bytes = payload::encode(request)?;
         let (sender, receiver) = oneshot::channel();
         let mut calls = self.endpoint.calls.lock().unwrap();
         if calls.closed {
@@ -328,14 +328,14 @@ impl<S: Service> Handle<S> {
         if within.is_some_and(|within| within != epoch) {
             return Err(Error::Restarted);
         }
-        let id = self.endpoint.peer.send(S::NAME, Kind::Request, payload)?;
+        let id = self.endpoint.peer.send(S::NAME, Kind::Request, bytes)?;
         calls.waiting.insert(id, sender);
         Ok((receiver, epoch))
     }
 
     async fn answered(receiver: oneshot::Receiver<Answer>) -> Result<S::Response, Error> {
         match receiver.await.map_err(|_| Error::Closed)? {
-            Answer::Payload(payload) => postcard::from_bytes(&payload).map_err(Error::Decode),
+            Answer::Payload(bytes) => payload::decode(&bytes),
             Answer::Fault(Fault::NoService) => Err(Error::NoService(S::NAME.to_owned())),
             Answer::Fault(Fault::Failed(message)) => Err(Error::Remote {
                 service: S::NAME.to_owned(),
@@ -375,8 +375,8 @@ impl<S: Service> Emitter<S> {
     /// handler runs reaches it before that request's answer.
     pub fn emit(&self, event: &S::Event) -> Result<(), Error> {
         let endpoint = self.endpoint.upgrade().ok_or(Error::Closed)?;
-        let payload = postcard::to_allocvec(event).map_err(Error::Encode)?;
-        endpoint.peer.send(S::NAME, Kind::Event, payload)?;
+        let bytes = payload::encode(event)?;
+        endpoint.peer.send(S::NAME, Kind::Event, bytes)?;
         Ok(())
     }
 }
@@ -396,7 +396,7 @@ impl<S: Service> Stream for Events<S> {
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         self.receiver.poll_next_unpin(cx).map(|pushed| {
             pushed.map(|pushed| match pushed {
-                Pushed::Event(payload) => postcard::from_bytes(&payload).map_err(Error::Decode),
+                Pushed::Event(bytes) => payload::decode(&bytes),
                 Pushed::Restarted => Err(Error::Restarted),
             })
         })

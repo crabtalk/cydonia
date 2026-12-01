@@ -3,7 +3,7 @@
 //! The core carries [`wire::Envelope`]s: an id, the highest id received from
 //! the peer, a service name and an opaque payload. What a payload means is
 //! the business of a [`Service`], which names its own request, response and
-//! event types; [`service!`] defines one, with a typed client and a handler
+//! event types, encoded by [`payload`]; [`service!`] defines one, with a typed client and a handler
 //! trait. A [`Server`] and a [`Client`] alike register a handler per
 //! service they answer, hand out a typed [`Handle`] per service the other
 //! side answers, and push events through an [`Emitter`]. Cupola's own
@@ -42,6 +42,7 @@ pub mod exec;
 pub mod fs;
 pub mod lanes;
 pub mod memory;
+pub mod payload;
 mod peer;
 pub mod ping;
 #[cfg(unix)]

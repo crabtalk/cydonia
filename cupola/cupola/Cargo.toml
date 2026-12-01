@@ -17,6 +17,7 @@ async-process.workspace = true
 blocking.workspace = true
 futures.workspace = true
 postcard.workspace = true
+rmp-serde.workspace = true
 serde.workspace = true
 sha2.workspace = true
 tempfile.workspace = true

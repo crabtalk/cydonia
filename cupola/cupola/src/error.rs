@@ -7,6 +7,10 @@ pub enum Error {
     Encode(postcard::Error),
     #[error("decode: {0}")]
     Decode(postcard::Error),
+    #[error("encode payload: {0}")]
+    EncodePayload(rmp_serde::encode::Error),
+    #[error("decode payload: {0}")]
+    DecodePayload(rmp_serde::decode::Error),
     #[error("frame of {0} bytes is over the limit")]
     Oversized(usize),
     /// The other side has no handler registered under this name.

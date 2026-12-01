@@ -7,6 +7,7 @@ use std::{ffi::OsString, os::unix::ffi::OsStringExt as _};
 use cupola::{
     exec::Command,
     fs::{Entry, Expect, Hash, Kind, Request},
+    payload,
 };
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -17,7 +18,7 @@ fn odd(prefix: &str) -> OsString {
 }
 
 fn round_trip<T: Serialize + DeserializeOwned>(value: &T) -> T {
-    postcard::from_bytes(&postcard::to_allocvec(value).unwrap()).unwrap()
+    payload::decode(&payload::encode(value).unwrap()).unwrap()
 }
 
 #[test]

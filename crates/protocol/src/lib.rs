@@ -12,7 +12,7 @@ use std::path::PathBuf;
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 pub mod agent;
 pub mod choices;
