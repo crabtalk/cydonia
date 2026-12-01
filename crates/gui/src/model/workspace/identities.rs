@@ -3,7 +3,7 @@
 use super::*;
 use crate::model::host::Host;
 use artifact::session::mode::Mode;
-use runtime::identity::Store as _;
+use runtime::{Runtime, identity::Store as _};
 
 impl Workspace {
     /// The identity with this id. Nothing for an id no identity holds: an
@@ -128,8 +128,7 @@ impl Workspace {
             identity: Some(identity.id.clone()),
             article: None,
         };
-        let terminal = (mode == Mode::Terminal).then_some(&identity);
-        self.start_session(ix, front, opening, terminal, cx)
+        self.start_session(ix, front, opening, cx)
     }
 
     /// Keep a new identity. Answers its id; nothing where it could not be
@@ -142,7 +141,7 @@ impl Workspace {
         let identity = identity::Shelf::create(identity)?;
         let id = identity.id.clone();
         self.identities.push(identity);
-        rail::set_agents(self.rail_agents());
+        Host::run(cx, Runtime::reload_agents);
         cx.notify();
         Some(id)
     }
@@ -180,7 +179,7 @@ impl Workspace {
             self.agent_order.remove(rank);
             self.save();
         }
-        rail::set_agents(self.rail_agents());
+        Host::run(cx, Runtime::reload_agents);
         cx.notify();
     }
 
@@ -257,7 +256,7 @@ impl Workspace {
         change(identity);
         identity::Shelf::save(identity);
         let identity = identity.clone();
-        rail::set_agents(self.rail_agents());
+        Host::run(cx, Runtime::reload_agents);
         for project in &self.projects {
             for held in &project.sessions {
                 if held.chat.read(cx).identity.as_deref() == Some(identity.id.as_str()) {

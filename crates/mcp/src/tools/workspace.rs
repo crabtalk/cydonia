@@ -1,11 +1,12 @@
 //! What the cydonia window is showing.
 
 use crate::{
-    rail::{self, Shown},
+    rail,
     tool::{Answer, Args, Outcome, Tool},
     tools::fields,
 };
 use artifact::{kind::Kind, project::fs};
+use protocol::window::Shown;
 use serde_json::{Value, json};
 
 pub static TOOLS: [Tool; 1] = [Tool {
@@ -20,17 +21,21 @@ pub static TOOLS: [Tool; 1] = [Tool {
 }];
 
 fn focus(_: Args<'_>) -> Outcome {
-    let shown: Vec<Value> = rail::shown().iter().map(described).collect();
-    let text = match on_screen() {
+    let shown = rail::shown();
+    let text = match lines(&shown) {
         Some(text) => text,
         None => "the cydonia window is showing no article, board or table".to_owned(),
     };
+    let shown: Vec<Value> = shown.iter().map(described).collect();
     Ok(Answer::said(text).with(json!({ "shown": shown })))
 }
 
 /// The entries on screen, a line each, or `None` when there are none.
 pub fn on_screen() -> Option<String> {
-    let shown = rail::shown();
+    lines(&rail::shown())
+}
+
+fn lines(shown: &[Shown]) -> Option<String> {
     if shown.is_empty() {
         return None;
     }

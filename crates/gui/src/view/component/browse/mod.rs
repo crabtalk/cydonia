@@ -8,7 +8,7 @@
 //! built the page: a tab whose panel is not on screen has none.
 
 use crate::{
-    model::{media::Png as _, settings::Browsing},
+    model::{host::Host, media::Png as _, settings::Browsing},
     view::{
         component::{browser::Browser, panel::Panel},
         design::preview::{self, LiveArtboard},
@@ -20,10 +20,10 @@ use artifact::{kind::Kind, project::Project as _};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bezel::gpui::{AnyWindowHandle, App, AsyncApp, Context, Entity, WeakEntity, Window};
 use browser::WebView;
-use futures::{StreamExt as _, channel::mpsc};
-use mcp::{
-    rail::{self, Act, Browse, PageTarget, Target},
-    tool::{Answer, Image},
+use futures::StreamExt as _;
+use protocol::{
+    artboards, browser as tabs,
+    window::{Act, Artboard, Image, Page, Target},
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -142,7 +142,7 @@ struct Evaluation {
 }
 
 #[derive(Deserialize)]
-struct Page {
+struct Snapshot {
     url: String,
     title: String,
     text: String,
@@ -166,24 +166,40 @@ fn script(js: &str) -> String {
 }
 
 impl Cydonia {
-    /// Answer the browser tools, one call at a time. Called once, with the
-    /// window.
+    /// Answer the window's `browser` and `artboards` services, one call of
+    /// each at a time. Called once, with the window.
     pub(crate) fn take_browser(&self, window: &Window, cx: &mut Context<Self>) {
         let window = window.window_handle();
-        let (asked, mut asks) = mpsc::unbounded();
-        rail::install_browser(move |browse| {
-            let _ = asked.unbounded_send(browse);
-        });
+        let mut asks = Host::serve::<tabs::Service>(cx);
         cx.spawn(async move |this, cx| {
-            while let Some(Browse {
-                project,
-                target,
-                act,
-                reply,
-            }) = asks.next().await
-            {
-                let answer = serve(&this, window, &project, target, act, cx).await;
-                let _ = reply.send(answer);
+            while let Some((request, reply)) = asks.next().await {
+                let answer = match request {
+                    tabs::Request::act { project, tab, act } => {
+                        tabs::Response::act(on_tab(&this, window, &project, tab, act, cx).await)
+                    }
+                    tabs::Request::Snapshot => tabs::Response::Snapshot(()),
+                };
+                let _ = reply.send(Ok(answer));
+                if this.upgrade().is_none() {
+                    return;
+                }
+            }
+        })
+        .detach();
+        let mut artboards = Host::serve::<artboards::Service>(cx);
+        cx.spawn(async move |this, cx| {
+            while let Some((request, reply)) = artboards.next().await {
+                let answer = match request {
+                    artboards::Request::act {
+                        project,
+                        artboard,
+                        act,
+                    } => artboards::Response::act(
+                        on_artboard(&this, window, &project, artboard, act, cx).await,
+                    ),
+                    artboards::Request::Snapshot => artboards::Response::Snapshot(()),
+                };
+                let _ = reply.send(Ok(answer));
                 if this.upgrade().is_none() {
                     return;
                 }
@@ -303,17 +319,16 @@ impl Cydonia {
     }
 }
 
-async fn serve(
+async fn on_artboard(
     this: &WeakEntity<Cydonia>,
     window: AnyWindowHandle,
     project: &Path,
-    target: PageTarget,
+    artboard: Artboard,
     act: Act,
     cx: &mut AsyncApp,
-) -> Result<Answer, String> {
-    let tab = match target {
-        PageTarget::Tab(tab) => tab,
-        PageTarget::Frame {
+) -> Result<Page, String> {
+    match artboard {
+        Artboard::Frame {
             canvas,
             number,
             node,
@@ -328,17 +343,17 @@ async fn serve(
                 );
             }
             let address = format!("canvas #{number}, node {node}");
-            return match act {
+            match act {
                 Act::Console { levels, since } => {
                     check_page(&page, cx).await?;
-                    Ok(Answer::said(frame.read_with(cx, |frame, _| {
+                    Ok(Page::said(frame.read_with(cx, |frame, _| {
                         frame.console.read(&levels, since)
                     })))
                 }
                 act => on_page(&address, &page, act, cx).await,
-            };
+            }
         }
-        PageTarget::Design {
+        Artboard::Design {
             design,
             number,
             artboard,
@@ -357,7 +372,7 @@ async fn serve(
                 Ok(()) => match act {
                     Act::Console { levels, since } => check_page(&live.browser, cx)
                         .await
-                        .map(|_| Answer::said(live.console.borrow().read(&levels, since))),
+                        .map(|_| Page::said(live.console.borrow().read(&levels, since))),
                     act => on_page(&address, &live.browser, act, cx).await,
                 },
             };
@@ -367,9 +382,19 @@ async fn serve(
                     cx.notify();
                 });
             }
-            return answer;
+            answer
         }
-    };
+    }
+}
+
+async fn on_tab(
+    this: &WeakEntity<Cydonia>,
+    window: AnyWindowHandle,
+    project: &Path,
+    tab: Option<u64>,
+    act: Act,
+    cx: &mut AsyncApp,
+) -> Result<Page, String> {
     let panel = window
         .update(cx, |_, window, cx| {
             this.update(cx, |this, cx| this.project_panel(project, window, cx))
@@ -395,7 +420,7 @@ async fn serve(
         refuse_blocked(&browsing, &url)?;
     }
     match act {
-        Act::Tabs => Ok(panel.read_with(cx, |panel, cx| Answer::said(tabs(panel, cx)))),
+        Act::Tabs => Ok(panel.read_with(cx, |panel, cx| Page::said(tabs(panel, cx)))),
         Act::Open(url) => {
             refuse_blocked(&browsing, &url)?;
             let browser = match tab {
@@ -417,11 +442,11 @@ async fn serve(
             let page = built(&browser, cx).await?;
             settle(&page, cx).await;
             let address = browser.read_with(cx, |browser, _| format!("tab {}", browser.id));
-            read(&address, &page, cx).await.map(Answer::said)
+            read(&address, &page, cx).await.map(Page::said)
         }
         Act::Console { levels, since } => {
             let browser = pick(&panel, tab, cx)?;
-            Ok(Answer::said(browser.read_with(cx, |browser, cx| {
+            Ok(Page::said(browser.read_with(cx, |browser, cx| {
                 browser.console(&levels, since, cx)
             })))
         }
@@ -446,7 +471,7 @@ async fn on_page(
     page: &Entity<WebView>,
     act: Act,
     cx: &mut AsyncApp,
-) -> Result<Answer, String> {
+) -> Result<Page, String> {
     check_page(page, cx).await?;
     let text = match act {
         Act::Read => read(address, page, cx).await,
@@ -460,7 +485,7 @@ async fn on_page(
                 .spawn(async move { image.png().map_err(|error| error.to_string()) })
                 .await?;
             let url = check_page(page, cx).await?;
-            let mut answer = Answer::said(format!("{address}: {url}"));
+            let mut answer = Page::said(format!("{address}: {url}"));
             answer.images.push(Image {
                 data: STANDARD.encode(bytes),
                 mime_type: "image/png".to_owned(),
@@ -505,7 +530,7 @@ async fn on_page(
             Err("command does not operate on this page".into())
         }
     };
-    text.map(Answer::said)
+    text.map(Page::said)
 }
 
 fn refuse_blocked(browsing: &Browsing, url: &str) -> Result<(), String> {
@@ -663,13 +688,13 @@ async fn evaluate(
 }
 
 async fn read(address: &str, page: &Entity<WebView>, cx: &mut AsyncApp) -> Result<String, String> {
-    let page: Page = eval(page, &script(SNAPSHOT), cx).await?;
+    let page: Snapshot = eval(page, &script(SNAPSHOT), cx).await?;
     let browsing = cx.update(|cx| cx.try_global::<Browsing>().cloned().unwrap_or_default());
     refuse_blocked(&browsing, &page.url)?;
     Ok(described(address, &page))
 }
 
-fn described(address: &str, page: &Page) -> String {
+fn described(address: &str, page: &Snapshot) -> String {
     let mut out = format!("{address}: {}\n{}\n\n{}", page.title, page.url, page.text);
     if page.truncated {
         out.push_str("\n\n[text truncated; scroll to reach the rest]");

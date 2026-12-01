@@ -2,9 +2,12 @@ use artifact::session::mode::Mode;
 use cydonia_acp::{agents::program::Program, proto::SessionConfigOptionValue};
 use cydonia_runtime::identity::{
     Identity,
-    launch::{Creation, Interactive},
+    launch::{Creation, Launch as _},
 };
-use protocol::{agent::Agent, choices::Choices};
+use protocol::{
+    agent::{Agent, Interactive},
+    choices::Choices,
+};
 use std::path::PathBuf;
 
 #[test]

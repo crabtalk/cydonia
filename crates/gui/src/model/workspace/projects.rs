@@ -8,7 +8,7 @@
 use super::*;
 use crate::model::host::Host;
 use artifact::kind::Kind;
-use protocol::project;
+use protocol::{project, terminals};
 use runtime::Runtime;
 
 impl Workspace {
@@ -17,63 +17,28 @@ impl Workspace {
         self.projects.iter().map(|open| open.path.clone()).collect()
     }
 
-    /// Take what the tools ask of the rail — see [`mcp::rail`], where the other
-    /// half of this is written.
-    ///
-    /// Installed once and drained here rather than acted on where it arrives: a
-    /// tool call lands on whichever thread the door is serving from, and a
-    /// project can only be opened where the app's own state is. The channel is
-    /// what carries it across.
-    pub(super) fn take_rail(&self, cx: &mut Context<Self>) {
-        let (asked, mut asks) = mpsc::unbounded();
-        rail::install(move |request| {
-            let _ = asked.unbounded_send(request);
-            Ok(())
+    /// Follow the projects the runtime opens and closes between the
+    /// workspace's own calls — those the MCP tools ask for — and run the
+    /// terminals it asks this window for.
+    pub(super) fn follow_runtime(&self, cx: &mut Context<Self>) {
+        let workspace = cx.weak_entity();
+        Host::on_projects(cx, move |cx| {
+            let _ = workspace.update(cx, |workspace, cx| workspace.run_projects(cx, |_| ()));
         });
-        rail::set_open(self.paths());
-        rail::set_agents(self.rail_agents());
-        rail::set_board_view(self.board_view);
+        let mut asks = Host::serve::<terminals::Service>(cx);
         cx.spawn(async move |workspace, cx| {
-            while let Some(request) = asks.next().await {
-                let held = workspace
-                    .update(cx, |workspace, cx| {
-                        let change = match request {
-                            rail::Request::Change(change) => change,
-                            rail::Request::Start(start) => {
-                                let result = workspace.start_in(
-                                    &start.project,
-                                    &start.agent,
-                                    start.message,
-                                    cx,
-                                );
-                                let _ = start.reply.send(result);
-                                return;
-                            }
-                            rail::Request::Wait(wait) => {
-                                workspace.wait_on(wait, cx);
-                                return;
-                            }
-                        };
-                        match change {
-                            Change::Open(path) => workspace.open_project(path, cx),
-                            Change::Close(path) => workspace.close_project_at(&path, cx),
-                            Change::Send { session, message } => {
-                                workspace.send_to_record(&session, message, cx)
-                            }
-                            Change::Rename { session, title } => {
-                                workspace.retitle_record(&session, title, cx)
-                            }
-                            Change::Label { session, labels } => {
-                                workspace.label_record(&session, labels, cx)
-                            }
-                            Change::Cancel { session } => workspace.cancel_record(&session, cx),
-                        }
-                    })
-                    .is_ok();
-                // The workspace has gone, and there is no rail to move.
-                if !held {
+            while let Some((request, reply)) = asks.next().await {
+                let answer = workspace.update(cx, |workspace, cx| match request {
+                    terminals::Request::start { session, launch } => {
+                        workspace.run_terminal(session, launch, cx);
+                        terminals::Response::start(())
+                    }
+                    terminals::Request::Snapshot => terminals::Response::Snapshot(()),
+                });
+                let Ok(answer) = answer else {
                     return;
-                }
+                };
+                let _ = reply.send(Ok(answer));
             }
         })
         .detach();
@@ -93,8 +58,8 @@ impl Workspace {
         }
     }
 
-    /// Run `f` on the runtime, then apply the projects' events it, and every
-    /// call before it, made.
+    /// Run `f` on the runtime, then apply the projects' events and the sends
+    /// it, and every call before it, made.
     pub(super) fn run_projects<T>(
         &mut self,
         cx: &mut Context<Self>,
@@ -103,6 +68,9 @@ impl Workspace {
         let value = Host::run(cx, f);
         for event in Host::take_projects(cx) {
             self.apply_project(event, cx);
+        }
+        for (id, content) in Host::take_sent(cx) {
+            self.sent(id, &content, cx);
         }
         value
     }
@@ -210,12 +178,6 @@ impl Workspace {
     /// The open project `project`. Nothing where it is shut.
     pub fn project(&self, project: ProjectId) -> Option<&Project> {
         self.projects.iter().find(|open| open.id == project)
-    }
-
-    /// Close whichever project is at `path`, if one is.
-    fn close_project_at(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let path = path.to_path_buf();
-        self.run_projects(cx, |runtime| runtime.close_project(path));
     }
 
     /// Close the project listed at `ix`.

@@ -435,20 +435,25 @@ impl Session {
             true => attachment::attached(content),
             false => Vec::new(),
         };
-        let mut blocks = context::prompt(
-            &self.cwd,
-            number,
-            article,
+        let (cwd, built_in_mcp, embedded) = (
+            self.cwd.clone(),
             self.built_in_mcp,
             capabilities.embedded_context,
-            vec![content.to_owned().into()],
         );
+        let message: ContentBlock = content.to_owned().into();
         let session_id = self.session_id.clone();
         let conn = self.conn();
         let tx = self.tx.clone();
         let history_fork = self.history_fork.clone();
         let bridge = self.bridge.clone();
         runtime().spawn(async move {
+            // The context asks a window what it shows, which may answer on
+            // the thread this was called from.
+            let mut blocks = tokio::task::spawn_blocking(move || {
+                context::prompt(&cwd, number, article, built_in_mcp, embedded, vec![message])
+            })
+            .await
+            .unwrap_or_default();
             if !pictures.is_empty() {
                 let images = tokio::task::spawn_blocking(move || {
                     pictures

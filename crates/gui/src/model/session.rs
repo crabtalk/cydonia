@@ -9,10 +9,10 @@ use bezel::{
 };
 use cydonia_acp::proto::SessionUpdate;
 use protocol::{
+    agent::Interactive,
     session::{Connection, Event, State},
     sessions::Handler as _,
 };
-use runtime::identity::launch::Interactive;
 use std::{cell::RefCell, collections::BTreeMap, ops::Deref, path::PathBuf, rc::Rc, time::Instant};
 
 /// What a session's notification tag starts with — see

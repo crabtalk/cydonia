@@ -3,6 +3,7 @@
 
 use crate::{
     model::{
+        host::Host,
         session::{ChatSession, TurnEnded},
         settings::Settings,
         state::State,
@@ -49,6 +50,8 @@ use bezel::{
         widgets::{ButtonStyle, Buttons, Content, SplitDrag},
     },
 };
+use futures::StreamExt as _;
+use protocol::{focus, window::Shown};
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 pub(crate) const SIDEBAR_WIDTH: f32 = 200.;
@@ -790,8 +793,38 @@ impl Cydonia {
         .detach();
     }
 
-    /// Hand the tools what is on screen — see [`mcp::rail::shown`].
-    fn publish_shown(&self, cx: &App) {
+    /// Answer the window's `focus` service. Called once, with the window.
+    fn take_focus(&self, cx: &mut Context<Self>) {
+        let mut asks = Host::serve::<focus::Service>(cx);
+        cx.spawn(async move |this, cx| {
+            while let Some((request, reply)) = asks.next().await {
+                let answer = this.update(cx, |this, cx| match request {
+                    focus::Request::shown {} => focus::Response::shown(this.shown(cx)),
+                    focus::Request::start {
+                        project,
+                        agent,
+                        message,
+                    } => focus::Response::start(this.workspace.update(cx, |workspace, cx| {
+                        workspace.start_in(&project, &agent, message, cx)
+                    })),
+                    focus::Request::front { project } => {
+                        this.workspace
+                            .update(cx, |workspace, cx| workspace.open_project(project, cx));
+                        focus::Response::front(())
+                    }
+                    focus::Request::Snapshot => focus::Response::Snapshot(()),
+                });
+                let Ok(answer) = answer else {
+                    return;
+                };
+                let _ = reply.send(Ok(answer));
+            }
+        })
+        .detach();
+    }
+
+    /// The entries on screen, as the `focus` service answers them.
+    fn shown(&self, cx: &App) -> Vec<Shown> {
         // A session is the chat the tools are talking in, not a thing shown.
         let kind = |kind: Kind| (kind != Kind::Session).then_some(kind);
         let fronts = self
@@ -799,14 +832,14 @@ impl Cydonia {
             .map(|space| space.tree.fronts())
             .unwrap_or_default();
         let workspace = self.workspace.read(cx);
-        let shown: Vec<mcp::rail::Shown> = self
+        let shown: Vec<Shown> = self
             .leaves
             .iter()
             .enumerate()
             .filter(|(_, leaf)| fronts.contains(&leaf.read(cx).entry))
             .filter_map(|(ix, leaf)| {
                 let entry = leaf.read(cx).entry.entry()?;
-                Some(mcp::rail::Shown {
+                Some(Shown {
                     project: workspace.path_of(entry.project).to_path_buf(),
                     kind: kind(entry.kind)?,
                     id: entry.id.clone(),
@@ -815,15 +848,14 @@ impl Cydonia {
             })
             .collect();
         let lone = shown.len() == 1;
-        let shown = shown
+        shown
             .into_iter()
             .map(|mut entry| {
                 // A lone entry beside a focused chat is still the one in front.
                 entry.focused |= lone;
                 entry
             })
-            .collect();
-        mcp::rail::set_shown(shown);
+            .collect()
     }
 
     /// Reconcile the tabs with what the window holds: one for every entry
@@ -1217,6 +1249,7 @@ impl Cydonia {
         this.sync_composer(cx);
         #[cfg(not(target_os = "linux"))]
         this.take_browser(window, cx);
+        this.take_focus(cx);
         // Where the caret starts. The composer is drawn only over a chat it can
         // send to, and focus on an element no frame draws is focus nowhere.
         let composer = this
@@ -1545,7 +1578,6 @@ impl Render for Cydonia {
         self.sync_sidebar(cx);
         self.sync_strip(cx);
         self.sync_edges(cx);
-        self.publish_shown(cx);
         let theme = Theme::of(cx).clone();
         let floating = self.workspace.read(cx).settings.appearance.floating;
         let root = div()

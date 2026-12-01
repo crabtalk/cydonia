@@ -214,8 +214,11 @@ pub enum Event {
         at: u64,
         flight: Flight,
     },
-    /// The user said something, now.
-    Touched(SystemTime),
+    /// The user sent `content`, at `at`.
+    Touched {
+        at: SystemTime,
+        content: String,
+    },
     Queued(String),
     /// A prompt taken off the queue that found no agent, put back in front.
     Requeued(String),
@@ -566,7 +569,7 @@ impl State {
                 self.items.push(ChatItem::User(content.clone()));
                 self.streaming = true;
             }
-            Event::Touched(at) => self.updated = *at,
+            Event::Touched { at, .. } => self.updated = *at,
             Event::Queued(content) => self.queue.push_back(content.clone()),
             Event::Requeued(content) => self.queue.push_front(content.clone()),
             Event::Dequeued => {

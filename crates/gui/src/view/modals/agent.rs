@@ -32,11 +32,14 @@ use bezel::{
     },
 };
 use cydonia_acp::proto::SessionConfigOptionValue;
-use protocol::{agent::Agent, choices::Choices};
+use protocol::{
+    agent::{Agent, Interactive},
+    choices::Choices,
+};
 use runtime::{
     identity::{
         Avatar, Identity,
-        launch::{Creation, Interactive},
+        launch::{Creation, Launch as _},
     },
     preferences as session_preferences,
 };

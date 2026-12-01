@@ -2,7 +2,10 @@ use crate::agent::mcp as agent_mcp;
 use artifact::session::mode::Mode;
 use cydonia_acp::{agents::program::Program, proto::SessionConfigOptionValue};
 use mcp::{Server, http};
-use protocol::{agent::Agent, choices::Choices};
+use protocol::{
+    agent::{Agent, Interactive},
+    choices::Choices,
+};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
 
@@ -48,18 +51,17 @@ impl std::fmt::Display for Creation {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Interactive {
-    #[serde(default)]
-    pub command: String,
-    #[serde(default)]
-    pub args: Vec<String>,
-    #[serde(default)]
-    pub env: BTreeMap<String, String>,
+/// How a terminal run's [`Interactive`] is made and given what it is offered.
+pub trait Launch: Sized {
+    fn attach_mcp(&mut self, program: Program, url: &str, project: &Path);
+
+    fn prompt(&mut self, program: Option<Program>, prompt: String);
+
+    fn resolve(agent: &Agent, choices: &Choices, overrides: Option<&Self>) -> Option<Self>;
 }
 
-impl Interactive {
-    pub fn attach_mcp(&mut self, program: Program, url: &str, project: &Path) {
+impl Launch for Interactive {
+    fn attach_mcp(&mut self, program: Program, url: &str, project: &Path) {
         let headers = BTreeMap::from([(http::PROJECT, http::encoded(project))]);
         let args = match program {
             Program::Claude => vec![
@@ -94,7 +96,7 @@ impl Interactive {
         );
     }
 
-    pub fn prompt(&mut self, program: Option<Program>, prompt: String) {
+    fn prompt(&mut self, program: Option<Program>, prompt: String) {
         match program {
             Some(Program::Gemini) => self.args.push(INTERACTIVE_PROMPT_ARGUMENT.into()),
             Some(Program::Antigravity) => self.args.push(INTERACTIVE_SHORT_PROMPT_ARGUMENT.into()),
@@ -104,7 +106,7 @@ impl Interactive {
         self.args.push(prompt);
     }
 
-    pub fn resolve(agent: &Agent, choices: &Choices, overrides: Option<&Self>) -> Option<Self> {
+    fn resolve(agent: &Agent, choices: &Choices, overrides: Option<&Self>) -> Option<Self> {
         let program = agent.program();
         let native = (matches!(
             program,

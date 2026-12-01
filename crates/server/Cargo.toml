@@ -22,7 +22,6 @@ anyhow.workspace = true
 artifact = { workspace = true, features = ["store"] }
 cupola.workspace = true
 futures.workspace = true
-mcp.workspace = true
 protocol.workspace = true
 runtime.workspace = true
 sha2.workspace = true

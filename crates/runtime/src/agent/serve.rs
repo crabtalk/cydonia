@@ -46,7 +46,7 @@ fn write() -> &'static Arc<AtomicBool> {
 
 /// Offer the tools that change a project, or withhold them. Takes effect on
 /// the next call, with nothing to reopen.
-pub fn set_write(on: bool) {
+pub(crate) fn set_write(on: bool) {
     write().store(on, Ordering::Relaxed);
 }
 
@@ -57,7 +57,7 @@ fn delete() -> &'static Arc<AtomicBool> {
 /// Offer the tools that take an entry off the disk, or withhold them. Reads
 /// the same way [`set_write`] does, and is read after it: a server that may
 /// not change a project may not empty one either.
-pub fn set_delete(on: bool) {
+pub(crate) fn set_delete(on: bool) {
     delete().store(on, Ordering::Relaxed);
 }
 
@@ -72,7 +72,7 @@ fn browser_act() -> &'static Arc<AtomicBool> {
 /// Offer the browser tools, or withhold them: `read` the ones that read
 /// pages, `act` the ones that click and type, which also need `read`. Never
 /// on where the build has no browser.
-pub fn set_browser(read: bool, act: bool) {
+pub(crate) fn set_browser(read: bool, act: bool) {
     let read = read && cfg!(not(target_os = "linux"));
     browser().store(read, Ordering::Relaxed);
     browser_act().store(read && act, Ordering::Relaxed);
@@ -91,7 +91,7 @@ pub fn hidden_resources() -> Vec<&'static str> {
 ///
 /// Not from the runtime's own threads — [`super::acp`]'s workers are where
 /// every agent call runs, and `block_on` inside one of those panics.
-pub fn serve(open: bool) {
+pub(crate) fn serve(open: bool) {
     let Ok(mut door) = held().lock() else {
         return;
     };
@@ -128,9 +128,8 @@ pub fn session(record: &str) -> (&'static str, String) {
     (mcp::http::SESSION, record.to_owned())
 }
 
-/// What is on it. Articles and boards; a tool set per surface as they arrive,
-/// and the rail the app holds them on — see [`mcp::rail`], which the workspace
-/// is what answers.
+/// What is on it: a tool set per surface. The tools reach the runtime by
+/// [`mcp::rail`], which [`crate::tools`] answers.
 fn server() -> Server {
     Server::new()
         .mount(&tools::article::TOOLS)

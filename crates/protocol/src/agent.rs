@@ -86,3 +86,14 @@ impl Agent {
             })
     }
 }
+
+/// How an agent runs in a terminal: `command args...`, with `env` set.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Interactive {
+    #[serde(default)]
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+}

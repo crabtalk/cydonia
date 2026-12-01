@@ -2,7 +2,8 @@ use crate::model::terminal::process::Process;
 use bezel::gpui::{Context, EventEmitter, Task};
 use futures::{StreamExt, channel::mpsc};
 use portable_pty::{CommandBuilder, PtySize};
-use runtime::{agent::path, identity::launch::Interactive};
+use protocol::agent::Interactive;
+use runtime::agent::path;
 use std::{
     path::{Path, PathBuf},
     time::Duration,

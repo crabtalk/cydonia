@@ -209,10 +209,7 @@ fn send(args: Args<'_>) -> Outcome {
     if terminal(project, &entry.id) {
         return Err(Trouble::Refused("Messages to terminal runs must be entered in the native CLI. Name an agent to start a new run with this message.".into()));
     }
-    rail::ask(Change::Send {
-        session: entry.id.clone(),
-        message: message.to_owned(),
-    })?;
+    rail::send(entry.id.clone(), message.to_owned())?;
     Ok(
         Answer::said(format!("sent to #{number} {}", entry.title)).starting(Turn {
             session: entry.id,

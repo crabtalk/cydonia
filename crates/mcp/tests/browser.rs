@@ -1,10 +1,10 @@
 use cydonia_mcp::{
     Server,
     proto::Request,
-    rail::{self, Act, Level, PageTarget, Target},
-    tool::{Answer, Image},
+    rail::{self, PageTarget},
     tools,
 };
+use protocol::window::{Act, Artboard, Image, Level, Page, Target};
 use serde_json::json;
 use std::{
     collections::VecDeque,
@@ -15,18 +15,22 @@ mod common;
 #[test]
 fn screenshot_returns_image_content_for_the_requested_tab() {
     let scratch = common::Scratch::new("browser-screenshot");
-    rail::set_open(vec![scratch.path().to_path_buf()]);
+    common::Rail::holding(&[scratch.path()]);
     let project = scratch.path().to_path_buf();
-    rail::install_browser(move |request| {
+    common::Rail::answering(move |request| {
+        let rail::Request::Browse(request) = request else {
+            return Ok(());
+        };
         assert_eq!(request.project, project);
         assert_eq!(request.target, PageTarget::Tab(Some(42)));
         assert_eq!(request.act, Act::Screenshot);
-        let mut answer = Answer::said("tab 42: https://example.com");
+        let mut answer = Page::said("tab 42: https://example.com");
         answer.images.push(Image {
             data: "cGl4ZWxz".into(),
             mime_type: "image/png".into(),
         });
         request.reply.send(Ok(answer)).unwrap();
+        Ok(())
     });
     let server = Server::new().mount(tools::browser::looking());
     let response = server
@@ -52,14 +56,18 @@ fn screenshot_returns_image_content_for_the_requested_tab() {
 #[test]
 fn screenshot_uses_the_front_tab_and_reports_capture_failures() {
     let scratch = common::Scratch::new("browser-screenshot-error");
-    rail::set_open(vec![scratch.path().to_path_buf()]);
-    rail::install_browser(|request| {
+    common::Rail::holding(&[scratch.path()]);
+    common::Rail::answering(|request| {
+        let rail::Request::Browse(request) = request else {
+            return Ok(());
+        };
         assert_eq!(request.target, PageTarget::Tab(None));
         assert_eq!(request.act, Act::Screenshot);
         request
             .reply
             .send(Err("page snapshot timed out".into()))
             .unwrap();
+        Ok(())
     });
     let response = Server::new()
         .mount(tools::browser::looking())
@@ -85,7 +93,7 @@ fn screenshot_uses_the_front_tab_and_reports_capture_failures() {
 #[test]
 fn debugging_tools_route_expressions_selectors_and_console_filters() {
     let scratch = common::Scratch::new("browser-debugging");
-    rail::set_open(vec![scratch.path().to_path_buf()]);
+    common::Rail::holding(&[scratch.path()]);
     let cases = [
         (
             "browser_evaluate",
@@ -126,13 +134,14 @@ fn debugging_tools_route_expressions_selectors_and_console_filters() {
             .collect::<VecDeque<_>>(),
     ));
     let pending = expected.clone();
-    rail::install_browser(move |request| {
+    common::Rail::answering(move |request| {
+        let rail::Request::Browse(request) = request else {
+            return Ok(());
+        };
         assert_eq!(request.target, PageTarget::Tab(Some(7)));
         assert_eq!(request.act, pending.lock().unwrap().pop_front().unwrap());
-        request
-            .reply
-            .send(Ok(Answer::said("debug result")))
-            .unwrap();
+        request.reply.send(Ok(Page::said("debug result"))).unwrap();
+        Ok(())
     });
     let server = Server::new().mount(&tools::browser::TOOLS);
     for (name, mut arguments, _) in cases {
@@ -170,27 +179,31 @@ fn debugging_tools_reject_ambiguous_targets_and_invalid_filters() {
 fn page_tools_route_canvas_references_and_keep_tab_targets_exclusive() {
     let scratch = common::Scratch::new("browser-frame");
     let project = scratch.path().to_path_buf();
-    rail::set_open(vec![project.clone()]);
+    common::Rail::holding(&[&project]);
     let server = scratch.server().mount(&tools::browser::TOOLS);
     let canvas =
         common::structured(server.call("canvas_add", json!({"title": "Design"}), Some(&project)));
     let number = canvas["number"].as_u64().unwrap();
     let id = canvas["id"].as_str().unwrap().to_owned();
     let named = format!("#{number}");
-    rail::install_browser(move |request| {
+    common::Rail::answering(move |request| {
+        let rail::Request::Browse(request) = request else {
+            return Ok(());
+        };
         assert_eq!(
             request.target,
-            PageTarget::Frame {
+            PageTarget::Artboard(Artboard::Frame {
                 canvas: id.clone(),
                 number,
                 node: "preview".into(),
-            }
+            })
         );
         assert_eq!(request.act, Act::Screenshot);
         request
             .reply
-            .send(Ok(Answer::said("frame screenshot")))
+            .send(Ok(Page::said("frame screenshot")))
             .unwrap();
+        Ok(())
     });
     assert_eq!(
         common::said(server.call(
@@ -215,27 +228,31 @@ fn page_tools_route_canvas_references_and_keep_tab_targets_exclusive() {
 fn design_artboards_route_to_browser_commands_and_exclude_other_targets() {
     let scratch = common::Scratch::new("browser-design-artboard");
     let project = scratch.path().to_path_buf();
-    rail::set_open(vec![project.clone()]);
+    common::Rail::holding(&[&project]);
     let server = scratch.server().mount(&tools::browser::TOOLS);
     let design =
         common::structured(server.call("design_add", json!({"title": "Settings"}), Some(&project)));
     let number = design["number"].as_u64().unwrap();
     let id = design["id"].as_str().unwrap().to_owned();
     let named = format!("#{number}");
-    rail::install_browser(move |request| {
+    common::Rail::answering(move |request| {
+        let rail::Request::Browse(request) = request else {
+            return Ok(());
+        };
         assert_eq!(
             request.target,
-            PageTarget::Design {
+            PageTarget::Artboard(Artboard::Design {
                 design: id.clone(),
                 number,
                 artboard: "preview".into(),
-            }
+            })
         );
         assert_eq!(request.act, Act::Inspect(Target::Selector("#title".into())));
         request
             .reply
-            .send(Ok(Answer::said("design element")))
+            .send(Ok(Page::said("design element")))
             .unwrap();
+        Ok(())
     });
     assert_eq!(
         common::said(server.call(

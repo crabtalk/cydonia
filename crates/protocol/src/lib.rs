@@ -2,7 +2,7 @@
 //! the state and events they carry. Builds without the runtime, a store or an
 //! async runtime, so any client of a machine can link it.
 
-use agent::Agent;
+use agent::{Agent, Interactive};
 use artifact::{
     kind::Kind,
     session::{record::Record, summary::Summary},
@@ -12,16 +12,18 @@ use cydonia_acp_proto::SessionConfigOptionValue;
 use project::Project;
 use session::{Change, Opening, Settled, State};
 use std::path::PathBuf;
+use window::{Act, Artboard, Page, Shown, Started};
 
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 pub mod agent;
 pub mod choices;
 pub mod project;
 pub mod session;
+pub mod window;
 
 cupola::service! {
     /// The sessions a machine runs and the agents they talk to.
@@ -30,8 +32,8 @@ cupola::service! {
         type Event = Change;
         type Snapshot = Vec<State>;
         /// Open a session; answers its id. One shown in the transcript is
-        /// filed and gets an agent at once; a terminal run is the window's to
-        /// start.
+        /// filed and gets an agent at once; a terminal run is started through
+        /// [`terminals`], refused where no window serves it.
         fn open(opening: Opening) -> u64;
         /// Hold a filed session, idle. Its transcript is read when the record
         /// is given, and left on disk otherwise.
@@ -127,5 +129,64 @@ cupola::service! {
         fn rename_label(from: String, to: String);
         /// Take label `name` off every entry of every open project.
         fn delete_label(name: String);
+    }
+}
+
+cupola::service! {
+    /// The browser tabs of a window's projects. A window answers it; the
+    /// runtime calls it.
+    pub service browser {
+        const NAME = "browser";
+        type Event = ();
+        type Snapshot = ();
+        /// Do `act` in browser tab `tab` of the project at `project`: the
+        /// project's front tab where `tab` is `None`, or a new one for
+        /// [`Act::Open`].
+        fn act(project: PathBuf, tab: Option<u64>, act: Act) -> Result<Page, String>;
+    }
+}
+
+cupola::service! {
+    /// The live pages of a window's canvases and designs. A window answers
+    /// it; the runtime calls it.
+    pub service artboards {
+        const NAME = "artboards";
+        type Event = ();
+        type Snapshot = ();
+        /// Do `act` on `artboard` of the project at `project`.
+        fn act(project: PathBuf, artboard: Artboard, act: Act) -> Result<Page, String>;
+    }
+}
+
+cupola::service! {
+    /// The terminals a window runs sessions in. A window answers it; the
+    /// runtime calls it.
+    pub service terminals {
+        const NAME = "terminals";
+        type Event = ();
+        type Snapshot = ();
+        /// Run terminal session `session` in the session's directory, as
+        /// `launch` says. Whether its process fails comes back through
+        /// [`sessions`]' `terminal`.
+        fn start(session: u64, launch: Option<Interactive>);
+    }
+}
+
+cupola::service! {
+    /// What a window has in front of its user. A window answers it; the
+    /// runtime calls it.
+    pub service focus {
+        const NAME = "focus";
+        type Event = ();
+        type Snapshot = ();
+        /// The entries on screen, in the order the window lays them out.
+        /// Empty when the window is on a chat, or has nothing open.
+        fn shown() -> Vec<Shown>;
+        /// Open a session on the agent named `agent` in the project at
+        /// `project`, seeded with `message`, behind what the window shows.
+        fn start(project: PathBuf, agent: String, message: String) -> Result<Started, String>;
+        /// Bring the project at `project` to the front, opening it where it
+        /// is not open.
+        fn front(project: PathBuf);
     }
 }

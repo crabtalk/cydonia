@@ -25,6 +25,7 @@ cydonia-acp = { workspace = true, features = ["agents", "client", "install"] }
 cydonia-acp-events.workspace = true
 chrono.workspace = true
 csv.workspace = true
+cupola.workspace = true
 dirs.workspace = true
 editor.workspace = true
 futures.workspace = true

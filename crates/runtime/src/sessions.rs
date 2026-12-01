@@ -157,6 +157,7 @@ impl Runtime {
     /// Apply what the agent processes and the writer have handed back since
     /// the last poll. Answers whether a turn is in flight in any session.
     pub fn poll(&mut self) -> bool {
+        self.answer_tools();
         while let Ok(input) = self.inbox.try_recv() {
             let id = input.session;
             let current = self
@@ -560,8 +561,14 @@ impl Handler for Runtime {
         );
         state.identity = opening.identity;
         state.article = opening.article;
-        state.queue.extend(opening.seed);
         let gui = state.mode == Mode::Gui;
+        let seed = match gui {
+            true => {
+                state.queue.extend(opening.seed);
+                None
+            }
+            false => opening.seed,
+        };
         if gui {
             state.record = Project::new(&state.cwd).create_session().ok();
             state.connection = Connection::Connecting;
@@ -572,8 +579,9 @@ impl Handler for Runtime {
             ..acp::Launch::new(state.cwd.clone())
         };
         self.sessions.insert(id, Held::new(state));
-        if gui {
-            self.start(id, launch);
+        match gui {
+            true => self.start(id, launch),
+            false => self.start_terminal(id, seed),
         }
         id
     }
@@ -881,7 +889,13 @@ impl Handler for Runtime {
         if state.closed {
             return;
         }
-        self.emit(session, Event::Touched(SystemTime::now()));
+        self.emit(
+            session,
+            Event::Touched {
+                at: SystemTime::now(),
+                content: content.clone(),
+            },
+        );
         let Some(state) = self.session(session) else {
             return;
         };

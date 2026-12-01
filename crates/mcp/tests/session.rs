@@ -4,8 +4,8 @@ mod common;
 
 use artifact::{kind::Kind, session::mode::Mode};
 use common::{Rail, Scratch, refused, said, structured};
-use cydonia_mcp::rail::{self, Change, Request, Started};
-use protocol::session::Settled;
+use cydonia_mcp::rail::{self, Change, Request};
+use protocol::{session::Settled, window::Started};
 use serde_json::json;
 
 #[test]
@@ -27,10 +27,7 @@ fn a_session_is_sent_to_by_its_reference() {
         Some(scratch.path()),
     ));
 
-    assert!(rail.was_asked(Change::Send {
-        session: record,
-        message: "foo".to_owned(),
-    }));
+    assert!(rail.was_sent(&record, "foo"));
 }
 
 #[test]
@@ -52,7 +49,7 @@ fn an_entry_that_is_not_a_session_is_refused() {
 fn no_session_starts_one_on_the_named_agent() {
     let scratch = Scratch::new("session-start");
     let server = scratch.server();
-    cydonia_mcp::rail::set_agents(vec![
+    Rail::agents(vec![
         cydonia_mcp::rail::Agent {
             name: "Reviewer".to_owned(),
             id: Some("reviewer-id".to_owned()),
@@ -74,7 +71,7 @@ fn no_session_starts_one_on_the_named_agent() {
     ]);
 
     let project = scratch.path().canonicalize().unwrap();
-    rail::install(move |request| {
+    Rail::answering(move |request| {
         let Request::Start(start) = request else {
             panic!("expected a session start");
         };
@@ -295,13 +292,13 @@ fn a_message_from_a_session_is_signed_with_its_turn() {
 
     let project = scratch.path().file_name().unwrap().to_string_lossy();
     let link = format!("cydonia://{project}{from}:2");
-    assert!(rail.was_asked(Change::Send {
-        session: target,
-        message: format!(
+    assert!(rail.was_sent(
+        &target,
+        &format!(
             "from [{link}]({link} \"chip\"), which can wait on this turn and read your last \
              message in it as your answer\n\nfoo"
         ),
-    }));
+    ));
 }
 
 /// The record id a session reference such as `#4` names in `scratch`.
@@ -319,7 +316,7 @@ fn a_wait_answers_the_last_message_of_the_turn_the_session_settled_on() {
     let server = scratch.server();
     let to = filed(&scratch, &[("one", "a"), ("two", "b")]);
     let record = record_of(&scratch, &to);
-    rail::install(move |request| {
+    Rail::answering(move |request| {
         let Request::Wait(wait) = request else {
             panic!("expected a wait");
         };
@@ -349,7 +346,7 @@ fn a_wait_past_its_timeout_says_the_session_is_still_working() {
     let scratch = Scratch::new("session-wait-timeout");
     let server = scratch.server();
     let to = filed(&scratch, &[("one", "a")]);
-    rail::install(|request| {
+    Rail::answering(|request| {
         if let Request::Wait(wait) = request {
             HELD.lock().unwrap().push(wait);
         }
@@ -485,14 +482,14 @@ fn a_named_terminal_agent_requests_a_run_with_the_initial_prompt_in_its_workspac
     let scratch = Scratch::new("native-agent-start");
     let other = Scratch::new("native-agent-other");
     let server = scratch.server();
-    cydonia_mcp::rail::set_agents(vec![cydonia_mcp::rail::Agent {
+    Rail::agents(vec![cydonia_mcp::rail::Agent {
         name: "Native Claude".into(),
         id: Some("named-agent-id".into()),
-        workspace: Some(scratch.path().into()),
+        workspace: Some(scratch.path().canonicalize().unwrap()),
         mode: Mode::Terminal,
     }]);
     let project = scratch.path().canonicalize().unwrap();
-    rail::install(move |request| {
+    Rail::answering(move |request| {
         let Request::Start(start) = request else {
             panic!("expected a terminal run");
         };
@@ -540,10 +537,7 @@ fn messages_to_old_terminal_records_are_refused_without_claiming_delivery() {
         Some(scratch.path()),
     ));
     assert!(response.contains("native CLI"), "{response}");
-    assert!(!rail.was_asked(Change::Send {
-        session: id,
-        message: "fix it".into()
-    }));
+    assert!(!rail.was_sent(&id, "fix it"));
 }
 
 /// A request under the stateless revision, from a client that declares the
@@ -577,11 +571,12 @@ static WAITS: std::sync::Mutex<Vec<rail::Wait>> = std::sync::Mutex::new(Vec::new
 static CHANGES: std::sync::Mutex<Vec<Change>> = std::sync::Mutex::new(Vec::new());
 
 fn holding_waits() {
-    rail::install(|request| {
+    Rail::answering(|request| {
         match request {
             Request::Wait(wait) => WAITS.lock().unwrap().push(wait),
             Request::Change(change) => CHANGES.lock().unwrap().push(change),
             Request::Start(_) => panic!("nothing starts here"),
+            _ => {}
         }
         Ok(())
     });

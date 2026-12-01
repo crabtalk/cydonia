@@ -8,11 +8,12 @@ use crate::model::{host::Host, project::HeldSession, terminal::Exited, workspace
 use artifact::{kind::Kind, project::Project as _, session::mode::Mode};
 use bezel::gpui::Entity;
 use protocol::{
-    agent::Agent,
-    choices::{Choices, Offers},
+    agent::{Agent, Interactive},
+    choices::Offers,
     session::{Connection, Opening},
+    window::Started,
 };
-use runtime::{agent::serve, identity::launch::Interactive, preferences as session_preferences};
+use runtime::preferences as session_preferences;
 
 /// One pick on an article's composer before its session exists, which is
 /// kept as the article's agent's — see [`Workspace::article_identity`].
@@ -67,43 +68,53 @@ impl Workspace {
             identity: None,
             article: None,
         };
-        self.start_session(ix, front, opening, None, cx)
+        self.start_session(ix, front, opening, cx)
     }
 
     /// Open `opening` in the project at `ix`. `front` puts it in front of its
-    /// project. A terminal run is started as `terminal`, the identity it runs
-    /// as.
+    /// project. A terminal run is started by the runtime, through
+    /// [`Self::run_terminal`].
     pub(super) fn start_session(
         &mut self,
         ix: usize,
         front: bool,
         opening: Opening,
-        terminal: Option<&Identity>,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
         if !self.settings.features.sessions || ix >= self.projects.len() {
             return None;
         }
-        let seed = opening.seed.clone();
-        let opening = match opening.mode {
-            Mode::Terminal => Opening {
-                seed: None,
-                ..opening
-            },
-            Mode::Gui => opening,
-        };
         let id = Host::run(cx, |runtime| runtime.open(opening));
         let chat = Host::show(cx, id)?;
-        if let Some(identity) = terminal {
-            let launch = self.terminal_launch(id, identity, seed, cx);
-            chat.update(cx, |chat, cx| chat.start_terminal(launch.as_ref(), cx));
-            let failed = chat
-                .read(cx)
-                .terminal
-                .as_ref()
-                .is_some_and(|buffer| buffer.read(cx).state.failed());
-            Host::run(cx, |runtime| runtime.terminal(id, failed));
+        self.follow_turns(&chat, cx);
+        let project = &mut self.projects[ix];
+        project.sessions.push(HeldSession { id, chat });
+        if front {
+            project.active = Some(id);
         }
+        self.prune_archived_for(Some(Kind::Session), cx);
+        cx.notify();
+        Some(id)
+    }
+
+    /// Run terminal session `id` as `launch` says, in this window. Its row
+    /// goes when its process exits.
+    pub(super) fn run_terminal(
+        &mut self,
+        id: u64,
+        launch: Option<Interactive>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(chat) = self.session_entity(id).cloned() else {
+            return;
+        };
+        chat.update(cx, |chat, cx| chat.start_terminal(launch.as_ref(), cx));
+        let failed = chat
+            .read(cx)
+            .terminal
+            .as_ref()
+            .is_some_and(|buffer| buffer.read(cx).state.failed());
+        Host::run(cx, |runtime| runtime.terminal(id, failed));
         if let Some(buffer) = chat.read(cx).terminal.clone() {
             cx.subscribe(&buffer, move |_, _, _: &Exited, cx| {
                 let workspace = cx.weak_entity();
@@ -118,46 +129,6 @@ impl Workspace {
             })
             .detach();
         }
-        self.follow_turns(&chat, cx);
-        let project = &mut self.projects[ix];
-        project.sessions.push(HeldSession { id, chat });
-        if front {
-            project.active = Some(id);
-        }
-        self.prune_archived_for(Some(Kind::Session), cx);
-        cx.notify();
-        Some(id)
-    }
-
-    /// What a terminal run as `identity` launches: its interactive command
-    /// with the identity's choices, attached to our MCP server, `seed` as its
-    /// first prompt.
-    fn terminal_launch(
-        &self,
-        id: u64,
-        identity: &Identity,
-        seed: Option<String>,
-        cx: &App,
-    ) -> Option<Interactive> {
-        let state = Host::session(cx, id)?;
-        let offers = cx
-            .global::<Host>()
-            .runtime
-            .offers
-            .get(&state.cwd, &state.entry)
-            .with(&identity.choices);
-        let choices = match offers.config.is_empty() {
-            true => identity.choices.clone(),
-            false => Choices::capture(offers.modes.as_ref(), &offers.config),
-        };
-        let mut launch = Interactive::resolve(&state.entry, &choices, identity.terminal.as_ref())?;
-        if let (Some(program), Some(url)) = (state.entry.program(), serve::url()) {
-            launch.attach_mcp(program, &url, &state.cwd);
-        }
-        if let Some(seed) = seed.filter(|seed| !seed.is_empty()) {
-            launch.prompt(state.entry.program(), seed);
-        }
-        Some(launch)
     }
 
     /// The member that names a session wherever it is open — what finds the
@@ -349,51 +320,29 @@ impl Workspace {
     /// Send to a session, starting an agent for it when it has none — typing
     /// into a session read back from disk is what picks it up again.
     pub fn send(&mut self, id: u64, content: String, cx: &mut Context<Self>) {
-        if !self.load_history(id, cx) {
-            return;
+        if self.session_entity(id).is_some() {
+            // The runtime says in the session why a send is refused.
+            let _ = self.run_projects(cx, |runtime| runtime.deliver(id, content));
         }
-        // This is the second place an agent process starts, so it is the
-        // second half of the gate.
-        let enabled = self.settings.features.sessions;
-        let record = Host::run(cx, |runtime| {
-            let chat = runtime.session(id)?;
-            // Said out loud rather than queued: with no agent to drain it, a
-            // prompt pushed onto the queue reads as a message that went
-            // nowhere.
-            if !enabled && !chat.live() {
-                runtime.notice(
-                    id,
-                    true,
-                    "sessions are off — turn them on in Settings › Features".to_owned(),
-                );
-                return None;
-            }
-            // A message opening with a command the agent offers sends it.
-            let command = content
-                .strip_prefix('/')
-                .and_then(|rest| rest.split_whitespace().next())
-                .filter(|name| chat.commands.iter().any(|command| command.name == *name))
-                .map(|name| (chat.entry.name.clone(), name.to_owned()));
-            // Sending explicitly brings an archived conversation back into use.
-            if chat.closed {
-                runtime.unarchive(id);
-            }
-            if runtime
-                .session(id)
-                .is_some_and(|chat| chat.idle() && chat.resumable())
-            {
-                runtime.resume(id);
-            }
-            runtime.send(id, content);
-            Some((runtime.session(id)?.filed().map(str::to_owned), command))
-        });
-        let Some((record, command)) = record else {
+    }
+
+    /// Note what was sent to session `id`, from the window or a tool: the
+    /// `/` command it opens with where the agent offers one, the preview tab
+    /// kept, and the session as its project's last entry.
+    pub(super) fn sent(&mut self, id: u64, content: &str, cx: &mut Context<Self>) {
+        let Some(chat) = self.session(id, cx) else {
             return;
         };
+        let command = content
+            .strip_prefix('/')
+            .and_then(|rest| rest.split_whitespace().next())
+            .filter(|name| chat.commands.iter().any(|command| command.name == *name))
+            .map(|name| (chat.entry.name.clone(), name.to_owned()));
+        let (minted, record) = (chat.record.clone(), chat.filed().map(str::to_owned));
         if let Some((agent, command)) = command {
             self.sent_command(agent, command);
         }
-        if let Some(minted) = self.session(id, cx).and_then(|chat| chat.record.clone()) {
+        if let Some(minted) = minted {
             self.keep_edited(Kind::Session, &minted);
         }
         if let (Some(record), Some(ix)) = (record, self.project_of(id)) {
@@ -541,40 +490,15 @@ impl Workspace {
             .map(|(ix, article)| (ix, article.id.clone()))
     }
 
-    /// Send to the session filed under `record`, where one is held.
-    pub fn send_to_record(&mut self, record: &str, content: String, cx: &mut Context<Self>) {
-        if let Some(id) = self.session_by_key(record, cx).map(|chat| chat.id) {
-            self.send(id, content, cx);
-        }
-    }
-
-    /// Cancel the turn in flight in the session filed under `record`.
-    pub fn cancel_record(&mut self, record: &str, cx: &mut Context<Self>) {
-        if let Some(id) = self.session_by_key(record, cx).map(|chat| chat.id) {
-            Host::run(cx, |runtime| runtime.cancel(id));
-        }
-    }
-
-    /// Answer `wait` once the session it names is settled — see [`rail::Wait`].
-    pub(super) fn wait_on(&self, wait: rail::Wait, cx: &mut Context<Self>) {
-        let Some(id) = self.session_by_key(&wait.session, cx).map(|chat| chat.id) else {
-            let _ = wait
-                .reply
-                .send(Err("the session is not open in Cydonia".to_owned()));
-            return;
-        };
-        Host::run(cx, |runtime| runtime.wait(id, wait.reply));
-    }
-
     /// Open a session on the agent named `agent` in the project at `path`,
     /// seeded with `content`, behind whatever the window shows.
-    pub(super) fn start_in(
+    pub fn start_in(
         &mut self,
         path: &Path,
         agent: &str,
         content: String,
         cx: &mut Context<Self>,
-    ) -> Result<rail::Started, String> {
+    ) -> Result<Started, String> {
         let project = self.ids.intern(path);
         let ix = self
             .project_ix(project)
@@ -603,7 +527,7 @@ impl Workspace {
                 }
                 return Some(
                     chat.navigation_key()
-                        .map(|key| rail::Started {
+                        .map(|key| Started {
                             id: key.into_owned(),
                             number: None,
                         })
@@ -613,7 +537,7 @@ impl Workspace {
             runtime.mint_record(id);
             let chat = runtime.session(id)?;
             Some(match (chat.filed(), chat.number) {
-                (Some(id), Some(number)) => Ok(rail::Started {
+                (Some(id), Some(number)) => Ok(Started {
                     id: id.to_owned(),
                     number: Some(number),
                 }),
@@ -676,15 +600,6 @@ impl Workspace {
         let name = (!name.is_empty()).then(|| name.to_owned());
         Host::run(cx, |runtime| runtime.rename(id, name));
         self.prune_archived(cx);
-    }
-
-    /// An agent's rename of its own session: the user's name where the user
-    /// gave one, else the agent's title.
-    pub fn retitle_record(&mut self, record: &str, title: String, cx: &mut Context<Self>) {
-        let Some(id) = self.session_by_key(record, cx).map(|chat| chat.id) else {
-            return;
-        };
-        Host::run(cx, |runtime| runtime.retitle(id, title));
     }
 
     pub fn close_session(&mut self, id: u64, cx: &mut Context<Self>) {

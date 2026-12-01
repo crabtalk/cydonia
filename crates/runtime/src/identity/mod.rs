@@ -5,12 +5,9 @@
 //! Without the `desktop` feature there is no config directory, and identities
 //! are held in memory for as long as the process runs.
 
-use crate::{
-    config,
-    identity::launch::{Creation, Interactive},
-};
+use crate::{config, identity::launch::Creation};
 use mcp::rail;
-use protocol::choices::Choices;
+use protocol::{agent::Interactive, choices::Choices};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 

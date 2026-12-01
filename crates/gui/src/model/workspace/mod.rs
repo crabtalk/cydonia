@@ -13,6 +13,7 @@ use crate::{
     model::{
         article::{self, Article},
         fonts,
+        host::Host,
         project::{Project, ProjectId, ProjectIds},
         session::{ChatSession, TurnEnded},
         settings::{self, Feature, Settings},
@@ -22,7 +23,7 @@ use crate::{
         watch::{self, Watch},
     },
 };
-use artifact::{board::Board, session::mode::Mode};
+use artifact::board::Board;
 use bezel::{
     gpui::{App, AppContext as _, Context, Entity, EntityId, EventEmitter},
     theme::{AppExt as _, Brand, Tint, Vibrancy, appearance::AppearanceMode},
@@ -31,11 +32,14 @@ use bezel::{
 use canvas::Camera;
 use cydonia_acp::proto::SessionConfigOptionValue;
 use editor::AppExt as _;
-use futures::{StreamExt as _, channel::mpsc};
+use futures::StreamExt as _;
 use markdown::AppExt as _;
-use mcp::rail::{self, Change};
 use protocol::{agent::Agent, projects::Handler as _, sessions::Handler as _};
-use runtime::identity::{self, Identity};
+use runtime::{
+    Runtime,
+    identity::{self, Identity},
+    settings::Mcp,
+};
 use skills::Harness;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -234,7 +238,7 @@ impl Workspace {
         });
         crate::model::typography::set_terminal_size(look.mono_font_size, cx);
         crate::model::typography::set_file_size(look.mono_font_size, cx);
-        crate::model::host::Host::install(runtime::Runtime::load(), cx);
+        Host::install(Runtime::load(), cx);
         let mut this = Self {
             settings,
             projects: Vec::new(),
@@ -292,9 +296,8 @@ impl Workspace {
         this.bring_up_tabs(cx);
         this.bring_up_space(cx);
         this.load_agent_icons(cx);
-        this.refresh_door();
         cx.set_global(this.settings.browser.clone());
-        this.take_rail(cx);
+        this.follow_runtime(cx);
         // Temporary dev hook: `CYDONIA_TEST_PROMPT` sends a prompt on launch
         // so a turn can be verified without a composer. Here rather than on
         // connect, which a resume would fire again.
@@ -311,11 +314,6 @@ impl Workspace {
     }
 
     pub(crate) fn save(&self) {
-        // The tools' copy of the rail, pushed wherever the list is written
-        // down. A tool cannot read what is in memory here, and `state.toml` is
-        // rewritten whole from this one place — so reading the file back would
-        // be racing this line rather than avoiding it.
-        rail::set_open(self.paths());
         state::save(&State {
             projects: self.paths(),
             active: self.active.unwrap_or_default(),
@@ -595,20 +593,6 @@ impl Workspace {
             .cloned()
     }
 
-    /// The configured agents as the tools offer them.
-    pub(super) fn rail_agents(&self) -> Vec<rail::Agent> {
-        self.identities
-            .iter()
-            .map(rail::Agent::from)
-            .chain(self.settings.agents.iter().map(|agent| rail::Agent {
-                name: agent.name.clone(),
-                id: agent.id.clone(),
-                workspace: None,
-                mode: Mode::Gui,
-            }))
-            .collect()
-    }
-
     /// The entry `settings.toml` files for the agent this one is a copy of —
     /// see [`named`], and [`Self::restore_sessions`] for where the copy comes
     /// from.
@@ -623,7 +607,7 @@ impl Workspace {
         if let Ok(settings) = settings::load() {
             self.settings = settings;
             cx.set_global(self.settings.browser.clone());
-            rail::set_agents(self.rail_agents());
+            Host::run(cx, Runtime::reload_agents);
             self.readopt_agents(cx);
             self.load_agent_icons(cx);
         }
@@ -726,9 +710,7 @@ impl Workspace {
             return;
         }
         feature.set(&mut self.settings.features, on);
-        // `sessions` is half of what decides whether the door is open: the
-        // only caller is an agent, and that switch is whether any run.
-        self.refresh_door();
+        Host::run(cx, Runtime::reload_mcp);
         cx.notify();
     }
 
@@ -756,43 +738,37 @@ impl Workspace {
 
     // ── the tool server ──────────────────────────────────────────
 
-    /// Open or close the door to match the two switches that decide it. One
-    /// place, called from launch and from either of them.
-    fn refresh_door(&self) {
-        runtime::agent::serve::serve(self.settings.mcp.serve && self.settings.features.sessions);
-        runtime::agent::serve::set_write(self.settings.mcp.write);
-        runtime::agent::serve::set_browser(
-            self.settings.features.panel.browser && self.settings.browser.agents_read,
-            self.settings.browser.agents_act,
-        );
-        runtime::agent::serve::set_delete(self.settings.mcp.delete);
+    /// MCP's settings, as the runtime serves the tools under them.
+    pub fn mcp(&self, cx: &App) -> Mcp {
+        cx.global::<Host>().runtime.mcp()
+    }
+
+    /// Change MCP's settings in the runtime, which writes them to
+    /// `settings.toml` and serves the tools under them. A failed write
+    /// changes nothing.
+    fn set_mcp(&mut self, change: impl FnOnce(&mut Mcp), cx: &mut Context<Self>) {
+        let set = Host::run(cx, |runtime| {
+            let mut mcp = runtime.mcp();
+            change(&mut mcp);
+            runtime.set_mcp(mcp)
+        });
+        if set.is_ok() {
+            cx.notify();
+        }
     }
 
     pub fn set_mcp_serve(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.settings.mcp.set_serve(on).is_err() {
-            return;
-        }
-        self.refresh_door();
-        cx.notify();
+        self.set_mcp(|mcp| mcp.serve = on, cx);
     }
 
-    /// Offer the tools that change a project, or withhold them. No rebind —
-    /// what is offered is read off the switch on every call.
+    /// Offer the tools that change a project, or withhold them.
     pub fn set_mcp_write(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.settings.mcp.set_write(on).is_err() {
-            return;
-        }
-        self.refresh_door();
-        cx.notify();
+        self.set_mcp(|mcp| mcp.write = on, cx);
     }
 
     /// Offer the tools that delete an entry, or withhold them.
     pub fn set_mcp_delete(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.settings.mcp.set_delete(on).is_err() {
-            return;
-        }
-        self.refresh_door();
-        cx.notify();
+        self.set_mcp(|mcp| mcp.delete = on, cx);
     }
 
     // ── browser ──────────────────────────────────────────────────
@@ -808,22 +784,12 @@ impl Workspace {
 
     /// Offer agents the browser tools that read pages, or withhold them.
     pub fn set_browser_agents_read(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.settings.browser.set_agents_read(on).is_err() {
-            return;
-        }
-        cx.set_global(self.settings.browser.clone());
-        self.refresh_door();
-        cx.notify();
+        self.set_mcp(|mcp| mcp.browser_read = on, cx);
     }
 
     /// Offer agents the browser tools that click and type, or withhold them.
     pub fn set_browser_agents_act(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.settings.browser.set_agents_act(on).is_err() {
-            return;
-        }
-        cx.set_global(self.settings.browser.clone());
-        self.refresh_door();
-        cx.notify();
+        self.set_mcp(|mcp| mcp.browser_act = on, cx);
     }
 
     /// The hosts agents may not read or act on.
@@ -1054,7 +1020,6 @@ impl Workspace {
     /// board already made carries its own answer.
     pub fn set_default_board_view(&mut self, view: artifact::board::View, cx: &mut Context<Self>) {
         self.board_view = view;
-        rail::set_board_view(view);
         self.save_appearance();
         cx.notify();
     }

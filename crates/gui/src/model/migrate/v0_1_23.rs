@@ -9,7 +9,7 @@
 //! Retire this once nobody upgrading can still be on 0.1.22 or earlier. See
 //! [`super`].
 
-use crate::model::settings;
+use runtime::settings;
 use toml_edit::DocumentMut;
 
 const FROM: &str = "keep_pasted_images";

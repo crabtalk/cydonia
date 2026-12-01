@@ -1,16 +1,22 @@
 //! Cydonia without a window: the projects open on this machine, the sessions
-//! in them and the agents they run. Nothing here reaches for gpui. It answers `cydonia-protocol`'s
-//! services; what else is public is for the host that embeds it.
+//! in them and the agents they run. Nothing here reaches for gpui. It answers
+//! `cydonia-protocol`'s services, calls the window services of the
+//! controllers attached to it through [`windows::Windows`], and answers the
+//! MCP tools ([`tools`]); what else is public is for the host that embeds it.
 
+use mcp::rail;
 use preferences::OfferCache;
 use projects::Open;
 use protocol::{project, session::Change};
 use sessions::{Held, Input};
+use settings::Mcp;
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::{
     Notify,
     mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
 };
+use tools::Offered;
+use windows::Windows;
 use writer::Writer;
 
 pub mod agent;
@@ -20,6 +26,10 @@ pub mod identity;
 pub mod preferences;
 pub mod projects;
 pub mod sessions;
+pub mod settings;
+mod terminals;
+pub mod tools;
+pub mod windows;
 mod writer;
 
 /// What the runtime's calls changed since the last take, per service, each in
@@ -45,12 +55,24 @@ pub struct Runtime {
     sender: UnboundedSender<Input>,
     wake: Arc<Notify>,
     writer: Writer,
+    /// The controllers attached, and the window services each serves.
+    pub windows: Windows,
+    offered: Offered,
+    /// What the MCP tools asked that changes the runtime.
+    asks: UnboundedReceiver<rail::Request>,
+    asked: UnboundedSender<rail::Request>,
+    mcp: Mcp,
+    /// Whether `[features]` lets the tools be served, and the browser tools
+    /// be offered.
+    gates: (bool, bool),
 }
 
 impl Runtime {
     /// The runtime as this machine's files leave it.
     pub fn load() -> Self {
         let (sender, inbox) = unbounded_channel();
+        let (asked, asks) = unbounded_channel();
+        let file = settings::File::read();
         Self {
             offers: OfferCache::load(),
             projects: Vec::new(),
@@ -61,6 +83,12 @@ impl Runtime {
             sender,
             wake: Arc::new(Notify::new()),
             writer: Writer::start(),
+            windows: Windows::default(),
+            offered: Offered::default(),
+            asks,
+            asked,
+            mcp: file.mcp(),
+            gates: file.gates(),
         }
     }
 

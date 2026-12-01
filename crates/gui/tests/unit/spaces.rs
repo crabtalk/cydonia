@@ -75,13 +75,16 @@ fn two_boards(
 fn terminal_run_tabs_use_runtime_keys_without_saved_conversations(cx: &mut gpui::TestAppContext) {
     let scratch = Scratch::new("terminal-run");
     let (workspace, _, _) = two_boards(&scratch, cx);
-    let (id, buffer, member, identity_id) = workspace.update(cx, |workspace, cx| {
-        let identity = runtime::identity::Identity::new(
-            "Terminal",
-            workspace.projects[0].path.clone(),
-            "custom",
-            Default::default(),
-        );
+    let (id, member, identity_id) = workspace.update(cx, |workspace, cx| {
+        let identity = <runtime::identity::Shelf as runtime::identity::Store>::create(
+            runtime::identity::Identity::new(
+                "Terminal",
+                workspace.projects[0].path.clone(),
+                "custom",
+                Default::default(),
+            ),
+        )
+        .unwrap();
         workspace.settings.features.sessions = true;
         workspace.settings.agents.push(protocol::agent::Agent {
             name: "custom".into(),
@@ -112,8 +115,11 @@ fn terminal_run_tabs_use_runtime_keys_without_saved_conversations(cx: &mut gpui:
         assert_eq!(workspace.tab_strip().last(), Some(&member));
         assert!(workspace.retain_active_session(id, cx).is_none());
         assert!(workspace.projects[0].store.sessions().is_empty());
-        let buffer = workspace.session(id, cx).unwrap().terminal.clone().unwrap();
-        (id, buffer, member, identity_id)
+        (id, member, identity_id)
+    });
+    cx.run_until_parked();
+    let buffer = workspace.read_with(cx, |workspace, cx| {
+        workspace.session(id, cx).unwrap().terminal.clone().unwrap()
     });
     buffer.update(cx, |buffer, cx| {
         buffer.state = crate::model::terminal::State::Exited {

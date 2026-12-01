@@ -212,7 +212,19 @@ Rules:
   and the labels they carry are the runtime's, behind
   `protocol::projects::Handler`. The `Workspace` makes those calls through
   `Workspace::run_projects` and builds, drops and labels its `Project`s from
-  the events they make. A `Project`'s `store` is the runtime's.
+  the events they make, and from those a poll leaves (`Host::on_projects`). A
+  `Project`'s `store` is the runtime's.
+- What only a window can do is a window service in `cydonia-protocol`
+  (`browser`, `artboards`, `terminals`, `focus`) the window answers and the
+  runtime calls through `runtime::windows::Windows`: the call goes to the
+  attached controller serving it that was active most recently, and is
+  refused where none does. The window serves one with `Host::serve` and
+  answers on its own thread.
+- The MCP tools reach the runtime through the one `mcp::rail` hand
+  `Runtime::serve_tools` installs, on the desktop and on `cydonia-server`
+  alike. MCP's settings (`[mcp]`, the agents' switches in `[browser]`) are the
+  runtime's, read from its machine's `settings.toml`; the settings screen
+  changes them with `Runtime::set_mcp`.
 - A view observes every entity it draws from: `cx.observe` when it is made, or
   `kit::watch::Watch` where which entity it draws can change.
 - A piece drawn inside another view from an entity that view does not observe is

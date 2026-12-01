@@ -1,30 +1,55 @@
 //! The window's hold on this machine's [`Runtime`]: it calls the runtime,
 //! hands each session's change to the session showing it, keeps the projects'
-//! events for the workspace, and polls the runtime when it says something
-//! waits.
+//! events and what was sent to each session for the workspace, polls the
+//! runtime when it says something waits, and is the controller whose window
+//! services the runtime calls.
 
 use crate::model::session::ChatSession;
 use bezel::gpui::{
     App, AppContext as _, BorrowAppContext as _, Entity, Global, Subscription, Task, WeakEntity,
 };
+use cupola::Service;
+use futures::{
+    FutureExt as _,
+    channel::{
+        mpsc::{self, UnboundedReceiver},
+        oneshot,
+    },
+};
 use protocol::{
     project,
-    session::{Change, State},
+    session::{Change, Event, State},
     sessions::Handler as _,
 };
-use runtime::Runtime;
+use runtime::{Runtime, windows::Controller};
 use std::{collections::HashMap, time::Duration};
 
 /// How long a streaming session's changes gather before they are applied.
 const STREAM_FRAME: Duration = Duration::from_millis(120);
 
+/// What a poll that leaves projects' events waiting calls.
+type OnProjects = Box<dyn Fn(&mut App)>;
+
+/// One call of a window service `S`, and where its answer goes.
+pub type Asked<S> = (
+    <S as Service>::Request,
+    oneshot::Sender<Result<<S as Service>::Response, String>>,
+);
+
 /// The runtime, embedded and called directly.
 pub struct Host {
     pub runtime: Runtime,
+    /// This window, as the runtime calls its services.
+    controller: Controller,
     /// The session showing each id.
     chats: HashMap<u64, WeakEntity<ChatSession>>,
     /// The projects' events not yet taken by the workspace.
     projects: Vec<project::Event>,
+    /// What was sent to each session, from any hand, not yet taken by the
+    /// workspace.
+    sent: Vec<(u64, String)>,
+    /// Called after a poll leaves the workspace's events waiting.
+    on_projects: Option<OnProjects>,
     _poll: Task<()>,
     _quit: Subscription,
 }
@@ -32,14 +57,27 @@ pub struct Host {
 impl Global for Host {}
 
 impl Host {
-    /// Hold `runtime` for this app: poll it whenever it wakes, and let every
-    /// write it asked for land before the app quits.
-    pub fn install(runtime: Runtime, cx: &mut App) {
+    /// Hold `runtime` for this app: poll it whenever it wakes, let every
+    /// write it asked for land before the app quits, and answer the MCP tools
+    /// from it.
+    pub fn install(mut runtime: Runtime, cx: &mut App) {
         let wake = runtime.waker();
+        let controller = runtime.windows.attach();
+        runtime.serve_tools();
         let poll = cx.spawn(async move |cx| {
             loop {
                 wake.notified().await;
-                if cx.update(|cx| Self::run(cx, Runtime::poll)) {
+                let streaming = cx.update(|cx| {
+                    let streaming = Self::run(cx, Runtime::poll);
+                    if cx.global::<Self>().waiting()
+                        && let Some(on_projects) = cx.global_mut::<Self>().on_projects.take()
+                    {
+                        on_projects(cx);
+                        cx.global_mut::<Self>().on_projects = Some(on_projects);
+                    }
+                    streaming
+                });
+                if streaming {
                     cx.background_executor().timer(STREAM_FRAME).await;
                 }
             }
@@ -50,8 +88,11 @@ impl Host {
         });
         cx.set_global(Self {
             runtime,
+            controller,
             chats: HashMap::new(),
             projects: Vec::new(),
+            sent: Vec::new(),
+            on_projects: None,
             _poll: poll,
             _quit: quit,
         });
@@ -65,16 +106,64 @@ impl Host {
             let value = f(&mut host.runtime);
             let outbox = host.runtime.take();
             host.projects.extend(outbox.projects);
+            host.sent.extend(
+                outbox
+                    .sessions
+                    .iter()
+                    .filter_map(|change| match &change.event {
+                        Event::Touched { content, .. } => Some((change.session, content.clone())),
+                        _ => None,
+                    }),
+            );
             (value, outbox.sessions)
         });
         Self::carry(changes, cx);
         value
     }
 
+    /// Call `f` whenever a poll of the runtime leaves projects' events for
+    /// [`Self::take_projects`], in place of what was called before.
+    pub fn on_projects(cx: &mut App, f: impl Fn(&mut App) + 'static) {
+        cx.global_mut::<Self>().on_projects = Some(Box::new(f));
+    }
+
+    /// Serve window service `S` from this window: each call the runtime makes
+    /// arrives on the receiver with where its answer goes. A call whose
+    /// answer is dropped is refused.
+    pub fn serve<S: Service>(cx: &mut App) -> UnboundedReceiver<Asked<S>> {
+        let (asked, asks) = mpsc::unbounded();
+        let host = cx.global::<Self>();
+        host.runtime
+            .windows
+            .serve::<S>(host.controller, move |request| {
+                let (reply, answer) = oneshot::channel();
+                let sent = asked.unbounded_send((request, reply));
+                async move {
+                    sent.map_err(|_| "the cydonia window has closed".to_owned())?;
+                    answer
+                        .await
+                        .map_err(|_| "the cydonia window did not answer".to_owned())?
+                }
+                .boxed()
+            });
+        asks
+    }
+
     /// The projects' events made since the last take, in the order they were
     /// made.
     pub fn take_projects(cx: &mut App) -> Vec<project::Event> {
         std::mem::take(&mut cx.global_mut::<Self>().projects)
+    }
+
+    /// What was sent to each session since the last take, in the order it
+    /// was sent.
+    pub fn take_sent(cx: &mut App) -> Vec<(u64, String)> {
+        std::mem::take(&mut cx.global_mut::<Self>().sent)
+    }
+
+    /// Whether events wait for the workspace.
+    fn waiting(&self) -> bool {
+        !(self.projects.is_empty() && self.sent.is_empty())
     }
 
     /// The runtime's session `id`, read.
