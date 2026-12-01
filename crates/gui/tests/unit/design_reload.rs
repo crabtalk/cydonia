@@ -29,6 +29,7 @@ fn design_watch_refreshes_only_the_touched_open_design(cx: &mut gpui::TestAppCon
     let shown = [designs[0].0.clone(), designs[1].0.clone()];
 
     cx.update(|cx| {
+        crate::model::host::Host::install(runtime::Runtime::load(), cx);
         let mut project = Project::new(
             project_id,
             protocol::project::Project::new(root.clone()),

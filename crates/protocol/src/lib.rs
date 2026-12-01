@@ -6,23 +6,30 @@ use agent::{Agent, Interactive};
 use artifact::{
     kind::Kind,
     session::{record::Record, summary::Summary},
+    table::{
+        ColType, Column, ColumnFormat, Table,
+        rows::{self, Edit, Revision, Rows},
+    },
 };
 use choices::{Choices, Offers};
 use cydonia_acp_proto::SessionConfigOptionValue;
 use project::Project;
+use serde_json::{Map, Value};
 use session::{Change, Opening, Settled, State};
 use std::path::PathBuf;
+use table::{Listing, Sort};
 use window::{Act, Artboard, Page, Shown, Started};
 
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 pub mod agent;
 pub mod choices;
 pub mod project;
 pub mod session;
+pub mod table;
 pub mod window;
 
 cupola::service! {
@@ -129,6 +136,122 @@ cupola::service! {
         fn rename_label(from: String, to: String);
         /// Take label `name` off every entry of every open project.
         fn delete_label(name: String);
+    }
+}
+
+cupola::service! {
+    /// The tables of a machine's projects: their stores, their pages, every
+    /// edit to them and their exports. A table is named by its key, its
+    /// display name or its project reference (`#12`). Every write answers
+    /// after it is committed and puts [`table::Event::Written`] in the
+    /// outbox, or [`table::Event::Removed`] for `remove_table`. A project
+    /// with no table database lists no tables and refuses every other call
+    /// but `create_table`, which makes the database.
+    pub service tables {
+        const NAME = "tables";
+        type Event = table::Event;
+        type Snapshot = Vec<Listing>;
+        /// The project's tables, last written first.
+        fn list_tables(project: PathBuf) -> Result<Vec<Table>, String>;
+        /// Make a table. `key` is derived from `name` where it is `None`.
+        fn create_table(
+            project: PathBuf,
+            name: String,
+            key: Option<String>,
+            columns: Vec<Column>
+        ) -> Result<Table, String>;
+        /// Ask for a page of `limit` rows from `offset`, ordered on `sort` or
+        /// the table's own order. Answered later with
+        /// [`table::Event::Paged`] carrying `ticket`; pages are read in the
+        /// order they were asked for.
+        fn read_page(
+            project: PathBuf,
+            table: String,
+            sort: Option<Sort>,
+            offset: i64,
+            limit: i64,
+            ticket: u64
+        );
+        /// A page of rows, read now.
+        fn page(
+            project: PathBuf,
+            table: String,
+            sort: Option<Sort>,
+            offset: i64,
+            limit: i64
+        ) -> Result<rows::Page, String>;
+        /// Run one read-only `SELECT`.
+        fn query(project: PathBuf, sql: String) -> Result<Rows, String>;
+        /// Give the table another display name; its key stays.
+        fn rename_table(project: PathBuf, table: String, name: String) -> Result<Table, String>;
+        fn archive_table(project: PathBuf, table: String, archived: bool) -> Result<(), String>;
+        /// Delete the table and its rows; answers the key it had.
+        fn remove_table(project: PathBuf, table: String) -> Result<String, String>;
+        /// Write cells in one transaction. A `revision` other than the
+        /// table's now refuses the whole batch.
+        fn write_cells(
+            project: PathBuf,
+            table: String,
+            edits: Vec<Edit>,
+            revision: Option<Revision>
+        ) -> Result<(), String>;
+        /// Append rows by column name; answers their row ids in order.
+        fn insert_rows(
+            project: PathBuf,
+            table: String,
+            rows: Vec<Map<String, Value>>
+        ) -> Result<Vec<i64>, String>;
+        /// Append `count` empty rows; answers their row ids in order.
+        fn add_rows(project: PathBuf, table: String, count: i64) -> Result<Vec<i64>, String>;
+        fn delete_rows(project: PathBuf, table: String, rowids: Vec<i64>) -> Result<(), String>;
+        /// Put `row` after `after` or before `before`. A `revision` other
+        /// than the table's now refuses it.
+        fn move_row(
+            project: PathBuf,
+            table: String,
+            row: i64,
+            after: Option<i64>,
+            before: Option<i64>,
+            revision: Revision
+        ) -> Result<(), String>;
+        /// Add `column` holding `kind`, or rename or retype the column it
+        /// names; answers the columns after.
+        fn write_column(
+            project: PathBuf,
+            table: String,
+            column: String,
+            kind: Option<ColType>,
+            rename: Option<String>
+        ) -> Result<Vec<Column>, String>;
+        /// Delete a column and its values; answers the columns after.
+        fn delete_column(project: PathBuf, table: String, column: String) -> Result<Vec<Column>, String>;
+        /// Add an option to a select column, or rename `previous` and every
+        /// cell holding it.
+        fn write_option(
+            project: PathBuf,
+            table: String,
+            column: String,
+            previous: Option<String>,
+            name: String
+        ) -> Result<(), String>;
+        fn set_column_width(project: PathBuf, table: String, column: String, width: u32) -> Result<(), String>;
+        fn set_column_format(
+            project: PathBuf,
+            table: String,
+            column: String,
+            format: ColumnFormat
+        ) -> Result<(), String>;
+        /// Put `column` after `after` or before `before`.
+        fn move_column(
+            project: PathBuf,
+            table: String,
+            column: String,
+            after: Option<String>,
+            before: Option<String>
+        ) -> Result<(), String>;
+        /// Write the table as an `.xlsx` at `to`, ordered on `sort`.
+        /// Answered later with [`table::Event::Exported`].
+        fn export_table(project: PathBuf, table: String, sort: Option<Sort>, to: PathBuf);
     }
 }
 

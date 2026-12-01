@@ -6,10 +6,11 @@
 //! persists.
 
 use crate::{
-    data::{Data, Home, Table as TableRecord},
+    data::Table as TableRecord,
     model::{
         article::{self, Article},
         canvas::Canvas,
+        host::Host,
         session::ChatSession,
         table::Table,
         watch::Watch,
@@ -25,13 +26,11 @@ use artifact::{
     text,
 };
 use bezel::gpui::{App, AppContext as _, Context, Entity};
-use protocol::sessions::Handler as _;
+use protocol::{sessions::Handler as _, tables::Handler as _};
 use std::{
-    cell::RefCell,
     cmp::Reverse,
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
-    rc::Rc,
 };
 
 mod id;
@@ -138,10 +137,10 @@ pub struct HeldTable {
 }
 
 impl HeldTable {
-    pub fn new(record: TableRecord, data: Rc<RefCell<Data>>, cx: &mut App) -> Self {
+    pub fn new(record: TableRecord, project: PathBuf, cx: &mut App) -> Self {
         Self {
             key: record.key.clone(),
-            table: cx.new(|_| Table::new(record, data)),
+            table: cx.new(|_| Table::new(record, project)),
         }
     }
 }
@@ -216,7 +215,6 @@ pub struct Project {
     pub design: Option<usize>,
     /// Which article the article pane shows.
     pub article: Option<usize>,
-    pub data: Option<Rc<RefCell<Data>>>,
     pub tables: Vec<HeldTable>,
     pub table: Option<usize>,
     /// Whether the sidebar shows what is under this project's heading.
@@ -258,8 +256,6 @@ impl Project {
                 .map(|record| HeldDesign::new(record, cx))
                 .collect(),
             design: None,
-            data: Data::attach(&Home::Project(path.clone()))
-                .map(|data| Rc::new(RefCell::new(data))),
             path,
             name,
             store,
@@ -300,12 +296,6 @@ impl Project {
         cx: &mut Context<Workspace>,
     ) -> bool {
         let reread = Reread::of(paths);
-        // The store can appear long after the project was opened, and an agent
-        // making one is exactly the case this watch is here for.
-        if reread.data && self.data.is_none() {
-            self.data = Data::attach(&Home::Project(self.path.clone()))
-                .map(|data| Rc::new(RefCell::new(data)));
-        }
         if reread.articles {
             self.reload_articles(cx);
         }
@@ -514,15 +504,13 @@ impl Project {
     }
 
     pub fn reload_tables(&mut self, cx: &mut App) {
-        let Some(data) = self.data.clone() else {
-            return;
-        };
-        let records = match data.borrow().list() {
+        let path = self.path.clone();
+        let records = match Host::run(cx, |runtime| runtime.list_tables(path)) {
             Ok(records) => records,
             Err(error) => {
                 for held in &self.tables {
                     held.table.update(cx, |table, cx| {
-                        table.error = Some(error.to_string());
+                        table.error = Some(error.clone());
                         cx.notify();
                     });
                 }
@@ -545,7 +533,7 @@ impl Project {
                     held.table.update(cx, |table, cx| table.adopt(record, cx));
                     held
                 }
-                None => HeldTable::new(record, data.clone(), cx),
+                None => HeldTable::new(record, self.path.clone(), cx),
             })
             .collect();
         self.table = open.and_then(|key| self.table_ix(&key));

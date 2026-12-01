@@ -51,7 +51,6 @@ pub mod session;
 #[cfg(feature = "store")]
 pub mod space;
 pub mod stamp;
-#[cfg(feature = "store")]
 pub mod table;
 pub mod text;
 pub mod web;

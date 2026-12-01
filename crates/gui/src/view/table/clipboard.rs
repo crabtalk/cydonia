@@ -6,6 +6,7 @@ use bezel::{
     gpui::{App, ClipboardItem, Context, Window},
     ui::input,
 };
+use protocol::tables::Handler as _;
 use serde_json::{Number, Value};
 
 #[derive(Default)]
@@ -48,7 +49,7 @@ impl TableView {
         let (rows, columns) = range
             .limits(&page.columns, &order)
             .ok_or("The selected columns changed")?;
-        let page = table.read_rows(*rows.start(), rows.end() - rows.start() + 1)?;
+        let page = table.read_rows(*rows.start(), rows.end() - rows.start() + 1, cx)?;
         if !range.current(page.revision, table.sort.as_ref()) {
             return Err("The table changed. Select the cells again.".into());
         }
@@ -101,7 +102,7 @@ impl TableView {
         if width > order.len() - column || records.len() as i64 > page.total - range.active.row {
             return Err("The copied cells do not fit in the table.".into());
         }
-        let targets = table.read_rows(range.active.row, records.len() as i64)?;
+        let targets = table.read_rows(range.active.row, records.len() as i64, cx)?;
         if !range.current(targets.revision, table.sort.as_ref())
             || targets.rows.len() != records.len()
             || targets.rows.first().map(|row| row.rowid) != Some(range.active.rowid)
@@ -193,8 +194,8 @@ impl TableView {
     ) -> Result<(), String> {
         let entry = self.table.clone();
         self.workspace.update(cx, |workspace, cx| {
-            workspace.edit_table(&entry, cx, |table, cx| {
-                table.write_cells(edits, Some(revision), cx)
+            workspace.edit_table(&entry, cx, |runtime, project, key| {
+                runtime.write_cells(project, key, edits.to_vec(), Some(revision))
             })
         })?;
         self.refresh_grid_after_edit(cx);

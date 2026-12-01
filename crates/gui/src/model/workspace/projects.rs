@@ -58,7 +58,7 @@ impl Workspace {
         }
     }
 
-    /// Run `f` on the runtime, then apply the projects' events and the sends
+    /// Run `f` on the runtime, then apply the projects' and tables' events and the sends
     /// it, and every call before it, made.
     pub(super) fn run_projects<T>(
         &mut self,
@@ -68,6 +68,9 @@ impl Workspace {
         let value = Host::run(cx, f);
         for event in Host::take_projects(cx) {
             self.apply_project(event, cx);
+        }
+        for event in Host::take_tables(cx) {
+            self.apply_table(event, cx);
         }
         for (id, content) in Host::take_sent(cx) {
             self.sent(id, &content, cx);

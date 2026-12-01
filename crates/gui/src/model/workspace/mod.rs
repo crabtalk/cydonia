@@ -87,6 +87,11 @@ const SENT_COMMANDS: usize = 5;
 /// editor that had the caret is a different entity.
 pub struct Reloaded;
 
+/// A table's export failed, saying why.
+pub struct ExportFailed {
+    pub error: String,
+}
+
 /// The performance section's figures: what is in memory right now.
 pub struct Resident {
     pub projects: usize,
@@ -1121,6 +1126,8 @@ impl Workspace {
 }
 
 impl EventEmitter<Reloaded> for Workspace {}
+
+impl EventEmitter<ExportFailed> for Workspace {}
 
 /// Every held session's [`TurnEnded`], passed on — see [`Workspace::follow_turns`].
 impl EventEmitter<TurnEnded> for Workspace {}

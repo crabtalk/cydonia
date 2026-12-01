@@ -7,7 +7,7 @@ use crate::{
         session::{ChatSession, TurnEnded},
         settings::Settings,
         state::State,
-        workspace::{Member, Opening, Reloaded, Showing, Slot, Workspace},
+        workspace::{ExportFailed, Member, Opening, Reloaded, Showing, Slot, Workspace},
     },
     view::{
         board,
@@ -1139,6 +1139,19 @@ impl Cydonia {
                 panel.update(cx, |panel, cx| panel.turn_ended(&ended.cwd, cx));
             }
         })
+        .detach();
+        cx.subscribe_in(
+            &workspace,
+            window,
+            |this, _, failed: &ExportFailed, window, cx| {
+                this.show_error(
+                    "Cannot export table".into(),
+                    failed.error.clone(),
+                    window,
+                    cx,
+                );
+            },
+        )
         .detach();
         cx.subscribe_in(&workspace, window, |this, _, _: &Reloaded, _, cx| {
             this.drop_stale_edit(cx);

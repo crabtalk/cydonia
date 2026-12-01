@@ -64,6 +64,7 @@ fn a_part_the_article_lacks_is_refused() {
 #[gpui::test]
 fn a_handle_names_its_card_on_the_keyed_board(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
+        crate::model::host::Host::install(runtime::Runtime::load(), cx);
         let dir = std::env::temp_dir().join(format!("cydonia-references-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

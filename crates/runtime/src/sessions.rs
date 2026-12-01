@@ -158,6 +158,7 @@ impl Runtime {
     /// the last poll. Answers whether a turn is in flight in any session.
     pub fn poll(&mut self) -> bool {
         self.answer_tools();
+        self.take_paged();
         while let Ok(input) = self.inbox.try_recv() {
             let id = input.session;
             let current = self

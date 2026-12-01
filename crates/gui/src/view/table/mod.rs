@@ -33,6 +33,7 @@ use bezel::{
     },
 };
 use markdown::{Link, Links as _};
+use protocol::{table::Sort, tables::Handler as _};
 use serde_json::Value;
 use std::{cell::Cell as ValueCell, collections::BTreeSet, rc::Rc};
 
@@ -403,6 +404,8 @@ pub(crate) struct TableView {
     horizontal: ScrollHandle,
     vertical: ScrollHandle,
     offset: i64,
+    /// The page asked to be shown before it was held.
+    wanted: Option<i64>,
     resizing: Option<Resizing>,
     column_drag: drag::Domain<(), String>,
     row_drag: drag::Domain<(), RowDrag>,
@@ -437,7 +440,16 @@ impl TableView {
         source: Entity<Table>,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe(&source, |_, _, cx| cx.notify()).detach();
+        cx.observe(&source, |this, _, cx| {
+            if let Some(offset) = this.wanted
+                && this.source.read(cx).page(offset).is_some()
+            {
+                this.wanted = None;
+                this.land(offset);
+            }
+            cx.notify();
+        })
+        .detach();
         source.update(cx, |table, cx| table.load(cx));
         Self {
             table,
@@ -447,6 +459,7 @@ impl TableView {
             horizontal: ScrollHandle::new(),
             vertical: ScrollHandle::new(),
             offset: 0,
+            wanted: None,
             resizing: None,
             column_drag: drag::Domain::with_ghost(|name: &String, _, _| {
                 drag::ghost_label("table-column-ghost", name.clone()).into_any_element()
@@ -480,15 +493,24 @@ impl TableView {
         let offset = offset.max(0).min(self.source.read(cx).last_page());
         self.source
             .update(cx, |source, cx| source.load_page(offset, cx));
-        if self.source.read(cx).page(offset).is_some() {
-            self.offset = offset;
-            self.grid.range = None;
-            self.vertical.set_offset(gpui::point(px(0.), px(0.)));
-            cx.notify();
+        match self.source.read(cx).page(offset) {
+            Some(_) => {
+                self.wanted = None;
+                self.land(offset);
+                cx.notify();
+            }
+            None => self.wanted = Some(offset),
         }
     }
 
-    fn sort_rows(&mut self, sort: Option<model::Sort>, cx: &mut Context<Self>) {
+    /// Show the page at `offset`, from its top.
+    fn land(&mut self, offset: i64) {
+        self.offset = offset;
+        self.grid.range = None;
+        self.vertical.set_offset(gpui::point(px(0.), px(0.)));
+    }
+
+    fn sort_rows(&mut self, sort: Option<Sort>, cx: &mut Context<Self>) {
         if self.commit_cell(cx) {
             self.source.update(cx, |table, cx| table.set_sort(sort, cx));
             self.show_page(0, cx);
@@ -568,15 +590,18 @@ impl TableView {
         let entry = self.table.clone();
         let revision = self.revision;
         let saved = self.workspace.update(cx, |workspace, cx| {
-            workspace.edit_table(&entry, cx, |table, cx| match at {
-                Cell::Value { rowid, column } => {
-                    table.write_cell(rowid, column, text, revision, cx)
-                }
-                Cell::Head(column) if !text.is_empty() => {
-                    table.write_column(&column, None, Some(&text), cx)
-                }
+            workspace.edit_table(&entry, cx, |runtime, project, key| match at {
+                Cell::Value { rowid, column } => runtime.write_cells(
+                    project,
+                    key,
+                    vec![Table::cell_edit(rowid, column, text)],
+                    revision,
+                ),
+                Cell::Head(column) if !text.is_empty() => runtime
+                    .write_column(project, key, column, None, Some(text))
+                    .map(|_| ()),
                 Cell::Option { column, previous } if !text.is_empty() => {
-                    table.write_option(&column, previous.as_deref(), &text, cx)
+                    runtime.write_option(project, key, column, previous, text)
                 }
                 _ => Ok(()),
             })
@@ -660,13 +685,16 @@ impl TableView {
     ) {
         let entry = self.table.clone();
         let saved = self.workspace.update(cx, |workspace, cx| {
-            workspace.edit_table(&entry, cx, |table, cx| {
-                table.write_cell(
-                    rowid,
-                    column.to_owned(),
-                    option.to_owned(),
+            workspace.edit_table(&entry, cx, |runtime, project, key| {
+                runtime.write_cells(
+                    project,
+                    key,
+                    vec![Table::cell_edit(
+                        rowid,
+                        column.to_owned(),
+                        option.to_owned(),
+                    )],
                     Some(revision),
-                    cx,
                 )
             })
         });
@@ -695,7 +723,11 @@ impl TableView {
         }
         let entry = self.table.clone();
         let rowid = self.workspace.update(cx, |workspace, cx| {
-            workspace.edit_table(&entry, cx, |table, cx| table.add_row(cx))
+            workspace.edit_table(&entry, cx, |runtime, project, key| {
+                runtime
+                    .add_rows(project, key, 1)
+                    .map(|ids| ids.first().copied().unwrap_or_default())
+            })
         });
         if let Ok(rowid) = rowid
             && let Some(column) = self
@@ -726,7 +758,9 @@ impl TableView {
         }
         let entry = self.table.clone();
         let _ = self.workspace.update(cx, |workspace, cx| {
-            workspace.edit_table(&entry, cx, |table, cx| table.delete_row(rowid, cx))
+            workspace.edit_table(&entry, cx, |runtime, project, key| {
+                runtime.delete_rows(project, key, vec![rowid])
+            })
         });
     }
 
@@ -739,13 +773,14 @@ impl TableView {
         if self.source.read(cx).sort.is_none() && self.commit_cell(cx) {
             let entry = self.table.clone();
             let _ = self.workspace.update(cx, |workspace, cx| {
-                workspace.edit_table(&entry, cx, |table, cx| {
-                    table.move_row(
+                workspace.edit_table(&entry, cx, |runtime, project, key| {
+                    runtime.move_row(
+                        project,
+                        key,
                         event.item.id,
                         event.after.as_ref().map(|row| row.id),
                         event.before.as_ref().map(|row| row.id),
                         event.item.revision,
-                        cx,
                     )
                 })
             });
@@ -757,8 +792,13 @@ impl TableView {
             return;
         }
         let entry = self.table.clone();
+        let column = self.source.read(cx).fresh_column();
         let _ = self.workspace.update(cx, |workspace, cx| {
-            workspace.edit_table(&entry, cx, |table, cx| table.add_column(cx))
+            workspace.edit_table(&entry, cx, |runtime, project, key| {
+                runtime
+                    .write_column(project, key, column, Some(ColType::Text), None)
+                    .map(|_| ())
+            })
         });
     }
 
@@ -768,8 +808,10 @@ impl TableView {
         }
         let entry = self.table.clone();
         let _ = self.workspace.update(cx, |workspace, cx| {
-            workspace.edit_table(&entry, cx, |table, cx| {
-                table.write_column(column, Some(kind), None, cx)
+            workspace.edit_table(&entry, cx, |runtime, project, key| {
+                runtime
+                    .write_column(project, key, column.to_owned(), Some(kind), None)
+                    .map(|_| ())
             })
         });
     }
@@ -780,7 +822,11 @@ impl TableView {
         }
         let entry = self.table.clone();
         let _ = self.workspace.update(cx, |workspace, cx| {
-            workspace.edit_table(&entry, cx, |table, cx| table.delete_column(column, cx))
+            workspace.edit_table(&entry, cx, |runtime, project, key| {
+                runtime
+                    .delete_column(project, key, column.to_owned())
+                    .map(|_| ())
+            })
         });
     }
 
@@ -806,8 +852,8 @@ impl TableView {
             let entry = self.table.clone();
             let width = f32::from(resize.current).round() as u32;
             let _ = self.workspace.update(cx, |workspace, cx| {
-                workspace.edit_table(&entry, cx, |table, cx| {
-                    table.set_column_width(&resize.column, width, cx)
+                workspace.edit_table(&entry, cx, |runtime, project, key| {
+                    runtime.set_column_width(project, key, resize.column.clone(), width)
                 })
             });
         }
@@ -818,8 +864,8 @@ impl TableView {
         if self.commit_cell(cx) {
             let entry = self.table.clone();
             let _ = self.workspace.update(cx, |workspace, cx| {
-                workspace.edit_table(&entry, cx, |table, cx| {
-                    table.set_column_format(column, format, cx)
+                workspace.edit_table(&entry, cx, |runtime, project, key| {
+                    runtime.set_column_format(project, key, column.to_owned(), format)
                 })
             });
         }
@@ -834,12 +880,13 @@ impl TableView {
         if self.commit_cell(cx) {
             let entry = self.table.clone();
             let _ = self.workspace.update(cx, |workspace, cx| {
-                workspace.edit_table(&entry, cx, |table, cx| {
-                    table.move_column(
-                        &event.item,
-                        event.after.as_deref(),
-                        event.before.as_deref(),
-                        cx,
+                workspace.edit_table(&entry, cx, |runtime, project, key| {
+                    runtime.move_column(
+                        project,
+                        key,
+                        event.item.clone(),
+                        event.after.clone(),
+                        event.before.clone(),
                     )
                 })
             });
@@ -984,7 +1031,7 @@ impl TableView {
                     .checked(sorted == Some(ascending)),
                 move |this, _, cx| {
                     this.sort_rows(
-                        Some(model::Sort {
+                        Some(Sort {
                             column: column.clone(),
                             descending: !ascending,
                         }),

@@ -127,9 +127,10 @@ impl Hand {
                 }
                 self.ask(Request::Change(Change::Open(path)))?;
             }
-            request @ (Request::Change(_) | Request::Send(_) | Request::Wait(_)) => {
-                self.ask(request)?
-            }
+            request @ (Request::Change(_)
+            | Request::Send(_)
+            | Request::Wait(_)
+            | Request::Tables(_)) => self.ask(request)?,
         }
         Ok(())
     }
@@ -275,6 +276,7 @@ impl Runtime {
                         self.cancel(id);
                     }
                 }
+                Request::Tables(call) => self.answer_table(call),
                 Request::Wait(wait) => match self.by_record(&wait.session) {
                     Some(id) => self.wait(id, wait.reply),
                     None => {

@@ -1,5 +1,5 @@
 //! Cydonia without a window: the projects open on this machine, the sessions
-//! in them and the agents they run. Nothing here reaches for gpui. It answers
+//! in them and the agents they run, and their tables. Nothing here reaches for gpui. It answers
 //! `cydonia-protocol`'s services, calls the window services of the
 //! controllers attached to it through [`windows::Windows`], and answers the
 //! MCP tools ([`tools`]); what else is public is for the host that embeds it.
@@ -7,17 +7,18 @@
 use mcp::rail;
 use preferences::OfferCache;
 use projects::Open;
-use protocol::{project, session::Change};
+use protocol::{project, session::Change, table};
 use sessions::{Held, Input};
 use settings::Mcp;
 use std::{collections::BTreeMap, sync::Arc};
+use tables::Stores;
 use tokio::sync::{
     Notify,
     mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
 };
 use tools::Offered;
 use windows::Windows;
-use writer::Writer;
+use worker::Worker;
 
 pub mod agent;
 pub mod attachment;
@@ -27,10 +28,11 @@ pub mod preferences;
 pub mod projects;
 pub mod sessions;
 pub mod settings;
+mod tables;
 mod terminals;
 pub mod tools;
 pub mod windows;
-mod writer;
+mod worker;
 
 /// What the runtime's calls changed since the last take, per service, each in
 /// the order it was made.
@@ -38,6 +40,7 @@ mod writer;
 pub struct Outbox {
     pub sessions: Vec<Change>,
     pub projects: Vec<project::Event>,
+    pub tables: Vec<table::Event>,
 }
 
 /// Everything this machine's Cydonia holds while it runs. One owner calls it,
@@ -54,7 +57,13 @@ pub struct Runtime {
     inbox: UnboundedReceiver<Input>,
     sender: UnboundedSender<Input>,
     wake: Arc<Notify>,
-    writer: Writer,
+    writer: Worker,
+    /// The table stores open, by project.
+    tables: Stores,
+    tables_thread: Worker,
+    /// What the tables thread answered.
+    paged: UnboundedReceiver<table::Event>,
+    pager: UnboundedSender<table::Event>,
     /// The controllers attached, and the window services each serves.
     pub windows: Windows,
     offered: Offered,
@@ -72,6 +81,7 @@ impl Runtime {
     pub fn load() -> Self {
         let (sender, inbox) = unbounded_channel();
         let (asked, asks) = unbounded_channel();
+        let (pager, paged) = unbounded_channel();
         let file = settings::File::read();
         Self {
             offers: OfferCache::load(),
@@ -82,7 +92,11 @@ impl Runtime {
             inbox,
             sender,
             wake: Arc::new(Notify::new()),
-            writer: Writer::start(),
+            writer: Worker::start("cydonia-writer"),
+            tables: Stores::default(),
+            tables_thread: Worker::start("cydonia-tables"),
+            paged,
+            pager,
             windows: Windows::default(),
             offered: Offered::default(),
             asks,

@@ -1,6 +1,6 @@
 use crate::{
     data::{ColType, Column, Data, Home},
-    model::{project::Project, settings::Settings, state::State, workspace::Workspace},
+    model::{host::Host, project::Project, settings::Settings, state::State, workspace::Workspace},
     view::table::{self, Cell, Sizing, TablePreview, TableView},
 };
 use bezel::{
@@ -25,6 +25,7 @@ fn open(
     columns: usize,
     width: f32,
 ) -> (Directory, Entity<TableView>, VisualTestContext) {
+    cx.executor().allow_parking();
     let path = std::env::temp_dir().join(format!("cydonia-table-layout-{}", uuid::Uuid::new_v4()));
     let mut data = Data::open(&Home::Project(path.clone())).unwrap();
     let columns: Vec<_> = (0..columns)
@@ -67,8 +68,10 @@ fn open(
     (Directory(path), view, visual)
 }
 
+/// Draw until the pages asked for have arrived and been drawn.
 fn settle(cx: &mut VisualTestContext) {
     for _ in 0..3 {
+        cx.update(|_, cx| cx.global::<Host>().runtime.settle_tables());
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
     }
@@ -268,20 +271,17 @@ fn dragging_a_row_persists_manual_order_and_sort_clears_back_to_it(cx: &mut Test
         page.rows.iter().map(|row| row.rowid).collect::<Vec<_>>(),
         [2, 3, 1]
     );
-    cx.update(|_, cx| {
-        view.update(cx, |view, cx| {
-            view.sort_rows(
-                Some(table::model::Sort {
-                    column: "Field 0".into(),
-                    descending: false,
-                }),
-                cx,
-            );
-            assert_eq!(view.page(cx).unwrap().rows[0].rowid, 1);
-            view.sort_rows(None, cx);
-            assert_eq!(view.page(cx).unwrap().rows[0].rowid, 2);
-        });
-    });
+    let sorted = |cx: &mut VisualTestContext, sort: Option<protocol::table::Sort>| {
+        cx.update(|_, cx| view.update(cx, |view, cx| view.sort_rows(sort, cx)));
+        settle(cx);
+        cx.update(|_, cx| view.read(cx).page(cx).unwrap().rows[0].rowid)
+    };
+    let by_field = protocol::table::Sort {
+        column: "Field 0".into(),
+        descending: false,
+    };
+    assert_eq!(sorted(&mut cx, Some(by_field)), 1);
+    assert_eq!(sorted(&mut cx, None), 2);
 }
 
 #[gpui::test]
@@ -513,37 +513,41 @@ fn table_sort_runs_before_paging_and_can_be_cleared(cx: &mut TestAppContext) {
     data.add_rows("stories", 182).unwrap();
     data.write(r#"UPDATE stories SET "Field 0" = 'a' WHERE rowid IN (201, 202); UPDATE stories SET "Field 0" = 'z' WHERE rowid = 1"#)
         .unwrap();
-    cx.update(|_, cx| {
-        view.update(cx, |view, cx| {
-            view.source.update(cx, |source, cx| {
-                source.adopt(data.table("stories").unwrap(), cx);
-            });
-            view.show_page(200, cx);
-            let sort = |descending| {
-                Some(table::model::Sort {
-                    column: "Field 0".into(),
-                    descending,
-                })
-            };
-            view.sort_rows(sort(false), cx);
-            assert_eq!(view.offset, 0);
-            let ids: Vec<_> = view
-                .page(cx)
-                .unwrap()
-                .rows
-                .iter()
-                .take(3)
-                .map(|row| row.rowid)
-                .collect();
-            assert_eq!(ids, [201, 202, 1]);
-            view.sort_rows(sort(true), cx);
-            assert_eq!(view.page(cx).unwrap().rows[0].rowid, 1);
-            view.show_page(200, cx);
-            assert_eq!(view.page(cx).unwrap().rows[0].rowid, 199);
-            view.sort_rows(None, cx);
-            assert_eq!(view.page(cx).unwrap().rows[1].rowid, 2);
-        });
+    let act = |cx: &mut VisualTestContext,
+               act: &dyn Fn(&mut TableView, &mut gpui::Context<TableView>)| {
+        cx.update(|_, cx| view.update(cx, act));
+        settle(cx);
+    };
+    let rows = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let view = view.read(cx);
+            let page = view.page(cx).unwrap();
+            let ids: Vec<_> = page.rows.iter().map(|row| row.rowid).collect();
+            (view.offset, ids)
+        })
+    };
+    let sort = |descending| {
+        Some(protocol::table::Sort {
+            column: "Field 0".into(),
+            descending,
+        })
+    };
+    let record = data.table("stories").unwrap();
+    act(&mut cx, &|view, cx| {
+        view.source
+            .update(cx, |source, cx| source.adopt(record.clone(), cx));
     });
+    act(&mut cx, &|view, cx| view.show_page(200, cx));
+    act(&mut cx, &|view, cx| view.sort_rows(sort(false), cx));
+    let (offset, ids) = rows(&mut cx);
+    assert_eq!(offset, 0);
+    assert_eq!(ids[..3], [201, 202, 1]);
+    act(&mut cx, &|view, cx| view.sort_rows(sort(true), cx));
+    assert_eq!(rows(&mut cx).1[0], 1);
+    act(&mut cx, &|view, cx| view.show_page(200, cx));
+    assert_eq!(rows(&mut cx).1[0], 199);
+    act(&mut cx, &|view, cx| view.sort_rows(None, cx));
+    assert_eq!(rows(&mut cx).1[1], 2);
 }
 
 #[gpui::test]
@@ -701,6 +705,7 @@ fn unchanged_cells_preserve_spaces_empty_strings_nulls_and_storage_types(cx: &mu
             });
         })
     });
+    settle(&mut cx);
     for id in 1..=4 {
         cx.update(|window, cx| {
             view.update(cx, |view, cx| {
@@ -732,6 +737,7 @@ fn unchanged_cells_preserve_spaces_empty_strings_nulls_and_storage_types(cx: &mu
             });
         })
     });
+    settle(&mut cx);
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.start_edit(

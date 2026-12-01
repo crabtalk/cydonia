@@ -806,8 +806,8 @@ impl Cydonia {
 
 impl Cydonia {
     /// Write table `entry` as an `.xlsx` where the person picks, in the order
-    /// it is sorted in on screen, off the main thread. A failure is said in
-    /// the window's error dialog.
+    /// it is sorted in on screen. A failure is said in the window's error
+    /// dialog.
     pub(crate) fn export_table(
         &mut self,
         entry: Entry,
@@ -821,40 +821,16 @@ impl Cydonia {
         let Some(table) = workspace.table_entity(&entry).map(|table| table.read(cx)) else {
             return;
         };
-        let key = table.record.key.clone();
-        let sort = table
-            .sort
-            .as_ref()
-            .map(|sort| (sort.column.clone(), sort.descending));
         let name = format!("{}.xlsx", table.record.name.replace(['/', '\\', ':'], "-"));
-        let home = crate::data::Home::Project(project.path.clone());
         let picked = cx.prompt_for_new_path(&project.path, Some(&name));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(to))) = picked.await else {
                 return;
             };
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    let (column, desc) = sort.unzip();
-                    crate::data::Data::open(&home)?.export_xlsx(
-                        &key,
-                        column.as_deref(),
-                        desc.unwrap_or_default(),
-                        &to,
-                    )
-                })
-                .await;
-            if let Err(error) = result {
-                let _ = this.update_in(cx, |this, window, cx| {
-                    this.show_error(
-                        "Cannot export table".into(),
-                        format!("{error:#}"),
-                        window,
-                        cx,
-                    )
-                });
-            }
+            let _ = this.update(cx, |this, cx| {
+                this.workspace
+                    .update(cx, |workspace, cx| workspace.export_table(&entry, to, cx));
+            });
         })
         .detach();
     }

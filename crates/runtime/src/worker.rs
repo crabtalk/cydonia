@@ -1,25 +1,25 @@
-//! The thread the runtime's files are written on, one write at a time in the
-//! order they were asked for.
+//! A thread of the runtime's, running its jobs one at a time in the order they
+//! were queued.
 
 use std::sync::mpsc::{self, Sender};
 
 type Job = Box<dyn FnOnce() + Send>;
 
-pub(crate) struct Writer {
+pub(crate) struct Worker {
     jobs: Sender<Job>,
 }
 
-impl Writer {
-    pub(crate) fn start() -> Self {
+impl Worker {
+    pub(crate) fn start(name: &str) -> Self {
         let (jobs, queued) = mpsc::channel::<Job>();
         std::thread::Builder::new()
-            .name("cydonia-writer".to_owned())
+            .name(name.to_owned())
             .spawn(move || {
                 for job in queued {
                     job();
                 }
             })
-            .expect("failed to start the writer thread");
+            .unwrap_or_else(|error| panic!("failed to start {name}: {error}"));
         Self { jobs }
     }
 

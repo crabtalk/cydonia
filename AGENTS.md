@@ -214,6 +214,15 @@ Rules:
   `Workspace::run_projects` and builds, drops and labels its `Project`s from
   the events they make, and from those a poll leaves (`Host::on_projects`). A
   `Project`'s `store` is the runtime's.
+- Tables are the runtime's, behind `protocol::tables::Handler`: their SQLite
+  stores, one per project, every edit and their exports. A `model::table::Table`
+  holds a record and the pages read so far; an edit goes through
+  `Workspace::edit_table`, which reads the held pages again on the window's
+  thread. A page not yet held is asked for with `read_page` and arrives as a
+  `Paged` event from the runtime's tables thread; the `Workspace` applies the
+  tables' events with the projects' (`Workspace::run_projects`). The MCP table
+  tools ask the runtime through the rail, and their reads run on the tables
+  thread.
 - What only a window can do is a window service in `cydonia-protocol`
   (`browser`, `artboards`, `terminals`, `focus`) the window answers and the
   runtime calls through `runtime::windows::Windows`: the call goes to the

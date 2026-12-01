@@ -1,6 +1,7 @@
 //! What the tools ask of the runtime that serves them: the projects it holds
-//! open, the agents it offers, the sessions it runs, and what only a window
-//! can do, which the runtime asks of a window.
+//! open, the agents it offers, the sessions it runs, the tables of its
+//! projects, and what only a window can do, which the runtime asks of a
+//! window.
 //!
 //! One hand, installed by the runtime. A build with nothing installed — the
 //! tests, a caller that mounted the tool sets on their own — refuses rather
@@ -13,6 +14,7 @@ use crate::tool::{Answer, Trouble};
 use artifact::{board::View, session::mode::Mode};
 use protocol::{
     session::Settled,
+    tables,
     window::{Act, Artboard, Page, Shown, Started},
 };
 use std::{
@@ -34,6 +36,9 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long a read of what the runtime or the window holds waits.
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long a table call waits for the runtime's answer.
+const TABLE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// What a tool asks the runtime to change. Closing takes a project off it and
 /// stops the agents running in it; nothing on disk is touched either way.
@@ -65,6 +70,7 @@ pub enum Request {
     Start(Start),
     Wait(Wait),
     Browse(Browse),
+    Tables(TableCall),
     /// The projects open, in the order they were opened.
     Open(mpsc::Sender<Vec<PathBuf>>),
     /// The agents offered for session creation.
@@ -137,6 +143,12 @@ pub struct Browse {
     pub act: Act,
     /// The page's answer, or why there is none.
     pub reply: mpsc::Sender<Result<Page, String>>,
+}
+
+/// One call of the runtime's `tables` service, with where its answer goes.
+pub struct TableCall {
+    pub request: tables::Request,
+    pub reply: mpsc::Sender<tables::Response>,
 }
 
 type Hand = Box<dyn Fn(Request) -> Result<(), String> + Send + Sync>;
@@ -256,6 +268,21 @@ pub(crate) fn browse(project: PathBuf, target: PageTarget, act: Act) -> Result<A
         Err(mpsc::RecvTimeoutError::Disconnected) => {
             Err(Trouble::Refused("the browser did not answer".to_owned()))
         }
+    }
+}
+
+/// What the runtime answers `request` with.
+pub(crate) fn table(request: tables::Request) -> Result<tables::Response, Trouble> {
+    let (reply, answer) = mpsc::channel();
+    dispatch(Request::Tables(TableCall { request, reply }))?;
+    match answer.recv_timeout(TABLE_TIMEOUT) {
+        Ok(response) => Ok(response),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(Trouble::Refused(
+            "Cydonia did not answer the table call in time".to_owned(),
+        )),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(Trouble::Refused(
+            "Cydonia did not answer the table call".to_owned(),
+        )),
     }
 }
 

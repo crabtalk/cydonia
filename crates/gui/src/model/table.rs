@@ -1,33 +1,40 @@
-use crate::data::{ColType, ColumnFormat, Data, Edit, Page, Revision, Table as Record};
-use bezel::gpui::Context;
+use crate::{
+    data::{Edit, Page, Table as Record},
+    model::host::Host,
+};
+use bezel::gpui::{App, Context};
+use protocol::{table::Sort, tables::Handler as _};
 use serde_json::Value;
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+use std::{collections::BTreeMap, path::PathBuf};
 
 pub const PAGE: i64 = 200;
 const COLUMN: &str = "Column";
 
-#[derive(Clone, PartialEq, Eq)]
-pub struct Sort {
-    pub column: String,
-    pub descending: bool,
-}
-
+/// A table of a project as the window holds it: its record and the pages of
+/// it read so far. Pages not yet held are asked of the runtime and arrive
+/// through [`Table::paged`].
 pub struct Table {
     pub record: Record,
+    /// The project's path, as the runtime's `tables` calls name it.
+    pub project: PathBuf,
     pub sort: Option<Sort>,
     pages: BTreeMap<i64, Page>,
+    /// The ticket of the read last asked for each offset not yet answered.
+    asked: BTreeMap<i64, u64>,
+    next: u64,
     pub error: Option<String>,
-    data: Rc<RefCell<Data>>,
 }
 
 impl Table {
-    pub fn new(record: Record, data: Rc<RefCell<Data>>) -> Self {
+    pub fn new(record: Record, project: PathBuf) -> Self {
         Self {
             record,
+            project,
             sort: None,
             pages: BTreeMap::new(),
+            asked: BTreeMap::new(),
+            next: 0,
             error: None,
-            data,
         }
     }
 
@@ -43,30 +50,78 @@ impl Table {
         self.load_page(0, cx);
     }
 
+    /// Ask for the page at `offset`, unless it is held or asked for.
     pub fn load_page(&mut self, offset: i64, cx: &mut Context<Self>) {
-        if !self.pages.contains_key(&offset) && self.read_page(offset) {
-            cx.notify();
+        if !self.pages.contains_key(&offset) && !self.asked.contains_key(&offset) {
+            self.ask(offset, cx);
+        }
+    }
+
+    fn ask(&mut self, offset: i64, cx: &mut App) {
+        self.next += 1;
+        let ticket = self.next;
+        self.asked.insert(offset, ticket);
+        let (project, table, sort) = (
+            self.project.clone(),
+            self.record.key.clone(),
+            self.sort.clone(),
+        );
+        Host::run(cx, |runtime| {
+            runtime.read_page(project, table, sort, offset, PAGE, ticket)
+        });
+    }
+
+    /// Take the answer to the read `ticket` asked for `offset`. An answer to
+    /// a read asked for since, or let go, is dropped.
+    pub fn paged(
+        &mut self,
+        ticket: u64,
+        offset: i64,
+        page: Result<Page, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.asked.get(&offset) != Some(&ticket) {
+            return;
+        }
+        self.asked.remove(&offset);
+        match page {
+            Ok(page) => {
+                if self.pages.get(&offset) != Some(&page) {
+                    self.pages.insert(offset, page);
+                    cx.notify();
+                }
+            }
+            Err(error) => {
+                if self.error.as_ref() != Some(&error) {
+                    self.error = Some(error);
+                    cx.notify();
+                }
+            }
         }
     }
 
     pub fn set_sort(&mut self, sort: Option<Sort>, cx: &mut Context<Self>) {
         if self.sort != sort {
             self.sort = sort;
-            self.reload_pages();
+            self.reload_pages(cx);
             cx.notify();
         }
     }
 
+    /// Take the record as it stands, and ask again for every page held.
     pub fn adopt(&mut self, record: Record, cx: &mut Context<Self>) {
-        let mut changed = self.record != record;
+        let changed = self.record != record;
         self.record = record;
-        changed |= self.reload_pages();
+        self.reload_pages(cx);
         if changed {
             cx.notify();
         }
     }
 
-    fn reload_pages(&mut self) -> bool {
+    /// The offsets of the pages held that the table still reaches, and its
+    /// last page; the rest let go, and their sort checked against the
+    /// columns.
+    fn held_offsets(&mut self) -> Vec<i64> {
         if let Some(sort) = &self.sort
             && !self
                 .record
@@ -76,13 +131,14 @@ impl Table {
         {
             self.sort = None;
         }
-        if self.pages.is_empty() {
-            return false;
+        if self.pages.is_empty() && self.asked.is_empty() {
+            return Vec::new();
         }
         let last = self.last_page();
         let mut offsets: Vec<_> = self
             .pages
             .keys()
+            .chain(self.asked.keys())
             .copied()
             .filter(|offset| *offset <= last)
             .collect();
@@ -90,92 +146,59 @@ impl Table {
         offsets.sort_unstable();
         offsets.dedup();
         self.pages.retain(|offset, _| *offset <= last);
-        let mut changed = false;
+        offsets
+    }
+
+    fn reload_pages(&mut self, cx: &mut App) {
+        for offset in self.held_offsets() {
+            self.ask(offset, cx);
+        }
+    }
+
+    /// Read every page held again now, on this thread, dropping the reads
+    /// asked for before.
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        let offsets = self.held_offsets();
+        self.asked.clear();
         for offset in offsets {
-            changed |= self.read_page(offset);
-        }
-        changed
-    }
-
-    pub fn read_rows(&self, offset: i64, limit: i64) -> Result<Page, String> {
-        let column = self.sort.as_ref().map(|sort| sort.column.as_str());
-        let descending = self.sort.as_ref().is_some_and(|sort| sort.descending);
-        self.data
-            .borrow()
-            .read(&self.record.key, column, descending, limit, offset)
-            .map_err(|error| error.to_string())
-    }
-
-    fn read_page(&mut self, offset: i64) -> bool {
-        match self.read_rows(offset, PAGE) {
-            Ok(page) => {
-                let changed = self.pages.get(&offset) != Some(&page);
-                self.pages.insert(offset, page);
-                changed
-            }
-            Err(error) => {
-                let changed = self.error.as_ref() != Some(&error);
-                self.error = Some(error);
-                changed
+            let page = self.read_rows(offset, PAGE, cx);
+            match page {
+                Ok(page) => {
+                    self.pages.insert(offset, page);
+                }
+                Err(error) => self.error = Some(error),
             }
         }
+        cx.notify();
     }
 
-    pub fn write_cell(
-        &mut self,
-        rowid: i64,
-        column: String,
-        text: String,
-        revision: Option<Revision>,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
+    /// `limit` rows from `offset` in the order on screen, read now.
+    pub fn read_rows(&self, offset: i64, limit: i64, cx: &App) -> Result<Page, String> {
+        cx.global::<Host>().runtime.table_page(
+            &self.project,
+            &self.record.key,
+            self.sort.as_ref(),
+            offset,
+            limit,
+        )
+    }
+
+    /// The edit that writes `text` into a cell; empty text clears it.
+    pub fn cell_edit(rowid: i64, column: String, text: String) -> Edit {
         let value = if text.is_empty() {
             Value::Null
         } else {
             Value::String(text)
         };
-        self.write_cells(
-            &[Edit {
-                rowid,
-                column,
-                value,
-            }],
-            revision,
-            cx,
-        )
+        Edit {
+            rowid,
+            column,
+            value,
+        }
     }
 
-    pub fn write_cells(
-        &mut self,
-        edits: &[Edit],
-        revision: Option<Revision>,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        self.edit(cx, |data, key| data.write_cells_at(key, edits, revision))
-    }
-
-    pub fn add_row(&mut self, cx: &mut Context<Self>) -> Result<i64, String> {
-        self.edit(cx, |data, key| Ok(data.add_rows(key, 1)?[0]))
-    }
-
-    pub fn delete_row(&mut self, rowid: i64, cx: &mut Context<Self>) -> Result<(), String> {
-        self.edit(cx, |data, key| data.delete_rows(key, &[rowid]))
-    }
-
-    pub fn move_row(
-        &mut self,
-        row: i64,
-        after: Option<i64>,
-        before: Option<i64>,
-        revision: Revision,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        self.edit(cx, |data, key| {
-            data.move_row(key, row, after, before, revision)
-        })
-    }
-
-    pub fn add_column(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+    /// A column name no column of the table has yet.
+    pub fn fresh_column(&self) -> String {
         let mut name = COLUMN.to_owned();
         for n in 2.. {
             if !self
@@ -188,103 +211,6 @@ impl Table {
             }
             name = format!("{COLUMN} {n}");
         }
-        self.edit(cx, |data, key| {
-            data.write_column(key, &name, Some(ColType::Text), None)
-                .map(|_| ())
-        })
-    }
-
-    pub fn write_column(
-        &mut self,
-        column: &str,
-        kind: Option<ColType>,
-        rename: Option<&str>,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        self.edit(cx, |data, key| {
-            data.write_column(key, column, kind, rename).map(|_| ())
-        })
-    }
-
-    pub fn delete_column(&mut self, column: &str, cx: &mut Context<Self>) -> Result<(), String> {
-        self.edit(cx, |data, key| data.drop_column(key, column).map(|_| ()))
-    }
-
-    pub fn write_option(
-        &mut self,
-        column: &str,
-        previous: Option<&str>,
-        name: &str,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        self.edit(cx, |data, key| {
-            data.write_option(key, column, previous, name)
-        })
-    }
-
-    pub fn set_column_width(
-        &mut self,
-        column: &str,
-        width: u32,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        self.edit(cx, |data, key| data.set_column_width(key, column, width))
-    }
-
-    pub fn set_column_format(
-        &mut self,
-        column: &str,
-        format: ColumnFormat,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        self.edit(cx, |data, key| data.set_column_format(key, column, format))
-    }
-
-    pub fn move_column(
-        &mut self,
-        column: &str,
-        after: Option<&str>,
-        before: Option<&str>,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        self.edit(cx, |data, key| data.move_column(key, column, after, before))
-    }
-
-    pub fn rename(&mut self, name: &str, cx: &mut Context<Self>) -> Result<(), String> {
-        self.edit(cx, |data, key| {
-            data.update(key, Some(name.trim()), None).map(|_| ())
-        })
-    }
-
-    pub fn archive(&mut self, archived: bool, cx: &mut Context<Self>) -> Result<(), String> {
-        self.edit(cx, |data, key| data.archive(key, archived))
-    }
-
-    fn edit<T>(
-        &mut self,
-        cx: &mut Context<Self>,
-        edit: impl FnOnce(&mut Data, &str) -> anyhow::Result<T>,
-    ) -> Result<T, String> {
-        let result =
-            edit(&mut self.data.borrow_mut(), &self.record.key).map_err(|error| error.to_string());
-        match &result {
-            Ok(_) => {
-                self.error = None;
-                let mut data = self.data.borrow_mut();
-                // The data write has committed even if refreshing its metadata fails.
-                if let Err(error) = data.touch(&self.record.key) {
-                    self.error = Some(error.to_string());
-                }
-                match data.table(&self.record.key) {
-                    Ok(record) => self.record = record,
-                    Err(error) => self.error = Some(error.to_string()),
-                }
-                drop(data);
-                self.reload_pages();
-            }
-            Err(error) => self.error = Some(error.clone()),
-        }
-        cx.notify();
-        result
+        name
     }
 }

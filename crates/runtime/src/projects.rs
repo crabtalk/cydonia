@@ -29,7 +29,7 @@ pub(crate) struct Open {
 
 impl Runtime {
     /// The open project at `path`, or at another path to its directory.
-    fn open_ix(&self, path: &Path) -> Option<usize> {
+    pub(crate) fn open_ix(&self, path: &Path) -> Option<usize> {
         let at = |path: &Path| {
             self.projects
                 .iter()
@@ -101,6 +101,7 @@ impl Handler for Runtime {
             return;
         };
         let open = self.projects.remove(ix);
+        self.tables.forget(&open.project.path);
         self.emit_project(Event::Closed(open.project.path));
     }
 

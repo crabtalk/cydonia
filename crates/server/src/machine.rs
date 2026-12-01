@@ -1,8 +1,8 @@
-//! The machine's one [`Runtime`], answering the projects and sessions
-//! services.
+//! The machine's one [`Runtime`], answering the projects, sessions and
+//! tables services.
 
 use cupola::{Emitter, Server};
-use protocol::{projects, sessions};
+use protocol::{projects, sessions, tables};
 use runtime::Runtime;
 use std::{
     future,
@@ -18,16 +18,19 @@ pub struct Machine {
     runtime: Arc<Mutex<Runtime>>,
     sessions: Emitter<sessions::Service>,
     projects: Emitter<projects::Service>,
+    tables: Emitter<tables::Service>,
 }
 
 impl Machine {
     /// The runtime as this machine's files leave it, answering
-    /// [`projects::Service`] and [`sessions::Service`] on `server`.
+    /// [`projects::Service`], [`sessions::Service`] and [`tables::Service`]
+    /// on `server`.
     pub fn load(server: &Server) -> Self {
         let machine = Self {
             runtime: Arc::new(Mutex::new(Runtime::load())),
             sessions: server.emitter(),
             projects: server.emitter(),
+            tables: server.emitter(),
         };
         let answering = machine.clone();
         server.register::<sessions::Service, _, _>(move |request| {
@@ -37,6 +40,11 @@ impl Machine {
         let answering = machine.clone();
         server.register::<projects::Service, _, _>(move |request| {
             let response = answering.with(|runtime| projects::dispatch(runtime, request));
+            future::ready(Ok(response))
+        });
+        let answering = machine.clone();
+        server.register::<tables::Service, _, _>(move |request| {
+            let response = answering.with(|runtime| tables::dispatch(runtime, request));
             future::ready(Ok(response))
         });
         machine
@@ -52,6 +60,9 @@ impl Machine {
         }
         for change in outbox.sessions {
             let _ = self.sessions.emit(&change);
+        }
+        for event in outbox.tables {
+            let _ = self.tables.emit(&event);
         }
         out
     }

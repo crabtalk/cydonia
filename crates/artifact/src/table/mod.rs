@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub mod rows;
+#[cfg(feature = "store")]
 pub mod store;
 
 pub const MAX_DECIMAL_PLACES: u8 = 6;
@@ -100,7 +101,7 @@ pub enum DateFormat {
     Long,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ColumnFormat {
     Wrap(bool),
     DecimalPlaces(Option<u8>),
@@ -123,7 +124,7 @@ impl ColumnFormat {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ColumnLayout {
     pub settings: BTreeMap<String, ColumnDisplay>,
 }
@@ -141,14 +142,13 @@ impl ColumnLayout {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Table {
     pub number: Option<u64>,
     /// What `FROM` takes.
     pub key: String,
     pub name: String,
     pub columns: Vec<Column>,
-    #[serde(skip)]
     pub column_layout: ColumnLayout,
     pub rows: i64,
     pub created_at: i64,

@@ -1,6 +1,6 @@
 use crate::{
     data::{Column, Revision},
-    model::table::{self, Sort},
+    model::table,
     view::table::{Cell, KEY_CONTEXT, TableView},
 };
 use bezel::{
@@ -10,6 +10,7 @@ use bezel::{
     },
     ui::input,
 };
+use protocol::table::Sort;
 use std::ops::RangeInclusive;
 
 pub(super) const CONTEXT: &str = "CydoniaTableGrid";

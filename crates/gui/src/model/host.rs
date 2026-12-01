@@ -1,8 +1,7 @@
 //! The window's hold on this machine's [`Runtime`]: it calls the runtime,
 //! hands each session's change to the session showing it, keeps the projects'
-//! events and what was sent to each session for the workspace, polls the
-//! runtime when it says something waits, and is the controller whose window
-//! services the runtime calls.
+//! and the tables' events for the workspace, polls the runtime when it says something waits,
+//! and is the controller whose window services the runtime calls.
 
 use crate::model::session::ChatSession;
 use bezel::gpui::{
@@ -20,6 +19,7 @@ use protocol::{
     project,
     session::{Change, Event, State},
     sessions::Handler as _,
+    table,
 };
 use runtime::{Runtime, windows::Controller};
 use std::{collections::HashMap, time::Duration};
@@ -27,7 +27,7 @@ use std::{collections::HashMap, time::Duration};
 /// How long a streaming session's changes gather before they are applied.
 const STREAM_FRAME: Duration = Duration::from_millis(120);
 
-/// What a poll that leaves projects' events waiting calls.
+/// What a poll that leaves projects' or tables' events waiting calls.
 type OnProjects = Box<dyn Fn(&mut App)>;
 
 /// One call of a window service `S`, and where its answer goes.
@@ -45,6 +45,8 @@ pub struct Host {
     chats: HashMap<u64, WeakEntity<ChatSession>>,
     /// The projects' events not yet taken by the workspace.
     projects: Vec<project::Event>,
+    /// The tables' events not yet taken by the workspace.
+    tables: Vec<table::Event>,
     /// What was sent to each session, from any hand, not yet taken by the
     /// workspace.
     sent: Vec<(u64, String)>,
@@ -91,6 +93,7 @@ impl Host {
             controller,
             chats: HashMap::new(),
             projects: Vec::new(),
+            tables: Vec::new(),
             sent: Vec::new(),
             on_projects: None,
             _poll: poll,
@@ -99,13 +102,14 @@ impl Host {
     }
 
     /// Run `f` on the runtime; its sessions' changes reach the sessions
-    /// showing them before this returns, and its projects' events wait for
-    /// [`Self::take_projects`].
+    /// showing them before this returns, and its projects' and tables' events
+    /// wait for [`Self::take_projects`] and [`Self::take_tables`].
     pub fn run<T>(cx: &mut App, f: impl FnOnce(&mut Runtime) -> T) -> T {
         let (value, changes) = cx.update_global(|host: &mut Self, _| {
             let value = f(&mut host.runtime);
             let outbox = host.runtime.take();
             host.projects.extend(outbox.projects);
+            host.tables.extend(outbox.tables);
             host.sent.extend(
                 outbox
                     .sessions
@@ -121,8 +125,8 @@ impl Host {
         value
     }
 
-    /// Call `f` whenever a poll of the runtime leaves projects' events for
-    /// [`Self::take_projects`], in place of what was called before.
+    /// Call `f` whenever a poll of the runtime leaves projects' or tables'
+    /// events waiting, in place of what was called before.
     pub fn on_projects(cx: &mut App, f: impl Fn(&mut App) + 'static) {
         cx.global_mut::<Self>().on_projects = Some(Box::new(f));
     }
@@ -155,6 +159,12 @@ impl Host {
         std::mem::take(&mut cx.global_mut::<Self>().projects)
     }
 
+    /// The tables' events made since the last take, in the order they were
+    /// made.
+    pub fn take_tables(cx: &mut App) -> Vec<table::Event> {
+        std::mem::take(&mut cx.global_mut::<Self>().tables)
+    }
+
     /// What was sent to each session since the last take, in the order it
     /// was sent.
     pub fn take_sent(cx: &mut App) -> Vec<(u64, String)> {
@@ -163,7 +173,7 @@ impl Host {
 
     /// Whether events wait for the workspace.
     fn waiting(&self) -> bool {
-        !(self.projects.is_empty() && self.sent.is_empty())
+        !(self.projects.is_empty() && self.tables.is_empty() && self.sent.is_empty())
     }
 
     /// The runtime's session `id`, read.

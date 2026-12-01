@@ -3,6 +3,7 @@ use artifact::project::fs;
 #[gpui::test]
 fn archived_boards_keep_their_cards(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
+        crate::model::host::Host::install(runtime::Runtime::load(), cx);
         let path =
             std::env::temp_dir().join(format!("cydonia-archive-board-{}", std::process::id()));
         std::fs::create_dir_all(&path).unwrap();
