@@ -194,7 +194,7 @@ impl Sidebar {
                     .and_then(|ix| workspace.projects.get(ix))
                 {
                     Some(project) => (
-                        project.name(),
+                        project.name.clone(),
                         !project.expanded,
                         (icons::files::FolderOpen.into(), icons::files::Folder.into()),
                         None,

@@ -111,7 +111,7 @@ fn terminal_run_tabs_use_runtime_keys_without_saved_conversations(cx: &mut gpui:
         workspace.open_tab(member.clone(), crate::model::workspace::Opening::Kept, cx);
         assert_eq!(workspace.tab_strip().last(), Some(&member));
         assert!(workspace.retain_active_session(id, cx).is_none());
-        assert!(workspace.projects[0].store().sessions().is_empty());
+        assert!(workspace.projects[0].store.sessions().is_empty());
         let buffer = workspace.session(id, cx).unwrap().terminal.clone().unwrap();
         (id, buffer, member, identity_id)
     });
@@ -652,7 +652,8 @@ fn a_pane_put_on_an_article_opens_it(cx: &mut gpui::TestAppContext) {
     let path = scratch.project("one");
     // Written before the project is opened, so the article arrives the way one
     // read off disk at launch does: listed, and never opened.
-    crate::model::article::create(&path).expect("an article on disk");
+    crate::model::article::create(&artifact::project::fs::Project::new(&path))
+        .expect("an article on disk");
 
     cx.update(|cx| bezel::theme::Theme::install(bezel::theme::Appearance::Light, cx));
     let workspace = cx.new(|cx| Workspace::new(Settings::default(), state::State::default(), cx));

@@ -34,7 +34,7 @@ impl Workspace {
             .iter_mut()
             .find(|open| open.id == member.project)
             .ok_or("The project is no longer open.")?;
-        let store = open.store();
+        let store = open.store.clone();
         // Twice at most: a save refused as stale is another writer landing
         // between this read and this write, and the draft goes onto theirs.
         for _ in 0..2 {
@@ -129,7 +129,7 @@ impl Workspace {
             .collect();
         let key = artifact::board::key::claim(key, &held, None).map_err(|e| e.to_string())?;
         let board = open
-            .store()
+            .store
             .create_board(name.trim(), &key, view)
             .map_err(|e| Error::failed(name.trim(), Act::Written, e).to_string())?;
         open.boards
@@ -172,7 +172,7 @@ impl Workspace {
         let Some(open) = self.projects.get_mut(project) else {
             return;
         };
-        let _ = open.store().remove_board(&open.boards.remove(ix).id);
+        let _ = open.store.remove_board(&open.boards.remove(ix).id);
         open.board = open
             .board
             .filter(|open| *open != ix)
@@ -402,7 +402,7 @@ impl Workspace {
     ) -> Option<T> {
         self.keep_edited(Kind::Board, id);
         for open in &mut self.projects {
-            let store = open.store();
+            let store = open.store.clone();
             let Some(held) = open.boards.iter().find(|held| held.id == id) else {
                 continue;
             };
@@ -475,8 +475,8 @@ impl Workspace {
         // them now. Refused at the source after the landing took the card is
         // a writer landing between the two saves, which is not retried.
         let (source_store, landing_store) = (
-            self.projects.get(from.0)?.store(),
-            self.projects.get(to.0)?.store(),
+            self.projects.get(from.0)?.store.clone(),
+            self.projects.get(to.0)?.store.clone(),
         );
         let _ = source_store.carry_card_files(
             &source.id,

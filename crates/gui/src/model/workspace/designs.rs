@@ -20,7 +20,7 @@ impl Workspace {
             .get_mut(project)
             .ok_or("project is no longer open")?;
         let design = open
-            .store()
+            .store
             .create_design("")
             .map_err(|error| error.to_string())?;
         let member = Member::new(open.id, Kind::Design, design.id.clone());
@@ -64,7 +64,7 @@ impl Workspace {
             return;
         }
         if let Some(project) = self.project(entry.project) {
-            let store = project.store();
+            let store = project.store.clone();
             held.update(cx, |design, cx| {
                 store.load_design_revisions(design);
                 cx.notify();
@@ -129,7 +129,7 @@ impl Workspace {
         let project = self.project(entry.project).ok_or_else(gone)?;
         let held = self.design_entity(entry).cloned().ok_or_else(gone)?;
         let mut next = held.read(cx).clone();
-        let value = change(&project.store(), &mut next)?;
+        let value = change(&project.store, &mut next)?;
         let archive_changed = held.read(cx).archived != next.archived;
         held.update(cx, |held, cx| {
             *held = next;
@@ -149,7 +149,7 @@ impl Workspace {
         let Some(held) = project.designs.get(ix) else {
             return;
         };
-        if project.store().remove_design(&held.id).is_err() {
+        if project.store.remove_design(&held.id).is_err() {
             return;
         }
         project.designs.remove(ix);

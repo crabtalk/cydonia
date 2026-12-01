@@ -569,7 +569,7 @@ impl Library {
             {
                 continue;
             }
-            let project = SharedString::from(open.name());
+            let project = SharedString::from(open.name.clone());
             for (ix, facts) in open.every(kind, cx).enumerate() {
                 let row = Row::Entry {
                     project: open.id,
@@ -637,7 +637,7 @@ impl Library {
                             .projects
                             .iter()
                             .find(|open| &open.path == path)
-                            .map(|open| open.name().into())
+                            .map(|open| open.name.clone().into())
                             .unwrap_or_default()
                     }
                 };
@@ -1279,7 +1279,7 @@ impl Library {
         rows.extend(self.workspace.read(cx).projects.iter().map(|open| {
             let project = open.id;
             menu::row::<Self>(
-                MenuItem::action(open.name())
+                MenuItem::action(open.name.clone())
                     .with_icon(icons::files::Folder)
                     .checked(picked == Some(project)),
                 move |this, _, cx| this.library_project(Some(project), cx),
@@ -1297,7 +1297,7 @@ impl Library {
             .enumerate()
             .map(|(to, open)| {
                 menu::row::<Self>(
-                    MenuItem::action(open.name()).with_icon(icons::files::Folder),
+                    MenuItem::action(open.name.clone()).with_icon(icons::files::Folder),
                     move |this, _, cx| this.move_selected(to, cx),
                 )
             })

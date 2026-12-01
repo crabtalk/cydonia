@@ -1,3 +1,4 @@
+use crate::model::host::Host;
 use artifact::{
     article::Article,
     canvas::{Canvas as Record, Properties},
@@ -7,6 +8,7 @@ use artifact::{
 };
 use bezel::gpui::{AppContext as _, Context, Entity, Subscription};
 use canvas::{Change, Document, DocumentChange, DocumentEvent, model};
+use protocol::projects::Handler as _;
 
 pub struct Canvas {
     pub record: Record,
@@ -66,10 +68,11 @@ impl Canvas {
             .store
             .create_article(node.text.as_deref().unwrap_or_default())
             .map_err(|error| error.to_string())?;
-        let number = self
-            .store
-            .number(Kind::Article, &article.id)
-            .map_err(|error| error.to_string())?;
+        let (root, article_id) = (self.store.root().to_path_buf(), article.id.clone());
+        let number = Host::run(cx, |runtime| {
+            runtime.number(root, Kind::Article, article_id)
+        })
+        .ok_or("the article could not be numbered")?;
         node.kind = model::LINK.into();
         node.text = None;
         node.url = Some(Reference::entry(Some(project), number, None).link());

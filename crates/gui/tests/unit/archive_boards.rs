@@ -14,7 +14,12 @@ fn archived_boards_keep_their_cards(cx: &mut gpui::TestAppContext) {
         board.add_card(&column, "Preserve this card".into());
         board.archived = true;
         store.save_board(&mut board).unwrap();
-        let project = Project::new(ProjectIds::default().intern(&path), path.clone(), cx);
+        let project = Project::new(
+            ProjectIds::default().intern(&path),
+            protocol::project::Project::new(path.clone()),
+            artifact::project::fs::Project::new(&path),
+            cx,
+        );
         assert_eq!(project.boards[0].board.read(cx).columns[0].cards.len(), 1);
         std::fs::remove_dir_all(path).unwrap();
     });
@@ -28,7 +33,7 @@ fn archived_article_releases_its_editor_and_reopens_from_disk(cx: &mut gpui::Tes
     std::fs::create_dir_all(&path).unwrap();
     let workspace = cx.new(|cx| Workspace::new(Settings::default(), state::State::default(), cx));
     workspace.update(cx, |_, cx| {
-        let mut article = article::create(&path).unwrap();
+        let mut article = article::create(&artifact::project::fs::Project::new(&path)).unwrap();
         std::fs::write(&article.path, "Durable article text").unwrap();
         article.open(cx);
         article.archive(true);
@@ -65,7 +70,12 @@ fn a_board_named_by_a_watched_path_is_read_back(cx: &mut gpui::TestAppContext) {
     store.save_board(&mut board).unwrap();
     let workspace = cx.new(|cx| Workspace::new(Settings::default(), state::State::default(), cx));
     workspace.update(cx, |workspace, cx| {
-        let project = Project::new(workspace.intern(&path), path.clone(), cx);
+        let project = Project::new(
+            workspace.intern(&path),
+            protocol::project::Project::new(path.clone()),
+            artifact::project::fs::Project::new(&path),
+            cx,
+        );
         let id = project.id;
         workspace.projects.push(project);
 

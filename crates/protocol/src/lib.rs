@@ -3,19 +3,24 @@
 //! async runtime, so any client of a machine can link it.
 
 use agent::Agent;
-use artifact::session::{record::Record, summary::Summary};
+use artifact::{
+    kind::Kind,
+    session::{record::Record, summary::Summary},
+};
 use choices::{Choices, Offers};
 use cydonia_acp_proto::SessionConfigOptionValue;
+use project::Project;
 use session::{Change, Opening, Settled, State};
 use std::path::PathBuf;
 
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 pub mod agent;
 pub mod choices;
+pub mod project;
 pub mod session;
 
 cupola::service! {
@@ -94,5 +99,33 @@ cupola::service! {
         fn set_entry(session: u64, entry: Agent);
         /// Whether a terminal run's process failed.
         fn terminal(session: u64, failed: bool);
+    }
+}
+
+cupola::service! {
+    /// The projects a machine holds open: their stores, the numbers their
+    /// entries are referred to by, and the labels those entries carry.
+    pub service projects {
+        const NAME = "projects";
+        type Event = project::Event;
+        type Snapshot = Vec<Project>;
+        /// Open the project at `path`; answers it. A path to a directory
+        /// already open answers that project and opens nothing.
+        fn open_project(path: PathBuf) -> Project;
+        /// Close the project opened at `path`, or at another path to its
+        /// directory.
+        fn close_project(path: PathBuf);
+        /// The project-wide number entry `id` of `kind` is referred to by,
+        /// issued on first ask. `None` where the project's registry cannot be
+        /// read or written.
+        fn number(project: PathBuf, kind: Kind, id: String) -> Option<u64>;
+        /// Give the entry exactly `labels`, normalised. A session is named by
+        /// the record it is filed under.
+        fn label_entry(project: PathBuf, kind: Kind, id: String, labels: Vec<String>);
+        /// Rename label `from` to `to` on every entry of every open project.
+        /// Onto a label already in use, the two become one.
+        fn rename_label(from: String, to: String);
+        /// Take label `name` off every entry of every open project.
+        fn delete_label(name: String);
     }
 }

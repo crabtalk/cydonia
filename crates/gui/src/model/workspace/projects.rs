@@ -1,11 +1,15 @@
 //! The projects on the rail: opening, ordering, closing, and the watch
-//! each one carries.
+//! each one carries. Which projects are open is the runtime's: opening and
+//! closing one are `projects` calls, and the rail follows their events.
 //!
 //! A continuation of [`Workspace`]'s one `impl`, which is why it opens on
 //! `use super::*`: these methods work on the same struct and reach the same
 //! names as the rest of it.
 use super::*;
+use crate::model::host::Host;
 use artifact::kind::Kind;
+use protocol::project;
+use runtime::Runtime;
 
 impl Workspace {
     /// The projects on the rail, in the order the sidebar lists them.
@@ -78,21 +82,71 @@ impl Workspace {
     /// Put a project on the rail, or bring forward one already there.
     ///
     /// Whatever sessions it has on disk come back with it, and no more than
-    /// that: adding a project used to open one on the first configured agent,
-    /// which spawned a process — a download, on an `npx` line — for somebody
-    /// who had done nothing but name a folder. A session is opened where one is
-    /// asked for, and ⌘N is where.
+    /// that: a session is opened where one is asked for.
     pub fn open_project(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let id = self.ids.intern(&path);
+        if self.project_ix(id).is_none() {
+            self.run_projects(cx, |runtime| runtime.open_project(path));
+        }
         if let Some(ix) = self.project_ix(id) {
             self.select_project(ix, cx);
-            return;
         }
-        self.projects.push(Project::new(id, path, cx));
-        let ix = self.projects.len() - 1;
-        self.restore_sessions(ix, cx);
-        self.watch_project(ix, cx);
-        self.select_project(ix, cx);
+    }
+
+    /// Run `f` on the runtime, then apply the projects' events it, and every
+    /// call before it, made.
+    pub(super) fn run_projects<T>(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut Runtime) -> T,
+    ) -> T {
+        let value = Host::run(cx, f);
+        for event in Host::take_projects(cx) {
+            self.apply_project(event, cx);
+        }
+        value
+    }
+
+    fn apply_project(&mut self, event: project::Event, cx: &mut Context<Self>) {
+        match event {
+            project::Event::Opened(project) => {
+                let id = self.ids.intern(&project.path);
+                if self.project_ix(id).is_some() {
+                    return;
+                }
+                let store = cx.global::<Host>().runtime.store(&project.path);
+                self.projects.push(Project::new(id, project, store, cx));
+                let ix = self.projects.len() - 1;
+                self.restore_sessions(ix, cx);
+                self.watch_project(ix, cx);
+                cx.notify();
+            }
+            project::Event::Closed(path) => {
+                let id = self.ids.intern(&path);
+                if let Some(ix) = self.project_ix(id) {
+                    self.drop_project(ix, cx);
+                }
+            }
+            project::Event::Labelled {
+                project,
+                kind,
+                id,
+                labels,
+            } => {
+                let showing = match kind {
+                    Kind::Board => Showing::Board(id),
+                    Kind::Article => Showing::Article(id),
+                    Kind::Canvas => Showing::Canvas(id),
+                    Kind::Design => Showing::Design(id),
+                    Kind::Session | Kind::Table | Kind::App => return,
+                };
+                let project = self.ids.intern(&project);
+                if let Some(ix) = self.project_ix(project) {
+                    self.write_labels(ix, &showing, labels, cx);
+                }
+            }
+            project::Event::Relabelled(relabel) => self.write_relabel(&relabel, cx),
+        }
     }
 
     pub fn select_project(&mut self, ix: usize, cx: &mut Context<Self>) {
@@ -160,19 +214,22 @@ impl Workspace {
 
     /// Close whichever project is at `path`, if one is.
     fn close_project_at(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let id = self.ids.intern(path);
-        let Some(ix) = self.project_ix(id) else {
-            return;
-        };
-        self.close_project(ix, cx);
+        let path = path.to_path_buf();
+        self.run_projects(cx, |runtime| runtime.close_project(path));
     }
 
-    /// Drop the project: its sessions go with it, and each session's shutdown
-    /// sender goes with that — the agent processes die here.
+    /// Close the project listed at `ix`.
     pub fn close_project(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if ix >= self.projects.len() {
+        let Some(path) = self.projects.get(ix).map(|open| open.path.clone()) else {
             return;
-        }
+        };
+        self.run_projects(cx, |runtime| runtime.close_project(path));
+    }
+
+    /// Drop the project the runtime closed: its sessions go with it, and each
+    /// session's shutdown sender goes with that — the agent processes die
+    /// here.
+    fn drop_project(&mut self, ix: usize, cx: &mut Context<Self>) {
         let id = self.projects[ix].id;
         let gone: Vec<_> = self
             .tab_strip()

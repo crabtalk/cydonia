@@ -230,7 +230,7 @@ fn card_base(
     card: &str,
 ) -> Option<std::path::PathBuf> {
     let open = workspace.projects.get(project)?;
-    Some(artifact::project::fs::Project::new(&open.path).card_dir(board, card))
+    Some(open.store.card_dir(board, card))
 }
 
 /// Render Markdown at the lane's text scale. Full reading uses the drawer.

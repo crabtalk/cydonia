@@ -39,7 +39,12 @@ fn local_references_keep_the_canvas_project_and_heading(cx: &mut gpui::TestAppCo
         let workspace = cx.new(|cx| Workspace::new(Settings::default(), State::default(), cx));
         workspace.update(cx, |workspace, cx| {
             for path in [&other, &home] {
-                let project = Project::new(workspace.intern(path), path.clone(), cx);
+                let project = Project::new(
+                    workspace.intern(path),
+                    protocol::project::Project::new(path.clone()),
+                    artifact::project::fs::Project::new(path),
+                    cx,
+                );
                 workspace.projects.push(project);
             }
             workspace.active = Some(0);

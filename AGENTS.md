@@ -208,6 +208,11 @@ Rules:
   its own thread, and `Host` polls it when its `waker` is notified.
 - `Host::run` updates the `ChatSession` of every session its call changed. It
   is never called while one of those is being updated.
+- Which projects are open, their stores, the numbers their entries are given
+  and the labels they carry are the runtime's, behind
+  `protocol::projects::Handler`. The `Workspace` makes those calls through
+  `Workspace::run_projects` and builds, drops and labels its `Project`s from
+  the events they make. A `Project`'s `store` is the runtime's.
 - A view observes every entity it draws from: `cx.observe` when it is made, or
   `kit::watch::Watch` where which entity it draws can change.
 - A piece drawn inside another view from an entity that view does not observe is

@@ -213,10 +213,12 @@ impl Hit {
         cx: &App,
     ) -> Stateful<Div> {
         let theme = Theme::of(cx).clone();
-        let project = self
-            .row
-            .located(workspace)
-            .and_then(|(project, _)| workspace.projects.get(project).map(|open| open.name()));
+        let project = self.row.located(workspace).and_then(|(project, _)| {
+            workspace
+                .projects
+                .get(project)
+                .map(|open| open.name.clone())
+        });
         let icon = kind_icon(self.row.kind().unwrap_or(Kind::Article));
         let title = match &self.card {
             Some(card) => format!("{} · {}", card.handle, card.title),

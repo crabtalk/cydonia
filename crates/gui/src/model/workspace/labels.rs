@@ -1,10 +1,15 @@
 //! Labels across every open project — see [`artifact::label`]. Each entry
-//! holds its own; the set of labels is whatever the entries carry.
+//! holds its own; the set of labels is whatever the entries carry. Labelling
+//! and relabelling are the runtime's `projects` calls; the window writes the
+//! labels of the kinds it holds on the events they make.
 
-use crate::model::workspace::{Entry, Showing, Workspace};
+use crate::model::{
+    host::Host,
+    workspace::{Entry, Showing, Workspace},
+};
 use artifact::kind::Kind;
 use bezel::gpui::{App, Context};
-use protocol::sessions::Handler as _;
+use protocol::{project::Relabel, projects::Handler as _, sessions::Handler as _};
 use std::collections::BTreeMap;
 
 impl Workspace {
@@ -47,11 +52,36 @@ impl Workspace {
         if self.labels_of(project, showing, cx) == Some(labels.as_slice()) {
             return;
         }
-        match showing {
+        let path = self.projects[project].path.clone();
+        let id = match showing {
             Showing::Session(id) => {
                 let id = *id;
-                crate::model::host::Host::run(cx, |runtime| runtime.label(id, labels));
+                Host::run(cx, |runtime| runtime.label(id, labels));
+                cx.notify();
+                return;
             }
+            Showing::Table(_) => return,
+            Showing::Board(id)
+            | Showing::Article(id)
+            | Showing::Canvas(id)
+            | Showing::Design(id) => id.clone(),
+        };
+        let kind = showing.kind();
+        self.run_projects(cx, |runtime| runtime.label_entry(path, kind, id, labels));
+    }
+
+    /// Write `labels` on the entry `showing` of the project at `project`: the
+    /// runtime's [`protocol::project::Event::Labelled`], for the kinds the
+    /// window holds.
+    pub(super) fn write_labels(
+        &mut self,
+        project: usize,
+        showing: &Showing,
+        labels: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        match showing {
+            Showing::Session(_) | Showing::Table(_) => return,
             Showing::Article(id) => {
                 let open = &mut self.projects[project];
                 if let Some(ix) = open.article_ix(id) {
@@ -85,7 +115,29 @@ impl Workspace {
                 );
                 return;
             }
-            Showing::Table(_) => return,
+        }
+        cx.notify();
+    }
+
+    /// Apply the runtime's [`protocol::project::Event::Relabelled`] to the
+    /// sidebar's filters and the entries the window holds.
+    pub(super) fn write_relabel(&mut self, relabel: &Relabel, cx: &mut Context<Self>) {
+        for open in &mut self.projects {
+            if open.label.as_deref() == Some(relabel.from.as_str()) {
+                open.label = relabel.to.clone();
+            }
+        }
+        for (at, showing) in self.labelled() {
+            if matches!(showing, Showing::Session(_)) {
+                continue;
+            }
+            let Some(labels) = self
+                .labels_of(at, &showing, cx)
+                .and_then(|held| relabel.apply(held))
+            else {
+                continue;
+            };
+            self.write_labels(at, &showing, labels, cx);
         }
         cx.notify();
     }
@@ -178,31 +230,14 @@ impl Workspace {
     /// Rename `from` to `to` on every entry carrying it. Onto a label already
     /// in use, the two become one.
     pub fn rename_label(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
-        let Some(to) = artifact::label::normalize(to) else {
-            return;
-        };
-        self.relabel(from, Some(to), cx);
+        let (from, to) = (from.to_owned(), to.to_owned());
+        self.run_projects(cx, |runtime| runtime.rename_label(from, to));
     }
 
     /// Take `name` off every entry carrying it.
     pub fn delete_label(&mut self, name: &str, cx: &mut Context<Self>) {
-        self.relabel(name, None, cx);
-    }
-
-    fn relabel(&mut self, from: &str, to: Option<String>, cx: &mut Context<Self>) {
-        for open in &mut self.projects {
-            if open.label.as_deref() == Some(from) {
-                open.label = to.clone();
-            }
-        }
-        for (at, showing) in self.labelled() {
-            let Some(held) = self.labels_of(at, &showing, cx) else {
-                continue;
-            };
-            if held.iter().any(|label| label == from) {
-                self.swap_label(at, &showing, from, to.clone(), cx);
-            }
-        }
+        let name = name.to_owned();
+        self.run_projects(cx, |runtime| runtime.delete_label(name));
     }
 
     /// Take `from` off one entry and put `to` on in its place.

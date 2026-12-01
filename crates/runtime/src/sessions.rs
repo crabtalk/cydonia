@@ -150,7 +150,7 @@ impl Runtime {
     /// Session `id` as it stands, for a window about to show it. Its events
     /// still in the outbox are taken out: the state already carries them.
     pub fn show(&mut self, id: u64) -> Option<State> {
-        self.outbox.retain(|change| change.session != id);
+        self.outbox.sessions.retain(|change| change.session != id);
         self.session(id).cloned()
     }
 
@@ -218,7 +218,7 @@ impl Runtime {
             return;
         };
         held.state.apply(&event);
-        self.outbox.push(Change { session: id, event });
+        self.outbox.sessions.push(Change { session: id, event });
     }
 
     fn report(&self, session: u64) -> Report {
@@ -367,11 +367,11 @@ impl Runtime {
             self.emit(id, Event::Requeued(content));
             return;
         };
-        let article = held
-            .state
-            .article
-            .as_deref()
-            .and_then(|article| held.store().number(Kind::Article, article).ok());
+        let article = held.state.article.as_deref().and_then(|article| {
+            self.store(&held.state.cwd)
+                .number(Kind::Article, article)
+                .ok()
+        });
         live.prompt(&content, held.state.number, article);
         let flight = Flight {
             at: SystemTime::now(),
@@ -724,11 +724,11 @@ impl Handler for Runtime {
         }
         let held = self.sessions.get(&session)?;
         if held.state.number.is_none()
-            && let Some(number) = held
-                .state
-                .record
-                .as_deref()
-                .and_then(|record| held.store().number(Kind::Session, record).ok())
+            && let Some(number) = held.state.record.as_deref().and_then(|record| {
+                self.store(&held.state.cwd)
+                    .number(Kind::Session, record)
+                    .ok()
+            })
         {
             self.emit(session, Event::Numbered(number));
         }

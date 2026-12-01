@@ -1,12 +1,14 @@
 //! The window's hold on this machine's [`Runtime`]: it calls the runtime,
-//! hands each change to the session showing it, and polls the runtime when it
-//! says something waits.
+//! hands each session's change to the session showing it, keeps the projects'
+//! events for the workspace, and polls the runtime when it says something
+//! waits.
 
 use crate::model::session::ChatSession;
 use bezel::gpui::{
     App, AppContext as _, BorrowAppContext as _, Entity, Global, Subscription, Task, WeakEntity,
 };
 use protocol::{
+    project,
     session::{Change, State},
     sessions::Handler as _,
 };
@@ -21,6 +23,8 @@ pub struct Host {
     pub runtime: Runtime,
     /// The session showing each id.
     chats: HashMap<u64, WeakEntity<ChatSession>>,
+    /// The projects' events not yet taken by the workspace.
+    projects: Vec<project::Event>,
     _poll: Task<()>,
     _quit: Subscription,
 }
@@ -47,20 +51,30 @@ impl Host {
         cx.set_global(Self {
             runtime,
             chats: HashMap::new(),
+            projects: Vec::new(),
             _poll: poll,
             _quit: quit,
         });
     }
 
-    /// Run `f` on the runtime; its changes reach the sessions showing them
-    /// before this returns.
+    /// Run `f` on the runtime; its sessions' changes reach the sessions
+    /// showing them before this returns, and its projects' events wait for
+    /// [`Self::take_projects`].
     pub fn run<T>(cx: &mut App, f: impl FnOnce(&mut Runtime) -> T) -> T {
         let (value, changes) = cx.update_global(|host: &mut Self, _| {
             let value = f(&mut host.runtime);
-            (value, host.runtime.take())
+            let outbox = host.runtime.take();
+            host.projects.extend(outbox.projects);
+            (value, outbox.sessions)
         });
         Self::carry(changes, cx);
         value
+    }
+
+    /// The projects' events made since the last take, in the order they were
+    /// made.
+    pub fn take_projects(cx: &mut App) -> Vec<project::Event> {
+        std::mem::take(&mut cx.global_mut::<Self>().projects)
     }
 
     /// The runtime's session `id`, read.

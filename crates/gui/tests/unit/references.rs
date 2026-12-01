@@ -76,7 +76,12 @@ fn a_handle_names_its_card_on_the_keyed_board(cx: &mut gpui::TestAppContext) {
         let second = board.add_card(&column, "Second".into()).unwrap().clone();
         store.save_board(&mut board).unwrap();
         let handle = second.handle.unwrap();
-        let project = Project::new(ProjectIds::default().intern(&dir), dir.clone(), cx);
+        let project = Project::new(
+            ProjectIds::default().intern(&dir),
+            protocol::project::Project::new(dir.clone()),
+            artifact::project::fs::Project::new(&dir),
+            cx,
+        );
 
         let found = card(&project, "dev", handle, "dev-2", cx).ok().unwrap();
         let Some(Part::Card(named)) = found.part else {
@@ -108,7 +113,12 @@ fn a_table_mention_resolves_to_its_entry(cx: &mut gpui::TestAppContext) {
         let number = table.number.unwrap();
         let workspace = cx.new(|cx| Workspace::new(Settings::default(), State::default(), cx));
         workspace.update(cx, |workspace, cx| {
-            let project = Project::new(workspace.intern(&dir), dir.clone(), cx);
+            let project = Project::new(
+                workspace.intern(&dir),
+                protocol::project::Project::new(dir.clone()),
+                artifact::project::fs::Project::new(&dir),
+                cx,
+            );
             let id = project.id;
             workspace.projects.push(project);
             workspace.active = Some(0);
@@ -145,7 +155,12 @@ fn entry_links_round_trip_for_articles_boards_and_canvases(cx: &mut gpui::TestAp
             .unwrap();
         let workspace = cx.new(|cx| Workspace::new(Settings::default(), State::default(), cx));
         workspace.update(cx, |workspace, cx| {
-            let project = Project::new(workspace.intern(&dir), dir.clone(), cx);
+            let project = Project::new(
+                workspace.intern(&dir),
+                protocol::project::Project::new(dir.clone()),
+                artifact::project::fs::Project::new(&dir),
+                cx,
+            );
             let id = project.id;
             let entries = [Kind::Article, Kind::Board, Kind::Canvas]
                 .into_iter()

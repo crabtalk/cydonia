@@ -188,7 +188,7 @@ fn file_of(
             .read(cx)
             .projects
             .iter()
-            .find(|project| project.store().files(base))
+            .find(|project| project.store.files(base))
             .map(|project| project.path.clone())
     });
     crate::model::file_url::target(project.as_deref().or(link.base), link.url)

@@ -24,7 +24,7 @@ fn long_session_renders_nearby_turns_and_navigates_without_losing_selection(
     let workspace = cx.new(|cx| Workspace::new(Settings::default(), state::State::default(), cx));
     workspace.update(cx, |workspace, cx| {
         let cwd = std::path::PathBuf::from("/nonexistent/cydonia-virtual-test");
-        let mut project = Project::new(workspace.intern(&cwd), cwd.clone(), cx);
+        let mut project = Project::new(workspace.intern(&cwd), protocol::project::Project::new(cwd.clone()), artifact::project::fs::Project::new(&cwd), cx);
         let mut record: artifact::session::record::Record = serde_json::from_value(serde_json::json!({"id":"test", "agent":"test", "title":"", "name":null, "updated":1, "items":[]})).unwrap();
         for i in 0..1000 { record.items.push(ChatItem::User(format!("Question {i}"))); record.items.push(ChatItem::Agent(format!("Answer {i}\n\nAnother paragraph with **bold** text."))); }
         let chat = crate::model::project::HeldSession::restore(cwd, Agent {name:"test".into(), id:None, command:String::new(), args:vec![], env:Default::default()}, Ok(record), None, cx).expect("held");
@@ -140,7 +140,7 @@ fn a_running_turn_lists_its_work_a_step_at_a_time(cx: &mut gpui::TestAppContext)
     let workspace = cx.new(|cx| Workspace::new(Settings::default(), state::State::default(), cx));
     workspace.update(cx, |workspace, cx| {
         let cwd = std::path::PathBuf::from("/nonexistent/cydonia-running-test");
-        let mut project = Project::new(workspace.intern(&cwd), cwd.clone(), cx);
+        let mut project = Project::new(workspace.intern(&cwd), protocol::project::Project::new(cwd.clone()), artifact::project::fs::Project::new(&cwd), cx);
         let record = serde_json::from_value(serde_json::json!({"id":"test", "agent":"test", "title":"", "name":null, "updated":1, "items":[]})).unwrap();
         let chat = crate::model::project::HeldSession::restore(cwd, Agent {name:"test".into(), id:None, command:String::new(), args:vec![], env:Default::default()}, Ok(record), None, cx).expect("held");
         // A turn in flight, as the runtime reports one.

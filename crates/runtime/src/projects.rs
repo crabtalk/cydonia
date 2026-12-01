@@ -1,0 +1,147 @@
+//! The projects the runtime holds open, the numbers their entries are referred
+//! to by, and the labels those entries carry.
+//!
+//! Each call puts its [`Event`]s in the outbox, in order, for whoever lists
+//! the projects. A session's labels change through its own events; every
+//! other kind's are written by whoever holds that kind's entries, on the
+//! events here.
+
+use crate::Runtime;
+use artifact::{
+    kind::Kind,
+    label,
+    project::{Project as _, fs},
+};
+use protocol::{
+    project::{Event, Project, Relabel},
+    projects::Handler,
+    sessions,
+};
+use std::path::{Path, PathBuf};
+
+/// A project the runtime holds open.
+pub(crate) struct Open {
+    pub(crate) project: Project,
+    /// The directory as the filesystem resolves it, read once on open.
+    settled: PathBuf,
+    store: fs::Project,
+}
+
+impl Runtime {
+    /// The open project at `path`, or at another path to its directory.
+    fn open_ix(&self, path: &Path) -> Option<usize> {
+        let at = |path: &Path| {
+            self.projects
+                .iter()
+                .position(|open| open.project.path == path || open.settled == path)
+        };
+        at(path).or_else(|| at(&path.canonicalize().ok()?))
+    }
+
+    /// The open projects, in the order they were opened.
+    pub fn projects(&self) -> impl Iterator<Item = &Project> {
+        self.projects.iter().map(|open| &open.project)
+    }
+
+    /// The store of the project at `path`: the open project's, its registry
+    /// shared with every clone, or a store of its own for one not open.
+    pub fn store(&self, path: &Path) -> fs::Project {
+        match self.open_ix(path) {
+            Some(ix) => self.projects[ix].store.clone(),
+            None => fs::Project::new(path),
+        }
+    }
+
+    fn emit_project(&mut self, event: Event) {
+        self.outbox.projects.push(event);
+    }
+
+    /// Apply `relabel` to every session held in an open project.
+    fn relabel_sessions(&mut self, relabel: &Relabel) {
+        let changed: Vec<(u64, Vec<String>)> = self
+            .sessions
+            .values()
+            .filter(|held| self.open_ix(&held.state.cwd).is_some())
+            .filter_map(|held| Some((held.state.id, relabel.apply(&held.state.labels)?)))
+            .collect();
+        for (session, labels) in changed {
+            sessions::Handler::label(self, session, labels);
+        }
+    }
+}
+
+impl Handler for Runtime {
+    fn open_project(&mut self, path: PathBuf) -> Project {
+        if let Some(ix) = self.open_ix(&path) {
+            return self.projects[ix].project.clone();
+        }
+        let project = Project::new(path);
+        self.projects.push(Open {
+            settled: project
+                .path
+                .canonicalize()
+                .unwrap_or_else(|_| project.path.clone()),
+            store: fs::Project::new(&project.path),
+            project: project.clone(),
+        });
+        self.emit_project(Event::Opened(project.clone()));
+        project
+    }
+
+    fn close_project(&mut self, path: PathBuf) {
+        let Some(ix) = self.open_ix(&path) else {
+            return;
+        };
+        let open = self.projects.remove(ix);
+        self.emit_project(Event::Closed(open.project.path));
+    }
+
+    fn number(&mut self, project: PathBuf, kind: Kind, id: String) -> Option<u64> {
+        self.store(&project).number(kind, &id).ok()
+    }
+
+    fn label_entry(&mut self, project: PathBuf, kind: Kind, id: String, labels: Vec<String>) {
+        let Some(ix) = self.open_ix(&project) else {
+            return;
+        };
+        if kind == Kind::Session {
+            if let Some(session) = self.by_record(&id) {
+                sessions::Handler::label(self, session, labels);
+            }
+            return;
+        }
+        let project = self.projects[ix].project.path.clone();
+        let labels = label::normalize_all(labels);
+        self.emit_project(Event::Labelled {
+            project,
+            kind,
+            id,
+            labels,
+        });
+    }
+
+    fn rename_label(&mut self, from: String, to: String) {
+        let Some(to) = label::normalize(&to) else {
+            return;
+        };
+        if from == to {
+            return;
+        }
+        let relabel = Relabel { from, to: Some(to) };
+        self.relabel_sessions(&relabel);
+        self.emit_project(Event::Relabelled(relabel));
+    }
+
+    fn delete_label(&mut self, name: String) {
+        let relabel = Relabel {
+            from: name,
+            to: None,
+        };
+        self.relabel_sessions(&relabel);
+        self.emit_project(Event::Relabelled(relabel));
+    }
+
+    fn snapshot(&mut self) -> Vec<Project> {
+        self.projects().cloned().collect()
+    }
+}

@@ -40,7 +40,12 @@ fn table_pages_survive_selecting_another_table(cx: &mut gpui::TestAppContext) {
         let mut data = Data::open(&Home::Project(path.clone())).unwrap();
         let first = table(&mut data, "First");
         let second = table(&mut data, "Second");
-        let mut project = Project::new(ProjectIds::default().intern(&path), path.clone(), cx);
+        let mut project = Project::new(
+            ProjectIds::default().intern(&path),
+            protocol::project::Project::new(path.clone()),
+            artifact::project::fs::Project::new(&path),
+            cx,
+        );
         project.table = project.table_ix(&first);
         project.load_table(project.table.unwrap(), cx);
         project.table = project.table_ix(&second);
@@ -79,7 +84,12 @@ fn table_archive_targets_its_project(cx: &mut gpui::TestAppContext) {
     let workspace = cx.new(|cx| Workspace::new(settings, State::default(), cx));
     workspace.update(cx, |workspace, cx| {
         for path in [&first, &second] {
-            let project = Project::new(workspace.intern(path), path.clone(), cx);
+            let project = Project::new(
+                workspace.intern(path),
+                protocol::project::Project::new(path.clone()),
+                artifact::project::fs::Project::new(path),
+                cx,
+            );
             workspace.projects.push(project);
         }
         let entry = workspace.table_member(1, 0).unwrap().into_entry().unwrap();
@@ -119,7 +129,12 @@ fn editing_a_table_keeps_other_projects_and_loaded_pages_intact(cx: &mut gpui::T
     let workspace = cx.new(|cx| Workspace::new(settings, State::default(), cx));
     workspace.update(cx, |workspace, cx| {
         for path in [&first, &second] {
-            let project = Project::new(workspace.intern(path), path.clone(), cx);
+            let project = Project::new(
+                workspace.intern(path),
+                protocol::project::Project::new(path.clone()),
+                artifact::project::fs::Project::new(path),
+                cx,
+            );
             project.load_table(0, cx);
             workspace.projects.push(project);
         }

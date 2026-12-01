@@ -51,7 +51,7 @@ fn table_reference_survives_key_changes_and_is_retired_on_delete() {
 #[test]
 fn app_and_agent_catalog_share_article_and_table_numbers() {
     let scratch = Scratch::new("catalog");
-    let article = article::create(&scratch.0).unwrap();
+    let article = article::create(&artifact::project::fs::Project::new(&scratch.0)).unwrap();
     let mut data = Data::open(&Home::Project(scratch.0.clone())).unwrap();
     let table = data
         .create(

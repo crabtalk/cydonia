@@ -34,7 +34,7 @@ use editor::AppExt as _;
 use futures::{StreamExt as _, channel::mpsc};
 use markdown::AppExt as _;
 use mcp::rail::{self, Change};
-use protocol::{agent::Agent, sessions::Handler as _};
+use protocol::{agent::Agent, projects::Handler as _, sessions::Handler as _};
 use runtime::identity::{self, Identity};
 use skills::Harness;
 use std::{
@@ -190,19 +190,12 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn new(settings: Settings, state: State, cx: &mut Context<Self>) -> Self {
-        // The open projects first, so each id's path is the one its project
-        // is listed under.
+        // The open projects' paths first, so each id's path is the one its
+        // project is listed under.
         let mut ids = ProjectIds::default();
-        let projects: Vec<Project> = state
-            .projects
-            .into_iter()
-            .map(|path| {
-                let expanded = !state.collapsed.contains(&path);
-                let mut project = Project::new(ids.intern(&path), path, cx);
-                project.expanded = expanded;
-                project
-            })
-            .collect();
+        for path in &state.projects {
+            ids.intern(path);
+        }
         let last = ids.intern_keys(state.last);
         let order = ids.intern_keys(state.order);
         let pinned = ids.intern_keys(state.pinned);
@@ -232,8 +225,6 @@ impl Workspace {
                 .collect()
         });
         let front = state.front.map(|slot| slot.map(|path| ids.intern(&path)));
-        let active = (!projects.is_empty()).then_some(state.active);
-        let restore: Vec<usize> = (0..projects.len()).collect();
         let look = settings.appearance.clone();
         cx.set_scrollbar_visibility(look.scrollbars.into());
         cx.set_editor_text_size(editor::TextSize {
@@ -246,8 +237,8 @@ impl Workspace {
         crate::model::host::Host::install(runtime::Runtime::load(), cx);
         let mut this = Self {
             settings,
-            projects,
-            active,
+            projects: Vec::new(),
+            active: None,
             appearance: look.mode,
             cursor_blink: look.cursor_blink,
             text_size: look.text_size,
@@ -287,10 +278,15 @@ impl Workspace {
             skills: cx.new(|_| Skills::default()),
         };
         this.app_recorded(cx);
-        for ix in restore {
-            this.restore_sessions(ix, cx);
-            this.watch_project(ix, cx);
+        this.run_projects(cx, |runtime| {
+            for path in state.projects {
+                runtime.open_project(path);
+            }
+        });
+        for project in &mut this.projects {
+            project.expanded = !state.collapsed.contains(&project.path);
         }
+        this.active = (!this.projects.is_empty()).then_some(state.active);
         this.open_last_entry(cx);
         this.restore_tabs(tabs, front, state.space, cx);
         this.bring_up_tabs(cx);

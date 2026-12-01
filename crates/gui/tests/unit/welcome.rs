@@ -63,17 +63,18 @@ fn the_seeded_project_reads_in_order() {
     let project = scratch("order");
     write(&project).expect("seed written");
 
-    let titles: Vec<String> = crate::model::article::list(&project)
-        .into_iter()
-        .map(|article| article.title)
-        .collect();
+    let titles: Vec<String> =
+        crate::model::article::list(&artifact::project::fs::Project::new(&project))
+            .into_iter()
+            .map(|article| article.title)
+            .collect();
     assert_eq!(titles, ["Start here", "Writing in Cydonia"]);
 
     // The board is older than both, so it sits under them.
     let boards = fs::Project::new(&project).boards();
     let board = boards.first().expect("the welcome board");
     assert_eq!(board.name, "Getting started");
-    let newest = crate::model::article::list(&project)
+    let newest = crate::model::article::list(&artifact::project::fs::Project::new(&project))
         .last()
         .expect("an article")
         .touched;

@@ -200,6 +200,10 @@ impl Reread {
 pub struct Project {
     pub id: ProjectId,
     pub path: PathBuf,
+    /// What the sidebar and the tabs call it — [`protocol::project::Project`].
+    pub name: String,
+    /// The runtime's store for it — [`runtime::Runtime::store`].
+    pub store: artifact::project::fs::Project,
     pub sessions: Vec<HeldSession>,
     pub active: Option<u64>,
     pub boards: Vec<HeldBoard>,
@@ -226,8 +230,14 @@ pub struct Project {
 }
 
 impl Project {
-    pub fn new(id: ProjectId, path: PathBuf, cx: &mut App) -> Self {
-        let store = artifact::project::fs::Project::new(&path);
+    /// The window's hold on `project`, which the runtime opened with `store`.
+    pub fn new(
+        id: ProjectId,
+        project: protocol::project::Project,
+        store: artifact::project::fs::Project,
+        cx: &mut App,
+    ) -> Self {
+        let protocol::project::Project { path, name } = project;
         let mut this = Self {
             id,
             boards: store
@@ -235,7 +245,7 @@ impl Project {
                 .into_iter()
                 .map(|board| HeldBoard::new(board, cx))
                 .collect(),
-            articles: article::list(&path),
+            articles: article::list(&store),
             canvases: store
                 .canvases()
                 .into_iter()
@@ -251,6 +261,8 @@ impl Project {
             data: Data::attach(&Home::Project(path.clone()))
                 .map(|data| Rc::new(RefCell::new(data))),
             path,
+            name,
+            store,
             sessions: Vec::new(),
             active: None,
             board: None,
@@ -331,7 +343,7 @@ impl Project {
             .drain(..)
             .map(|article| (article.path.clone(), article))
             .collect();
-        self.articles = article::list(&self.path)
+        self.articles = article::list(&self.store)
             .into_iter()
             .map(|fresh| match held.remove(&fresh.path) {
                 // Already on screen — the document under it and its undo
@@ -366,7 +378,7 @@ impl Project {
             .map(|held| (held.id.clone(), held))
             .collect();
         let mut moved = false;
-        let fresh = self.store().boards();
+        let fresh = self.store.boards();
         self.boards = fresh
             .into_iter()
             .map(|fresh| match held.remove(&fresh.id) {
@@ -392,7 +404,7 @@ impl Project {
     /// time. A board that needs its key or ids minted is minted by the whole
     /// read, which this falls back to.
     fn reload_named_boards(&mut self, ids: &BTreeSet<String>, cx: &mut App) -> bool {
-        let store = self.store();
+        let store = self.store.clone();
         let fresh: Vec<(&String, Option<Board>)> =
             ids.iter().map(|id| (id, store.board(id))).collect();
         let unsettled = fresh.iter().any(|(_, board)| {
@@ -440,7 +452,7 @@ impl Project {
             .drain(..)
             .map(|held| (held.id.clone(), held))
             .collect();
-        let store = self.store();
+        let store = self.store.clone();
         self.canvases = store
             .canvases()
             .into_iter()
@@ -466,7 +478,7 @@ impl Project {
             .drain(..)
             .map(|held| (held.id.clone(), held))
             .collect();
-        let store = self.store();
+        let store = self.store.clone();
         self.designs = store
             .designs()
             .into_iter()
@@ -543,20 +555,6 @@ impl Project {
         if let Some(held) = self.tables.get(ix) {
             held.table.update(cx, |table, cx| table.load(cx));
         }
-    }
-
-    /// Where this project's work is kept — see [`artifact::project::fs::Project`].
-    pub fn store(&self) -> artifact::project::fs::Project {
-        artifact::project::fs::Project::new(&self.path)
-    }
-
-    /// The tab's label: the directory's own name, or the whole path when it
-    /// has none (`/`).
-    pub fn name(&self) -> String {
-        self.path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| self.path.display().to_string())
     }
 
     pub fn session<'a>(&self, id: u64, cx: &'a App) -> Option<&'a ChatSession> {

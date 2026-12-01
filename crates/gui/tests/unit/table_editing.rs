@@ -1,6 +1,6 @@
 use crate::{
     data::{ColType, Column, Data, Home},
-    model::{project::Project, settings::Settings, state},
+    model::{settings::Settings, state},
     view::{sidebar::Row, table::Cell, window::root::Cydonia},
 };
 use bezel::{
@@ -41,8 +41,7 @@ fn failed_table_edits_keep_the_draft_and_failed_archives_keep_the_tab(
     window
         .update(cx, |root, window, cx| {
             let member = root.workspace.update(cx, |workspace, cx| {
-                let project = Project::new(workspace.intern(&path), path.clone(), cx);
-                workspace.projects.push(project);
+                workspace.open_project(path.clone(), cx);
                 let member = workspace.table_member(0, 0).unwrap();
                 workspace.open_tab(member.clone(), crate::model::workspace::Opening::Kept, cx);
                 member

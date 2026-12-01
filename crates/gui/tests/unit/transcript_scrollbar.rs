@@ -42,7 +42,7 @@ fn a_settled_transcript_hides_its_thumb(cx: &mut gpui::TestAppContext) {
     let workspace = cx.new(|cx| Workspace::new(Settings::default(), state::State::default(), cx));
     workspace.update(cx, |workspace, cx| {
         let cwd = std::path::PathBuf::from("/nonexistent/cydonia-scrollbar-test");
-        let mut project = Project::new(workspace.intern(&cwd), cwd.clone(), cx);
+        let mut project = Project::new(workspace.intern(&cwd), protocol::project::Project::new(cwd.clone()), artifact::project::fs::Project::new(&cwd), cx);
         let mut record: artifact::session::record::Record = serde_json::from_value(serde_json::json!({"id":"test", "agent":"test", "title":"", "name":null, "updated":1, "items":[]})).unwrap();
         for i in 0..200 {
             record.items.push(ChatItem::User(format!("Question {i}")));

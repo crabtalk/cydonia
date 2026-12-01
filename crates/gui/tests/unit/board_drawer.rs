@@ -95,9 +95,12 @@ fn open(
         root.update(cx, |root, cx| {
             let member = root.workspace.update(cx, |workspace, cx| {
                 let project = workspace.intern(&scratch.0);
-                workspace
-                    .projects
-                    .push(Project::new(project, scratch.0.clone(), cx));
+                workspace.projects.push(Project::new(
+                    project,
+                    protocol::project::Project::new(scratch.0.clone()),
+                    artifact::project::fs::Project::new(&scratch.0),
+                    cx,
+                ));
                 workspace.active = Some(0);
                 Entry {
                     project,
@@ -986,7 +989,7 @@ fn list_cards_drop_into_a_collapsed_group_without_unfolding(cx: &mut TestAppCont
             root.update(cx, |root, cx| {
                 root.close_drawer(None, window, cx);
                 let project = &root.workspace.read(cx).projects[0];
-                let (store, board) = (project.store(), project.boards[0].board.clone());
+                let (store, board) = (project.store.clone(), project.boards[0].board.clone());
                 let target = board.update(cx, |board, cx| {
                     cx.notify();
                     board.view = View::List;

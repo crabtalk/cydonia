@@ -1,7 +1,8 @@
-//! The machine's one [`Runtime`], answering the sessions service.
+//! The machine's one [`Runtime`], answering the projects and sessions
+//! services.
 
 use cupola::{Emitter, Server};
-use protocol::sessions;
+use protocol::{projects, sessions};
 use runtime::Runtime;
 use std::{
     future,
@@ -15,20 +16,27 @@ use std::{
 #[derive(Clone)]
 pub struct Machine {
     runtime: Arc<Mutex<Runtime>>,
-    emitter: Emitter<sessions::Service>,
+    sessions: Emitter<sessions::Service>,
+    projects: Emitter<projects::Service>,
 }
 
 impl Machine {
     /// The runtime as this machine's files leave it, answering
-    /// [`sessions::Service`] on `server`.
+    /// [`projects::Service`] and [`sessions::Service`] on `server`.
     pub fn load(server: &Server) -> Self {
         let machine = Self {
             runtime: Arc::new(Mutex::new(Runtime::load())),
-            emitter: server.emitter(),
+            sessions: server.emitter(),
+            projects: server.emitter(),
         };
         let answering = machine.clone();
         server.register::<sessions::Service, _, _>(move |request| {
             let response = answering.with(|runtime| sessions::dispatch(runtime, request));
+            future::ready(Ok(response))
+        });
+        let answering = machine.clone();
+        server.register::<projects::Service, _, _>(move |request| {
+            let response = answering.with(|runtime| projects::dispatch(runtime, request));
             future::ready(Ok(response))
         });
         machine
@@ -38,8 +46,12 @@ impl Machine {
     pub fn with<T>(&self, f: impl FnOnce(&mut Runtime) -> T) -> T {
         let mut runtime = self.runtime.lock().unwrap_or_else(PoisonError::into_inner);
         let out = f(&mut runtime);
-        for change in runtime.take() {
-            let _ = self.emitter.emit(&change);
+        let outbox = runtime.take();
+        for event in outbox.projects {
+            let _ = self.projects.emit(&event);
+        }
+        for change in outbox.sessions {
+            let _ = self.sessions.emit(&change);
         }
         out
     }

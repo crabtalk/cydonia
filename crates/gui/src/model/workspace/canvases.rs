@@ -32,7 +32,7 @@ impl Workspace {
             .projects
             .get_mut(project)
             .ok_or("project is no longer open")?;
-        let store = open.store();
+        let store = open.store.clone();
         let record = store
             .create_canvas("", &canvas::Canvas::default())
             .map_err(|error| error.to_string())?;
@@ -75,7 +75,7 @@ impl Workspace {
         let Some(held) = open.canvases.get(ix) else {
             return;
         };
-        if open.store().remove_canvas(&held.id).is_err() {
+        if open.store.remove_canvas(&held.id).is_err() {
             return;
         }
         open.canvases.remove(ix);

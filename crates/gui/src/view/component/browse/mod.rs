@@ -250,7 +250,8 @@ impl Cydonia {
             .read(cx)
             .project(project)
             .ok_or("design project is closed")?
-            .store();
+            .store
+            .clone();
         let design = store.design(id).ok_or("design is no longer available")?;
         let artboard = design
             .artboards

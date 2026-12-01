@@ -759,10 +759,10 @@ impl From<&Article> for layout::Article {
     }
 }
 
-/// This project's articles, most recently touched first.
-pub fn list(project: &Path) -> Vec<Article> {
+/// The articles in `store`, most recently touched first.
+pub fn list(store: &artifact::project::fs::Project) -> Vec<Article> {
+    let project = store.root();
     migrate(project);
-    let store = artifact::project::fs::Project::new(project);
     store
         .articles()
         .into_iter()
@@ -770,11 +770,10 @@ pub fn list(project: &Path) -> Vec<Article> {
         .collect()
 }
 
-/// A new, empty document.
-pub fn create(project: &Path) -> Option<Article> {
-    let store = artifact::project::fs::Project::new(project);
+/// A new, empty document in `store`.
+pub fn create(store: &artifact::project::fs::Project) -> Option<Article> {
     let held = store.create_article("").ok()?;
-    Some(Article::new(project, store, held))
+    Some(Article::new(store.root(), store.clone(), held))
 }
 
 /// Articles used to sit loose in `.cydonia/` as `foo.md` beside `foo.cover-N.svg`,

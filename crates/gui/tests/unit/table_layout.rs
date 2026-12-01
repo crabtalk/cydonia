@@ -46,7 +46,12 @@ fn open(
     settings.features.tables = true;
     let workspace = cx.new(|cx| Workspace::new(settings, State::default(), cx));
     let (entry, source) = workspace.update(cx, |workspace, cx| {
-        let project = Project::new(workspace.intern(&path), path.clone(), cx);
+        let project = Project::new(
+            workspace.intern(&path),
+            protocol::project::Project::new(path.clone()),
+            artifact::project::fs::Project::new(&path),
+            cx,
+        );
         workspace.projects.push(project);
         let entry = workspace.table_member(0, 0).unwrap().into_entry().unwrap();
         let source = workspace.table_entity(&entry).unwrap().clone();

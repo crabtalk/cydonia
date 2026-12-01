@@ -371,7 +371,7 @@ impl Cydonia {
                 .filter(|(at, _)| *at != project)
                 .map(|(to, open)| {
                     menu::row::<Cydonia>(
-                        Item::action(open.name()).with_icon(icons::files::Folder),
+                        Item::action(open.name.clone()).with_icon(icons::files::Folder),
                         move |this, _, cx| {
                             this.workspace.update(cx, |workspace, cx| {
                                 workspace.move_article(project, ix, to, cx)
@@ -750,7 +750,7 @@ impl Cydonia {
         else {
             return;
         };
-        let dir = match project.store().design_dir(&entry.id) {
+        let dir = match project.store.design_dir(&entry.id) {
             Ok(dir) => dir,
             Err(error) => {
                 self.show_error("Cannot export design".into(), error.to_string(), window, cx);

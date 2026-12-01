@@ -294,7 +294,7 @@ impl Workspace {
     /// `settings.toml` comes back readable but cannot reconnect.
     pub(super) fn restore_sessions(&mut self, ix: usize, cx: &mut Context<Self>) {
         let path = self.projects[ix].path.clone();
-        let records = self.projects[ix].store().sessions();
+        let records = self.projects[ix].store.sessions();
         let _ = session_preferences::keep_sessions(&path, records.iter().map(|r| r.id.as_str()));
         for stored in records {
             self.restore_record(ix, stored, cx);
@@ -333,7 +333,7 @@ impl Workspace {
             .map(|identity| (identity.id.clone(), identity.choices.clone()));
         // An archived session's transcript stays on disk until it is opened.
         let stored = match (!stored.closed)
-            .then(|| self.projects[ix].store().session(&stored.id))
+            .then(|| self.projects[ix].store.session(&stored.id))
             .flatten()
         {
             Some(record) => Ok(record),
@@ -639,7 +639,7 @@ impl Workspace {
         let Some(ix) = self.project_of(id) else {
             return;
         };
-        let project = artifact::project::fs::Project::new(&self.projects[ix].path);
+        let project = self.projects[ix].store.clone();
         let mut parts = vec![text.trim_end().to_owned()];
         if project.init().is_ok() {
             let dir = project.assets();
@@ -697,7 +697,7 @@ impl Workspace {
         // Closing a session is what deletes it: leaving the file would put
         // the row back on the next launch.
         if let Some(record) = project.session(id, cx).and_then(|chat| chat.record.clone()) {
-            let _ = project.store().remove_session(&record);
+            let _ = project.store.remove_session(&record);
             let _ = session_preferences::forget_session(&project.path, &record);
         }
         project.sessions.retain(|held| held.id != id);

@@ -46,7 +46,7 @@ impl Cydonia {
         let Some(open) = workspace.project(project) else {
             return;
         };
-        let store = open.store();
+        let store = open.store.clone();
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,

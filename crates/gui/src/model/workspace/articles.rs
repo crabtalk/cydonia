@@ -19,7 +19,7 @@ impl Workspace {
     /// pane takes as a tab without leaving the space.
     pub fn create_article(&mut self) -> Option<usize> {
         let project = self.active?;
-        let article = article::create(&self.projects[project].path)?;
+        let article = article::create(&self.projects[project].store)?;
         // Where a re-read would put it: the list is newest first, and a new one
         // appended would sit at the bottom until the next load moved it.
         self.projects[project].articles.insert(0, article);
@@ -113,7 +113,7 @@ impl Workspace {
         // Its sessions went with it, and are held where it landed.
         self.drop_article_sessions(from, &id, cx);
         let landed = artifact::article::id_of(&arrived);
-        let carried = artifact::project::Project::sessions(&self.projects[to].store());
+        let carried = artifact::project::Project::sessions(&self.projects[to].store);
         for stored in carried {
             if stored.article.as_deref() == Some(landed.as_str()) {
                 self.restore_record(to, stored, cx);
