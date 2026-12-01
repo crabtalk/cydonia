@@ -1,6 +1,6 @@
-//! Project-root file navigation, loaded off the UI thread.
+//! Project-root file navigation, read by the runtime.
 
-use crate::model::disk;
+use crate::model::host::Host;
 use bezel::{
     gpui::{
         self, Context, Entity, EventEmitter, Focusable, Render, Subscription, Task,
@@ -12,86 +12,15 @@ use bezel::{
         input::{FieldEvent, TextField},
     },
 };
-use std::{
-    collections::HashSet,
-    path::{Path, PathBuf},
+use protocol::{
+    file::{Entry, Event},
+    files::Handler as _,
 };
+use std::{collections::HashSet, path::PathBuf};
 
 gpui::actions!(file_tree, [ToggleFilter]);
 
 pub struct Open(pub PathBuf);
-#[derive(Clone, PartialEq)]
-struct Entry {
-    path: PathBuf,
-    directory: bool,
-    depth: usize,
-}
-
-fn scan(
-    files: &dyn disk::Files,
-    root: &Path,
-    expanded: &HashSet<PathBuf>,
-    query: &str,
-) -> anyhow::Result<(Vec<Entry>, bool)> {
-    fn visit(
-        files: &dyn disk::Files,
-        path: &Path,
-        expanded: &HashSet<PathBuf>,
-        query: &str,
-        depth: usize,
-        remaining: &mut usize,
-        rows: &mut Vec<Entry>,
-    ) -> anyhow::Result<()> {
-        let mut entries = Vec::new();
-        for entry in files.read_dir(path)? {
-            if *remaining == 0 {
-                break;
-            }
-            *remaining -= 1;
-            entries.push(entry);
-        }
-        entries.sort_by(|a, b| {
-            b.0.cmp(&a.0)
-                .then_with(|| a.1.file_name().cmp(&b.1.file_name()))
-        });
-        for (directory, path) in entries {
-            let matches = query.is_empty()
-                || path
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .to_lowercase()
-                    .contains(query);
-            if matches {
-                rows.push(Entry {
-                    path: path.clone(),
-                    directory,
-                    depth: if query.is_empty() { depth } else { 0 },
-                });
-            }
-            if directory
-                && *remaining > 0
-                && depth < 64
-                && (!query.is_empty() || expanded.contains(&path))
-            {
-                visit(files, &path, expanded, query, depth + 1, remaining, rows)?;
-            }
-        }
-        Ok(())
-    }
-    let mut rows = Vec::new();
-    let mut remaining = 20_000;
-    visit(
-        files,
-        root,
-        expanded,
-        &query.to_lowercase(),
-        0,
-        &mut remaining,
-        &mut rows,
-    )?;
-    Ok((rows, remaining == 0))
-}
 
 pub struct Files {
     root: PathBuf,
@@ -149,24 +78,25 @@ impl Files {
         cx.notify();
     }
 
-    /// Read the tree again. Nothing watches it: it is read when it is shown
-    /// and when the user acts on it.
+    /// Read the tree again.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let root = self.root.clone();
-        let expanded = self.expanded.clone();
+        let expanded = self.expanded.iter().cloned().collect();
         let query = self.filter.read(cx).content().to_string();
-        let files = <dyn disk::Files>::global(cx);
         self.loading = true;
+        let tree = Host::ask(cx, move |runtime, ticket| {
+            runtime.tree(root, expanded, query, ticket)
+        });
         self.load = Some(cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { scan(&*files, &root, &expanded, &query) })
-                .await;
+            let Ok(Event::Tree { tree, .. }) = tree.await else {
+                return;
+            };
             let _ = this.update(cx, |this, cx| {
                 this.loading = false;
                 let mut changed = this.entries.is_empty();
-                match result {
-                    Ok((entries, truncated)) => {
+                match tree {
+                    Ok(tree) => {
+                        let (entries, truncated) = (tree.entries, tree.truncated);
                         changed |= this.entries != entries
                             || this.truncated != truncated
                             || this.error.is_some();
@@ -175,7 +105,6 @@ impl Files {
                         this.error = None;
                     }
                     Err(error) => {
-                        let error = error.to_string();
                         changed |= this.error.as_ref() != Some(&error);
                         this.error = Some(error);
                     }

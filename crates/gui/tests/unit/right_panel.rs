@@ -11,6 +11,7 @@ use bezel::gpui;
 fn agent_browser_reveals_a_closed_panel_and_activates_its_tab(cx: &mut gpui::TestAppContext) {
     let scratch = Scratch::new("agent-browser");
     let path = scratch.project("one");
+    cx.executor().allow_parking();
     cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
     let window = cx.add_window(|window, cx| {
         Cydonia::new(Settings::default(), state::State::default(), window, cx)
@@ -77,6 +78,7 @@ impl Drop for Scratch {
 fn an_article_and_a_board_in_one_project_share_its_panel(cx: &mut gpui::TestAppContext) {
     let scratch = Scratch::new("shared");
     let path = scratch.project("one");
+    cx.executor().allow_parking();
     cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
     let window = cx.add_window(|window, cx| {
         Cydonia::new(Settings::default(), state::State::default(), window, cx)
@@ -123,6 +125,7 @@ fn an_article_and_a_board_in_one_project_share_its_panel(cx: &mut gpui::TestAppC
 fn a_second_project_gets_a_panel_of_its_own(cx: &mut gpui::TestAppContext) {
     let scratch = Scratch::new("second");
     let (one, two) = (scratch.project("one"), scratch.project("two"));
+    cx.executor().allow_parking();
     cx.update(|cx| {
         Theme::install(bezel::theme::Appearance::Light, cx);
     });

@@ -15,9 +15,11 @@ use artifact::{
 use board::{Held, Shelf};
 use choices::{Choices, Offers};
 use cydonia_acp_proto::SessionConfigOptionValue;
+use file::Change;
 use project::Project;
 use serde_json::{Map, Value};
-use session::{Change, Opening, Settled, State};
+use session::{Opening, Settled, State};
+use skills::{Harness, Skill};
 use std::path::PathBuf;
 use table::{Listing, Sort};
 use window::{Act, Artboard, Page, Shown, Started};
@@ -25,11 +27,12 @@ use window::{Act, Artboard, Page, Shown, Started};
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 
 pub mod agent;
 pub mod board;
 pub mod choices;
+pub mod file;
 pub mod project;
 pub mod session;
 pub mod table;
@@ -39,7 +42,7 @@ cupola::service! {
     /// The sessions a machine runs and the agents they talk to.
     pub service sessions {
         const NAME = "sessions";
-        type Event = Change;
+        type Event = session::Change;
         type Snapshot = Vec<State>;
         /// Open a session; answers its id. One shown in the transcript is
         /// filed and gets an agent at once; a terminal run is started through
@@ -344,6 +347,39 @@ cupola::service! {
         /// Read the boards `boards` of the project again off disk, or every
         /// one where `None`, once the writes asked for before have landed.
         fn reload(project: PathBuf, boards: Option<Vec<String>>);
+    }
+}
+
+cupola::service! {
+    /// What the directories of a machine's projects hold beyond `.cydonia/`:
+    /// their repositories' changes and patches, their file trees and the
+    /// changes made under them, and the skills the agents read. Each read runs
+    /// off the caller's thread and answers later with the [`file::Event`]
+    /// carrying its `ticket`, in the order the reads were asked for. Its
+    /// snapshot is the directories watched.
+    pub service files {
+        const NAME = "files";
+        type Event = file::Event;
+        type Snapshot = Vec<PathBuf>;
+        /// The repository holding `cwd`, and its changes.
+        fn status(cwd: PathBuf, ticket: u64);
+        /// The patch of `change` in the repository at `root`, and with
+        /// `sources` the file on each side of it.
+        fn diff(root: PathBuf, change: Change, sources: bool, ticket: u64);
+        /// The tree under `root`: the rows of `root` and of each directory in
+        /// `expanded`, or with a `query` every row whose name holds it,
+        /// ignoring case.
+        fn tree(root: PathBuf, expanded: Vec<PathBuf>, query: String, ticket: u64);
+        /// Report what changes under `root`, outside its `.cydonia/`, as
+        /// [`file::Event::Changed`] until as many `unwatch` calls as `watch`
+        /// calls are made.
+        fn watch(root: PathBuf);
+        fn unwatch(root: PathBuf);
+        /// The skills each of `harnesses` reads, over `projects`.
+        fn skills(harnesses: Vec<Harness>, projects: Vec<PathBuf>, ticket: u64);
+        /// Switch `skill` on or off in its agent's own settings, on the
+        /// runtime's writer. Its files are left as they are.
+        fn switch_skill(skill: Skill, on: bool, ticket: u64);
     }
 }
 

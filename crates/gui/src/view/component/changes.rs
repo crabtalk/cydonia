@@ -1,9 +1,10 @@
-//! Session Git changes panel. Nothing watches the repository: it is read when
-//! the panel is shown and when the user acts on it.
+//! Session Git changes panel. The runtime reads the repository's status and
+//! the selected change's patch; the panel reads them again when it is shown,
+//! when the user acts on it and when its panel's directory changes.
 
-use crate::model::git::{
-    self, Change, Repository,
-    preview::{Kind, Preview},
+use crate::model::{
+    git::{Kind, Preview},
+    host::Host,
 };
 use bezel::{
     gpui::{
@@ -18,6 +19,10 @@ use bezel::{
         tooltip::Tooltip,
         widgets::Layout as _,
     },
+};
+use protocol::{
+    file::{Change, Event, Repository},
+    files::Handler as _,
 };
 use std::{collections::HashSet, ops::Range, path::PathBuf, sync::Arc};
 
@@ -74,11 +79,14 @@ impl Changes {
         let selected = self.selected.clone();
         let previous = self.preview.clone();
         self.loading = true;
+        let status = Host::ask(cx, move |runtime, ticket| runtime.status(cwd, ticket));
         self.load = Some(cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    let repository = git::status(&cwd)?;
+            let Ok(Event::Status { repository, .. }) = status.await else {
+                return;
+            };
+            let result = match repository {
+                Err(error) => Err(error),
+                Ok(repository) => {
                     let selected = repository.as_ref().and_then(|repo| {
                         selected
                             .and_then(|selected| {
@@ -92,15 +100,32 @@ impl Changes {
                             .or_else(|| repo.files.first().cloned())
                     });
                     let preview = match (&repository, &selected) {
-                        (Some(repo), Some(file)) => match git::diff(&repo.root, file) {
-                            Ok(patch) => Preview::load(&repo.root, file, patch, previous),
-                            Err(error) => Preview::plain(format!("Could not read diff: {error}")),
-                        },
+                        (Some(repo), Some(file)) => {
+                            let (root, change) = (repo.root.clone(), file.clone());
+                            let sources = Preview::highlights(&file.path);
+                            let diff = cx.update(|cx| {
+                                Host::ask(cx, move |runtime, ticket| {
+                                    runtime.diff(root, change, sources, ticket)
+                                })
+                            });
+                            match diff.await {
+                                Ok(Event::Diff { diff: Ok(diff), .. }) => {
+                                    let path = file.path.clone();
+                                    cx.background_executor()
+                                        .spawn(async move { Preview::load(&path, diff, previous) })
+                                        .await
+                                }
+                                Ok(Event::Diff {
+                                    diff: Err(error), ..
+                                }) => Preview::plain(format!("Could not read diff: {error}")),
+                                _ => return,
+                            }
+                        }
                         _ => Arc::default(),
                     };
-                    anyhow::Ok((repository, selected, preview))
-                })
-                .await;
+                    Ok((repository, selected, preview))
+                }
+            };
             let _ = this.update(cx, |this, cx| {
                 this.loading = false;
                 let mut changed = !this.ready;
@@ -125,7 +150,6 @@ impl Changes {
                         this.error = None;
                     }
                     Err(error) => {
-                        let error = error.to_string();
                         changed |= this.error.as_ref() != Some(&error);
                         this.error = Some(error);
                         this.repository = None;

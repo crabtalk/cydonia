@@ -1,4 +1,6 @@
 use super::*;
+use crate::model::host::Host;
+use runtime::Runtime;
 use std::sync::atomic::{AtomicUsize, Ordering};
 struct Tree(PathBuf);
 impl Tree {
@@ -21,44 +23,14 @@ impl Drop for Tree {
     }
 }
 
-#[test]
-fn starts_at_root_and_only_expands_requested_folders() {
-    let tree = Tree::new();
-    let (rows, truncated) = scan(&disk::Disk, &tree.0, &HashSet::new(), "").unwrap();
-    assert!(!truncated);
-    assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0].path, tree.0.join("src"));
-    assert!(rows[0].directory);
-    assert_eq!(rows[1].path, tree.0.join("README.md"));
-    let expanded = HashSet::from([tree.0.join("src"), tree.0.join("src/ui")]);
-    let (rows, _) = scan(&disk::Disk, &tree.0, &expanded, "").unwrap();
-    assert_eq!(rows.len(), 4);
-    assert_eq!(rows[2].path, tree.0.join("src/ui/view.rs"));
-    assert_eq!(rows[2].depth, 2);
-}
-
-#[test]
-fn filtering_finds_nested_files_without_expanding_folders() {
-    let tree = Tree::new();
-    let (rows, _) = scan(&disk::Disk, &tree.0, &HashSet::new(), "VIEW").unwrap();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].path, tree.0.join("src/ui/view.rs"));
-    assert_eq!(rows[0].depth, 0);
-}
-
-#[cfg(unix)]
-#[test]
-fn folder_symlinks_do_not_recurse_outside_the_project() {
-    let tree = Tree::new();
-    std::os::unix::fs::symlink(&tree.0, tree.0.join("loop")).unwrap();
-    let (rows, _) = scan(&disk::Disk, &tree.0, &HashSet::new(), "view").unwrap();
-    assert_eq!(rows.len(), 1);
-}
-
 #[gpui::test]
 fn file_tree_renders_and_reveals_selected_file(cx: &mut gpui::TestAppContext) {
     let tree = Tree::new();
-    cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        Theme::install(bezel::theme::Appearance::Light, cx);
+        Host::install(Runtime::load(), cx);
+    });
     let window = cx.add_window(|_, cx| Files::new(tree.0.clone(), cx));
     window
         .update(cx, |files, _, cx| {
@@ -75,8 +47,10 @@ fn file_tree_renders_and_reveals_selected_file(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn command_f_toggles_filter_and_clears_it_on_close(cx: &mut gpui::TestAppContext) {
     let tree = Tree::new();
+    cx.executor().allow_parking();
     cx.update(|cx| {
         Theme::install(bezel::theme::Appearance::Light, cx);
+        Host::install(Runtime::load(), cx);
         cx.bind_keys([gpui::KeyBinding::new("cmd-f", ToggleFilter, None)]);
     });
     let window = cx.add_window(|_, cx| Files::new(tree.0.clone(), cx));

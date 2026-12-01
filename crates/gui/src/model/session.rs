@@ -5,7 +5,7 @@ use crate::model::{host::Host, notify, terminal::Buffer};
 use artifact::session::{chat::ChatItem, mode::Mode};
 use bezel::{
     agent::orbs::engine::Frame,
-    gpui::{App, AppContext as _, Context, Entity, EventEmitter, Subscription, Task},
+    gpui::{App, AppContext as _, Context, Entity, Subscription, Task},
 };
 use cydonia_acp::proto::SessionUpdate;
 use protocol::{
@@ -13,7 +13,7 @@ use protocol::{
     session::{Connection, Event, State},
     sessions::Handler as _,
 };
-use std::{cell::RefCell, collections::BTreeMap, ops::Deref, path::PathBuf, rc::Rc, time::Instant};
+use std::{cell::RefCell, collections::BTreeMap, ops::Deref, rc::Rc, time::Instant};
 
 /// What a session's notification tag starts with — see
 /// [`ChatSession::notification_tag`].
@@ -34,15 +34,6 @@ pub enum Status {
     Review,
     Idle,
 }
-
-/// A turn of the session's has finished, or its agent went away mid-turn. In
-/// `cwd`, the directory the session runs in.
-#[derive(Clone)]
-pub struct TurnEnded {
-    pub cwd: PathBuf,
-}
-
-impl EventEmitter<TurnEnded> for ChatSession {}
 
 pub struct ChatSession {
     /// The runtime's state, as of the last event applied.
@@ -104,7 +95,6 @@ impl ChatSession {
 
     /// Apply the runtime's events, in the order it made them.
     pub fn apply(&mut self, events: &[Event], cx: &mut Context<Self>) {
-        let was = self.state.streaming;
         for event in events {
             self.last_activity = Instant::now();
             match event {
@@ -133,14 +123,6 @@ impl ChatSession {
                 _ => {}
             }
             self.state.apply(event);
-        }
-        let ended = events
-            .iter()
-            .any(|event| matches!(event, Event::TurnEnded(_) | Event::Lost));
-        if was && ended && !self.state.streaming {
-            cx.emit(TurnEnded {
-                cwd: self.state.cwd.clone(),
-            });
         }
         cx.notify();
     }

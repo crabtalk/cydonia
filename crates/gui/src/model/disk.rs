@@ -1,4 +1,4 @@
-//! The project files the right panel lists and edits, behind one [`Files`]
+//! The project files the right panel reads and edits, behind one [`Files`]
 //! the app holds: the filesystem with the `desktop` feature, a tree held in
 //! memory without it. A test installs a [`Memory`] of its own, whose watches
 //! knock only when the test writes through it.
@@ -29,10 +29,6 @@ pub type Stamp = (SystemTime, u64);
 
 /// Project files, read and written.
 pub trait Files: Send + Sync {
-    /// What is directly under `path`, each as whether it is a directory and
-    /// where it is.
-    fn read_dir(&self, path: &Path) -> io::Result<Vec<(bool, PathBuf)>>;
-
     /// The file's bytes: at most `limit + 1` of them, so a read longer than
     /// `limit` says the file is.
     fn read(&self, path: &Path, limit: u64) -> io::Result<Vec<u8>>;
@@ -98,15 +94,6 @@ impl dyn Files {
 pub struct Disk;
 
 impl Files for Disk {
-    fn read_dir(&self, path: &Path) -> io::Result<Vec<(bool, PathBuf)>> {
-        std::fs::read_dir(path)?
-            .map(|entry| {
-                let entry = entry?;
-                Ok((entry.file_type()?.is_dir(), entry.path()))
-            })
-            .collect()
-    }
-
     fn read(&self, path: &Path, limit: u64) -> io::Result<Vec<u8>> {
         use std::io::Read as _;
         if !std::fs::metadata(path)?.is_file() {
@@ -234,32 +221,6 @@ impl Files for Memory {
             }
         }
         resolved
-    }
-
-    fn read_dir(&self, path: &Path) -> io::Result<Vec<(bool, PathBuf)>> {
-        let files = self
-            .files
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut found: Vec<(bool, PathBuf)> = Vec::new();
-        for file in files.keys() {
-            let Ok(rest) = file.strip_prefix(path) else {
-                continue;
-            };
-            let mut parts = rest.components();
-            let Some(first) = parts.next() else {
-                continue;
-            };
-            let child = path.join(first);
-            let directory = parts.next().is_some();
-            if !found.iter().any(|(_, seen)| *seen == child) {
-                found.push((directory, child));
-            }
-        }
-        match found.is_empty() {
-            true => Err(io::ErrorKind::NotFound.into()),
-            false => Ok(found),
-        }
     }
 
     fn read(&self, path: &Path, limit: u64) -> io::Result<Vec<u8>> {

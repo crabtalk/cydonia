@@ -232,6 +232,16 @@ Rules:
   another writer's makes its edit again on the board as disk holds it, arriving
   as an event. A card's pictures and the project's shared assets are files the
   window reads.
+- What a project's directory holds beyond `.cydonia/` is the runtime's to
+  read, behind `protocol::files::Handler`: a repository's status and a
+  change's patch (`runtime::git`), a file tree, the skills the agents read and
+  their switches, which it writes on its writer. Each read runs on the
+  runtime's files thread and answers with the `protocol::file::Event`
+  carrying its ticket; the window asks with `Host::ask` and awaits the answer.
+  A watch on a directory (`watch`, `unwatch`) reports what changes under it,
+  outside `.cydonia/`, as `Changed`; `Host` hands it to that directory's
+  `model::watch::directory::Directory`, which the right panel observes. The
+  diff's highlighting, a file the window opens and its watch are the window's.
 - What only a window can do is a window service in `cydonia-protocol`
   (`browser`, `artboards`, `terminals`, `focus`) the window answers and the
   runtime calls through `runtime::windows::Windows`: the call goes to the

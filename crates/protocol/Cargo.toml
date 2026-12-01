@@ -19,3 +19,4 @@ cydonia-acp-agents.workspace = true
 cydonia-acp-proto.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+skills.workspace = true

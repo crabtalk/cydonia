@@ -1,7 +1,10 @@
-//! The skills the configured agents read from disk. Held by the workspace,
-//! scanned when asked for rather than watched.
+//! The skills the configured agents read from disk, as the runtime last
+//! scanned them. Held by the workspace, scanned when asked for rather than
+//! watched.
 
-use bezel::gpui::{AppContext as _, Context, SharedString};
+use crate::model::host::Host;
+use bezel::gpui::{Context, SharedString};
+use protocol::{file::Event, files::Handler as _};
 use skills::{Harness, Skill};
 use std::path::PathBuf;
 
@@ -14,43 +17,42 @@ pub struct Skills {
 }
 
 impl Skills {
-    /// Scan the roots of each of `harnesses` over `projects`, off the UI
-    /// thread, and list what is found in place of what was.
+    /// Scan the roots of each of `harnesses` over `projects`, and list what
+    /// is found in place of what was.
     pub fn scan(
         &mut self,
         harnesses: Vec<Harness>,
         projects: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) {
+        let scanned = Host::ask(cx, move |runtime, ticket| {
+            runtime.skills(harnesses, projects, ticket)
+        });
         cx.spawn(async move |this, cx| {
-            let list = cx
-                .background_spawn(async move {
-                    harnesses
-                        .into_iter()
-                        .flat_map(|harness| harness.scan(&projects))
-                        .collect()
-                })
-                .await;
+            let Ok(Event::Skills { skills, .. }) = scanned.await else {
+                return;
+            };
             let _ = this.update(cx, |this, cx| {
-                this.list = list;
+                this.list = skills;
                 cx.notify();
             });
         })
         .detach();
     }
 
-    /// Switch `skill` on or off in its agent's settings, off the UI thread,
-    /// and list it so once that is written.
+    /// Switch `skill` on or off in its agent's settings, and list it so once
+    /// that is written.
     pub fn set_enabled(&mut self, skill: Skill, on: bool, cx: &mut Context<Self>) {
+        let switching = skill.clone();
+        let written = Host::ask(cx, move |runtime, ticket| {
+            runtime.switch_skill(switching, on, ticket)
+        });
         cx.spawn(async move |this, cx| {
-            let written = cx
-                .background_spawn({
-                    let skill = skill.clone();
-                    async move { skill.set_enabled(on) }
-                })
-                .await;
+            let Ok(Event::Switched { result, .. }) = written.await else {
+                return;
+            };
             let _ = this.update(cx, |this, cx| {
-                match written {
+                match result {
                     Ok(()) => {
                         this.error = None;
                         for listed in &mut this.list {
@@ -59,7 +61,7 @@ impl Skills {
                             }
                         }
                     }
-                    Err(err) => this.error = Some(format!("{}: {err:#}", skill.name).into()),
+                    Err(error) => this.error = Some(error.into()),
                 }
                 cx.notify();
             });

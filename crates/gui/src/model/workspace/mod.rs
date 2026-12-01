@@ -15,7 +15,7 @@ use crate::{
         fonts,
         host::Host,
         project::{Project, ProjectId, ProjectIds},
-        session::{ChatSession, TurnEnded},
+        session::ChatSession,
         settings::{self, Feature, Settings},
         skills::Skills,
         state::{self, State},
@@ -1128,9 +1128,6 @@ impl Workspace {
 impl EventEmitter<Reloaded> for Workspace {}
 
 impl EventEmitter<ExportFailed> for Workspace {}
-
-/// Every held session's [`TurnEnded`], passed on — see [`Workspace::follow_turns`].
-impl EventEmitter<TurnEnded> for Workspace {}
 
 /// Point one session's entry at the file's copy of the agent it names.
 ///

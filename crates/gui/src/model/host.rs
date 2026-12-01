@@ -1,10 +1,11 @@
 //! The window's hold on this machine's [`Runtime`]: it calls the runtime,
 //! hands each session's change to the session showing it, keeps the projects',
-//! tables' and boards' events for the workspace, polls the runtime when it
-//! says something waits, and is the controller whose window services the
-//! runtime calls.
+//! tables' and boards' events for the workspace, hands each files read's
+//! answer to whoever asked and each watched directory's change to its
+//! [`Directory`], polls the runtime when it says something waits, and is the
+//! controller whose window services the runtime calls.
 
-use crate::model::session::ChatSession;
+use crate::model::{session::ChatSession, watch::directory::Directory};
 use bezel::gpui::{
     App, AppContext as _, BorrowAppContext as _, Entity, Global, Subscription, Task, WeakEntity,
 };
@@ -17,13 +18,13 @@ use futures::{
     },
 };
 use protocol::{
-    board, project,
+    board, file, project,
     session::{Change, Event, State},
     sessions::Handler as _,
     table,
 };
 use runtime::{Runtime, windows::Controller};
-use std::{collections::HashMap, time::Duration};
+use std::{collections::HashMap, path::PathBuf, time::Duration};
 
 /// How long a streaming session's changes gather before they are applied.
 const STREAM_FRAME: Duration = Duration::from_millis(120);
@@ -55,6 +56,12 @@ pub struct Host {
     sent: Vec<(u64, String)>,
     /// Called after a poll leaves the workspace's events waiting.
     on_projects: Option<OnProjects>,
+    /// Where the answer to each files read still to come goes, by ticket.
+    asked: HashMap<u64, oneshot::Sender<file::Event>>,
+    /// The ticket the next files read is given.
+    ticket: u64,
+    /// The directories watched, by the root each watch was given.
+    pub(crate) directories: HashMap<PathBuf, WeakEntity<Directory>>,
     _poll: Task<()>,
     _quit: Subscription,
 }
@@ -100,6 +107,9 @@ impl Host {
             boards: Vec::new(),
             sent: Vec::new(),
             on_projects: None,
+            asked: HashMap::new(),
+            ticket: 0,
+            directories: HashMap::new(),
             _poll: poll,
             _quit: quit,
         });
@@ -110,12 +120,23 @@ impl Host {
     /// boards' events wait for [`Self::take_projects`], [`Self::take_tables`]
     /// and [`Self::take_boards`].
     pub fn run<T>(cx: &mut App, f: impl FnOnce(&mut Runtime) -> T) -> T {
-        let (value, changes) = cx.update_global(|host: &mut Self, _| {
+        let (value, changes, changed) = cx.update_global(|host: &mut Self, _| {
             let value = f(&mut host.runtime);
             let outbox = host.runtime.take();
             host.projects.extend(outbox.projects);
             host.tables.extend(outbox.tables);
             host.boards.extend(outbox.boards);
+            let mut changed = Vec::new();
+            for event in outbox.files {
+                match event.ticket() {
+                    Some(ticket) => {
+                        if let Some(reply) = host.asked.remove(&ticket) {
+                            let _ = reply.send(event);
+                        }
+                    }
+                    None => changed.push(event),
+                }
+            }
             host.sent.extend(
                 outbox
                     .sessions
@@ -125,10 +146,37 @@ impl Host {
                         _ => None,
                     }),
             );
-            (value, outbox.sessions)
+            (value, outbox.sessions, changed)
         });
         Self::carry(changes, cx);
+        for event in changed {
+            if let file::Event::Changed { root, .. } = event {
+                let directory = cx
+                    .global::<Self>()
+                    .directories
+                    .get(&root)
+                    .and_then(WeakEntity::upgrade);
+                if let Some(directory) = directory {
+                    directory.update(cx, |directory, cx| directory.changed(cx));
+                }
+            }
+        }
         value
+    }
+
+    /// Make a `files` read with `f`, which gets the ticket to give it; its
+    /// answer arrives on the receiver once a poll takes it, and is
+    /// dropped where the receiver is gone.
+    pub fn ask(cx: &mut App, f: impl FnOnce(&mut Runtime, u64)) -> oneshot::Receiver<file::Event> {
+        let (reply, answer) = oneshot::channel();
+        let ticket = cx.update_global(|host: &mut Self, _| {
+            host.ticket += 1;
+            host.asked.retain(|_, reply| !reply.is_canceled());
+            host.asked.insert(host.ticket, reply);
+            host.ticket
+        });
+        Self::run(cx, |runtime| f(runtime, ticket));
+        answer
     }
 
     /// Call `f` whenever a poll of the runtime leaves projects', tables' or

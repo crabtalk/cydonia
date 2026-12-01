@@ -2875,6 +2875,7 @@ dependencies = [
  "cydonia-acp-agents",
  "cydonia-acp-proto",
  "cydonia-artifact",
+ "cydonia-skills",
  "serde",
  "serde_json",
 ]
@@ -2896,6 +2897,7 @@ dependencies = [
  "cydonia-skills",
  "futures",
  "image",
+ "notify",
  "serde",
  "serde_json",
  "tokio",

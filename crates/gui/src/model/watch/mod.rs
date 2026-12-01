@@ -134,4 +134,5 @@ impl Watch {
     }
 }
 
+pub mod directory;
 pub mod path;

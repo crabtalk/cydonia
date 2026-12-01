@@ -86,7 +86,6 @@ impl Workspace {
         }
         let id = Host::run(cx, |runtime| runtime.open(opening));
         let chat = Host::show(cx, id)?;
-        self.follow_turns(&chat, cx);
         let project = &mut self.projects[ix];
         project.sessions.push(HeldSession { id, chat });
         if front {
@@ -172,7 +171,6 @@ impl Workspace {
         self.mint_record(source, cx)?;
         let id = Host::run(cx, |runtime| runtime.fork(source, before))?;
         let fork = HeldSession::show(id, cx)?;
-        self.follow_turns(&fork.chat, cx);
         self.projects[ix].sessions.push(fork);
         self.select_session(id, cx);
         Some(id)
@@ -313,7 +311,6 @@ impl Workspace {
         let Some(chat) = HeldSession::restore(path, entry, stored, identity, cx) else {
             return;
         };
-        self.follow_turns(&chat.chat, cx);
         self.projects[ix].sessions.push(chat);
     }
 
@@ -388,7 +385,6 @@ impl Workspace {
         };
         let id = Host::run(cx, |runtime| runtime.open(opening));
         let chat = HeldSession::show(id, cx)?;
-        self.follow_turns(&chat.chat, cx);
         self.projects[ix].sessions.push(chat);
         cx.notify();
         Some(id)
@@ -670,13 +666,6 @@ impl Workspace {
     pub fn mint_record(&self, id: u64, cx: &mut App) -> Option<String> {
         self.session_entity(id)?;
         Host::run(cx, |runtime| runtime.mint_record(id))
-    }
-
-    /// Pass on the session's [`TurnEnded`] as the workspace's, for as long as
-    /// the session is held.
-    fn follow_turns(&self, chat: &Entity<ChatSession>, cx: &mut Context<Self>) {
-        cx.subscribe(chat, |_, _, event: &TurnEnded, cx| cx.emit(event.clone()))
-            .detach();
     }
 
     pub fn with_session(&self, id: u64, cx: &mut App, f: impl FnOnce(&mut ChatSession)) {

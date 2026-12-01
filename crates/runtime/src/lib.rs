@@ -1,14 +1,16 @@
 //! Cydonia without a window: the projects open on this machine, the sessions
-//! in them and the agents they run, and their tables. Nothing here reaches for gpui. It answers
+//! in them and the agents they run, their tables and boards, and what their
+//! directories hold beyond `.cydonia/`. Nothing here reaches for gpui. It answers
 //! `cydonia-protocol`'s services, calls the window services of the
 //! controllers attached to it through [`windows::Windows`], and answers the
 //! MCP tools ([`tools`]); what else is public is for the host that embeds it.
 
 use boards::{Boards, disk::Disk};
+use files::Files;
 use mcp::rail;
 use preferences::OfferCache;
 use projects::Open;
-use protocol::{board, project, session::Change, table};
+use protocol::{board, file, project, session::Change, table};
 use sessions::{Held, Input};
 use settings::Mcp;
 use std::{
@@ -28,6 +30,8 @@ pub mod agent;
 pub mod attachment;
 pub mod boards;
 pub mod config;
+mod files;
+pub mod git;
 pub mod identity;
 pub mod preferences;
 pub mod projects;
@@ -47,6 +51,7 @@ pub struct Outbox {
     pub projects: Vec<project::Event>,
     pub tables: Vec<table::Event>,
     pub boards: Vec<board::Event>,
+    pub files: Vec<file::Event>,
 }
 
 /// Everything this machine's Cydonia holds while it runs. One owner calls it,
@@ -72,6 +77,8 @@ pub struct Runtime {
     /// What the tables thread answered.
     paged: UnboundedReceiver<table::Event>,
     pager: UnboundedSender<table::Event>,
+    /// The files thread and the directories watched.
+    files: Files,
     /// The controllers attached, and the window services each serves.
     pub windows: Windows,
     offered: Offered,
@@ -93,6 +100,7 @@ impl Runtime {
         let file = settings::File::read();
         let wake = Arc::new(Notify::new());
         let writer = Worker::start("cydonia-writer");
+        let files = Files::start(wake.clone());
         Self {
             offers: OfferCache::load(),
             projects: Vec::new(),
@@ -111,6 +119,7 @@ impl Runtime {
             tables_thread: Worker::start("cydonia-tables"),
             paged,
             pager,
+            files,
             windows: Windows::default(),
             offered: Offered::default(),
             asks,

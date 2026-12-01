@@ -12,8 +12,15 @@ fn held(cx: &mut gpui::TestAppContext) -> Arc<disk::Memory> {
     files
 }
 
+/// The runtime the review and the files tree read through.
+fn hosted(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(|cx| crate::model::host::Host::install(runtime::Runtime::load(), cx));
+}
+
 #[gpui::test]
 fn review_is_reused_and_last_close_returns_to_launcher(cx: &mut gpui::TestAppContext) {
+    hosted(cx);
     cx.update(|cx| Theme::install(Appearance::Dark, cx));
     let panel = cx.add_window(|window, cx| Panel::new(std::env::temp_dir(), window, cx));
     panel
@@ -34,6 +41,7 @@ fn review_is_reused_and_last_close_returns_to_launcher(cx: &mut gpui::TestAppCon
 #[gpui::test]
 fn file_tabs_deduplicate_paths_and_keep_buffers(cx: &mut gpui::TestAppContext) {
     let _files = held(cx);
+    hosted(cx);
     cx.update(|cx| Theme::install(Appearance::Dark, cx));
     let panel = cx.add_window(|window, cx| Panel::new(std::env::temp_dir(), window, cx));
     panel.update(cx, |panel, _, cx| {
@@ -169,6 +177,7 @@ fn file_save_shortcut_works_in_the_panel(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn files_opens_project_tree_instead_of_native_picker(cx: &mut gpui::TestAppContext) {
+    hosted(cx);
     let _files = held(cx);
     cx.update(|cx| Theme::install(Appearance::Light, cx));
     let window = cx.add_window(|window, cx| Panel::new(std::env::temp_dir(), window, cx));
@@ -237,6 +246,7 @@ fn command_w_closes_right_terminal_tabs_and_returns_to_launcher(cx: &mut gpui::T
 
 #[gpui::test]
 fn toggling_files_collapses_and_reopens_the_same_browser(cx: &mut gpui::TestAppContext) {
+    hosted(cx);
     cx.update(|cx| Theme::install(Appearance::Dark, cx));
     let window = cx.add_window(|window, cx| Panel::new(std::env::temp_dir(), window, cx));
     window
@@ -386,6 +396,7 @@ fn closing_the_front_tab_hands_the_front_to_its_right(cx: &mut gpui::TestAppCont
 
 #[gpui::test]
 fn switched_off_tabs_leave_the_launchers_and_close(cx: &mut gpui::TestAppContext) {
+    hosted(cx);
     cx.update(|cx| Theme::install(Appearance::Light, cx));
     let window = cx.add_window(|window, cx| Panel::new(std::env::temp_dir(), window, cx));
     window

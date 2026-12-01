@@ -1,5 +1,6 @@
 use crate::{Frontmatter, Scope, Skill, Switch, plugin::Plugin};
 use cydonia_acp_agents::program::Program;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
     fs,
@@ -10,7 +11,7 @@ use std::{
 const SKILL_FILE: &str = "SKILL.md";
 
 /// An agent that reads skills from disk, and so has skills to list.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Harness {
     Claude,
     Codex,
