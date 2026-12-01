@@ -16,7 +16,6 @@ default = ["store"]
 # Without it the crate is its types and the functions over them.
 store = [
     "dep:base64",
-    "dep:canvas",
     "dep:dirs",
     "dep:image",
     "dep:lopdf",
@@ -36,7 +35,7 @@ store = [
 [dependencies]
 anyhow.workspace = true
 base64 = { workspace = true, optional = true }
-canvas = { workspace = true, optional = true }
+canvas.workspace = true
 notify = { workspace = true, optional = true }
 pulldown-cmark.workspace = true
 regex = { workspace = true, optional = true }

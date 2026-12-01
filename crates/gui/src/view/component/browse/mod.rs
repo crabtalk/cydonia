@@ -8,7 +8,7 @@
 //! built the page: a tab whose panel is not on screen has none.
 
 use crate::{
-    model::{host::Host, media::Png as _, settings::Browsing},
+    model::{host::Host, media::Png as _, settings::Browsing, workspace::Entry},
     view::{
         component::{browser::Browser, panel::Panel},
         design::preview::{self, LiveArtboard},
@@ -16,7 +16,7 @@ use crate::{
         window::root::Cydonia,
     },
 };
-use artifact::{kind::Kind, project::Project as _};
+use artifact::kind::Kind;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bezel::gpui::{AnyWindowHandle, App, AsyncApp, Context, Entity, WeakEntity, Window};
 use browser::WebView;
@@ -268,7 +268,18 @@ impl Cydonia {
             .ok_or("design project is closed")?
             .store
             .clone();
-        let design = store.design(id).ok_or("design is no longer available")?;
+        let entry = Entry {
+            project,
+            kind: Kind::Design,
+            id: id.to_owned(),
+        };
+        let design = self
+            .workspace
+            .read(cx)
+            .design_entity(&entry)
+            .ok_or("design is no longer available")?
+            .read(cx)
+            .clone();
         let artboard = design
             .artboards
             .iter()

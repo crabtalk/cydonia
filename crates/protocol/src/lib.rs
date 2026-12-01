@@ -5,12 +5,15 @@
 use agent::{Agent, Interactive};
 use artifact::{
     board::{Landed, View},
+    canvas::Document,
+    design::{Artboard as Sheet, Cell},
     kind::Kind,
     session::{record::Record, summary::Summary},
     table::{
         ColType, Column, ColumnFormat, Table,
         rows::{self, Edit, Revision, Rows},
     },
+    web::Viewport,
 };
 use board::{Held, Shelf};
 use choices::{Choices, Offers};
@@ -27,11 +30,13 @@ use window::{Act, Artboard, Page, Shown, Started};
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 8;
 
 pub mod agent;
 pub mod board;
+pub mod canvas;
 pub mod choices;
+pub mod design;
 pub mod file;
 pub mod project;
 pub mod session;
@@ -380,6 +385,87 @@ cupola::service! {
         /// Switch `skill` on or off in its agent's own settings, on the
         /// runtime's writer. Its files are left as they are.
         fn switch_skill(skill: Skill, on: bool, ticket: u64);
+    }
+}
+
+cupola::service! {
+    /// The canvases of the projects a machine holds, and every write to them.
+    /// A canvas is named by its id. A call on a canvas the project does not
+    /// hold changes nothing, and answers `false`, `None` or a refusal.
+    pub service canvases {
+        const NAME = "canvases";
+        type Event = canvas::Event;
+        type Snapshot = Vec<canvas::Shelf>;
+        /// The canvases of the project at `project`, most recently written
+        /// first. A directory not open is read as it is on disk.
+        fn list(project: PathBuf) -> Result<Vec<canvas::Held>, String>;
+        fn read(project: PathBuf, canvas: String) -> Option<canvas::Held>;
+        /// Make a canvas holding `document`.
+        fn create(project: PathBuf, title: String, document: Document) -> Result<canvas::Held, String>;
+        /// Make a canvas of the `.canvas` file at `source`, with the files
+        /// its nodes name.
+        fn import(project: PathBuf, source: PathBuf) -> Result<canvas::Held, String>;
+        /// Give the canvas `document`, where `version` is the canvas's
+        /// version. A save another writer's change on disk refuses arrives as
+        /// [`canvas::Event::Refused`].
+        fn save(project: PathBuf, canvas: String, document: Document, version: String) -> Result<canvas::Held, String>;
+        /// Apply `edit` to the canvas, where `version` is the canvas's
+        /// version. Refused, in words, for a graph `edit` would leave
+        /// invalid. Over another writer's change on disk, made again on the
+        /// canvas as disk holds it.
+        fn edit(project: PathBuf, canvas: String, edit: artifact::canvas::Edit, version: String) -> Result<canvas::Held, String>;
+        fn rename(project: PathBuf, canvas: String, title: String) -> bool;
+        /// Give the canvas exactly `labels`, normalised.
+        fn label(project: PathBuf, canvas: String, labels: Vec<String>) -> bool;
+        fn archive(project: PathBuf, canvas: String, archived: bool) -> bool;
+        /// Delete the canvas and its files.
+        fn remove(project: PathBuf, canvas: String) -> bool;
+        /// Read the project's canvases again off disk, once the writes asked
+        /// for before have landed.
+        fn reload(project: PathBuf);
+    }
+}
+
+cupola::service! {
+    /// The designs of the projects a machine holds, their artboards, and
+    /// every write to them. A design is named by its id, an artboard by its.
+    /// A call on a design the project does not hold changes nothing, and
+    /// answers `false` or a refusal. A write over another writer's change on
+    /// disk is made again on the design as disk holds it.
+    pub service designs {
+        const NAME = "designs";
+        type Event = design::Event;
+        type Snapshot = Vec<design::Shelf>;
+        /// The designs of the project at `project`, most recently written
+        /// first. A directory not open is read as it is on disk.
+        fn list(project: PathBuf) -> Result<Vec<design::Held>, String>;
+        fn read(project: PathBuf, design: String) -> Option<design::Held>;
+        fn create(project: PathBuf, title: String) -> Result<design::Held, String>;
+        fn rename(project: PathBuf, design: String, title: String) -> bool;
+        /// Give the design exactly `labels`, normalised.
+        fn label(project: PathBuf, design: String, labels: Vec<String>) -> bool;
+        fn archive(project: PathBuf, design: String, archived: bool) -> bool;
+        fn set_viewport(project: PathBuf, design: String, viewport: Viewport) -> bool;
+        /// Put each artboard named at its cell, in order, as
+        /// [`artifact::design::Design::place`] does.
+        fn place(project: PathBuf, design: String, cells: Vec<(String, Cell)>) -> bool;
+        /// Add an empty artboard, its directory made now, at `cell` or after
+        /// the last artboard in its row; answers it.
+        fn add_artboard(project: PathBuf, design: String, title: String, cell: Option<Cell>) -> Result<Sheet, String>;
+        /// Call the artboard `title`, trimmed; an empty title is refused.
+        fn rename_artboard(project: PathBuf, design: String, artboard: String, title: String) -> Result<(), String>;
+        /// Take the artboard out of the design, and its directory with its
+        /// files.
+        fn remove_artboard(project: PathBuf, design: String, artboard: String) -> Result<(), String>;
+        /// Delete the design and its artboards' files.
+        fn remove(project: PathBuf, design: String) -> bool;
+        /// Read the revisions of the design's artboards now.
+        fn load_revisions(project: PathBuf, design: String) -> bool;
+        /// Read the project's designs again off disk, once the writes asked
+        /// for before have landed: those `paths` under `.cydonia/` name, or
+        /// every one for `None`. The artboards' revisions are read for each
+        /// read of `shown`.
+        fn reload(project: PathBuf, paths: Option<Vec<PathBuf>>, shown: Vec<String>);
     }
 }
 

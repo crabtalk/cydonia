@@ -1,8 +1,8 @@
 //! The machine's one [`Runtime`], answering the projects, sessions, tables,
-//! boards and files services.
+//! boards, canvases, designs and files services.
 
 use cupola::{Emitter, Server};
-use protocol::{boards, files, projects, sessions, tables};
+use protocol::{boards, canvases, designs, files, projects, sessions, tables};
 use runtime::Runtime;
 use std::{
     future,
@@ -21,12 +21,15 @@ pub struct Machine {
     tables: Emitter<tables::Service>,
     boards: Emitter<boards::Service>,
     files: Emitter<files::Service>,
+    canvases: Emitter<canvases::Service>,
+    designs: Emitter<designs::Service>,
 }
 
 impl Machine {
     /// The runtime as this machine's files leave it, answering
     /// [`projects::Service`], [`sessions::Service`], [`tables::Service`],
-    /// [`boards::Service`] and [`files::Service`] on `server`.
+    /// [`boards::Service`], [`canvases::Service`], [`designs::Service`] and
+    /// [`files::Service`] on `server`.
     pub fn load(server: &Server) -> Self {
         let machine = Self {
             runtime: Arc::new(Mutex::new(Runtime::load())),
@@ -35,6 +38,8 @@ impl Machine {
             tables: server.emitter(),
             boards: server.emitter(),
             files: server.emitter(),
+            canvases: server.emitter(),
+            designs: server.emitter(),
         };
         let answering = machine.clone();
         server.register::<sessions::Service, _, _>(move |request| {
@@ -62,6 +67,18 @@ impl Machine {
             let response = answering.with(|runtime| files::dispatch(runtime, request));
             future::ready(Ok(response))
         });
+        let answering = machine.clone();
+        server.register::<canvases::Service, _, _>(move |request| {
+            let response =
+                answering.with(|runtime| canvases::dispatch(&mut *runtime.canvases(), request));
+            future::ready(Ok(response))
+        });
+        let answering = machine.clone();
+        server.register::<designs::Service, _, _>(move |request| {
+            let response =
+                answering.with(|runtime| designs::dispatch(&mut *runtime.designs(), request));
+            future::ready(Ok(response))
+        });
         machine
     }
 
@@ -75,6 +92,12 @@ impl Machine {
         }
         for event in outbox.boards {
             let _ = self.boards.emit(&event);
+        }
+        for event in outbox.canvases {
+            let _ = self.canvases.emit(&event);
+        }
+        for event in outbox.designs {
+            let _ = self.designs.emit(&event);
         }
         for change in outbox.sessions {
             let _ = self.sessions.emit(&change);

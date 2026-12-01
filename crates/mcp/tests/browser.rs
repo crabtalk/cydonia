@@ -1,3 +1,4 @@
+use artifact::project::Project as _;
 use cydonia_mcp::{
     Server,
     proto::Request,
@@ -181,10 +182,11 @@ fn page_tools_route_canvas_references_and_keep_tab_targets_exclusive() {
     let project = scratch.path().to_path_buf();
     common::Rail::holding(&[&project]);
     let server = scratch.server().mount(&tools::browser::TOOLS);
-    let canvas =
-        common::structured(server.call("canvas_add", json!({"title": "Design"}), Some(&project)));
-    let number = canvas["number"].as_u64().unwrap();
-    let id = canvas["id"].as_str().unwrap().to_owned();
+    let canvas = scratch
+        .store()
+        .create_canvas("Design", &Default::default())
+        .unwrap();
+    let (number, id) = (canvas.number.unwrap(), canvas.id);
     let named = format!("#{number}");
     common::Rail::answering(move |request| {
         let rail::Request::Browse(request) = request else {
@@ -230,10 +232,8 @@ fn design_artboards_route_to_browser_commands_and_exclude_other_targets() {
     let project = scratch.path().to_path_buf();
     common::Rail::holding(&[&project]);
     let server = scratch.server().mount(&tools::browser::TOOLS);
-    let design =
-        common::structured(server.call("design_add", json!({"title": "Settings"}), Some(&project)));
-    let number = design["number"].as_u64().unwrap();
-    let id = design["id"].as_str().unwrap().to_owned();
+    let design = scratch.store().create_design("Settings").unwrap();
+    let (number, id) = (design.number.unwrap(), design.id);
     let named = format!("#{number}");
     common::Rail::answering(move |request| {
         let rail::Request::Browse(request) = request else {

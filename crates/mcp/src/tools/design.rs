@@ -1,14 +1,15 @@
 use crate::{
+    rail,
     tool::{Answer, Arg, Args, Outcome, Tool, Trouble},
     tools::{self, PROJECT},
 };
 use artifact::{
     design::{Cell, Design},
     kind::Kind,
-    project::{Project as _, fs},
+    project::fs,
 };
 use serde_json::{Value, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub(super) const DESIGN: Arg = Arg {
     name: "design",
@@ -102,29 +103,30 @@ pub static TOOLS: [Tool; 7] = [
 
 fn add(args: Args<'_>) -> Outcome {
     let root = tools::root(&args)?;
-    let store = fs::Project::new(root);
-    let design = store.create_design(args.text(TITLE)?)?;
-    Ok(answer(data(&store, root, &design)?))
+    let (project, title) = (root.to_path_buf(), args.text(TITLE)?.to_owned());
+    let design =
+        rail::designs(|designs| designs.create(project, title))?.map_err(Trouble::Refused)?;
+    Ok(answer(data(root, &design.into())?))
 }
 
 fn list(args: Args<'_>) -> Outcome {
     let root = tools::root(&args)?;
-    let store = fs::Project::new(root);
-    let designs = store
-        .designs()
+    let project = root.to_path_buf();
+    let designs = rail::designs(|designs| designs.list(project))?
+        .map_err(Trouble::Refused)?
         .into_iter()
-        .map(|design| data(&store, root, &design))
+        .map(|design| data(root, &design.into()))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(answer(json!({ "designs": designs })))
 }
 
 fn read(args: Args<'_>) -> Outcome {
-    let (root, store, design) = find(&args)?;
-    Ok(answer(data(&store, &root, &design)?))
+    let (root, design) = find(&args)?;
+    Ok(answer(data(&root, &design)?))
 }
 
 fn add_artboard(args: Args<'_>) -> Outcome {
-    let (root, store, mut design) = find(&args)?;
+    let (root, design) = find(&args)?;
     let cell = match (count(&args, ROW)?, count(&args, COLUMN)?) {
         (None, None) => None,
         (Some(row), Some(column)) => Some(Cell { row, column }),
@@ -134,13 +136,21 @@ fn add_artboard(args: Args<'_>) -> Outcome {
             ));
         }
     };
-    let artboard = store.add_design_artboard(&mut design, args.text(TITLE)?)?;
-    if let Some(cell) = cell {
-        design.place(&artboard.id, cell);
-        store.save_design(&mut design)?;
-    }
-    let dir = relative_dir(&store, &root, &design)?;
-    let cell = design.cells()[design.artboards.len() - 1];
+    let (project, id, title) = (
+        root.clone(),
+        design.id.clone(),
+        args.text(TITLE)?.to_owned(),
+    );
+    let artboard = rail::designs(|designs| designs.add_artboard(project, id, title, cell))?
+        .map_err(Trouble::Refused)?;
+    let (root, design) = find(&args)?;
+    let dir = relative_dir(&root, &design)?;
+    let at = design
+        .artboards
+        .iter()
+        .position(|held| held.id == artboard.id)
+        .ok_or_else(|| Trouble::Refused(format!("artboard {} was removed", artboard.id)))?;
+    let cell = design.cells()[at];
     Ok(answer(json!({
         "design": design.number, "id": artboard.id, "title": artboard.title,
         "path": dir.join(artboard.path()), "row": cell.row, "column": cell.column,
@@ -148,7 +158,7 @@ fn add_artboard(args: Args<'_>) -> Outcome {
 }
 
 fn move_artboard(args: Args<'_>) -> Outcome {
-    let (root, store, mut design) = find(&args)?;
+    let (root, design) = find(&args)?;
     let id = args.text(ARTBOARD)?;
     if !design.artboards.iter().any(|artboard| artboard.id == id) {
         return Err(Trouble::Refused(format!("no artboard {id} in this design")));
@@ -160,22 +170,36 @@ fn move_artboard(args: Args<'_>) -> Outcome {
         row: required(ROW)?,
         column: required(COLUMN)?,
     };
-    design.place(id, cell);
-    store.save_design(&mut design)?;
-    Ok(answer(data(&store, &root, &design)?))
+    let (project, held, id) = (root.clone(), design.id.clone(), id.to_owned());
+    rail::designs(|designs| designs.place(project, held, vec![(id, cell)]))?;
+    let (root, design) = find(&args)?;
+    Ok(answer(data(&root, &design)?))
 }
 
 fn rename_artboard(args: Args<'_>) -> Outcome {
-    let (root, store, mut design) = find(&args)?;
-    design.rename_artboard(args.text(ARTBOARD)?, args.text(TITLE)?)?;
-    store.save_design(&mut design)?;
-    Ok(answer(data(&store, &root, &design)?))
+    let (root, design) = find(&args)?;
+    let (project, id) = (root.clone(), design.id.clone());
+    let (artboard, title) = (
+        args.text(ARTBOARD)?.to_owned(),
+        args.text(TITLE)?.to_owned(),
+    );
+    rail::designs(|designs| designs.rename_artboard(project, id, artboard, title))?
+        .map_err(Trouble::Refused)?;
+    let (root, design) = find(&args)?;
+    Ok(answer(data(&root, &design)?))
 }
 
 fn remove_artboard(args: Args<'_>) -> Outcome {
-    let (root, store, mut design) = find(&args)?;
-    store.remove_design_artboard(&mut design, args.text(ARTBOARD)?)?;
-    Ok(answer(data(&store, &root, &design)?))
+    let (root, design) = find(&args)?;
+    let (project, id, artboard) = (
+        root.clone(),
+        design.id.clone(),
+        args.text(ARTBOARD)?.to_owned(),
+    );
+    rail::designs(|designs| designs.remove_artboard(project, id, artboard))?
+        .map_err(Trouble::Refused)?;
+    let (root, design) = find(&args)?;
+    Ok(answer(data(&root, &design)?))
 }
 
 /// A row or a column, if the call gave one.
@@ -192,21 +216,17 @@ fn count(args: &Args<'_>, arg: Arg) -> Result<Option<u32>, Trouble> {
         .transpose()
 }
 
-fn find(args: &Args<'_>) -> Result<(std::path::PathBuf, fs::Project, Design), Trouble> {
+fn find(args: &Args<'_>) -> Result<(PathBuf, Design), Trouble> {
     let (root, entry) = tools::entry_kind(args, DESIGN, Kind::Design)?;
-    let store = fs::Project::new(&root);
-    let design = store.design(&entry.id).ok_or_else(|| {
+    let (project, id) = (root.clone(), entry.id.clone());
+    let design = rail::designs(|designs| designs.read(project, id))?.ok_or_else(|| {
         Trouble::Refused(format!("design #{} is no longer available", entry.number))
     })?;
-    Ok((root, store, design))
+    Ok((root, design.into()))
 }
 
-fn relative_dir(
-    store: &fs::Project,
-    root: &Path,
-    design: &Design,
-) -> Result<std::path::PathBuf, Trouble> {
-    Ok(store
+fn relative_dir(root: &Path, design: &Design) -> Result<PathBuf, Trouble> {
+    Ok(fs::Project::new(root)
         .design_dir(&design.id)
         .map_err(artifact::error::Error::from)?
         .strip_prefix(root)
@@ -214,8 +234,8 @@ fn relative_dir(
         .to_path_buf())
 }
 
-fn data(store: &fs::Project, root: &Path, design: &Design) -> Result<Value, Trouble> {
-    let dir = relative_dir(store, root, design)?;
+fn data(root: &Path, design: &Design) -> Result<Value, Trouble> {
+    let dir = relative_dir(root, design)?;
     let artboards: Vec<_> = design
         .artboards
         .iter()

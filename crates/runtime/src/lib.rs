@@ -1,18 +1,22 @@
 //! Cydonia without a window: the projects open on this machine, the sessions
-//! in them and the agents they run, their tables and boards, and what their
-//! directories hold beyond `.cydonia/`. Nothing here reaches for gpui. It answers
+//! in them and the agents they run, their tables, boards, canvases and
+//! designs, and what their directories hold beyond `.cydonia/`. Nothing here
+//! reaches for gpui. It answers
 //! `cydonia-protocol`'s services, calls the window services of the
 //! controllers attached to it through [`windows::Windows`], and answers the
 //! MCP tools ([`tools`]); what else is public is for the host that embeds it.
 
 use boards::{Boards, disk::Disk};
+use canvases::Canvases;
+use designs::Designs;
 use files::Files;
 use mcp::rail;
 use preferences::OfferCache;
 use projects::Open;
-use protocol::{board, file, project, session::Change, table};
+use protocol::{board, canvas, design, file, project, session::Change, table};
 use sessions::{Held, Input};
 use settings::Mcp;
+use shelves::disk::Disk as Shelf;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -29,7 +33,9 @@ use worker::Worker;
 pub mod agent;
 pub mod attachment;
 pub mod boards;
+pub mod canvases;
 pub mod config;
+pub mod designs;
 mod files;
 pub mod git;
 pub mod identity;
@@ -37,6 +43,7 @@ pub mod preferences;
 pub mod projects;
 pub mod sessions;
 pub mod settings;
+mod shelves;
 mod tables;
 mod terminals;
 pub mod tools;
@@ -52,6 +59,8 @@ pub struct Outbox {
     pub tables: Vec<table::Event>,
     pub boards: Vec<board::Event>,
     pub files: Vec<file::Event>,
+    pub canvases: Vec<canvas::Event>,
+    pub designs: Vec<design::Event>,
 }
 
 /// Everything this machine's Cydonia holds while it runs. One owner calls it,
@@ -64,6 +73,10 @@ pub struct Runtime {
     sessions: BTreeMap<u64, Held>,
     /// Shared with the hand the MCP tools reach them through.
     boards: Arc<Mutex<Boards>>,
+    /// Shared with the hand the MCP tools reach them through.
+    canvases: Arc<Mutex<Canvases>>,
+    /// Shared with the hand the MCP tools reach them through.
+    designs: Arc<Mutex<Designs>>,
     /// The id the next session is given. Ids mean nothing across a launch.
     next: u64,
     outbox: Outbox,
@@ -109,6 +122,14 @@ impl Runtime {
                 writer.clone(),
                 wake.clone(),
             )))),
+            canvases: Arc::new(Mutex::new(Canvases::new(Shelf::new(
+                writer.clone(),
+                wake.clone(),
+            )))),
+            designs: Arc::new(Mutex::new(Designs::new(Shelf::new(
+                writer.clone(),
+                wake.clone(),
+            )))),
             next: 1,
             outbox: Outbox::default(),
             inbox,
@@ -133,6 +154,10 @@ impl Runtime {
     pub fn take(&mut self) -> Outbox {
         let boards = self.boards().take_events();
         self.outbox.boards.extend(boards);
+        let canvases = self.canvases().take_events();
+        self.outbox.canvases.extend(canvases);
+        let designs = self.designs().take_events();
+        self.outbox.designs.extend(designs);
         std::mem::take(&mut self.outbox)
     }
 
@@ -142,6 +167,22 @@ impl Runtime {
         let mut boards = self.boards.lock().unwrap_or_else(PoisonError::into_inner);
         boards.land();
         boards
+    }
+
+    /// The canvases, and the calls on them: `protocol::canvases`. Never held
+    /// across a call on the MCP tools.
+    pub fn canvases(&self) -> MutexGuard<'_, Canvases> {
+        let mut canvases = self.canvases.lock().unwrap_or_else(PoisonError::into_inner);
+        canvases.land();
+        canvases
+    }
+
+    /// The designs, and the calls on them: `protocol::designs`. Never held
+    /// across a call on the MCP tools.
+    pub fn designs(&self) -> MutexGuard<'_, Designs> {
+        let mut designs = self.designs.lock().unwrap_or_else(PoisonError::into_inner);
+        designs.land();
+        designs
     }
 
     /// Notified when something waits for [`Self::poll`]. A notification that

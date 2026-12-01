@@ -1,14 +1,19 @@
-use crate::{label, project, stamp};
+use crate::stamp;
+#[cfg(feature = "store")]
+use crate::{label, project};
 pub use canvas::model::Canvas as Document;
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "store")]
+use std::str::FromStr;
 use std::{
     collections::BTreeMap,
     fmt,
     ops::{Deref, DerefMut},
-    str::FromStr,
 };
 
+#[cfg(feature = "store")]
 pub mod bundle;
+#[cfg(feature = "store")]
 pub mod web;
 
 pub const DIR: &str = "canvases";
@@ -83,6 +88,19 @@ impl Canvas {
     }
 }
 
+#[cfg(feature = "store")]
+impl Canvas {
+    /// Normalise its labels and answer the file it is written as, with
+    /// `version` set to that file's.
+    pub fn seal(&mut self) -> String {
+        self.labels = label::normalize_all(&self.labels);
+        let body = self.to_string();
+        self.version = Some(project::version(body.as_bytes()));
+        body
+    }
+}
+
+#[cfg(feature = "store")]
 impl FromStr for Canvas {
     type Err = serde_json::Error;
     fn from_str(source: &str) -> Result<Self, Self::Err> {
@@ -99,7 +117,8 @@ impl fmt::Display for Canvas {
     }
 }
 
-#[derive(Default, Deserialize)]
+/// Nodes and edges to upsert, and the ids of those to remove.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Edit {
     #[serde(default)]
@@ -112,6 +131,7 @@ pub struct Edit {
     pub remove_edges: Vec<String>,
 }
 
+#[cfg(feature = "store")]
 impl Edit {
     pub fn apply(self, canvas: &mut Canvas) -> Result<(), String> {
         let mut next = canvas.document.clone();

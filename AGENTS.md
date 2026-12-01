@@ -242,6 +242,19 @@ Rules:
   outside `.cydonia/`, as `Changed`; `Host` hands it to that directory's
   `model::watch::directory::Directory`, which the right panel observes. The
   diff's highlighting, a file the window opens and its watch are the window's.
+- Canvases and designs are the runtime's, behind `protocol::canvases::Handler`
+  and `protocol::designs::Handler`, answered by `runtime::canvases::Canvases`
+  and `runtime::designs::Designs` (`Runtime::canvases`, `Runtime::designs`)
+  over one `runtime::shelves::Shelves` each. Every write, labels included, is
+  such a call; a `model::canvas::Canvas` and a `HeldDesign` change on the
+  `protocol::canvas::Event`s and `protocol::design::Event`s they make. The
+  runtime saves them on its writer. Over another writer's save, a canvas
+  document saved whole is refused (`canvas::Event::Refused`) and waits for the
+  window's reload or keep; every other write is made again on the entry as
+  disk holds it. An artboard's revisions are read for the designs the window
+  shows (`load_revisions`, `reload`). The canvas view, the artboards' pages
+  and the exports rendered through them are the window's; the MCP tools reach
+  a rendered artboard through the window's `artboards` service.
 - What only a window can do is a window service in `cydonia-protocol`
   (`browser`, `artboards`, `terminals`, `focus`) the window answers and the
   runtime calls through `runtime::windows::Windows`: the call goes to the
@@ -250,8 +263,9 @@ Rules:
   answers on its own thread.
 - The MCP tools reach the runtime through the one `mcp::rail` hand
   `Runtime::serve_tools` installs, on the desktop and on `cydonia-server`
-  alike; the board tools work the runtime's boards through `rail::boards`, on
-  the calling thread. MCP's settings (`[mcp]`, the agents' switches in
+  alike; the board, canvas and design tools work the runtime's entries
+  through `rail::boards`, `rail::canvases` and `rail::designs`, on the calling
+  thread. MCP's settings (`[mcp]`, the agents' switches in
   `[browser]`) are the runtime's, read from its machine's `settings.toml`; the
   settings screen changes them with `Runtime::set_mcp`.
 - A view observes every entity it draws from: `cx.observe` when it is made, or

@@ -1,10 +1,16 @@
 use crate::{error::Error, stamp, web::Viewport};
+#[cfg(feature = "store")]
+use crate::{label, project};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, path::PathBuf};
 
+#[cfg(feature = "store")]
 mod export;
+#[cfg(feature = "store")]
 mod inline;
+#[cfg(feature = "store")]
 pub mod pdf;
+#[cfg(feature = "store")]
 pub use export::Package;
 
 pub const DIR: &str = "designs";
@@ -52,7 +58,7 @@ pub struct Artboard {
 /// Where an artboard sits on the canvas. Rows and columns are counted, not
 /// measured: a column is the viewport's width and a row is as tall as its
 /// tallest artboard.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Cell {
     pub row: u32,
     pub column: u32,
@@ -128,9 +134,6 @@ impl Design {
         cells.into_iter().flatten().collect()
     }
 
-    /// Put artboard `id` at `cell`, every other artboard keeping the cell it
-    /// has now. One already there, and those right of it along the row, move
-    /// one column right to make room.
     /// Call artboard `id` `title`, trimmed.
     pub fn rename_artboard(&mut self, id: &str, title: &str) -> Result<(), Error> {
         let title = title.trim();
@@ -149,6 +152,9 @@ impl Design {
         Ok(())
     }
 
+    /// Put artboard `id` at `cell`, every other artboard keeping the cell it
+    /// has now. One already there, and those right of it along the row, move
+    /// one column right to make room.
     pub fn place(&mut self, id: &str, cell: Cell) {
         let cells = self.cells();
         let Some(moving) = self.artboards.iter().position(|artboard| artboard.id == id) else {
@@ -180,5 +186,17 @@ impl Design {
             };
             artboard.place(at);
         }
+    }
+}
+
+#[cfg(feature = "store")]
+impl Design {
+    /// Normalise its labels and answer the file it is written as, with
+    /// `version` set to that file's.
+    pub fn seal(&mut self) -> Result<String, Error> {
+        self.labels = label::normalize_all(&self.labels);
+        let source = toml::to_string(self).map_err(anyhow::Error::from)?;
+        self.version = Some(project::version(source.as_bytes()));
+        Ok(source)
     }
 }

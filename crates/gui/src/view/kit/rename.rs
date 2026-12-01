@@ -153,23 +153,14 @@ impl Renaming {
             Self::Session(id) => workspace.rename_session(id, name, cx),
             Self::Canvas(entry) => workspace.rename_canvas(&entry, name, cx),
             Self::Design(entry) => {
-                let _ = workspace.edit_design(
-                    &entry,
-                    |design| {
-                        design.title = name;
-                        Ok(())
-                    },
-                    cx,
-                );
+                workspace.rename_design(&entry, name, cx);
             }
             Self::Artboard(entry, id) => {
                 let name = name.trim().to_owned();
                 if name.is_empty() {
                     return Ok(());
                 }
-                workspace
-                    .edit_design(&entry, |design| design.rename_artboard(&id, &name), cx)
-                    .map_err(|error| error.to_string())?;
+                workspace.rename_artboard(&entry, &id, &name, cx)?;
             }
             Self::Table(entry) => return workspace.rename_table(&entry, name, cx),
             Self::Space(id) => workspace.rename_space(&id, name, cx),

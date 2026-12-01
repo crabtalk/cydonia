@@ -1,5 +1,5 @@
 use super::*;
-use artifact::project::fs;
+use artifact::project::{Project as _, fs};
 #[gpui::test]
 fn archived_boards_keep_their_cards(cx: &mut gpui::TestAppContext) {
     use crate::model::{settings::Settings, state};

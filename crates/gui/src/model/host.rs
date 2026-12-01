@@ -1,9 +1,10 @@
 //! The window's hold on this machine's [`Runtime`]: it calls the runtime,
 //! hands each session's change to the session showing it, keeps the projects',
-//! tables' and boards' events for the workspace, hands each files read's
-//! answer to whoever asked and each watched directory's change to its
-//! [`Directory`], polls the runtime when it says something waits, and is the
-//! controller whose window services the runtime calls.
+//! tables', boards', canvases' and designs' events and what was sent to each
+//! session for the workspace, hands each files read's answer to whoever asked
+//! and each watched directory's change to its [`Directory`], polls the
+//! runtime when it says something waits, and is the controller whose window
+//! services the runtime calls.
 
 use crate::model::{session::ChatSession, watch::directory::Directory};
 use bezel::gpui::{
@@ -18,7 +19,7 @@ use futures::{
     },
 };
 use protocol::{
-    board, file, project,
+    board, canvas, design, file, project,
     session::{Change, Event, State},
     sessions::Handler as _,
     table,
@@ -29,7 +30,7 @@ use std::{collections::HashMap, path::PathBuf, time::Duration};
 /// How long a streaming session's changes gather before they are applied.
 const STREAM_FRAME: Duration = Duration::from_millis(120);
 
-/// What a poll that leaves projects', tables' or boards' events waiting calls.
+/// What a poll that leaves the workspace's events waiting calls.
 type OnProjects = Box<dyn Fn(&mut App)>;
 
 /// One call of a window service `S`, and where its answer goes.
@@ -51,6 +52,10 @@ pub struct Host {
     tables: Vec<table::Event>,
     /// The boards' events not yet taken by the workspace.
     boards: Vec<board::Event>,
+    /// The canvases' events not yet taken by the workspace.
+    canvases: Vec<canvas::Event>,
+    /// The designs' events not yet taken by the workspace.
+    designs: Vec<design::Event>,
     /// What was sent to each session, from any hand, not yet taken by the
     /// workspace.
     sent: Vec<(u64, String)>,
@@ -81,7 +86,8 @@ impl Host {
                 wake.notified().await;
                 let streaming = cx.update(|cx| {
                     let streaming = Self::run(cx, Runtime::poll);
-                    if cx.global::<Self>().waiting()
+                    let host = cx.global::<Self>();
+                    if host.waiting()
                         && let Some(on_projects) = cx.global_mut::<Self>().on_projects.take()
                     {
                         on_projects(cx);
@@ -105,6 +111,8 @@ impl Host {
             projects: Vec::new(),
             tables: Vec::new(),
             boards: Vec::new(),
+            canvases: Vec::new(),
+            designs: Vec::new(),
             sent: Vec::new(),
             on_projects: None,
             asked: HashMap::new(),
@@ -116,9 +124,8 @@ impl Host {
     }
 
     /// Run `f` on the runtime; its sessions' changes reach the sessions
-    /// showing them before this returns, and its projects', tables' and
-    /// boards' events wait for [`Self::take_projects`], [`Self::take_tables`]
-    /// and [`Self::take_boards`].
+    /// showing them before this returns, and the other services' events wait
+    /// for [`Self::take_projects`] and its siblings.
     pub fn run<T>(cx: &mut App, f: impl FnOnce(&mut Runtime) -> T) -> T {
         let (value, changes, changed) = cx.update_global(|host: &mut Self, _| {
             let value = f(&mut host.runtime);
@@ -137,6 +144,8 @@ impl Host {
                     None => changed.push(event),
                 }
             }
+            host.canvases.extend(outbox.canvases);
+            host.designs.extend(outbox.designs);
             host.sent.extend(
                 outbox
                     .sessions
@@ -179,8 +188,8 @@ impl Host {
         answer
     }
 
-    /// Call `f` whenever a poll of the runtime leaves projects', tables' or
-    /// boards' events waiting, in place of what was called before.
+    /// Call `f` whenever a poll of the runtime leaves the workspace's events
+    /// waiting, in place of what was called before.
     pub fn on_projects(cx: &mut App, f: impl Fn(&mut App) + 'static) {
         cx.global_mut::<Self>().on_projects = Some(Box::new(f));
     }
@@ -225,6 +234,18 @@ impl Host {
         std::mem::take(&mut cx.global_mut::<Self>().boards)
     }
 
+    /// The canvases' events made since the last take, in the order they were
+    /// made.
+    pub fn take_canvases(cx: &mut App) -> Vec<canvas::Event> {
+        std::mem::take(&mut cx.global_mut::<Self>().canvases)
+    }
+
+    /// The designs' events made since the last take, in the order they were
+    /// made.
+    pub fn take_designs(cx: &mut App) -> Vec<design::Event> {
+        std::mem::take(&mut cx.global_mut::<Self>().designs)
+    }
+
     /// What was sent to each session since the last take, in the order it
     /// was sent.
     pub fn take_sent(cx: &mut App) -> Vec<(u64, String)> {
@@ -236,6 +257,8 @@ impl Host {
         !(self.projects.is_empty()
             && self.tables.is_empty()
             && self.boards.is_empty()
+            && self.canvases.is_empty()
+            && self.designs.is_empty()
             && self.sent.is_empty())
     }
 

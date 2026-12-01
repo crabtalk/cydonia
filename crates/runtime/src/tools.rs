@@ -189,6 +189,26 @@ impl Runtime {
                 wake.notify_one();
             }
         });
+        let (canvases, wake) = (self.canvases.clone(), self.wake.clone());
+        rail::serve_canvases(move |work| {
+            let mut canvases = canvases.lock().unwrap_or_else(PoisonError::into_inner);
+            canvases.land();
+            canvases.forget_closed();
+            work(&mut *canvases);
+            if canvases.changed() {
+                wake.notify_one();
+            }
+        });
+        let (designs, wake) = (self.designs.clone(), self.wake.clone());
+        rail::serve_designs(move |work| {
+            let mut designs = designs.lock().unwrap_or_else(PoisonError::into_inner);
+            designs.land();
+            designs.forget_closed();
+            work(&mut *designs);
+            if designs.changed() {
+                wake.notify_one();
+            }
+        });
         self.reload_agents();
         self.reload_mcp();
     }

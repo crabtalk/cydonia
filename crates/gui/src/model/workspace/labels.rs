@@ -1,14 +1,13 @@
 //! Labels across every open project — see [`artifact::label`]. Each entry
 //! holds its own; the set of labels is whatever the entries carry. Labelling
-//! and relabelling are the runtime's `projects` calls; the window writes the
-//! labels of the kinds it holds on the events they make, and the runtime
-//! writes those of sessions and boards.
+//! and relabelling are the runtime's `projects` calls; the window writes an
+//! article's labels on the events they make, and the runtime writes those of
+//! sessions, boards, canvases and designs.
 
 use crate::model::{
     host::Host,
-    workspace::{Entry, Showing, Workspace},
+    workspace::{Showing, Workspace},
 };
-use artifact::kind::Kind;
 use bezel::gpui::{App, Context};
 use protocol::{project::Relabel, projects::Handler as _, sessions::Handler as _};
 use std::collections::BTreeMap;
@@ -72,8 +71,7 @@ impl Workspace {
     }
 
     /// Write `labels` on the entry `showing` of the project at `project`: the
-    /// runtime's [`protocol::project::Event::Labelled`], for the kinds the
-    /// window holds.
+    /// runtime's [`protocol::project::Event::Labelled`], for an article.
     pub(super) fn write_labels(
         &mut self,
         project: usize,
@@ -81,38 +79,12 @@ impl Workspace {
         labels: Vec<String>,
         cx: &mut Context<Self>,
     ) {
-        match showing {
-            Showing::Session(_) | Showing::Board(_) | Showing::Table(_) => return,
-            Showing::Article(id) => {
-                let open = &mut self.projects[project];
-                if let Some(ix) = open.article_ix(id) {
-                    open.articles[ix].set_labels(labels);
-                }
-            }
-            Showing::Canvas(id) => {
-                let open = &self.projects[project];
-                if let Some(ix) = open.canvas_ix(id) {
-                    open.canvases[ix].canvas.update(cx, |canvas, cx| {
-                        canvas.set_labels(labels, cx);
-                    });
-                }
-            }
-            Showing::Design(id) => {
-                let entry = Entry {
-                    project: self.projects[project].id,
-                    kind: Kind::Design,
-                    id: id.clone(),
-                };
-                let _ = self.edit_design(
-                    &entry,
-                    |design| {
-                        design.labels = labels;
-                        Ok(())
-                    },
-                    cx,
-                );
-                return;
-            }
+        let Showing::Article(id) = showing else {
+            return;
+        };
+        let open = &mut self.projects[project];
+        if let Some(ix) = open.article_ix(id) {
+            open.articles[ix].set_labels(labels);
         }
         cx.notify();
     }
@@ -126,7 +98,7 @@ impl Workspace {
             }
         }
         for (at, showing) in self.labelled() {
-            if matches!(showing, Showing::Session(_) | Showing::Board(_)) {
+            if !matches!(showing, Showing::Article(_)) {
                 continue;
             }
             let Some(labels) = self

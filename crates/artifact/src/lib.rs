@@ -25,11 +25,9 @@ pub mod article;
 #[cfg(feature = "store")]
 pub mod backup;
 pub mod board;
-#[cfg(feature = "store")]
 pub mod canvas;
 #[cfg(feature = "store")]
 pub mod comment;
-#[cfg(feature = "store")]
 pub mod design;
 #[cfg(feature = "store")]
 pub mod document;

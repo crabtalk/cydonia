@@ -251,14 +251,20 @@ fn label_entry(args: Args<'_>) -> Outcome {
             }
         }
         Kind::Canvas => {
-            let mut canvas = store.canvas(&entry.id).ok_or_else(gone)?;
-            canvas.labels = labels.clone();
-            store.save_canvas(&mut canvas).map_err(refused)?;
+            let held = rail::canvases(|canvases| {
+                canvases.label(project.clone(), entry.id.clone(), labels.clone())
+            })?;
+            if !held {
+                return Err(gone().into());
+            }
         }
         Kind::Design => {
-            let mut design = store.design(&entry.id).ok_or_else(gone)?;
-            design.labels = labels.clone();
-            store.save_design(&mut design).map_err(refused)?;
+            let held = rail::designs(|designs| {
+                designs.label(project.clone(), entry.id.clone(), labels.clone())
+            })?;
+            if !held {
+                return Err(gone().into());
+            }
         }
         // An open project's sessions are the app's to write: a file written
         // under it would be overwritten by the app's next save.

@@ -538,6 +538,16 @@ impl Project {
         Ok(self.cydonia().join(design::DIR).join(component(id)?))
     }
 
+    /// Make the directory of a new artboard of design `design`, whose file
+    /// must be written; answers the artboard's id.
+    pub fn reserve_artboard(&self, design: &str) -> super::Result<String> {
+        let dir = self.design_dir(design)?;
+        if !dir.join(design::FILE).is_file() {
+            return Err(crate::error::Error::Stale);
+        }
+        Ok(reserve_directory(&dir)?)
+    }
+
     pub fn canvas_file(&self, id: &str) -> Result<PathBuf> {
         Ok(self
             .cydonia()
@@ -845,10 +855,10 @@ impl super::Project for Project {
                 return Err(crate::error::Error::Stale);
             }
         }
-        canvas.labels = crate::label::normalize_all(&canvas.labels);
-        let body = canvas.to_string();
+        let mut sealed = canvas.clone();
+        let body = sealed.seal();
         crate::fs::save(&file, &body)?;
-        canvas.version = Some(project::version(body.as_bytes()));
+        *canvas = sealed;
         canvas.touched = stamp::of(&file);
         Ok(())
     }
@@ -914,10 +924,10 @@ impl super::Project for Project {
         {
             return Err(crate::error::Error::Stale);
         }
-        design.labels = crate::label::normalize_all(&design.labels);
-        let source = toml::to_string(design).map_err(anyhow::Error::from)?;
+        let mut sealed = design.clone();
+        let source = sealed.seal()?;
         crate::fs::save(&file, &source)?;
-        design.version = Some(project::version(source.as_bytes()));
+        *design = sealed;
         design.touched = stamp::of(&file);
         Ok(())
     }
@@ -930,10 +940,7 @@ impl super::Project for Project {
 
     fn add_design_artboard(&self, design: &mut Design, title: &str) -> super::Result<Artboard> {
         let dir = self.design_dir(&design.id)?;
-        if !dir.join(design::FILE).is_file() {
-            return Err(crate::error::Error::Stale);
-        }
-        let id = reserve_directory(&dir)?;
+        let id = self.reserve_artboard(&design.id)?;
         let artboard = Artboard::new(id, title);
         design.artboards.push(artboard.clone());
         if let Err(error) = self.save_design(design) {

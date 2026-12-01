@@ -2,21 +2,47 @@ use artifact::project::{Project as _, fs::Project as Store};
 use bezel::gpui::{AppContext as _, Entity, TestAppContext};
 use canvas::{Canvas, CanvasView, Change, layout};
 use cydonia_gui::model::{canvas::Canvas as HeldCanvas, host::Host};
+use protocol::{canvas::Event, canvases::Handler as _, projects::Handler as _};
 use runtime::Runtime;
+use std::path::PathBuf;
 
-fn open(cx: &mut TestAppContext) -> (Store, Entity<HeldCanvas>) {
+/// A canvas the runtime holds in a project it has open, and the window's
+/// hold on it.
+fn open(cx: &mut TestAppContext) -> (Store, PathBuf, Entity<HeldCanvas>) {
+    cx.executor().allow_parking();
     let root = std::env::temp_dir().join(format!("cydonia-canvas-{}", uuid::Uuid::now_v7()));
-    let store = Store::new(root);
+    std::fs::create_dir_all(&root).unwrap();
+    let store = Store::new(&root);
     let document = Canvas::parse(r#"{"nodes":[{"id":"a","type":"text","x":0,"y":0,"width":200,"height":100,"text":"original"}]}"#).unwrap();
-    let record = store.create_canvas("Map", &document).unwrap();
     cx.update(|cx| Host::install(Runtime::load(), cx));
-    let held = cx.update(|cx| cx.new(|cx| HeldCanvas::new(record, store.clone(), cx)));
-    (store, held)
+    let held = cx.update(|cx| {
+        let path = root.clone();
+        let made = Host::run(cx, |runtime| {
+            runtime.open_project(path.clone());
+            runtime
+                .canvases()
+                .create(path, "Map".into(), document)
+                .unwrap()
+        });
+        let root = root.clone();
+        cx.new(|cx| HeldCanvas::new(made.into(), root, cx))
+    });
+    (store, root, held)
+}
+
+/// Let every write land, and answer the canvases' events since the last
+/// take.
+fn settle(cx: &mut TestAppContext) -> Vec<Event> {
+    cx.update(|cx| {
+        Host::run(cx, |runtime| runtime.settle_writes());
+        Host::run(cx, |_| ());
+        Host::take_canvases(cx)
+    })
 }
 
 #[gpui::test]
 fn edits_autosave_and_reach_another_pane(cx: &mut TestAppContext) {
-    let (store, held) = open(cx);
+    let (store, _, held) = open(cx);
     let document = held.read_with(cx, |held, _| held.document.clone());
     let (first, second) = cx.update(|cx| {
         (
@@ -31,6 +57,7 @@ fn edits_autosave_and_reach_another_pane(cx: &mut TestAppContext) {
         })
     });
     cx.run_until_parked();
+    settle(cx);
     let id = held.read_with(cx, |held, _| {
         assert!(held.error.is_none());
         held.record.id.clone()
@@ -43,7 +70,7 @@ fn edits_autosave_and_reach_another_pane(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn stale_saves_preserve_the_local_document_until_the_user_chooses(cx: &mut TestAppContext) {
-    let (store, held) = open(cx);
+    let (store, _, held) = open(cx);
     let id = held.read_with(cx, |held, _| held.record.id.clone());
     let mut external = store.canvas(&id).unwrap();
     external.document.nodes[0].text = Some("external".into());
@@ -55,6 +82,11 @@ fn stale_saves_preserve_the_local_document_until_the_user_chooses(cx: &mut TestA
         document.edit(vec![Change::UpdateNode { node }], cx)
     });
     cx.run_until_parked();
+    let refused = settle(cx)
+        .into_iter()
+        .any(|event| matches!(event, Event::Refused { canvas, .. } if canvas.id == id));
+    assert!(refused);
+    held.update(cx, |held, cx| held.refused(cx));
     assert_eq!(
         store.canvas(&id).unwrap().document.nodes[0].text.as_deref(),
         Some("external")
@@ -68,7 +100,7 @@ fn stale_saves_preserve_the_local_document_until_the_user_chooses(cx: &mut TestA
         );
     });
     held.update(cx, |held, cx| held.keep(cx));
-    cx.run_until_parked();
+    settle(cx);
     assert_eq!(
         store.canvas(&id).unwrap().document.nodes[0].text.as_deref(),
         Some("local")
@@ -77,25 +109,8 @@ fn stale_saves_preserve_the_local_document_until_the_user_chooses(cx: &mut TestA
 }
 
 #[gpui::test]
-fn failed_metadata_changes_do_not_change_the_entry_in_memory(cx: &mut TestAppContext) {
-    let (store, held) = open(cx);
-    let id = held.read_with(cx, |held, _| held.record.id.clone());
-    let mut external = store.canvas(&id).unwrap();
-    external.title = "External title".into();
-    store.save_canvas(&mut external).unwrap();
-    held.update(cx, |held, cx| {
-        assert!(!held.rename("Local title".into(), cx));
-        assert_eq!(held.record.title, "Map");
-        assert!(held.error.is_some());
-        held.reload(cx);
-        assert_eq!(held.record.title, "External title");
-        assert!(held.error.is_none());
-    });
-}
-
-#[gpui::test]
 fn converting_a_card_creates_an_article_and_keeps_canvas_undo(cx: &mut TestAppContext) {
-    let (store, held) = open(cx);
+    let (store, _, held) = open(cx);
     let document = held.read_with(cx, |held, _| held.document.clone());
     let pane = cx.update(|cx| cx.new(|cx| CanvasView::for_document(document, layout::FREE, cx)));
     let article = held.update(cx, |held, cx| {
@@ -130,13 +145,17 @@ fn converting_a_card_creates_an_article_and_keeps_canvas_undo(cx: &mut TestAppCo
     assert_eq!(store.read_article(&article.id).unwrap(), "original");
 }
 
+/// A canvas changed in the runtime since the window last took it refuses
+/// the conversion, and no article is left behind.
 #[gpui::test]
 fn failed_conversion_keeps_the_text_and_does_not_leave_an_article(cx: &mut TestAppContext) {
-    let (store, held) = open(cx);
+    let (store, root, held) = open(cx);
     let id = held.read_with(cx, |held, _| held.record.id.clone());
-    let mut external = store.canvas(&id).unwrap();
-    external.title = "another writer".into();
-    store.save_canvas(&mut external).unwrap();
+    cx.update(|cx| {
+        Host::run(cx, |runtime| {
+            runtime.canvases().rename(root, id, "another writer".into())
+        })
+    });
     assert!(
         held.update(cx, |held, cx| held.convert_to_article("a", "project", cx))
             .is_err()

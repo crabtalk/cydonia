@@ -18,15 +18,14 @@ use crate::{
     },
 };
 use artifact::{
-    board::Board,
-    canvas::Canvas as CanvasRecord,
-    design::Design,
-    kind::Kind,
-    project::{Project as _, fs::Touched},
+    board::Board, canvas::Canvas as CanvasRecord, design::Design, kind::Kind, project::fs::Touched,
     text,
 };
 use bezel::gpui::{App, AppContext as _, Context, Entity};
-use protocol::{boards::Handler as _, sessions::Handler as _, tables::Handler as _};
+use protocol::{
+    boards::Handler as _, canvases::Handler as _, designs::Handler as _, sessions::Handler as _,
+    tables::Handler as _,
+};
 use std::{
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
@@ -121,10 +120,10 @@ pub struct HeldCanvas {
 }
 
 impl HeldCanvas {
-    pub fn new(record: CanvasRecord, store: artifact::project::fs::Project, cx: &mut App) -> Self {
+    pub fn new(record: CanvasRecord, project: PathBuf, cx: &mut App) -> Self {
         Self {
             id: record.id.clone(),
-            canvas: cx.new(|cx| Canvas::new(record, store, cx)),
+            canvas: cx.new(|cx| Canvas::new(record, project, cx)),
         }
     }
 }
@@ -239,17 +238,9 @@ impl Project {
             id,
             boards: Vec::new(),
             articles: article::list(&store),
-            canvases: store
-                .canvases()
-                .into_iter()
-                .map(|record| HeldCanvas::new(record, store.clone(), cx))
-                .collect(),
+            canvases: Vec::new(),
             canvas: None,
-            designs: store
-                .designs()
-                .into_iter()
-                .map(|record| HeldDesign::new(record, cx))
-                .collect(),
+            designs: Vec::new(),
             design: None,
             path,
             name,
@@ -282,9 +273,10 @@ impl Project {
     }
 
     /// Re-read what `paths` name — see [`Touched`] — and merge it into what
-    /// is held; boards are read again by the runtime, and arrive as its
-    /// events. `None` re-reads everything. Answers whether the list of tables
-    /// moved.
+    /// is held; boards, canvases and designs are read again by the runtime,
+    /// and arrive as its events, the artboards' revisions read for the
+    /// designs in `shown`. `None` re-reads everything. Answers whether the
+    /// list of tables moved.
     pub fn reload(
         &mut self,
         paths: Option<&[PathBuf]>,
@@ -296,10 +288,18 @@ impl Project {
             self.reload_articles(cx);
         }
         if reread.canvases {
-            self.reload_canvases(cx);
+            let path = self.path.clone();
+            Host::run(cx, |runtime| runtime.canvases().reload(path));
         }
         if reread.designs {
-            self.reload_designs(paths, shown, cx);
+            let path = self.path.clone();
+            let paths = paths.map(<[PathBuf]>::to_vec);
+            let shown = shown
+                .iter()
+                .filter(|entry| entry.project == self.id)
+                .map(|entry| entry.id.clone())
+                .collect();
+            Host::run(cx, |runtime| runtime.designs().reload(path, paths, shown));
         }
         if let Some(ids) = reread.boards {
             let path = self.path.clone();
@@ -348,77 +348,6 @@ impl Project {
     fn open_article(&self) -> Option<&Path> {
         let article = self.articles.get(self.article?)?;
         Some(&article.path)
-    }
-
-    fn reload_canvases(&mut self, cx: &mut App) {
-        let open = self
-            .canvas
-            .and_then(|ix| self.canvases.get(ix))
-            .map(|held| held.id.clone());
-        let mut held: HashMap<String, HeldCanvas> = self
-            .canvases
-            .drain(..)
-            .map(|held| (held.id.clone(), held))
-            .collect();
-        let store = self.store.clone();
-        self.canvases = store
-            .canvases()
-            .into_iter()
-            .map(|record| match held.remove(&record.id) {
-                Some(kept) => {
-                    kept.canvas
-                        .update(cx, |canvas, cx| canvas.adopt(record, cx));
-                    kept
-                }
-                None => HeldCanvas::new(record, store.clone(), cx),
-            })
-            .collect();
-        self.canvas = open.and_then(|id| self.canvas_ix(&id));
-    }
-
-    fn reload_designs(&mut self, paths: Option<&[PathBuf]>, shown: &[Entry], cx: &mut App) {
-        let open = self
-            .design
-            .and_then(|ix| self.designs.get(ix))
-            .map(|held| held.id.clone());
-        let mut held: HashMap<String, HeldDesign> = self
-            .designs
-            .drain(..)
-            .map(|held| (held.id.clone(), held))
-            .collect();
-        let store = self.store.clone();
-        self.designs = store
-            .designs()
-            .into_iter()
-            .map(|mut record| match held.remove(&record.id) {
-                Some(kept) => {
-                    let dir = Path::new(artifact::design::DIR).join(&record.id);
-                    let touched = paths.is_none_or(|paths| {
-                        paths
-                            .iter()
-                            .any(|path| path.starts_with(&dir) || dir.starts_with(path))
-                    });
-                    let previous = kept.design.read(cx);
-                    if touched || previous.version != record.version {
-                        if shown
-                            .iter()
-                            .any(|entry| entry.project == self.id && entry.id == record.id)
-                        {
-                            store.load_design_revisions(&mut record);
-                        }
-                        kept.design.update(cx, |held, cx| {
-                            if *held != record {
-                                *held = record;
-                                cx.notify();
-                            }
-                        });
-                    }
-                    kept
-                }
-                None => HeldDesign::new(record, cx),
-            })
-            .collect();
-        self.design = open.and_then(|id| self.design_ix(&id));
     }
 
     pub fn reload_tables(&mut self, cx: &mut App) {
@@ -732,7 +661,3 @@ mod archive_tests;
 #[cfg(test)]
 #[path = "../../../tests/unit/tables.rs"]
 mod table_tests;
-
-#[cfg(test)]
-#[path = "../../../tests/unit/design_reload.rs"]
-mod design_reload_tests;

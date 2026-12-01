@@ -10,13 +10,14 @@
 //! Every call here blocks the calling thread until the hand answers. Never
 //! call one from the thread the runtime is called on.
 //!
-//! The boards are reached through a hand of their own, [`boards`], which runs
-//! a tool's work on the calling thread with the runtime's boards held.
+//! The boards, canvases and designs are each reached through a hand of their
+//! own — [`boards`], [`canvases`], [`designs`] — which runs a tool's work on
+//! the calling thread with the runtime's entries of that kind held.
 
 use crate::tool::{Answer, Trouble};
 use artifact::{board::View, session::mode::Mode};
 use protocol::{
-    boards::Handler,
+    boards, canvases, designs,
     session::Settled,
     tables,
     window::{Act, Artboard, Page, Shown, Started},
@@ -31,7 +32,13 @@ use std::{
 static HAND: RwLock<Option<Hand>> = RwLock::new(None);
 
 /// What runs a tool's work on the runtime's boards.
-static BOARDS: RwLock<Option<Shelf>> = RwLock::new(None);
+static BOARDS: RwLock<Option<Shelf<dyn boards::Handler>>> = RwLock::new(None);
+
+/// What runs a tool's work on the runtime's canvases.
+static CANVASES: RwLock<Option<Shelf<dyn canvases::Handler>>> = RwLock::new(None);
+
+/// What runs a tool's work on the runtime's designs.
+static DESIGNS: RwLock<Option<Shelf<dyn designs::Handler>>> = RwLock::new(None);
 
 /// How long a browser call waits for the window's answer.
 const BROWSE_TIMEOUT: Duration = Duration::from_secs(45);
@@ -160,7 +167,7 @@ pub struct TableCall {
 
 type Hand = Box<dyn Fn(Request) -> Result<(), String> + Send + Sync>;
 
-type Shelf = Box<dyn Fn(&mut dyn FnMut(&mut dyn Handler)) + Send + Sync>;
+type Shelf<H> = Box<dyn Fn(&mut dyn FnMut(&mut H)) + Send + Sync>;
 
 /// Hand the rail over, replacing the hand installed before. A request the
 /// hand answers `Err` is refused with its text, and its reply is dropped.
@@ -172,24 +179,67 @@ pub fn install(hand: impl Fn(Request) -> Result<(), String> + Send + Sync + 'sta
 
 /// Hand the boards over, replacing the hand installed before: `hand` runs the
 /// work it is given once, on the runtime's boards.
-pub fn serve_boards(hand: impl Fn(&mut dyn FnMut(&mut dyn Handler)) + Send + Sync + 'static) {
-    if let Ok(mut held) = BOARDS.write() {
-        *held = Some(Box::new(hand));
-    }
+pub fn serve_boards(
+    hand: impl Fn(&mut dyn FnMut(&mut (dyn boards::Handler + 'static))) + Send + Sync + 'static,
+) {
+    serve(&BOARDS, Box::new(hand));
+}
+
+/// Hand the canvases over, as [`serve_boards`] hands the boards.
+pub fn serve_canvases(
+    hand: impl Fn(&mut dyn FnMut(&mut (dyn canvases::Handler + 'static))) + Send + Sync + 'static,
+) {
+    serve(&CANVASES, Box::new(hand));
+}
+
+/// Hand the designs over, as [`serve_boards`] hands the boards.
+pub fn serve_designs(
+    hand: impl Fn(&mut dyn FnMut(&mut (dyn designs::Handler + 'static))) + Send + Sync + 'static,
+) {
+    serve(&DESIGNS, Box::new(hand));
 }
 
 /// Run `work` on the runtime's boards, on this thread, with nothing else
 /// reaching them meanwhile. `work` never calls this again.
-pub(crate) fn boards<T>(work: impl FnOnce(&mut dyn Handler) -> T) -> Result<T, Trouble> {
-    let held = BOARDS.read().map_err(|_| nobody())?;
+pub(crate) fn boards<T>(
+    work: impl FnOnce(&mut (dyn boards::Handler + 'static)) -> T,
+) -> Result<T, Trouble> {
+    reach(&BOARDS, work)
+}
+
+/// [`boards`], for the runtime's canvases.
+pub(crate) fn canvases<T>(
+    work: impl FnOnce(&mut (dyn canvases::Handler + 'static)) -> T,
+) -> Result<T, Trouble> {
+    reach(&CANVASES, work)
+}
+
+/// [`boards`], for the runtime's designs.
+pub(crate) fn designs<T>(
+    work: impl FnOnce(&mut (dyn designs::Handler + 'static)) -> T,
+) -> Result<T, Trouble> {
+    reach(&DESIGNS, work)
+}
+
+fn serve<H: ?Sized>(shelf: &RwLock<Option<Shelf<H>>>, hand: Shelf<H>) {
+    if let Ok(mut held) = shelf.write() {
+        *held = Some(hand);
+    }
+}
+
+fn reach<H: ?Sized, T>(
+    shelf: &RwLock<Option<Shelf<H>>>,
+    work: impl FnOnce(&mut H) -> T,
+) -> Result<T, Trouble> {
+    let held = shelf.read().map_err(|_| nobody())?;
     let Some(hand) = held.as_ref() else {
         return Err(nobody());
     };
     let mut work = Some(work);
     let mut out = None;
-    hand(&mut |boards| {
+    hand(&mut |handler| {
         if let Some(work) = work.take() {
-            out = Some(work(boards));
+            out = Some(work(handler));
         }
     });
     out.ok_or_else(nobody)
