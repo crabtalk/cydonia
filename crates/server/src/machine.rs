@@ -1,8 +1,8 @@
-//! The machine's one [`Runtime`], answering the projects, sessions and
-//! tables services.
+//! The machine's one [`Runtime`], answering the projects, sessions, tables
+//! and boards services.
 
 use cupola::{Emitter, Server};
-use protocol::{projects, sessions, tables};
+use protocol::{boards, projects, sessions, tables};
 use runtime::Runtime;
 use std::{
     future,
@@ -19,11 +19,13 @@ pub struct Machine {
     sessions: Emitter<sessions::Service>,
     projects: Emitter<projects::Service>,
     tables: Emitter<tables::Service>,
+    boards: Emitter<boards::Service>,
 }
 
 impl Machine {
     /// The runtime as this machine's files leave it, answering
-    /// [`projects::Service`], [`sessions::Service`] and [`tables::Service`]
+    /// [`projects::Service`], [`sessions::Service`], [`tables::Service`] and
+    /// [`boards::Service`]
     /// on `server`.
     pub fn load(server: &Server) -> Self {
         let machine = Self {
@@ -31,6 +33,7 @@ impl Machine {
             sessions: server.emitter(),
             projects: server.emitter(),
             tables: server.emitter(),
+            boards: server.emitter(),
         };
         let answering = machine.clone();
         server.register::<sessions::Service, _, _>(move |request| {
@@ -47,6 +50,12 @@ impl Machine {
             let response = answering.with(|runtime| tables::dispatch(runtime, request));
             future::ready(Ok(response))
         });
+        let answering = machine.clone();
+        server.register::<boards::Service, _, _>(move |request| {
+            let response =
+                answering.with(|runtime| boards::dispatch(&mut *runtime.boards(), request));
+            future::ready(Ok(response))
+        });
         machine
     }
 
@@ -57,6 +66,9 @@ impl Machine {
         let outbox = runtime.take();
         for event in outbox.projects {
             let _ = self.projects.emit(&event);
+        }
+        for event in outbox.boards {
+            let _ = self.boards.emit(&event);
         }
         for change in outbox.sessions {
             let _ = self.sessions.emit(&change);

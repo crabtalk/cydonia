@@ -31,7 +31,8 @@ pub enum Event {
     Opened(Project),
     Closed(PathBuf),
     /// The entry `id` of `kind` in `project` carries exactly `labels`, already
-    /// normalised. Sessions are labelled through their own events instead.
+    /// normalised. Sessions and boards are labelled through their own events
+    /// instead.
     Labelled {
         project: PathBuf,
         kind: Kind,
@@ -39,8 +40,8 @@ pub enum Event {
         labels: Vec<String>,
     },
     /// Every entry of every open project carrying the label is to carry the
-    /// relabelled set. Sessions are relabelled through their own events
-    /// instead.
+    /// relabelled set. Sessions and boards are relabelled through their own
+    /// events instead.
     Relabelled(Relabel),
 }
 

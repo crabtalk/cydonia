@@ -5,7 +5,7 @@ use crate::{
     data::{ColType, Column, Data, Home},
     model::{
         article::Disk,
-        project::{Project, ProjectIds},
+        project::Project,
         settings::Settings,
         state::State,
         workspace::{
@@ -63,37 +63,32 @@ fn a_part_the_article_lacks_is_refused() {
 
 #[gpui::test]
 fn a_handle_names_its_card_on_the_keyed_board(cx: &mut gpui::TestAppContext) {
-    cx.update(|cx| {
-        crate::model::host::Host::install(runtime::Runtime::load(), cx);
-        let dir = std::env::temp_dir().join(format!("cydonia-references-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let store = fs::Project::new(&dir);
-        let mut board = store
-            .create_board("Work", "DEV", artifact::board::View::Lanes)
-            .unwrap();
-        let column = board.add_column("Todo").id.clone();
-        board.add_card(&column, "First".into()).unwrap();
-        let second = board.add_card(&column, "Second".into()).unwrap().clone();
-        store.save_board(&mut board).unwrap();
-        let handle = second.handle.unwrap();
-        let project = Project::new(
-            ProjectIds::default().intern(&dir),
-            protocol::project::Project::new(dir.clone()),
-            artifact::project::fs::Project::new(&dir),
-            cx,
-        );
-
-        let found = card(&project, "dev", handle, "dev-2", cx).ok().unwrap();
+    let dir = std::env::temp_dir().join(format!("cydonia-references-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let store = fs::Project::new(&dir);
+    let mut board = store
+        .create_board("Work", "DEV", artifact::board::View::Lanes)
+        .unwrap();
+    let column = board.add_column("Todo").id.clone();
+    board.add_card(&column, "First".into()).unwrap();
+    let second = board.add_card(&column, "Second".into()).unwrap().clone();
+    store.save_board(&mut board).unwrap();
+    let handle = second.handle.unwrap();
+    let workspace = cx.new(|cx| Workspace::new(Settings::default(), State::default(), cx));
+    workspace.update(cx, |workspace, cx| {
+        workspace.open_project(dir.clone(), cx);
+        let project = &workspace.projects[0];
+        let found = card(project, "dev", handle, "dev-2", cx).ok().unwrap();
         let Some(Part::Card(named)) = found.part else {
             panic!("not a card");
         };
         assert_eq!(named.id, second.id);
         assert_eq!(named.handle, format!("DEV-{handle}"));
-        assert!(card(&project, "DEV", 99, "DEV-99", cx).is_err());
-        assert!(card(&project, "ROAD", handle, "ROAD-2", cx).is_err());
-        let _ = std::fs::remove_dir_all(&dir);
+        assert!(card(project, "DEV", 99, "DEV-99", cx).is_err());
+        assert!(card(project, "ROAD", handle, "ROAD-2", cx).is_err());
     });
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[gpui::test]
@@ -156,12 +151,8 @@ fn entry_links_round_trip_for_articles_boards_and_canvases(cx: &mut gpui::TestAp
             .unwrap();
         let workspace = cx.new(|cx| Workspace::new(Settings::default(), State::default(), cx));
         workspace.update(cx, |workspace, cx| {
-            let project = Project::new(
-                workspace.intern(&dir),
-                protocol::project::Project::new(dir.clone()),
-                artifact::project::fs::Project::new(&dir),
-                cx,
-            );
+            workspace.open_project(dir.clone(), cx);
+            let project = &workspace.projects[0];
             let id = project.id;
             let entries = [Kind::Article, Kind::Board, Kind::Canvas]
                 .into_iter()
@@ -169,7 +160,6 @@ fn entry_links_round_trip_for_articles_boards_and_canvases(cx: &mut gpui::TestAp
                 .map(|facts| facts.showing)
                 .collect::<Vec<_>>();
             assert_eq!(entries.len(), 3);
-            workspace.projects.push(project);
             for showing in entries {
                 let url = workspace.link_of(id, &showing, cx).unwrap();
                 let resolved = workspace.resolve(&url, cx).unwrap();

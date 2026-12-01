@@ -26,9 +26,8 @@ use artifact::{
     text,
 };
 use bezel::gpui::{App, AppContext as _, Context, Entity};
-use protocol::{sessions::Handler as _, tables::Handler as _};
+use protocol::{boards::Handler as _, sessions::Handler as _, tables::Handler as _};
 use std::{
-    cmp::Reverse,
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
 };
@@ -238,11 +237,7 @@ impl Project {
         let protocol::project::Project { path, name } = project;
         let mut this = Self {
             id,
-            boards: store
-                .boards()
-                .into_iter()
-                .map(|board| HeldBoard::new(board, cx))
-                .collect(),
+            boards: Vec::new(),
             articles: article::list(&store),
             canvases: store
                 .canvases()
@@ -287,8 +282,9 @@ impl Project {
     }
 
     /// Re-read what `paths` name — see [`Touched`] — and merge it into what
-    /// is held. `None` re-reads everything. Answers whether a board or the
-    /// list of tables moved.
+    /// is held; boards are read again by the runtime, and arrive as its
+    /// events. `None` re-reads everything. Answers whether the list of tables
+    /// moved.
     pub fn reload(
         &mut self,
         paths: Option<&[PathBuf]>,
@@ -305,16 +301,16 @@ impl Project {
         if reread.designs {
             self.reload_designs(paths, shown, cx);
         }
-        let boards = match reread.boards {
-            Some(None) => self.reload_boards(cx),
-            Some(Some(ids)) => self.reload_named_boards(&ids, cx),
-            None => false,
-        };
+        if let Some(ids) = reread.boards {
+            let path = self.path.clone();
+            let ids = ids.map(|ids| ids.into_iter().collect());
+            Host::run(cx, |runtime| runtime.boards().reload(path, ids));
+        }
         let before = self.shape();
         if reread.data {
             self.reload_tables(cx);
         }
-        boards || before != self.shape()
+        before != self.shape()
     }
 
     fn shape(&self) -> Vec<String> {
@@ -352,84 +348,6 @@ impl Project {
     fn open_article(&self) -> Option<&Path> {
         let article = self.articles.get(self.article?)?;
         Some(&article.path)
-    }
-
-    /// The same, for boards. Nothing here is a live surface, so the merge is
-    /// only about not disturbing a board the re-read did not change — see
-    /// [`Board::adopt`], whose answer is carried out of here.
-    fn reload_boards(&mut self, cx: &mut App) -> bool {
-        let open = self
-            .board
-            .and_then(|ix| self.boards.get(ix))
-            .map(|held| held.id.clone());
-        let mut held: HashMap<String, HeldBoard> = self
-            .boards
-            .drain(..)
-            .map(|held| (held.id.clone(), held))
-            .collect();
-        let mut moved = false;
-        let fresh = self.store.boards();
-        self.boards = fresh
-            .into_iter()
-            .map(|fresh| match held.remove(&fresh.id) {
-                // The entity stays, so every view drawing the board keeps
-                // drawing it: what changes is what it holds.
-                Some(kept) => {
-                    kept.board.update(cx, |board, cx| {
-                        if board.adopt(fresh) {
-                            moved = true;
-                            cx.notify();
-                        }
-                    });
-                    kept
-                }
-                None => HeldBoard::new(fresh, cx),
-            })
-            .collect();
-        self.board = open.and_then(|id| self.boards.iter().position(|at| at.id == id));
-        moved
-    }
-
-    /// [`Self::reload_boards`] for the boards `ids` alone, read one at a
-    /// time. A board that needs its key or ids minted is minted by the whole
-    /// read, which this falls back to.
-    fn reload_named_boards(&mut self, ids: &BTreeSet<String>, cx: &mut App) -> bool {
-        let store = self.store.clone();
-        let fresh: Vec<(&String, Option<Board>)> =
-            ids.iter().map(|id| (id, store.board(id))).collect();
-        let unsettled = fresh.iter().any(|(_, board)| {
-            board
-                .as_ref()
-                .is_some_and(|board| board.key.is_empty() || board.clone().mint_ids())
-        });
-        if unsettled {
-            return self.reload_boards(cx);
-        }
-        let open = self
-            .board
-            .and_then(|ix| self.boards.get(ix))
-            .map(|held| held.id.clone());
-        let mut moved = false;
-        for (id, board) in fresh {
-            let held = self.boards.iter().position(|held| &held.id == id);
-            match (held, board) {
-                (Some(ix), Some(fresh)) => self.boards[ix].board.update(cx, |board, cx| {
-                    if board.adopt(fresh) {
-                        moved = true;
-                        cx.notify();
-                    }
-                }),
-                (Some(ix), None) => {
-                    self.boards.remove(ix);
-                }
-                (None, Some(fresh)) => self.boards.push(HeldBoard::new(fresh, cx)),
-                (None, None) => {}
-            }
-        }
-        self.boards
-            .sort_by_key(|held| Reverse(held.board.read(cx).touched));
-        self.board = open.and_then(|id| self.boards.iter().position(|at| at.id == id));
-        moved
     }
 
     fn reload_canvases(&mut self, cx: &mut App) {

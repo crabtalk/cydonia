@@ -4,13 +4,17 @@
 //! controllers attached to it through [`windows::Windows`], and answers the
 //! MCP tools ([`tools`]); what else is public is for the host that embeds it.
 
+use boards::{Boards, disk::Disk};
 use mcp::rail;
 use preferences::OfferCache;
 use projects::Open;
-use protocol::{project, session::Change, table};
+use protocol::{board, project, session::Change, table};
 use sessions::{Held, Input};
 use settings::Mcp;
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
 use tables::Stores;
 use tokio::sync::{
     Notify,
@@ -22,6 +26,7 @@ use worker::Worker;
 
 pub mod agent;
 pub mod attachment;
+pub mod boards;
 pub mod config;
 pub mod identity;
 pub mod preferences;
@@ -41,6 +46,7 @@ pub struct Outbox {
     pub sessions: Vec<Change>,
     pub projects: Vec<project::Event>,
     pub tables: Vec<table::Event>,
+    pub boards: Vec<board::Event>,
 }
 
 /// Everything this machine's Cydonia holds while it runs. One owner calls it,
@@ -51,6 +57,8 @@ pub struct Runtime {
     /// The open projects, in the order they were opened.
     projects: Vec<Open>,
     sessions: BTreeMap<u64, Held>,
+    /// Shared with the hand the MCP tools reach them through.
+    boards: Arc<Mutex<Boards>>,
     /// The id the next session is given. Ids mean nothing across a launch.
     next: u64,
     outbox: Outbox,
@@ -83,16 +91,22 @@ impl Runtime {
         let (asked, asks) = unbounded_channel();
         let (pager, paged) = unbounded_channel();
         let file = settings::File::read();
+        let wake = Arc::new(Notify::new());
+        let writer = Worker::start("cydonia-writer");
         Self {
             offers: OfferCache::load(),
             projects: Vec::new(),
             sessions: BTreeMap::new(),
+            boards: Arc::new(Mutex::new(Boards::new(Disk::new(
+                writer.clone(),
+                wake.clone(),
+            )))),
             next: 1,
             outbox: Outbox::default(),
             inbox,
             sender,
-            wake: Arc::new(Notify::new()),
-            writer: Worker::start("cydonia-writer"),
+            wake,
+            writer,
             tables: Stores::default(),
             tables_thread: Worker::start("cydonia-tables"),
             paged,
@@ -108,7 +122,17 @@ impl Runtime {
 
     /// The changes made since the last take, in the order they were made.
     pub fn take(&mut self) -> Outbox {
+        let boards = self.boards().take_events();
+        self.outbox.boards.extend(boards);
         std::mem::take(&mut self.outbox)
+    }
+
+    /// The boards, and the calls on them: `protocol::boards`. Never held
+    /// across a call on the MCP tools.
+    pub fn boards(&self) -> MutexGuard<'_, Boards> {
+        let mut boards = self.boards.lock().unwrap_or_else(PoisonError::into_inner);
+        boards.land();
+        boards
     }
 
     /// Notified when something waits for [`Self::poll`]. A notification that

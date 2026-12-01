@@ -98,12 +98,12 @@ fn labelling_an_entry_says_its_normalised_labels() {
     runtime.take();
 
     let labels = vec!["Q3".into(), "deep research".into(), "q3".into()];
-    runtime.label_entry(scratch.0.clone(), Kind::Board, "plan".into(), labels);
+    runtime.label_entry(scratch.0.clone(), Kind::Article, "plan".into(), labels);
     assert_eq!(
         runtime.take().projects,
         vec![Event::Labelled {
             project: scratch.0.clone(),
-            kind: Kind::Board,
+            kind: Kind::Article,
             id: "plan".into(),
             labels: vec!["deep-research".into(), "q3".into()],
         }]

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 /// The one word a card's status is written with — see [`Card::busy`].
 pub const BUSY: &str = "busy";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Card {
     /// What names this card, for as long as it exists. Defaulted, and minted
     /// by the read that finds it missing — see [`super::Board::mint_ids`].

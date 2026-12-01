@@ -157,13 +157,7 @@ fn applied_board_search_has_visible_working_exit_controls(cx: &mut gpui::TestApp
         let root = cx.new(|cx| Cydonia::new(Default::default(), Default::default(), window, cx));
         root.update(cx, |root, cx| {
             root.workspace.update(cx, |workspace, cx| {
-                let id = workspace.intern(&dir);
-                workspace.projects.push(crate::model::project::Project::new(
-                    id,
-                    protocol::project::Project::new(dir.clone()),
-                    artifact::project::fs::Project::new(&dir),
-                    cx,
-                ));
+                workspace.open_project(dir.clone(), cx);
                 workspace.active = Some(0);
             });
             root.open_board(0, 0, crate::model::workspace::Opening::Preview, window, cx);

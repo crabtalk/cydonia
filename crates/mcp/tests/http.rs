@@ -39,14 +39,17 @@ fn a_notification_is_accepted_and_not_answered() {
 /// A call names its own project, and the door holds none.
 #[test]
 fn a_call_reaches_the_directory_it_names() {
+    use artifact::project::Project as _;
     let (scratch, _runtime, url) = door("directory");
-    scratch.store_create("Roadmap", "ROAD").expect("a board");
     let call = format!(
-        r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"board_list","arguments":{{"project":"{}"}}}}}}"#,
+        r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"article_add","arguments":{{"project":"{}","title":"Roadmap","text":"x"}}}}}}"#,
         scratch.path().display()
     );
     let answer = send(&url, &call, &[]);
     assert!(answer.contains("Roadmap"), "{answer}");
+    let articles = scratch.store().articles();
+    assert_eq!(articles.len(), 1, "{answer}");
+    assert_eq!(articles[0].title, "Roadmap");
 }
 
 /// The GET half of Streamable HTTP is the server's own stream, and this one
@@ -66,7 +69,11 @@ fn door(name: &str) -> (Scratch, tokio::runtime::Runtime, String) {
     // is no binding to stand in for one.
     Rail::also(scratch.path());
     let runtime = tokio::runtime::Runtime::new().expect("a runtime");
-    let server = Arc::new(Server::new().mount(&tools::board::TOOLS));
+    let server = Arc::new(
+        Server::new()
+            .mount(&tools::board::TOOLS)
+            .mount(&tools::article::TOOLS),
+    );
     let door = runtime
         .block_on(http::open_at(0, server))
         .expect("a free port");

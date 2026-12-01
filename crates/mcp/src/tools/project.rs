@@ -243,9 +243,12 @@ fn label_entry(args: Args<'_>) -> Outcome {
                 .map_err(refused)?;
         }
         Kind::Board => {
-            let mut board = store.board(&entry.id).ok_or_else(gone)?;
-            board.labels = labels.clone();
-            store.save_board(&mut board).map_err(refused)?;
+            let held = rail::boards(|boards| {
+                boards.label(project.clone(), entry.id.clone(), labels.clone())
+            })?;
+            if !held {
+                return Err(gone().into());
+            }
         }
         Kind::Canvas => {
             let mut canvas = store.canvas(&entry.id).ok_or_else(gone)?;
@@ -287,14 +290,14 @@ fn read_entry(args: Args<'_>) -> Outcome {
         && let artifact::reference::Target::Card { .. } = reference.target
     {
         let project = super::project_of(&args, &reference)?;
-        return super::board::cards(&artifact::project::fs::Project::new(project), &[named]);
+        return super::board::cards(&project, &[named]);
     }
     let (project, number, within) = entry_of(&args, named)?;
     let project = project.as_path();
     let entry = super::entry_numbered(project, number, named)?;
     artifact::reference::fits(named, entry.kind, within)?;
     if entry.kind == Kind::Board {
-        return super::board::listed(&artifact::project::fs::Project::new(project), &entry.id);
+        return super::board::listed(project, &entry.id);
     }
     if let (Kind::Session, Some(Within::Span(_))) = (entry.kind, within) {
         return Err(Trouble::Invalid(format!(

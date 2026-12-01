@@ -2,9 +2,9 @@
 //! to by, and the labels those entries carry.
 //!
 //! Each call puts its [`Event`]s in the outbox, in order, for whoever lists
-//! the projects. A session's labels change through its own events; every
-//! other kind's are written by whoever holds that kind's entries, on the
-//! events here.
+//! the projects. A session's and a board's labels change through their own
+//! events; every other kind's are written by whoever holds that kind's
+//! entries, on the events here.
 
 use crate::Runtime;
 use artifact::{
@@ -13,6 +13,7 @@ use artifact::{
     project::{Project as _, fs},
 };
 use protocol::{
+    boards,
     project::{Event, Project, Relabel},
     projects::Handler,
     sessions,
@@ -84,15 +85,17 @@ impl Handler for Runtime {
             return self.projects[ix].project.clone();
         }
         let project = Project::new(path);
+        let store = fs::Project::new(&project.path);
         self.projects.push(Open {
             settled: project
                 .path
                 .canonicalize()
                 .unwrap_or_else(|_| project.path.clone()),
-            store: fs::Project::new(&project.path),
+            store: store.clone(),
             project: project.clone(),
         });
         self.emit_project(Event::Opened(project.clone()));
+        self.boards().open(&project.path, store);
         project
     }
 
@@ -102,6 +105,7 @@ impl Handler for Runtime {
         };
         let open = self.projects.remove(ix);
         self.tables.forget(&open.project.path);
+        self.boards().close(&open.project.path);
         self.emit_project(Event::Closed(open.project.path));
     }
 
@@ -120,6 +124,10 @@ impl Handler for Runtime {
             return;
         }
         let project = self.projects[ix].project.path.clone();
+        if kind == Kind::Board {
+            boards::Handler::label(&mut *self.boards(), project, id, labels);
+            return;
+        }
         let labels = label::normalize_all(labels);
         self.emit_project(Event::Labelled {
             project,
@@ -138,6 +146,7 @@ impl Handler for Runtime {
         }
         let relabel = Relabel { from, to: Some(to) };
         self.relabel_sessions(&relabel);
+        self.boards().relabel(&relabel);
         self.emit_project(Event::Relabelled(relabel));
     }
 
@@ -147,6 +156,7 @@ impl Handler for Runtime {
             to: None,
         };
         self.relabel_sessions(&relabel);
+        self.boards().relabel(&relabel);
         self.emit_project(Event::Relabelled(relabel));
     }
 

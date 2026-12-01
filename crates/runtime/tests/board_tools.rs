@@ -5,7 +5,7 @@ mod common;
 
 use artifact::project::Project as _;
 use common::{Rail, Scratch, invalid, refused, said, structured};
-use cydonia_mcp::proto::Request;
+use mcp::proto::Request;
 use serde_json::json;
 
 /// The three ways a board arrives in a sentence, all of them the same board.
@@ -297,11 +297,11 @@ fn a_read_only_server_offers_no_way_to_write() {
     use std::sync::{Arc, atomic::AtomicBool};
 
     let scratch = Scratch::new("read-only");
-    Rail::also(scratch.path());
     scratch.store_create("Roadmap", "ROAD").expect("a board");
+    Rail::also(scratch.path());
     let switch = Arc::new(AtomicBool::new(false));
-    let server = cydonia_mcp::Server::new()
-        .mount(&cydonia_mcp::tools::board::TOOLS)
+    let server = mcp::Server::new()
+        .mount(&mcp::tools::board::TOOLS)
         .writable(switch.clone());
 
     let call: Request =
@@ -536,7 +536,6 @@ fn a_card_waits_on_cards_across_boards_and_projects() {
     let elsewhere = Scratch::new("card-blockers-elsewhere");
     let foo = elsewhere.path().join("foo");
     std::fs::create_dir(&foo).unwrap();
-    Rail::holding(&[scratch.path(), &foo]);
     let other = artifact::project::fs::Project::new(&foo);
     let mut ops = other
         .create_board("Operations", "OPS", artifact::board::View::Lanes)
@@ -544,6 +543,7 @@ fn a_card_waits_on_cards_across_boards_and_projects() {
     let lane = ops.add_column("Todo").id.clone();
     ops.add_card(&lane, "Rotate the keys".into());
     other.save_board(&mut ops).unwrap();
+    Rail::holding(&[scratch.path(), &foo]);
 
     let store = scratch.store();
     store
@@ -898,16 +898,16 @@ fn deleting_is_withheld_until_its_own_switch_is_on() {
     use std::sync::{Arc, atomic::AtomicBool};
 
     let scratch = Scratch::new("delete-switch");
-    Rail::also(scratch.path());
     scratch.store_create("Roadmap", "ROAD").expect("a board");
+    Rail::also(scratch.path());
     let writable = Arc::new(AtomicBool::new(true));
     let deletes = Arc::new(AtomicBool::new(false));
-    let server = cydonia_mcp::Server::new()
-        .mount(&cydonia_mcp::tools::board::TOOLS)
+    let server = mcp::Server::new()
+        .mount(&mcp::tools::board::TOOLS)
         .writable(writable.clone())
         .deletes(deletes.clone());
 
-    let listed = |server: &cydonia_mcp::Server| {
+    let listed = |server: &mcp::Server| {
         let call: Request =
             serde_json::from_value(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }))
                 .expect("a frame");

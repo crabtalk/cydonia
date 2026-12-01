@@ -8,6 +8,7 @@
 
 use super::*;
 use crate::model::{
+    host::Host,
     settings::Settings,
     spaces::Shelf,
     state,
@@ -849,6 +850,8 @@ fn a_space_fold_is_kept_like_a_project_fold(cx: &mut gpui::TestAppContext) {
 /// whichever board its project is pointed at.
 #[gpui::test]
 fn a_pane_answers_for_its_own_board(cx: &mut gpui::TestAppContext) {
+    // The runtime writes boards on its own thread, and the watch sees them.
+    cx.executor().allow_parking();
     let scratch = Scratch::new("pane-board");
     cx.update(|cx| bezel::theme::Theme::install(bezel::theme::Appearance::Light, cx));
     let workspace = cx.new(|cx| Workspace::new(Settings::default(), state::State::default(), cx));
@@ -880,13 +883,9 @@ fn a_pane_answers_for_its_own_board(cx: &mut gpui::TestAppContext) {
             "and no pane falls back to the project's own",
         );
 
-        let column = workspace
-            .write_board(&on_a, cx, |board| board.add_column("Todo").id.clone())
-            .expect("the pane's board");
+        let column = workspace.new_column(&on_a, cx).expect("the pane's board");
         workspace
-            .write_board(&on_a, cx, |board| {
-                board.add_card(&column, "written in the left pane".into());
-            })
+            .add_card(&on_a, &column, "written in the left pane".into(), false, cx)
             .expect("the pane's board");
 
         assert_eq!(
@@ -912,6 +911,8 @@ fn a_pane_answers_for_its_own_board(cx: &mut gpui::TestAppContext) {
 /// window's edit lands on top of it.
 #[gpui::test]
 fn a_stale_board_write_lands_on_the_other_writers_board(cx: &mut gpui::TestAppContext) {
+    // The runtime writes boards on its own thread, and the watch sees them.
+    cx.executor().allow_parking();
     let scratch = Scratch::new("stale-board");
     cx.update(|cx| bezel::theme::Theme::install(bezel::theme::Appearance::Light, cx));
     let workspace = cx.new(|cx| Workspace::new(Settings::default(), state::State::default(), cx));
@@ -921,9 +922,8 @@ fn a_stale_board_write_lands_on_the_other_writers_board(cx: &mut gpui::TestAppCo
         workspace.open_project(path.clone(), cx);
         workspace.new_board(0, "Plans".into(), "PLAN", cx).ok();
         let id = workspace.active_board(cx).expect("a board").id.clone();
-        let column = workspace
-            .write_board(&id, cx, |board| board.add_column("Todo").id.clone())
-            .expect("the board");
+        let column = workspace.new_column(&id, cx).expect("the board");
+        cx.global::<Host>().runtime.settle_writes();
 
         // The other writer, straight through the backend, unseen by the window.
         let other = artifact::project::fs::Project::new(&path);
@@ -932,10 +932,10 @@ fn a_stale_board_write_lands_on_the_other_writers_board(cx: &mut gpui::TestAppCo
         other.save_board(&mut theirs).expect("their save");
 
         workspace
-            .write_board(&id, cx, |board| {
-                board.add_card(&column, "mine".into());
-            })
+            .add_card(&id, &column, "mine".into(), false, cx)
             .expect("the board");
+        cx.global::<Host>().runtime.settle_writes();
+        workspace.run_projects(cx, |_| ());
 
         let texts = |board: &Board| -> Vec<String> {
             board
@@ -1084,7 +1084,7 @@ fn an_edited_preview_is_kept(cx: &mut gpui::TestAppContext) {
     let (workspace, a, _) = two_boards(&scratch, cx);
     workspace.update(cx, |workspace, cx| {
         workspace.open_tab(a.clone(), Opening::Preview, cx);
-        workspace.write_board(a.id(), cx, |board| board.add_column("Doing").id.clone());
+        workspace.new_column(a.id(), cx);
         assert_eq!(workspace.preview_tab(), None);
     });
 }

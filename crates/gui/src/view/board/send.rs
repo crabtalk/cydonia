@@ -213,11 +213,7 @@ impl BoardView {
             let Some(record) = workspace.mint_record(id, cx) else {
                 return;
             };
-            workspace.write_board(&on, cx, |board| {
-                for card in &cards {
-                    board.hold_card(card, record.clone());
-                }
-            });
+            workspace.hold_cards(&on, &cards, &record, cx);
         });
         cx.notify();
     }

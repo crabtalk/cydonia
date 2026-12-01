@@ -1,0 +1,324 @@
+use artifact::{
+    board::{Board, Page, View},
+    project::{Project as _, fs},
+};
+use cydonia_runtime::Runtime;
+use protocol::{
+    board::{Event, Held},
+    boards::Handler as _,
+    projects::Handler as _,
+};
+use std::{
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "cydonia-boards-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn store(&self) -> fs::Project {
+        fs::Project::new(&self.0)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A runtime holding `scratch` open, with a board keyed `key` and one lane,
+/// and the events so far taken.
+fn board(runtime: &mut Runtime, scratch: &Scratch, key: &str) -> (Board, String) {
+    let made: Board = runtime
+        .boards()
+        .create(scratch.0.clone(), key.into(), key.into(), View::Lanes)
+        .expect("a board")
+        .into();
+    let lane = runtime
+        .boards()
+        .add_column(
+            scratch.0.clone(),
+            made.id.clone(),
+            "Todo".into(),
+            None,
+            false,
+        )
+        .expect("a lane");
+    runtime.take();
+    (made, lane)
+}
+
+fn held(runtime: &mut Runtime, scratch: &Scratch, id: &str) -> Board {
+    runtime
+        .boards()
+        .list(scratch.0.clone())
+        .unwrap()
+        .into_iter()
+        .map(Board::from)
+        .find(|board| board.id == id)
+        .expect("held")
+}
+
+fn texts(board: &Board) -> Vec<(Option<u64>, String)> {
+    board.columns[0]
+        .cards
+        .iter()
+        .map(|card| (card.handle, card.text.clone()))
+        .collect()
+}
+
+#[test]
+fn opening_a_project_lists_its_boards_and_a_write_is_emitted_and_saved() {
+    let scratch = Scratch::new();
+    scratch
+        .store()
+        .create_board("Roadmap", "ROAD", View::Lanes)
+        .unwrap();
+    let mut runtime = Runtime::load();
+    runtime.open_project(scratch.0.clone());
+    let listed = runtime.take().boards;
+    let [Event::Listed(shelf)] = listed.as_slice() else {
+        panic!("{listed:?}");
+    };
+    assert_eq!(shelf.boards.len(), 1);
+    let id = shelf.boards[0].board.id.clone();
+
+    let lane = runtime
+        .boards()
+        .add_column(scratch.0.clone(), id.clone(), "Todo".into(), None, false)
+        .unwrap();
+    let card = runtime
+        .boards()
+        .add_card(
+            scratch.0.clone(),
+            id.clone(),
+            lane,
+            "Ship it".into(),
+            false,
+            Some("session".into()),
+        )
+        .unwrap();
+    let events = runtime.take().boards;
+    assert_eq!(events.len(), 2);
+    let Some(Event::Changed { board, .. }) = events.last() else {
+        panic!("{events:?}");
+    };
+    let board = Board::from(board.clone());
+    assert_eq!(
+        board.handle_of(board.card(&card).unwrap()).as_deref(),
+        Some("ROAD-1")
+    );
+
+    runtime.settle_writes();
+    let saved = scratch.store().board(&id).unwrap();
+    assert_eq!(texts(&saved), [(Some(1), "Ship it".to_owned())]);
+    assert_eq!(
+        saved.card(&card).unwrap().session.as_deref(),
+        Some("session")
+    );
+}
+
+#[test]
+fn a_write_over_another_writers_save_lands_on_top_of_it() {
+    let scratch = Scratch::new();
+    let mut runtime = Runtime::load();
+    runtime.open_project(scratch.0.clone());
+    let (made, lane) = board(&mut runtime, &scratch, "PLAN");
+    runtime.settle_writes();
+
+    let other = scratch.store();
+    let mut theirs = other.board(&made.id).unwrap();
+    theirs.add_card(&lane, "theirs".into());
+    other.save_board(&mut theirs).unwrap();
+
+    runtime
+        .boards()
+        .add_card(
+            scratch.0.clone(),
+            made.id.clone(),
+            lane,
+            "mine".into(),
+            false,
+            None,
+        )
+        .unwrap();
+    runtime.settle_writes();
+
+    let expected = [(Some(1), "theirs".to_owned()), (Some(2), "mine".to_owned())];
+    assert_eq!(texts(&other.board(&made.id).unwrap()), expected);
+    let events = runtime.take().boards;
+    let Some(Event::Read { board, .. }) = events.last() else {
+        panic!("{events:?}");
+    };
+    assert_eq!(texts(&Board::from(board.clone())), expected);
+    assert_eq!(texts(&held(&mut runtime, &scratch, &made.id)), expected);
+}
+
+#[test]
+fn a_draft_over_a_page_that_changed_since_is_refused() {
+    let scratch = Scratch::new();
+    let mut runtime = Runtime::load();
+    runtime.open_project(scratch.0.clone());
+    let (made, lane) = board(&mut runtime, &scratch, "ROAD");
+    let card = runtime
+        .boards()
+        .add_card(
+            scratch.0.clone(),
+            made.id.clone(),
+            lane,
+            "first".into(),
+            false,
+            None,
+        )
+        .unwrap();
+    let page = Page::Card(card.clone());
+
+    let stale = runtime.boards().rewrite_page(
+        scratch.0.clone(),
+        made.id.clone(),
+        page.clone(),
+        "something else".into(),
+        "mine".into(),
+    );
+    assert!(stale.is_err());
+    let empty = runtime.boards().rewrite_page(
+        scratch.0.clone(),
+        made.id.clone(),
+        page.clone(),
+        "first".into(),
+        " ".into(),
+    );
+    assert!(empty.is_err());
+    assert_eq!(
+        runtime.boards().rewrite_page(
+            scratch.0.clone(),
+            made.id.clone(),
+            page,
+            "first".into(),
+            "second".into(),
+        ),
+        Ok(())
+    );
+    let board = held(&mut runtime, &scratch, &made.id);
+    assert_eq!(board.card(&card).unwrap().text, "second");
+}
+
+#[test]
+fn a_key_is_one_boards_and_rekeying_renames_the_cards_waiting_on_it() {
+    let scratch = Scratch::new();
+    let mut runtime = Runtime::load();
+    runtime.open_project(scratch.0.clone());
+    let (road, road_lane) = board(&mut runtime, &scratch, "ROAD");
+    let (dev, dev_lane) = board(&mut runtime, &scratch, "DEV");
+    assert!(
+        runtime
+            .boards()
+            .create(
+                scratch.0.clone(),
+                "Again".into(),
+                "road".into(),
+                View::Lanes
+            )
+            .is_err()
+    );
+    let blocker = runtime
+        .boards()
+        .add_card(
+            scratch.0.clone(),
+            road.id.clone(),
+            road_lane,
+            "blocker".into(),
+            false,
+            None,
+        )
+        .unwrap();
+    let waiter = runtime
+        .boards()
+        .add_card(
+            scratch.0.clone(),
+            dev.id.clone(),
+            dev_lane,
+            "waiter".into(),
+            false,
+            None,
+        )
+        .unwrap();
+
+    assert_eq!(
+        runtime.boards().set_blockers(
+            scratch.0.clone(),
+            dev.id.clone(),
+            waiter.clone(),
+            vec!["ROAD-9".into()]
+        ),
+        Err("ROAD-9".to_owned())
+    );
+    assert_eq!(
+        runtime.boards().set_blockers(
+            scratch.0.clone(),
+            dev.id.clone(),
+            waiter.clone(),
+            vec!["ROAD-1".into()]
+        ),
+        Ok(vec!["ROAD-1".to_owned()])
+    );
+    let road_now = held(&mut runtime, &scratch, &road.id);
+    assert_eq!(road_now.card(&blocker).unwrap().blocks, ["DEV-1"]);
+
+    runtime
+        .boards()
+        .rename(
+            scratch.0.clone(),
+            road.id.clone(),
+            "Plans".into(),
+            Some("PLAN".into()),
+        )
+        .unwrap();
+    let dev_now = held(&mut runtime, &scratch, &dev.id);
+    assert_eq!(dev_now.card(&waiter).unwrap().blocked_by, ["PLAN-1"]);
+
+    assert!(
+        runtime
+            .boards()
+            .remove_card(scratch.0.clone(), road.id.clone(), blocker)
+    );
+    let dev_now = held(&mut runtime, &scratch, &dev.id);
+    assert!(dev_now.card(&waiter).unwrap().blocked_by.is_empty());
+}
+
+#[test]
+fn a_board_another_writer_made_arrives_on_a_read() {
+    let scratch = Scratch::new();
+    let mut runtime = Runtime::load();
+    runtime.open_project(scratch.0.clone());
+    runtime.take();
+    let made = scratch
+        .store()
+        .create_board("Elsewhere", "ELSE", View::Lanes)
+        .unwrap();
+
+    runtime.boards().reload(scratch.0.clone(), None);
+    runtime.settle_writes();
+    let events = runtime.take().boards;
+    let [Event::Listed(shelf)] = events.as_slice() else {
+        panic!("{events:?}");
+    };
+    assert!(
+        shelf
+            .boards
+            .iter()
+            .any(|held: &Held| held.board.id == made.id)
+    );
+}

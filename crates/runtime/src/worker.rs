@@ -5,6 +5,7 @@ use std::sync::mpsc::{self, Sender};
 
 type Job = Box<dyn FnOnce() + Send>;
 
+#[derive(Clone)]
 pub(crate) struct Worker {
     jobs: Sender<Job>,
 }

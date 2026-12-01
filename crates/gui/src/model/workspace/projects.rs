@@ -58,9 +58,9 @@ impl Workspace {
         }
     }
 
-    /// Run `f` on the runtime, then apply the projects' and tables' events and the sends
-    /// it, and every call before it, made.
-    pub(super) fn run_projects<T>(
+    /// Run `f` on the runtime, then apply the projects', tables' and boards'
+    /// events it, and every call before it, made.
+    pub(crate) fn run_projects<T>(
         &mut self,
         cx: &mut Context<Self>,
         f: impl FnOnce(&mut Runtime) -> T,
@@ -71,6 +71,9 @@ impl Workspace {
         }
         for event in Host::take_tables(cx) {
             self.apply_table(event, cx);
+        }
+        for event in Host::take_boards(cx) {
+            self.apply_board(event, cx);
         }
         for (id, content) in Host::take_sent(cx) {
             self.sent(id, &content, cx);
@@ -105,11 +108,10 @@ impl Workspace {
                 labels,
             } => {
                 let showing = match kind {
-                    Kind::Board => Showing::Board(id),
                     Kind::Article => Showing::Article(id),
                     Kind::Canvas => Showing::Canvas(id),
                     Kind::Design => Showing::Design(id),
-                    Kind::Session | Kind::Table | Kind::App => return,
+                    Kind::Session | Kind::Board | Kind::Table | Kind::App => return,
                 };
                 let project = self.ids.intern(&project);
                 if let Some(ix) = self.project_ix(project) {

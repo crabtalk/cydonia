@@ -223,6 +223,15 @@ Rules:
   tables' events with the projects' (`Workspace::run_projects`). The MCP table
   tools ask the runtime through the rail, and their reads run on the tables
   thread.
+- Boards and their cards are the runtime's, behind
+  `protocol::boards::Handler`, answered by `runtime::boards::Boards`
+  (`Runtime::boards`). Every write to a board or a card, its labels included,
+  is such a call, which the `Workspace` makes through `Workspace::run_projects`;
+  a `HeldBoard` changes only on the `protocol::board::Event`s they make, and on
+  those a poll leaves. The runtime saves boards on its writer, and a save over
+  another writer's makes its edit again on the board as disk holds it, arriving
+  as an event. A card's pictures and the project's shared assets are files the
+  window reads.
 - What only a window can do is a window service in `cydonia-protocol`
   (`browser`, `artboards`, `terminals`, `focus`) the window answers and the
   runtime calls through `runtime::windows::Windows`: the call goes to the
@@ -231,9 +240,10 @@ Rules:
   answers on its own thread.
 - The MCP tools reach the runtime through the one `mcp::rail` hand
   `Runtime::serve_tools` installs, on the desktop and on `cydonia-server`
-  alike. MCP's settings (`[mcp]`, the agents' switches in `[browser]`) are the
-  runtime's, read from its machine's `settings.toml`; the settings screen
-  changes them with `Runtime::set_mcp`.
+  alike; the board tools work the runtime's boards through `rail::boards`, on
+  the calling thread. MCP's settings (`[mcp]`, the agents' switches in
+  `[browser]`) are the runtime's, read from its machine's `settings.toml`; the
+  settings screen changes them with `Runtime::set_mcp`.
 - A view observes every entity it draws from: `cx.observe` when it is made, or
   `kit::watch::Watch` where which entity it draws can change.
 - A piece drawn inside another view from an entity that view does not observe is

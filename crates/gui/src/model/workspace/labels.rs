@@ -1,7 +1,8 @@
 //! Labels across every open project — see [`artifact::label`]. Each entry
 //! holds its own; the set of labels is whatever the entries carry. Labelling
 //! and relabelling are the runtime's `projects` calls; the window writes the
-//! labels of the kinds it holds on the events they make.
+//! labels of the kinds it holds on the events they make, and the runtime
+//! writes those of sessions and boards.
 
 use crate::model::{
     host::Host,
@@ -81,15 +82,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         match showing {
-            Showing::Session(_) | Showing::Table(_) => return,
+            Showing::Session(_) | Showing::Board(_) | Showing::Table(_) => return,
             Showing::Article(id) => {
                 let open = &mut self.projects[project];
                 if let Some(ix) = open.article_ix(id) {
                     open.articles[ix].set_labels(labels);
                 }
-            }
-            Showing::Board(id) => {
-                self.with_board(id, cx, |board| board.labels = labels.clone());
             }
             Showing::Canvas(id) => {
                 let open = &self.projects[project];
@@ -128,7 +126,7 @@ impl Workspace {
             }
         }
         for (at, showing) in self.labelled() {
-            if matches!(showing, Showing::Session(_)) {
+            if matches!(showing, Showing::Session(_) | Showing::Board(_)) {
                 continue;
             }
             let Some(labels) = self

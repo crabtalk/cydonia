@@ -1834,21 +1834,12 @@ impl BoardView {
             Editing::Card(card) if text.is_empty() => {
                 workspace.remove_card(&id, card, cx);
             }
-            _ => {
-                workspace.write_board(&id, cx, |board| match &at {
-                    Editing::New(place, column) => {
-                        if !text.is_empty() {
-                            match place {
-                                Place::Top => board.prepend_card(column, text.clone()),
-                                Place::End => board.add_card(column, text.clone()),
-                            };
-                        }
-                    }
-                    Editing::Card(id) => {
-                        board.rewrite_card(id, &text);
-                    }
-                });
+            Editing::New(place, column) => {
+                if !text.is_empty() {
+                    workspace.add_card(&id, column, text, matches!(place, Place::Top), cx);
+                }
             }
+            Editing::Card(card) => workspace.rewrite_card(&id, card, text, cx),
         });
         cx.notify();
     }
@@ -2100,9 +2091,14 @@ impl BoardView {
     fn move_card_to(&mut self, board: &str, card: &str, column: &str, cx: &mut Context<Self>) {
         self.commit_edit(cx);
         self.workspace.update(cx, |workspace, cx| {
-            workspace.write_board(board, cx, |board| {
-                board.move_card_before(card, column, None)
-            });
+            if let Some((project, ix)) = workspace
+                .projects
+                .iter()
+                .enumerate()
+                .find_map(|(project, open)| Some((project, open.board_ix(board)?)))
+            {
+                workspace.move_card_within((project, ix), card, column, None, cx);
+            }
         });
         cx.notify();
     }

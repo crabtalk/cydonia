@@ -179,6 +179,16 @@ impl Runtime {
             wake: self.wake.clone(),
         };
         rail::install(move |request| hand.answer(request));
+        let (boards, wake) = (self.boards.clone(), self.wake.clone());
+        rail::serve_boards(move |work| {
+            let mut boards = boards.lock().unwrap_or_else(PoisonError::into_inner);
+            boards.land();
+            boards.forget_closed();
+            work(&mut *boards);
+            if boards.changed() {
+                wake.notify_one();
+            }
+        });
         self.reload_agents();
         self.reload_mcp();
     }

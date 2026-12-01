@@ -4,6 +4,7 @@
 
 use agent::{Agent, Interactive};
 use artifact::{
+    board::{Landed, View},
     kind::Kind,
     session::{record::Record, summary::Summary},
     table::{
@@ -11,6 +12,7 @@ use artifact::{
         rows::{self, Edit, Revision, Rows},
     },
 };
+use board::{Held, Shelf};
 use choices::{Choices, Offers};
 use cydonia_acp_proto::SessionConfigOptionValue;
 use project::Project;
@@ -23,9 +25,10 @@ use window::{Act, Artboard, Page, Shown, Started};
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 pub mod agent;
+pub mod board;
 pub mod choices;
 pub mod project;
 pub mod session;
@@ -252,6 +255,95 @@ cupola::service! {
         /// Write the table as an `.xlsx` at `to`, ordered on `sort`.
         /// Answered later with [`table::Event::Exported`].
         fn export_table(project: PathBuf, table: String, sort: Option<Sort>, to: PathBuf);
+    }
+}
+
+cupola::service! {
+    /// The boards of the projects a machine holds, and every write to them
+    /// and their cards. A board is named by its id, a column and a card by
+    /// theirs. A call on a board the project does not hold changes nothing,
+    /// and answers `false`, `None` or a refusal where it answers at all.
+    pub service boards {
+        const NAME = "boards";
+        type Event = board::Event;
+        type Snapshot = Vec<Shelf>;
+        /// The boards of the project at `project`, most recently written
+        /// first. A directory not open is read as it is on disk.
+        fn list(project: PathBuf) -> Result<Vec<Held>, String>;
+        /// Make a board, keyed `key` where that is free among the project's
+        /// boards, or by a key derived from `name` where `key` is blank.
+        fn create(project: PathBuf, name: String, key: String, view: View) -> Result<Held, String>;
+        /// Name the board `name`, and key it `key` where given: every card
+        /// naming one of its cards names it again under the new key.
+        fn rename(project: PathBuf, board: String, name: String, key: Option<String>) -> Result<(), String>;
+        fn describe(project: PathBuf, board: String, description: String) -> bool;
+        /// Give the board exactly `labels`, normalised.
+        fn label(project: PathBuf, board: String, labels: Vec<String>) -> bool;
+        fn archive(project: PathBuf, board: String, archived: bool) -> bool;
+        fn set_view(project: PathBuf, board: String, view: View) -> bool;
+        /// Delete the board and its cards, and take them off the lists of
+        /// every card naming one.
+        fn remove(project: PathBuf, board: String) -> bool;
+        /// Add a column at the end, or beside `beside` (after it where
+        /// `after`); answers its id.
+        fn add_column(
+            project: PathBuf,
+            board: String,
+            name: String,
+            beside: Option<String>,
+            after: bool
+        ) -> Option<String>;
+        fn rename_column(project: PathBuf, board: String, column: String, name: String) -> bool;
+        /// Put the column in front of `before`, or at the end.
+        fn move_column(project: PathBuf, board: String, column: String, before: Option<String>) -> bool;
+        fn fold_column(project: PathBuf, board: String, column: String, collapsed: bool) -> bool;
+        /// Drop an empty column; a column holding cards is refused.
+        fn remove_column(project: PathBuf, board: String, column: String) -> bool;
+        /// Add a card at the end of the column, or at its head; answers its
+        /// id. `session` is recorded as the session that last held it.
+        fn add_card(
+            project: PathBuf,
+            board: String,
+            column: String,
+            text: String,
+            head: bool,
+            session: Option<String>
+        ) -> Option<String>;
+        fn rewrite_card(project: PathBuf, board: String, card: String, text: String) -> bool;
+        /// Give `page` exactly `text`, where what it says now is `base` or
+        /// `text`. Refused, in words, where it changed since, where the card
+        /// is gone, and for an empty card.
+        fn rewrite_page(project: PathBuf, board: String, page: artifact::board::Page, base: String, text: String) -> Result<(), String>;
+        /// Tag the card busy or not; `session`, where given, is recorded as
+        /// the session that last held it.
+        fn set_busy(project: PathBuf, board: String, card: String, busy: bool, session: Option<String>) -> bool;
+        /// Record `session` as the session that last held the card.
+        fn hold(project: PathBuf, board: String, card: String, session: String) -> bool;
+        /// Move the card into `column` of its board, in front of `before` or
+        /// at the end.
+        fn move_card(project: PathBuf, board: String, card: String, column: String, before: Option<String>) -> bool;
+        /// Carry the card to board `to_board` of the project at `to_project`,
+        /// with its files, under a handle of that board's; every card naming
+        /// it names it there. Lands in `column`, else in the column of the
+        /// name it left, else in the first.
+        fn carry_card(
+            project: PathBuf,
+            board: String,
+            card: String,
+            to_project: PathBuf,
+            to_board: String,
+            column: Option<String>
+        ) -> Result<Landed, String>;
+        /// Take the card off its board, and off the lists of every card
+        /// naming it.
+        fn remove_card(project: PathBuf, board: String, card: String) -> bool;
+        /// Give the card exactly `blockers` to wait on, each a reference as
+        /// its project writes it, and name it back on each; answers the list
+        /// as written. Refused with the first reference that names no card.
+        fn set_blockers(project: PathBuf, board: String, card: String, blockers: Vec<String>) -> Result<Vec<String>, String>;
+        /// Read the boards `boards` of the project again off disk, or every
+        /// one where `None`, once the writes asked for before have landed.
+        fn reload(project: PathBuf, boards: Option<Vec<String>>);
     }
 }
 

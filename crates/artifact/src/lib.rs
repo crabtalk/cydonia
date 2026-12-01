@@ -24,7 +24,6 @@ pub mod archive;
 pub mod article;
 #[cfg(feature = "store")]
 pub mod backup;
-#[cfg(feature = "store")]
 pub mod board;
 #[cfg(feature = "store")]
 pub mod canvas;

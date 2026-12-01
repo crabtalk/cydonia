@@ -9,10 +9,14 @@
 //!
 //! Every call here blocks the calling thread until the hand answers. Never
 //! call one from the thread the runtime is called on.
+//!
+//! The boards are reached through a hand of their own, [`boards`], which runs
+//! a tool's work on the calling thread with the runtime's boards held.
 
 use crate::tool::{Answer, Trouble};
 use artifact::{board::View, session::mode::Mode};
 use protocol::{
+    boards::Handler,
     session::Settled,
     tables,
     window::{Act, Artboard, Page, Shown, Started},
@@ -25,6 +29,9 @@ use std::{
 
 /// What the runtime does about a request.
 static HAND: RwLock<Option<Hand>> = RwLock::new(None);
+
+/// What runs a tool's work on the runtime's boards.
+static BOARDS: RwLock<Option<Shelf>> = RwLock::new(None);
 
 /// How long a browser call waits for the window's answer.
 const BROWSE_TIMEOUT: Duration = Duration::from_secs(45);
@@ -153,12 +160,39 @@ pub struct TableCall {
 
 type Hand = Box<dyn Fn(Request) -> Result<(), String> + Send + Sync>;
 
+type Shelf = Box<dyn Fn(&mut dyn FnMut(&mut dyn Handler)) + Send + Sync>;
+
 /// Hand the rail over, replacing the hand installed before. A request the
 /// hand answers `Err` is refused with its text, and its reply is dropped.
 pub fn install(hand: impl Fn(Request) -> Result<(), String> + Send + Sync + 'static) {
     if let Ok(mut held) = HAND.write() {
         *held = Some(Box::new(hand));
     }
+}
+
+/// Hand the boards over, replacing the hand installed before: `hand` runs the
+/// work it is given once, on the runtime's boards.
+pub fn serve_boards(hand: impl Fn(&mut dyn FnMut(&mut dyn Handler)) + Send + Sync + 'static) {
+    if let Ok(mut held) = BOARDS.write() {
+        *held = Some(Box::new(hand));
+    }
+}
+
+/// Run `work` on the runtime's boards, on this thread, with nothing else
+/// reaching them meanwhile. `work` never calls this again.
+pub(crate) fn boards<T>(work: impl FnOnce(&mut dyn Handler) -> T) -> Result<T, Trouble> {
+    let held = BOARDS.read().map_err(|_| nobody())?;
+    let Some(hand) = held.as_ref() else {
+        return Err(nobody());
+    };
+    let mut work = Some(work);
+    let mut out = None;
+    hand(&mut |boards| {
+        if let Some(work) = work.take() {
+            out = Some(work(boards));
+        }
+    });
+    out.ok_or_else(nobody)
 }
 
 /// The projects open, in the order they were opened. Empty with no hand.
