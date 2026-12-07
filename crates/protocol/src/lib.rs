@@ -30,7 +30,7 @@ use window::{Act, Artboard, Page, Shown};
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 10;
+pub const VERSION: u32 = 11;
 
 pub mod agent;
 pub mod board;

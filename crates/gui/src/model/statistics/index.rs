@@ -4,8 +4,9 @@
 //! offset was rewritten and is read again. Everything here can be rebuilt
 //! from the logs that still exist.
 
-use super::{Logs, Request, Tokens, claude, codex, local_day, settled};
+use crate::model::statistics::{Logs, Request, Tokens, claude, codex, local_day, settled};
 use anyhow::Result;
+use artifact::project::fs;
 use rusqlite::{Connection, OptionalExtension as _, params};
 use std::{
     io::{BufRead as _, Seek as _},
@@ -37,14 +38,13 @@ pub(super) struct Index {
 }
 
 impl Index {
-    pub(super) fn open(project: &Path) -> Result<Self> {
-        let path = artifact::project::fs::Project::new(project).state()?;
-        let connection = Connection::open(path)?;
+    pub(super) fn open(project: &fs::Project) -> Result<Self> {
+        let connection = Connection::open(project.state()?)?;
         connection.busy_timeout(Duration::from_secs(5))?;
         connection.execute_batch(DDL)?;
         Ok(Self {
             connection,
-            project: settled(project),
+            project: settled(project.root()),
         })
     }
 

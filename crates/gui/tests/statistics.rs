@@ -1,6 +1,5 @@
-use artifact::{project::Project as _, session::record::Record};
 use chrono::TimeZone as _;
-use cydonia_gui::model::statistics::{Logs, Summary, Tokens};
+use cydonia_gui::model::statistics::{Activity, Logs, Summary, Tokens};
 
 fn scratch(name: &str) -> std::path::PathBuf {
     let dir =
@@ -11,49 +10,24 @@ fn scratch(name: &str) -> std::path::PathBuf {
 }
 
 #[test]
-fn activity_comes_from_the_project_files() {
+fn activity_is_bucketed_by_local_day() {
     let dir = scratch("activity");
-    let store = artifact::project::fs::Project::new(&dir);
     let noon = chrono::Local
         .with_ymd_and_hms(2026, 10, 5, 12, 0, 0)
         .unwrap();
-    let id = store.create_session().unwrap();
-    store
-        .save_session(&Record {
-            number: None,
-            id,
-            agent: "Claude Agent".into(),
-            agent_id: Some("claude-acp".into()),
-            identity: None,
-            mode: Default::default(),
-            session: None,
-            title: "t".into(),
-            name: None,
-            updated: 0,
-            closed: false,
-            labels: Vec::new(),
-            fork: None,
-            article: None,
-            replay: None,
-            draft: String::new(),
-            items: Vec::new(),
-            sent_at: [(0, noon.timestamp() as u64)].into(),
-        })
-        .unwrap();
-    let mut board = store
-        .create_board("Work", "WORK", artifact::board::View::Lanes)
-        .unwrap();
-    let column = board.add_column("Todo").id.clone();
-    board.add_card(&column, "new".into());
-    board.columns[0].cards[0].id = noon.timestamp_millis().to_string();
-    store.save_board(&mut board).unwrap();
-
+    let activity = Activity {
+        // Two messages in one session that day count it once.
+        sessions: vec![vec![noon.timestamp() as u64, noon.timestamp() as u64 + 60]],
+        articles: Vec::new(),
+        cards: vec![noon.timestamp_millis().to_string()],
+    };
     let logs = Logs {
         claude: None,
         codex: None,
     };
     let today = chrono::NaiveDate::from_ymd_opt(2026, 10, 6).unwrap();
-    let summary = Summary::compute(std::slice::from_ref(&dir), &logs, 7, today).unwrap();
+    let store = artifact::project::fs::Project::new(&dir);
+    let summary = Summary::compute(&[store], &activity, &logs, 7, today).unwrap();
     let day = summary
         .heat
         .iter()
@@ -115,7 +89,9 @@ fn spend_comes_from_the_agents_logs() {
         claude: Some(claude),
         codex: Some(home.join("codex")),
     };
-    let summary = Summary::compute(std::slice::from_ref(&project), &logs, 7, today).unwrap();
+    let stores = [artifact::project::fs::Project::new(&project)];
+    let activity = Activity::default();
+    let summary = Summary::compute(&stores, &activity, &logs, 7, today).unwrap();
     let tokens = |model: &str| {
         summary
             .spend
@@ -144,7 +120,7 @@ fn spend_comes_from_the_agents_logs() {
     );
 
     // Read again, nothing is counted twice; appended, only the new line is.
-    let again = Summary::compute(std::slice::from_ref(&project), &logs, 7, today).unwrap();
+    let again = Summary::compute(&stores, &activity, &logs, 7, today).unwrap();
     assert_eq!(again.spend, summary.spend);
     let log = codex.join("rollout-a.jsonl");
     let mut text = std::fs::read_to_string(&log).unwrap();
@@ -152,7 +128,7 @@ fn spend_comes_from_the_agents_logs() {
     text.push_str(&total(300, 200, 40));
     text.push('\n');
     std::fs::write(&log, text).unwrap();
-    let grown = Summary::compute(std::slice::from_ref(&project), &logs, 7, today).unwrap();
+    let grown = Summary::compute(&stores, &activity, &logs, 7, today).unwrap();
     let gpt = grown
         .spend
         .iter()

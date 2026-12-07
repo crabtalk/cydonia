@@ -1,15 +1,17 @@
-//! Activity and token usage across the open projects. Activity is read from
-//! each project's files; usage from the logs Claude Code and Codex keep of
-//! every session run in the project's directory, whoever started it, through
-//! the project's index of them — see [`index`]. Costs are not here: they need
-//! the price list, and are worked out when drawn.
+//! Activity and token usage across the open projects. Activity is what the
+//! window holds of each project; usage is read from the logs Claude Code and
+//! Codex keep of every session run in the project's directory, whoever started
+//! it, through the project's index of them — see [`index`]. Costs are not
+//! here: they need the price list, and are worked out when drawn.
 
 mod claude;
 mod codex;
 mod index;
 
+use crate::model::project::Project;
 use anyhow::Result;
-use artifact::project::{Project as _, fs};
+use artifact::project::fs;
+use bezel::gpui::App;
 use chrono::{Duration, NaiveDate};
 use skills::Harness;
 use std::{
@@ -93,11 +95,56 @@ impl Logs {
     }
 }
 
+/// What the open projects hold that activity is counted from.
+#[derive(Clone, Debug, Default)]
+pub struct Activity {
+    /// Each session's send times, in Unix seconds.
+    pub sessions: Vec<Vec<u64>>,
+    /// Article ids.
+    pub articles: Vec<String>,
+    /// Card ids.
+    pub cards: Vec<String>,
+}
+
+impl Activity {
+    /// From the sessions, articles and boards the window holds of `projects`.
+    pub fn held(projects: &[Project], cx: &App) -> Self {
+        let mut activity = Self::default();
+        for project in projects {
+            activity.sessions.extend(
+                project
+                    .sessions
+                    .iter()
+                    .map(|held| held.chat.read(cx).sent_at.values().copied().collect()),
+            );
+            activity
+                .articles
+                .extend(project.articles.iter().map(|article| article.id.clone()));
+            for held in &project.boards {
+                activity.cards.extend(
+                    held.board
+                        .read(cx)
+                        .columns
+                        .iter()
+                        .flat_map(|column| &column.cards)
+                        .map(|card| card.id.clone()),
+                );
+            }
+        }
+        activity
+    }
+}
+
 impl Summary {
-    /// Blocking: reads every session, article and board in `projects`, and
-    /// what the agents' logs have had appended since each project's index last
-    /// read them.
-    pub fn compute(projects: &[PathBuf], logs: &Logs, days: u32, today: NaiveDate) -> Result<Self> {
+    /// Blocking: buckets `activity` by day, and reads what the agents' logs
+    /// have had appended since each project's index last read them.
+    pub fn compute(
+        projects: &[fs::Project],
+        activity: &Activity,
+        logs: &Logs,
+        days: u32,
+        today: NaiveDate,
+    ) -> Result<Self> {
         let key = |date: NaiveDate| date.format("%Y-%m-%d").to_string();
         let dates = |count: u32| -> Vec<String> {
             (0..count)
@@ -120,35 +167,26 @@ impl Summary {
             .collect();
         let at = |ms: i64| local_day(ms / 1000).and_then(|day| index.get(&day).copied());
 
-        for project in projects {
-            let store = fs::Project::new(project);
-            for record in store.sessions() {
-                let worked: HashSet<usize> = record
-                    .sent_at
-                    .values()
-                    .filter_map(|sent| i64::try_from(*sent).ok())
-                    .filter_map(|secs| at(secs * 1000))
-                    .collect();
-                for ix in worked {
-                    heat[ix].sessions += 1;
-                }
-            }
-            // Article and card ids are the millisecond they were minted, `-2`
-            // and on for a tie.
-            for article in store.articles() {
-                if let Some(ix) = minted(&article.id).and_then(at) {
-                    heat[ix].articles += 1;
-                }
-            }
-            for card in store
-                .boards()
+        for sent in &activity.sessions {
+            let worked: HashSet<usize> = sent
                 .iter()
-                .flat_map(|board| &board.columns)
-                .flat_map(|column| &column.cards)
-            {
-                if let Some(ix) = minted(&card.id).and_then(at) {
-                    heat[ix].cards += 1;
-                }
+                .filter_map(|sent| i64::try_from(*sent).ok())
+                .filter_map(|secs| at(secs * 1000))
+                .collect();
+            for ix in worked {
+                heat[ix].sessions += 1;
+            }
+        }
+        // Article and card ids are the millisecond they were minted, `-2` and
+        // on for a tie.
+        for id in &activity.articles {
+            if let Some(ix) = minted(id).and_then(at) {
+                heat[ix].articles += 1;
+            }
+        }
+        for id in &activity.cards {
+            if let Some(ix) = minted(id).and_then(at) {
+                heat[ix].cards += 1;
             }
         }
 
@@ -162,7 +200,7 @@ impl Summary {
     /// The range's dates and usage, from the projects' indexes as they stand.
     /// Blocking, but reads no log.
     pub fn spend(
-        projects: &[PathBuf],
+        projects: &[fs::Project],
         days: u32,
         today: NaiveDate,
     ) -> Result<(Vec<String>, Vec<Spend>)> {

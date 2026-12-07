@@ -147,6 +147,8 @@ pub struct State {
     /// See [`Record::replay`].
     pub replay: Option<usize>,
     pub draft: String,
+    /// When each user message was sent, in Unix seconds, by its index in the
+    /// transcript. Held while the history is unloaded too.
     pub sent_at: BTreeMap<usize, u64>,
     pub plan: Vec<(String, PlanStatus)>,
     pub permission: Option<Prompt>,
@@ -365,9 +367,10 @@ impl State {
         summary: Summary,
         preferences: Choices,
     ) -> Self {
-        let preview = summary.preview.clone();
+        let (preview, sent_at) = (summary.preview.clone(), summary.sent_at.clone());
         let mut state = Self::restore(id, cwd, entry, summary.into(), preferences);
         state.unloaded_preview = preview;
+        state.sent_at = sent_at;
         state.history_unloaded = true;
         state
     }
@@ -656,7 +659,6 @@ impl State {
             Event::HistoryUnloaded { preview } => {
                 self.unloaded_preview = preview.clone();
                 self.items = Vec::new();
-                self.sent_at = BTreeMap::new();
                 self.fork = None;
                 self.replay = None;
                 self.draft = String::new();

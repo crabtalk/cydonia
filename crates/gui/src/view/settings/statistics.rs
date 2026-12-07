@@ -4,7 +4,7 @@
 use crate::{
     model::{
         prices::{self, Prices},
-        statistics::{Logs, RANGES, Spend, Summary, Tokens},
+        statistics::{Activity, Logs, RANGES, Spend, Summary, Tokens},
     },
     view::{
         kit::text::{grouped, tokens},
@@ -75,15 +75,15 @@ impl SettingsWindow {
     /// Read the open projects again, and while sessions are on the agents'
     /// logs and, the first time, the price list.
     pub(super) fn load_statistics(&mut self, cx: &mut Context<Self>) {
-        let projects: Vec<_> = self
-            .workspace
-            .read(cx)
+        let workspace = self.workspace.read(cx);
+        let projects: Vec<_> = workspace
             .projects
             .iter()
-            .map(|project| project.path.clone())
+            .map(|project| project.store.clone())
             .collect();
+        let activity = Activity::held(&workspace.projects, cx);
         let days = self.statistics.days;
-        let sessions = self.workspace.read(cx).settings.features.sessions;
+        let sessions = workspace.settings.features.sessions;
         let logs = match sessions {
             true => Logs::local(),
             false => Logs {
@@ -95,7 +95,7 @@ impl SettingsWindow {
             let today = chrono::Local::now().date_naive();
             let summary = cx
                 .background_executor()
-                .spawn(async move { Summary::compute(&projects, &logs, days, today) })
+                .spawn(async move { Summary::compute(&projects, &activity, &logs, days, today) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.statistics.summary = Some(summary.unwrap_or_default());
@@ -117,7 +117,7 @@ impl SettingsWindow {
             .read(cx)
             .projects
             .iter()
-            .map(|project| project.path.clone())
+            .map(|project| project.store.clone())
             .collect();
         let days = self.statistics.days;
         self.statistics._load = Some(cx.spawn(async move |this, cx| {
