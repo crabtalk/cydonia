@@ -14,7 +14,6 @@ fn held(cx: &mut gpui::TestAppContext) -> Arc<disk::Memory> {
 
 /// The runtime the review and the files tree read through.
 fn hosted(cx: &mut gpui::TestAppContext) {
-    cx.executor().allow_parking();
     cx.update(|cx| crate::model::host::Host::install(runtime::Runtime::load(), cx));
 }
 

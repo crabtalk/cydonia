@@ -61,8 +61,6 @@ fn open(
     Vec<String>,
     VisualTestContext,
 ) {
-    // The runtime writes and reads boards on its own thread.
-    cx.executor().allow_parking();
     let scratch = Scratch::new(name);
     let store = fs::Project::new(&scratch.0);
     let mut board = store
@@ -132,6 +130,7 @@ fn settle(cx: &mut VisualTestContext) {
             .runtime
             .settle_writes()
     });
+    cx.update(|_, cx| crate::model::host::Host::run(cx, runtime::Runtime::poll));
     // Deliver layout follow-up frames; hover/caret animations may keep scheduling.
     for _ in 0..4 {
         cx.run_until_parked();

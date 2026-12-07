@@ -39,7 +39,6 @@ fn table(cx: &mut gpui::TestAppContext, path: &Path, name: &str) -> String {
 
 #[gpui::test]
 fn table_pages_survive_selecting_another_table(cx: &mut gpui::TestAppContext) {
-    cx.executor().allow_parking();
     let path = directory("pages");
     let workspace = cx.new(|cx| Workspace::new(Settings::default(), State::default(), cx));
     let first = table(cx, &path, "First");
@@ -116,7 +115,6 @@ fn table_archive_targets_its_project(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn editing_a_table_keeps_other_projects_and_loaded_pages_intact(cx: &mut gpui::TestAppContext) {
-    cx.executor().allow_parking();
     let first = directory("write-first");
     let second = directory("write-second");
     let mut settings = Settings::default();

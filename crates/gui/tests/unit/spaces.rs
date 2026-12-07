@@ -850,8 +850,6 @@ fn a_space_fold_is_kept_like_a_project_fold(cx: &mut gpui::TestAppContext) {
 /// whichever board its project is pointed at.
 #[gpui::test]
 fn a_pane_answers_for_its_own_board(cx: &mut gpui::TestAppContext) {
-    // The runtime writes boards on its own thread, and the watch sees them.
-    cx.executor().allow_parking();
     let scratch = Scratch::new("pane-board");
     cx.update(|cx| bezel::theme::Theme::install(bezel::theme::Appearance::Light, cx));
     let workspace = cx.new(|cx| Workspace::new(Settings::default(), state::State::default(), cx));
@@ -911,8 +909,6 @@ fn a_pane_answers_for_its_own_board(cx: &mut gpui::TestAppContext) {
 /// window's edit lands on top of it.
 #[gpui::test]
 fn a_stale_board_write_lands_on_the_other_writers_board(cx: &mut gpui::TestAppContext) {
-    // The runtime writes boards on its own thread, and the watch sees them.
-    cx.executor().allow_parking();
     let scratch = Scratch::new("stale-board");
     cx.update(|cx| bezel::theme::Theme::install(bezel::theme::Appearance::Light, cx));
     let workspace = cx.new(|cx| Workspace::new(Settings::default(), state::State::default(), cx));

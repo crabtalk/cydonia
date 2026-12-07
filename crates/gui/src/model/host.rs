@@ -113,6 +113,10 @@ impl Host {
     /// write it asked for land before the app quits, and answer the MCP tools
     /// from it.
     pub fn install(mut runtime: Runtime, cx: &mut App) {
+        // The runtime's threads wake the poll below, and gpui's test scheduler
+        // fails a test woken from another thread unless it allows parking.
+        #[cfg(test)]
+        cx.background_executor().allow_parking();
         let wake = runtime.waker();
         let controller = runtime.windows.attach();
         runtime.serve_tools();

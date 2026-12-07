@@ -251,11 +251,7 @@ impl Workspace {
         });
         crate::model::typography::set_terminal_size(look.mono_font_size, cx);
         crate::model::typography::set_file_size(look.mono_font_size, cx);
-        let runtime = Runtime::load();
-        // gpui's test scheduler fails a test woken from another thread.
-        #[cfg(test)]
-        let runtime = runtime.without_watches();
-        Host::install(runtime, cx);
+        Host::install(Runtime::load(), cx);
         let mut this = Self {
             settings,
             projects: Vec::new(),

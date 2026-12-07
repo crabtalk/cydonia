@@ -62,7 +62,6 @@ fn open(
     columns: usize,
     width: f32,
 ) -> (Directory, Entity<TableView>, VisualTestContext) {
-    cx.executor().allow_parking();
     let path = std::env::temp_dir().join(format!("cydonia-table-layout-{}", uuid::Uuid::new_v4()));
     let columns: Vec<_> = (0..columns)
         .map(|ix| Column {

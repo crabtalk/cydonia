@@ -40,8 +40,6 @@ pub(crate) struct Watches {
     quiet: UnboundedReceiver<(PathBuf, Vec<PathBuf>)>,
     /// The bounce, in milliseconds.
     bounce: Arc<AtomicU64>,
-    /// Whether a project opened is watched.
-    on: bool,
 }
 
 impl Watches {
@@ -59,15 +57,11 @@ impl Watches {
             knocks,
             quiet,
             bounce,
-            on: true,
         }
     }
 
     /// Watch the `.cydonia/` of `store`, the project opened at `path`.
     pub(crate) fn watch(&mut self, path: PathBuf, store: &fs::Project) {
-        if !self.on {
-            return;
-        }
         let (knocks, root) = (self.knocks.clone(), path.clone());
         let watching = store.watch(move |paths| {
             let _ = knocks.send((root.clone(), paths));
@@ -110,14 +104,6 @@ fn gather(
 }
 
 impl Runtime {
-    /// The runtime watching no project's `.cydonia/`, open now or opened
-    /// after.
-    pub fn without_watches(mut self) -> Self {
-        self.watches.on = false;
-        self.watches.held.clear();
-        self
-    }
-
     /// Read a watched directory again `ms` milliseconds, clamped, after a
     /// change.
     pub fn set_watch_bounce(&self, ms: u64) {

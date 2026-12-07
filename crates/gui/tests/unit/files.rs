@@ -26,7 +26,6 @@ impl Drop for Tree {
 #[gpui::test]
 fn file_tree_renders_and_reveals_selected_file(cx: &mut gpui::TestAppContext) {
     let tree = Tree::new();
-    cx.executor().allow_parking();
     cx.update(|cx| {
         Theme::install(bezel::theme::Appearance::Light, cx);
         Host::install(Runtime::load(), cx);
@@ -47,7 +46,6 @@ fn file_tree_renders_and_reveals_selected_file(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn command_f_toggles_filter_and_clears_it_on_close(cx: &mut gpui::TestAppContext) {
     let tree = Tree::new();
-    cx.executor().allow_parking();
     cx.update(|cx| {
         Theme::install(bezel::theme::Appearance::Light, cx);
         Host::install(Runtime::load(), cx);
