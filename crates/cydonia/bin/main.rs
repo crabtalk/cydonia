@@ -6,7 +6,7 @@
 use anyhow::Result;
 use bezel::{gpui::App, gpui_platform};
 use gui::{
-    boot,
+    agent, boot,
     model::{media, migrate, settings, state, update, welcome},
     view::{
         keymap::hotkey::{self, Hotkey as _},
@@ -68,6 +68,8 @@ fn main() -> Result<()> {
         // Ahead of the menu bar, which asks whether this build has an updater
         // at all before it puts an item there for one.
         update::init(settings.auto_update, cx);
+        // Before the window, whose workspace loads the agents' icons on open.
+        agent::init(cx);
         // Last: it reads every binding above off the keymap to put the
         // shortcuts beside its items.
         menubar::init(cx);

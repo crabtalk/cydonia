@@ -515,10 +515,14 @@ impl Workspace {
 
     // ── agents ───────────────────────────────────────────────────────
 
-    /// Fetch the catalog and keep each configured agent's icon. Off the UI
-    /// thread — the registry is a blocking fetch on a cold cache — and a
-    /// failure just leaves the map empty.
+    /// Keep each configured agent's icon, as the installed
+    /// [`agent::IconLoader`] gives them. Off the UI thread — the registry is a
+    /// blocking fetch on a cold cache — and a failure just leaves the map
+    /// empty.
     fn load_agent_icons(&mut self, cx: &mut Context<Self>) {
+        let Some(&agent::IconLoader(load)) = cx.try_global::<agent::IconLoader>() else {
+            return;
+        };
         let configured = self.settings.agents.clone();
         let pass = {
             self.icon_pass += 1;
@@ -537,7 +541,7 @@ impl Workspace {
                 let held = configured.clone();
                 let icons = cx
                     .background_executor()
-                    .spawn(async move { agent::icons(&held) })
+                    .spawn(async move { load(&held) })
                     .await;
                 let complete = icons.len() == configured.len();
                 let current = this

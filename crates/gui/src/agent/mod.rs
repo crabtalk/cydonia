@@ -18,16 +18,36 @@
 //! icon in the app takes.
 
 use crate::model::settings;
-use bezel::ui::icons::Icon;
+use bezel::{
+    gpui::{App, Global},
+    ui::icons::Icon,
+};
 use cydonia_acp::agents::{Distribution, Installed, program::Program, registry};
 use protocol::agent::Agent;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 /// How many of an installer's last output lines are kept.
 pub const OUTPUT_KEEP: usize = 40;
+/// How long fetching one icon may take, connecting to reading the body.
+const ICON_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Where a `Workspace` gets its configured agents' icons from. The app
+/// installs [`icons`] with [`init`]; where none is installed, a `Workspace`
+/// loads no icons and makes no request.
+#[derive(Clone, Copy)]
+pub struct IconLoader(pub fn(&[Agent]) -> HashMap<String, Icon>);
+
+impl Global for IconLoader {}
+
+/// Install [`icons`] as the [`IconLoader`]. Called once, beside the other
+/// `init`s.
+pub fn init(cx: &mut App) {
+    cx.set_global(IconLoader(icons));
+}
 
 /// Where the fetched catalog and the icons beside it are kept — a cache under
 /// the config directory, not among the files a person edits.
@@ -93,7 +113,11 @@ fn fetch(dir: &Path, id: &str, url: &str) -> Option<String> {
         return Some(path);
     }
     let path = cydonia_acp::agents::contained(dir, &format!("{id}.svg")).ok()?;
-    let body = ureq::get(url).call().ok()?.body_mut().read_to_vec().ok()?;
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(ICON_TIMEOUT))
+        .build()
+        .new_agent();
+    let body = agent.get(url).call().ok()?.body_mut().read_to_vec().ok()?;
     std::fs::create_dir_all(dir).ok()?;
     std::fs::write(&path, body).ok()?;
     Some(path.to_str()?.to_owned())
