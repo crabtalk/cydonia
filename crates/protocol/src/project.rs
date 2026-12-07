@@ -1,6 +1,6 @@
 //! The projects a machine holds open, the events that say one opened,
-//! closed, or had an entry's labels changed, and what a search across them
-//! found.
+//! closed, or had an entry's labels changed, what a search across them
+//! found, and the tokens their agents spent.
 
 use artifact::{kind::Kind, label};
 use serde::{Deserialize, Serialize};
@@ -53,14 +53,19 @@ pub enum Event {
         ticket: u64,
         found: Vec<Found>,
     },
+    /// The answer to `usage`.
+    Usage {
+        ticket: u64,
+        usage: Result<Usage, String>,
+    },
 }
 
 impl Event {
     /// The ticket of the call it answers; `None` for every event but
-    /// [`Event::Found`].
+    /// [`Event::Found`] and [`Event::Usage`].
     pub fn ticket(&self) -> Option<u64> {
         match self {
-            Self::Found { ticket, .. } => Some(*ticket),
+            Self::Found { ticket, .. } | Self::Usage { ticket, .. } => Some(*ticket),
             Self::Opened(_)
             | Self::Closed(_)
             | Self::Relabelled(_)
@@ -82,6 +87,43 @@ pub struct Found {
     /// Where it matched outside the title: the line holding the match, and
     /// the match's bytes in it.
     pub snippet: Option<(String, Range<usize>)>,
+}
+
+/// The tokens the open projects' agents spent over a range of days.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Usage {
+    /// The range's dates, `YYYY-MM-DD` in the machine's time zone, oldest
+    /// first, today last.
+    pub days: Vec<String>,
+    /// A row per day and model, ordered by day, then model.
+    pub spend: Vec<Spend>,
+}
+
+/// One model's tokens on one day.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Spend {
+    pub day: String,
+    pub model: String,
+    pub tokens: Tokens,
+}
+
+/// Token counts, as one model request or a sum of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tokens {
+    /// Input read uncached.
+    pub input: u64,
+    pub output: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+}
+
+impl std::ops::AddAssign for Tokens {
+    fn add_assign(&mut self, other: Self) {
+        self.input += other.input;
+        self.output += other.output;
+        self.cache_read += other.cache_read;
+        self.cache_write += other.cache_write;
+    }
 }
 
 /// A label taken off every entry carrying it, and `to` put on in its place.

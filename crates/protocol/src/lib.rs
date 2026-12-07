@@ -32,7 +32,7 @@ use window::{Act, Artboard, Page, Served, Shown};
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 19;
+pub const VERSION: u32 = 20;
 
 pub mod agent;
 pub mod article;
@@ -136,8 +136,8 @@ cupola::service! {
 
 cupola::service! {
     /// The projects a machine holds open: their stores, the numbers their
-    /// entries are referred to by, the labels those entries carry, and
-    /// searches across them.
+    /// entries are referred to by, the labels those entries carry, searches
+    /// across them and the tokens their agents spent.
     pub service projects {
         const NAME = "projects";
         type Event = project::Event;
@@ -170,6 +170,13 @@ cupola::service! {
         /// [`project::Event::Found`] carrying `ticket`. What the runtime
         /// holds of an entry is searched as it holds it, the rest off disk.
         fn search(query: String, ticket: u64);
+        /// The tokens Claude Code and Codex spent in the open projects'
+        /// directories over the `days` up to today, read from each project's
+        /// index of their logs: answered from the runtime's files thread with
+        /// [`project::Event::Usage`] carrying `ticket`. With `refresh`, the
+        /// logs are read for what was appended since the index last read
+        /// them.
+        fn usage(days: u32, refresh: bool, ticket: u64);
     }
 }
 

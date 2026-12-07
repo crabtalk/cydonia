@@ -38,7 +38,6 @@ portable-pty.workspace = true
 process-wrap.workspace = true
 runtime.workspace = true
 protocol.workspace = true
-rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -62,6 +61,7 @@ uuid.workspace = true
 developer = []
 
 [dev-dependencies]
+rusqlite.workspace = true
 syntax = { workspace = true, features = ["rust"] }
 gpui = { workspace = true, features = ["test-support"] }
 

@@ -4,7 +4,8 @@
 //! `token_count` event the thread's running total — a request is the
 //! difference between two totals. `input_tokens` there includes cached input.
 
-use super::{Request, Tokens, settled};
+use crate::usage::{Request, settled};
+use protocol::project::Tokens;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};

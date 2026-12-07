@@ -53,6 +53,7 @@ mod shelves;
 mod tables;
 mod terminals;
 pub mod tools;
+pub mod usage;
 pub mod watch;
 pub mod windows;
 mod worker;
@@ -99,8 +100,8 @@ pub struct Runtime {
     tables_thread: Worker,
     /// What the tables thread answered.
     paged: Answers<table::Event>,
-    /// What the searches a window asked for found.
-    searches: Answers<project::Event>,
+    /// What the `projects` calls answered off the runtime's thread.
+    answered: Answers<project::Event>,
     /// The files thread and the directories watched.
     files: Files,
     /// The watches on the open projects' `.cydonia/`.
@@ -130,7 +131,7 @@ impl Runtime {
         let writer = Worker::start("cydonia-writer");
         let files = Files::start(wake.clone());
         let watches = Watches::start(file.watch_bounce(), wake.clone());
-        let (paged, searches) = (Answers::new(wake.clone()), Answers::new(wake.clone()));
+        let (paged, answered) = (Answers::new(wake.clone()), Answers::new(wake.clone()));
         Self {
             offers: OfferCache::load(),
             projects: Vec::new(),
@@ -160,7 +161,7 @@ impl Runtime {
             tables: Stores::default(),
             tables_thread: Worker::start("cydonia-tables"),
             paged,
-            searches,
+            answered,
             files,
             watches,
             windows: Windows::default(),

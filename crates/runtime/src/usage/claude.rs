@@ -3,7 +3,8 @@
 //! of the request that produced it, repeated on every line the message is
 //! split across and again in a resumed session's copy of the history.
 
-use super::{Request, Tokens};
+use crate::usage::Request;
+use protocol::project::Tokens;
 use serde_json::Value;
 use std::path::Path;
 

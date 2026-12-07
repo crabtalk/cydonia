@@ -130,9 +130,4 @@ impl Runtime {
             designs: self.designs.clone(),
         }
     }
-
-    /// Put what the searches found in the outbox.
-    pub(crate) fn take_found(&mut self) {
-        self.outbox.projects.extend(self.searches.take());
-    }
 }

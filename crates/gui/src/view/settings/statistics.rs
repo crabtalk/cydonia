@@ -3,8 +3,9 @@
 
 use crate::{
     model::{
+        host::Host,
         prices::{self, Prices},
-        statistics::{Activity, Logs, RANGES, Spend, Summary, Tokens},
+        statistics::{Activity, RANGES, Summary},
     },
     view::{
         kit::text::{grouped, tokens},
@@ -18,6 +19,10 @@ use bezel::{
         tooltip::Tooltip,
         widgets::{Controls, Scaffolding},
     },
+};
+use protocol::{
+    project::{self, Spend, Tokens, Usage},
+    projects::Handler as _,
 };
 use std::rc::Rc;
 
@@ -76,29 +81,21 @@ impl SettingsWindow {
     /// logs and, the first time, the price list.
     pub(super) fn load_statistics(&mut self, cx: &mut Context<Self>) {
         let workspace = self.workspace.read(cx);
-        let projects: Vec<_> = workspace
-            .projects
-            .iter()
-            .map(|project| project.store.clone())
-            .collect();
         let activity = Activity::held(&workspace.projects, cx);
-        let days = self.statistics.days;
         let sessions = workspace.settings.features.sessions;
-        let logs = match sessions {
-            true => Logs::local(),
-            false => Logs {
-                claude: None,
-                codex: None,
-            },
-        };
+        let usage = sessions.then(|| self.ask_usage(true, cx));
         self.statistics._load = Some(cx.spawn(async move |this, cx| {
             let today = chrono::Local::now().date_naive();
-            let summary = cx
+            let heat = cx
                 .background_executor()
-                .spawn(async move { Summary::compute(&projects, &activity, &logs, days, today) })
+                .spawn(async move { activity.heat(today) })
                 .await;
+            let usage = match usage {
+                Some(usage) => usage.await.unwrap_or_default(),
+                None => Usage::default(),
+            };
             let _ = this.update(cx, |this, cx| {
-                this.statistics.summary = Some(summary.unwrap_or_default());
+                this.statistics.summary = Some(Summary { heat, usage });
                 cx.notify();
             });
         }));
@@ -107,33 +104,43 @@ impl SettingsWindow {
         }
     }
 
-    /// Query the range again from the indexes the last load refreshed.
+    /// Ask the runtime for the range again from the indexes the last load
+    /// refreshed.
     fn load_spend(&mut self, cx: &mut Context<Self>) {
         if self.statistics.summary.is_none() {
             return self.load_statistics(cx);
         }
-        let projects: Vec<_> = self
-            .workspace
-            .read(cx)
-            .projects
-            .iter()
-            .map(|project| project.store.clone())
-            .collect();
-        let days = self.statistics.days;
+        let usage = self.ask_usage(false, cx);
         self.statistics._load = Some(cx.spawn(async move |this, cx| {
-            let today = chrono::Local::now().date_naive();
-            let spend = cx
-                .background_executor()
-                .spawn(async move { Summary::spend(&projects, days, today) })
-                .await;
+            let usage = usage.await;
             let _ = this.update(cx, |this, cx| {
-                if let (Some(summary), Ok((days, spend))) = (&mut this.statistics.summary, spend) {
-                    summary.days = days;
-                    summary.spend = spend;
+                if let (Some(summary), Some(usage)) = (&mut this.statistics.summary, usage) {
+                    summary.usage = usage;
                 }
                 cx.notify();
             });
         }));
+    }
+
+    /// The range's usage, the logs read first with `refresh`. `None` where
+    /// the runtime does not answer or could not read it.
+    fn ask_usage(
+        &self,
+        refresh: bool,
+        cx: &mut Context<Self>,
+    ) -> impl Future<Output = Option<Usage>> + use<> {
+        let days = self.statistics.days;
+        let answer = Host::ask(cx, move |runtime, ticket| {
+            runtime.usage(days, refresh, ticket)
+        });
+        async move {
+            match answer.await {
+                Ok(project::Event::Usage {
+                    usage: Ok(usage), ..
+                }) => Some(usage),
+                _ => None,
+            }
+        }
     }
 
     fn fetch_prices(&mut self, cx: &mut Context<Self>) {
@@ -197,7 +204,7 @@ impl SettingsWindow {
         // Models by what they cost over the range, most first.
         let mut models: Vec<(String, f64)> = Vec::new();
         let mut sum = Tokens::default();
-        for spend in &summary.spend {
+        for spend in &summary.usage.spend {
             sum += spend.tokens;
             let spent = cost(spend).unwrap_or(0.);
             match models.iter_mut().find(|(model, _)| *model == spend.model) {
@@ -249,10 +256,12 @@ impl SettingsWindow {
             );
 
         let bars: Vec<Bar> = summary
+            .usage
             .days
             .iter()
             .map(|date| {
                 let spent: Vec<&Spend> = summary
+                    .usage
                     .spend
                     .iter()
                     .filter(|spend| &spend.day == date)
@@ -310,8 +319,8 @@ impl SettingsWindow {
                     .justify_between()
                     .text_style(TextStyle::Caption)
                     .text_color(theme.text_faint)
-                    .children(summary.days.first().cloned())
-                    .children(summary.days.last().cloned()),
+                    .children(summary.usage.days.first().cloned())
+                    .children(summary.usage.days.last().cloned()),
             )
             .child(key);
 

@@ -236,6 +236,12 @@ Rules:
   calling thread through `rail::search`. Boards, canvases, designs and the
   articles a window holds open are searched as the runtime holds them,
   everything else, sessions included, off disk.
+- Token usage is the runtime's (`runtime::usage`): the Claude Code and Codex
+  logs and each project's index of them in its `state.db`. The window asks
+  `projects::Handler::usage` with `Host::ask` and it answers from the files
+  thread with the `project::Event::Usage` carrying its ticket. The activity
+  heatmap is counted from what the window holds, and costs from the window's
+  price list.
 - Tables are the runtime's, behind `protocol::tables::Handler`: their SQLite
   stores, one per `artifact::table::Home` (a project, or an app's own
   directory), every edit and their exports. A `model::table::Table`

@@ -4,6 +4,7 @@
 //! not built into the binary.
 
 use anyhow::{Context as _, Result};
+use protocol::project::Tokens;
 use serde_json::Value;
 use std::{collections::HashMap, path::PathBuf, time::Duration};
 
@@ -28,7 +29,7 @@ pub struct Rates {
 }
 
 impl Rates {
-    pub fn cost(&self, tokens: &crate::model::statistics::Tokens) -> f64 {
+    pub fn cost(&self, tokens: &Tokens) -> f64 {
         (tokens.input as f64 * self.input
             + tokens.output as f64 * self.output
             + tokens.cache_read as f64 * self.cache_read

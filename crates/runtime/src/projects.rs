@@ -1,11 +1,14 @@
 //! The projects the runtime holds open, the numbers their entries are referred
-//! to by, and the labels those entries carry.
+//! to by, the labels those entries carry, and the tokens their agents spent.
 //!
 //! Each call puts its [`Event`]s in the outbox, in order, for whoever lists
 //! the projects. The labels of every entry change through the events of its
 //! own kind.
 
-use crate::{Runtime, preferences};
+use crate::{
+    Runtime, preferences,
+    usage::{self, Logs},
+};
 use artifact::{
     kind::Kind,
     label,
@@ -51,6 +54,12 @@ impl Runtime {
             Some(ix) => self.projects[ix].store.clone(),
             None => fs::Project::new(path),
         }
+    }
+
+    /// Put what the `projects` calls answered off the runtime's thread in the
+    /// outbox.
+    pub(crate) fn take_answered(&mut self) {
+        self.outbox.projects.extend(self.answered.take());
     }
 
     /// Put `event` in the outbox, and tell the tools which projects are open.
@@ -205,7 +214,7 @@ impl Handler for Runtime {
             .map(|project| project.path.clone())
             .collect();
         let searcher = self.searcher();
-        self.searches.answer_on(&self.files.thread, move || {
+        self.answered.answer_on(&self.files.thread, move || {
             let found = Query::literal(&query).map_or_else(Vec::new, |query| {
                 roots
                     .iter()
@@ -213,6 +222,24 @@ impl Handler for Runtime {
                     .collect()
             });
             Event::Found { ticket, found }
+        });
+    }
+
+    fn usage(&mut self, days: u32, refresh: bool, ticket: u64) {
+        let stores: Vec<fs::Project> = self
+            .projects
+            .iter()
+            .map(|open| open.store.clone())
+            .collect();
+        let logs = refresh.then(Logs::local);
+        self.answered.answer_on(&self.files.thread, move || {
+            let today = chrono::Local::now().date_naive();
+            let usage = stores
+                .iter()
+                .try_for_each(|store| logs.as_ref().map_or(Ok(()), |logs| logs.index(store)))
+                .and_then(|()| usage::read(&stores, days, today))
+                .map_err(|error| format!("{error:#}"));
+            Event::Usage { ticket, usage }
         });
     }
 

@@ -4,9 +4,10 @@
 //! offset was rewritten and is read again. Everything here can be rebuilt
 //! from the logs that still exist.
 
-use crate::model::statistics::{Logs, Request, Tokens, claude, codex, local_day, settled};
+use crate::usage::{Logs, Request, claude, codex, local_day, settled};
 use anyhow::Result;
 use artifact::project::fs;
+use protocol::project::Tokens;
 use rusqlite::{Connection, OptionalExtension as _, params};
 use std::{
     io::{BufRead as _, Seek as _},
