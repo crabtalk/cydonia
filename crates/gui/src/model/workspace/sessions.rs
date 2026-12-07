@@ -7,6 +7,7 @@ use super::*;
 use crate::model::{
     host::Host,
     project::HeldSession,
+    session::SessionId,
     terminal::{Exited, Titled},
     workspace::Member,
 };
@@ -108,9 +109,9 @@ impl Workspace {
                 let sessions::Response::open(id) = opened else {
                     return None;
                 };
-                let chat = Host::show(cx, id)?;
+                let held = HeldSession::show(SessionId::local(id), cx)?;
                 let project = this.project_ix(project).map(|ix| &mut this.projects[ix])?;
-                project.sessions.push(HeldSession { id, chat });
+                project.sessions.push(held);
                 if front {
                     project.active = Some(id);
                 }
@@ -151,7 +152,8 @@ impl Workspace {
                 let workspace = cx.weak_entity();
                 cx.defer(move |cx| {
                     let _ = workspace.update(cx, |workspace, cx| {
-                        if let Some(member) = workspace.member_of_session(id, cx) {
+                        if let Some(member) = workspace.member_of_session(SessionId::local(id), cx)
+                        {
                             workspace.drop_from_spaces(&member, cx);
                         }
                         workspace.close_session(id, cx);
@@ -171,8 +173,12 @@ impl Workspace {
 
     /// The member that names a session wherever it is open — what finds the
     /// tab holding it.
-    pub fn member_of_session(&self, id: u64, cx: &App) -> Option<Member> {
-        self.member_of(self.project_of(id)?, super::Showing::Session(id), cx)
+    pub fn member_of_session(&self, session: SessionId, cx: &App) -> Option<Member> {
+        self.member_of(
+            self.project_of(session)?,
+            super::Showing::Session(session.id),
+            cx,
+        )
     }
 
     /// Give a session the name that keeps, and write its file — what anything
@@ -200,7 +206,8 @@ impl Workspace {
     pub fn retain_active_session(&mut self, id: u64, cx: &mut Context<Self>) {
         self.retain_session(id, cx)
             .answered(self, cx, move |this, record, cx| {
-                let (Some(ix), Some(record)) = (this.project_of(id), record) else {
+                let (Some(ix), Some(record)) = (this.project_of(SessionId::local(id)), record)
+                else {
                     return;
                 };
                 this.note_landing(ix, Kind::Session, record, cx);
@@ -213,7 +220,10 @@ impl Workspace {
         if !self.settings.features.sessions {
             return;
         }
-        let Some(project) = self.project_of(source).map(|ix| self.projects[ix].id) else {
+        let Some(project) = self
+            .project_of(SessionId::local(source))
+            .map(|ix| self.projects[ix].id)
+        else {
             return;
         };
         self.mint_record(source, cx)
@@ -225,9 +235,10 @@ impl Workspace {
                         let sessions::Response::fork(Some(id)) = forked else {
                             return;
                         };
-                        let (Some(ix), Some(fork)) =
-                            (this.project_ix(project), HeldSession::show(id, cx))
-                        else {
+                        let (Some(ix), Some(fork)) = (
+                            this.project_ix(project),
+                            HeldSession::show(SessionId::local(id), cx),
+                        ) else {
                             return;
                         };
                         this.projects[ix].sessions.push(fork);
@@ -295,7 +306,7 @@ impl Workspace {
     /// Every project's sessions are on show, so picking one brings its project
     /// forward with it.
     pub fn select_session(&mut self, id: u64, cx: &mut Context<Self>) {
-        if self.project_of(id).is_none() {
+        if self.project_of(SessionId::local(id)).is_none() {
             return;
         }
         self.load_history(id, cx)
@@ -310,7 +321,7 @@ impl Workspace {
     /// Put session `id`, its turns read, in front of its project and the
     /// project in front.
     fn bring_session_forward(&mut self, id: u64, cx: &mut Context<Self>) {
-        let Some(ix) = self.project_of(id) else {
+        let Some(ix) = self.project_of(SessionId::local(id)) else {
             return;
         };
         self.projects[ix].active = Some(id);
@@ -356,11 +367,12 @@ impl Workspace {
         }
     }
 
-    /// Where the open project holding session `id` is listed.
-    pub fn project_of(&self, id: u64) -> Option<usize> {
-        self.projects
-            .iter()
-            .position(|project| project.session_entity(id).is_some())
+    /// Where the open project holding `session` is listed.
+    pub fn project_of(&self, session: SessionId) -> Option<usize> {
+        self.projects.iter().position(|project| {
+            self.ids.machine(project.id) == session.machine
+                && project.session_entity(session.id).is_some()
+        })
     }
 
     /// Send to a session, starting an agent for it when it has none — typing
@@ -395,7 +407,7 @@ impl Workspace {
         if let Some(minted) = minted {
             self.keep_edited(Kind::Session, &minted);
         }
-        if let (Some(record), Some(ix)) = (record, self.project_of(id)) {
+        if let (Some(record), Some(ix)) = (record, self.project_of(SessionId::local(id))) {
             self.note_landing(ix, Kind::Session, record, cx);
         }
         cx.notify();
@@ -469,7 +481,7 @@ impl Workspace {
                 let sessions::Response::open(id) = opened else {
                     return None;
                 };
-                let chat = HeldSession::show(id, cx)?;
+                let chat = HeldSession::show(SessionId::local(id), cx)?;
                 let ix = this.project_ix(project)?;
                 this.projects[ix].sessions.push(chat);
                 cx.notify();
@@ -580,10 +592,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         use crate::model::media;
-        let Some(ix) = self.project_of(id) else {
+        let Some(ix) = self.project_of(SessionId::local(id)) else {
             return;
         };
-        let project = self.projects[ix].store.clone();
+        let project = artifact::project::fs::Project::new(&self.projects[ix].path);
         let mut parts = vec![text.trim_end().to_owned()];
         if project.init().is_ok() {
             let dir = project.assets();
@@ -627,12 +639,15 @@ impl Workspace {
         if let Some(chat) = self.session_entity(id).cloned() {
             chat.update(cx, |chat, cx| chat.stop_terminal(cx));
         }
-        let Some(project) = self.project_of(id).map(|ix| &mut self.projects[ix]) else {
+        let Some(project) = self
+            .project_of(SessionId::local(id))
+            .map(|ix| &mut self.projects[ix])
+        else {
             return;
         };
-        project.sessions.retain(|held| held.id != id);
+        project.sessions.retain(|held| held.id.id != id);
         Host::call(cx, sessions::Request::delete { session: id }).detach();
-        Host::forget(cx, id);
+        Host::forget(cx, SessionId::local(id));
         if project.active == Some(id) {
             // The view chooses the next entry in sidebar order, across all
             // kinds. Storage order can put an archived session first.
@@ -646,11 +661,10 @@ impl Workspace {
         Some(self.session_entity(id)?.read(cx))
     }
 
-    /// The session `id`, as the entity every view drawing it observes.
+    /// Session `id` on this machine, as the entity every view drawing it
+    /// observes.
     pub fn session_entity(&self, id: u64) -> Option<&Entity<ChatSession>> {
-        self.projects
-            .iter()
-            .find_map(|project| project.session_entity(id))
+        self.projects[self.project_of(SessionId::local(id))?].session_entity(id)
     }
 
     /// Every open project's sessions, as the entities they are held in.

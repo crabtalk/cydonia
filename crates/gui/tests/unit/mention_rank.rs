@@ -26,7 +26,10 @@ fn entry(project: &str, active: bool, number: u64, title: &str, key: Option<&str
             None => Kind::Article,
         },
         row: Row::Entry {
-            project: ProjectIds::default().intern(std::path::Path::new(project)),
+            project: ProjectIds::default().intern(
+                crate::model::project::Machine::Local,
+                std::path::Path::new(project),
+            ),
             showing: Showing::Article(number.to_string()),
         },
     }

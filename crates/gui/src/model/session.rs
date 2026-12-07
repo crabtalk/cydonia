@@ -1,7 +1,7 @@
 //! A session as the window shows it: the runtime's [`State`], kept by applying
 //! the runtime's events, and what only drawing needs.
 
-use crate::model::{host::Host, notify, terminal::Buffer};
+use crate::model::{host::Host, notify, project::Machine, terminal::Buffer};
 use artifact::session::{chat::ChatItem, mode::Mode};
 use bezel::{
     agent::orbs::engine::Frame,
@@ -33,6 +33,24 @@ pub enum Status {
     /// [`ChatSession::review`].
     Review,
     Idle,
+}
+
+/// A session, by the machine it is on and the id that machine's runtime
+/// gave it. Ids on two machines collide.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SessionId {
+    pub machine: Machine,
+    pub id: u64,
+}
+
+impl SessionId {
+    /// Session `id` on this machine.
+    pub fn local(id: u64) -> Self {
+        Self {
+            machine: Machine::Local,
+            id,
+        }
+    }
 }
 
 pub struct ChatSession {
@@ -69,14 +87,14 @@ impl Deref for ChatSession {
 }
 
 impl ChatSession {
-    /// The window's copy of a session, from the runtime's state of it.
-    pub fn new(state: State, cx: &mut Context<Self>) -> Self {
+    /// The window's copy of `session`, from its runtime's state of it.
+    pub fn new(session: SessionId, state: State, cx: &mut Context<Self>) -> Self {
         let outbox = cx.observe_self({
             let mut outbox = notify::Outbox::default();
             move |chat, cx| outbox.see(chat, cx)
         });
         // The window's copy going is the session going.
-        cx.on_release(|chat: &mut Self, cx| Host::forget(cx, chat.id))
+        cx.on_release(move |_: &mut Self, cx| Host::forget(cx, session))
             .detach();
         Self {
             state,

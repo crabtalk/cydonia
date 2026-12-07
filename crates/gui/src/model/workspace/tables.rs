@@ -1,6 +1,6 @@
 use crate::model::{
     host::{Answered as _, Host},
-    project::ProjectId,
+    project::{Machine, ProjectId},
     table::Table,
     workspace::{Entry, ExportFailed, Workspace},
 };
@@ -321,7 +321,7 @@ impl Workspace {
 
     /// Where the project at `path` is listed.
     fn open_at(&mut self, path: &Path) -> Option<usize> {
-        let id = self.ids.intern(path);
+        let id = self.ids.intern(Machine::Local, path);
         self.project_ix(id)
     }
 }

@@ -907,7 +907,7 @@ fn busy_orb_opens_its_session_without_opening_the_card(cx: &mut TestAppContext) 
                     cx,
                 )
                 .expect("held");
-                let id = chat.id;
+                let id = chat.id.id;
                 project.sessions.push(chat);
                 id
             });
@@ -980,7 +980,10 @@ fn list_cards_drop_into_a_collapsed_group_without_unfolding(cx: &mut TestAppCont
             root.update(cx, |root, cx| {
                 root.close_drawer(None, window, cx);
                 let project = &root.workspace.read(cx).projects[0];
-                let (store, board) = (project.store.clone(), project.boards[0].board.clone());
+                let (store, board) = (
+                    artifact::project::fs::Project::new(&project.path),
+                    project.boards[0].board.clone(),
+                );
                 let target = board.update(cx, |board, cx| {
                     cx.notify();
                     board.view = View::List;

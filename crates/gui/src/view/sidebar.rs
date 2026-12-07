@@ -16,8 +16,8 @@ pub(crate) use list::List;
 use crate::{
     model::{
         host::Answered as _,
-        project::ProjectId,
-        session::{ChatSession, Status},
+        project::{Machine, ProjectId},
+        session::{ChatSession, SessionId, Status},
         settings::Features,
         workspace::{Member, Showing, Workspace},
     },
@@ -315,7 +315,7 @@ impl Row {
                     cx,
                     move |workspace, record, cx| {
                         record?;
-                        workspace.member_of(workspace.project_of(id)?, Showing::Session(id), cx)
+                        workspace.member_of_session(SessionId::local(id), cx)
                     },
                 )
             })
@@ -380,10 +380,14 @@ impl Row {
         workspace.program(id, cx).cloned()
     }
 
-    /// Where an entry row is on disk, for a backend that is the disk.
+    /// Where an entry row is on this machine's disk. Nothing for one of a
+    /// project on another machine.
     pub(crate) fn place(&self, workspace: &Workspace, cx: &App) -> Option<PathBuf> {
         let (project, _) = self.located(workspace)?;
         let open = &workspace.projects[project];
+        if workspace.machine_of(open.id) != Machine::Local {
+            return None;
+        }
         let (kind, id) = match self.showing()? {
             Showing::Article(id) => (Kind::Article, id.clone()),
             Showing::Board(id) => (Kind::Board, id.clone()),
@@ -392,7 +396,7 @@ impl Row {
             Showing::Session(id) => (Kind::Session, open.session(*id, cx)?.filed()?.to_owned()),
             Showing::Table(_) => return None,
         };
-        open.store.place(kind, &id)
+        open.root().place(kind, &id).filter(|path| path.exists())
     }
 }
 

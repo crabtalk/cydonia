@@ -10,7 +10,7 @@ use super::{
 use crate::{
     model::{
         project::ProjectId,
-        session::Status,
+        session::{SessionId, Status},
         state,
         workspace::{Opening, Showing},
     },
@@ -467,9 +467,12 @@ impl Sidebar {
         let selected = !self.lit.library
             && !workspace.agent_open(id)
             && self.lit.focused.as_ref().is_some_and(|focused| {
-                sessions
-                    .iter()
-                    .any(|chat| workspace.member_of_session(chat.id, cx).as_ref() == Some(focused))
+                sessions.iter().any(|chat| {
+                    workspace
+                        .member_of_session(SessionId::local(chat.id), cx)
+                        .as_ref()
+                        == Some(focused)
+                })
             });
         let name = identity.name.clone();
         let t = match busy {

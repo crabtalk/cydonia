@@ -24,7 +24,6 @@ use crate::{
 use artifact::{
     canvas::web::Source,
     design::{Artboard, Cell, Design},
-    kind::Kind,
     web::Viewport,
 };
 use bezel::{
@@ -45,7 +44,7 @@ use browser::{WebView, WebViewEvent};
 use canvas::{CONTEXT as CANVAS, CanvasView as Surface, Document, Opening, keys};
 use std::{
     collections::{HashMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -89,7 +88,8 @@ pub(crate) fn bindings() -> Vec<KeyBinding> {
 pub(crate) struct DesignView {
     pub(crate) entry: Entry,
     source: Entity<Design>,
-    store: artifact::project::fs::Project,
+    /// The design's directory, on its project's machine.
+    folder: Option<PathBuf>,
     root: WeakEntity<Cydonia>,
     focus: FocusHandle,
     open: Option<String>,
@@ -204,7 +204,7 @@ impl DesignView {
     pub(crate) fn new(
         entry: Entry,
         source: Entity<Design>,
-        store: artifact::project::fs::Project,
+        folder: Option<PathBuf>,
         root: WeakEntity<Cydonia>,
         workspace: Entity<Workspace>,
         cx: &mut Context<Self>,
@@ -237,7 +237,7 @@ impl DesignView {
         Self {
             entry,
             source,
-            store,
+            folder,
             root,
             focus: cx.focus_handle(),
             open: None,
@@ -298,10 +298,7 @@ impl DesignView {
             return;
         };
         let key = DesignMenu::Artboard(id.clone());
-        let folder = self
-            .store
-            .place(Kind::Design, &self.entry.id)
-            .map(|folder| folder.join(&id));
+        let folder = self.folder.as_ref().map(|folder| folder.join(&id));
         let pictured = self.preview_of(&id, cx).is_some();
         let (expanded, browsed, renamed, copied) = (id.clone(), id.clone(), id.clone(), id.clone());
         let mut rows: Vec<(Item, Act<Self>)> = vec![
@@ -428,7 +425,7 @@ impl DesignView {
 
     /// The URL of artboard `id`'s page.
     pub(super) fn page_url(&self, id: &str, cx: &App) -> Option<String> {
-        let folder = self.store.place(Kind::Design, &self.entry.id)?;
+        let folder = self.folder.clone()?;
         let artboard = self
             .source
             .read(cx)
@@ -461,7 +458,7 @@ impl DesignView {
             return;
         }
         let record = self.source.read(cx).clone();
-        let Some(folder) = self.store.place(Kind::Design, &record.id) else {
+        let Some(folder) = self.folder.clone() else {
             return;
         };
         let mut boards: Vec<(Cell, Artboard)> = record
@@ -959,7 +956,7 @@ impl Render for DesignView {
         }
         let record = self.source.read(cx).clone();
         let theme = Theme::of(cx).clone();
-        let folder = self.store.place(Kind::Design, &record.id);
+        let folder = self.folder.clone();
         let shown_key = self
             .open
             .as_ref()

@@ -4,7 +4,7 @@
 use crate::model::{
     canvas::Canvas,
     host::{Answered as _, Host},
-    project::{HeldCanvas, ProjectId},
+    project::{HeldCanvas, Machine, ProjectId},
     workspace::{Entry, Member, Workspace},
 };
 use artifact::kind::Kind;
@@ -36,7 +36,7 @@ impl Workspace {
             | Event::Removed { project, .. }
             | Event::Imported { project, .. } => project,
         };
-        let id = self.ids.intern(path);
+        let id = self.ids.intern(Machine::Local, path);
         let Some(ix) = self.project_ix(id) else {
             return;
         };

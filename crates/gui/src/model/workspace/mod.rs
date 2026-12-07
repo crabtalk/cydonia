@@ -14,7 +14,7 @@ use crate::{
         article::Article,
         fonts,
         host::{Answered as _, Host},
-        project::{Project, ProjectId, ProjectIds},
+        project::{Machine, Project, ProjectId, ProjectIds},
         session::ChatSession,
         settings::{self, Feature, Settings},
         skills::Skills,
@@ -217,9 +217,12 @@ impl Workspace {
         // project is listed under.
         let mut ids = ProjectIds::default();
         for path in &state.projects {
-            ids.intern(path);
+            ids.intern(Machine::Local, path);
         }
-        let welcome = state.welcome.as_deref().map(|path| ids.intern(path));
+        let welcome = state
+            .welcome
+            .as_deref()
+            .map(|path| ids.intern(Machine::Local, path));
         let last = ids.intern_keys(state.last);
         let order = ids.intern_keys(state.order);
         let pinned = ids.intern_keys(state.pinned);
@@ -228,7 +231,7 @@ impl Workspace {
         let spaces = Self::in_order(
             <crate::model::spaces::Shelf as crate::model::spaces::Store>::all()
                 .into_iter()
-                .map(|space| space.map(&mut |path| ids.intern(&path)))
+                .map(|space| space.map(&mut |path| ids.intern(Machine::Local, &path)))
                 .collect(),
             &state.spaces,
         );
@@ -238,17 +241,19 @@ impl Workspace {
             .map(|(space, members)| {
                 let members = members
                     .into_iter()
-                    .map(|member| member.map(|path| ids.intern(&path)))
+                    .map(|member| member.map(|path| ids.intern(Machine::Local, &path)))
                     .collect();
                 (space, members)
             })
             .collect();
         let tabs: Option<Vec<Slot>> = state.tabs.map(|tabs| {
             tabs.into_iter()
-                .map(|slot| slot.map(|path| ids.intern(&path)))
+                .map(|slot| slot.map(|path| ids.intern(Machine::Local, &path)))
                 .collect()
         });
-        let front = state.front.map(|slot| slot.map(|path| ids.intern(&path)));
+        let front = state
+            .front
+            .map(|slot| slot.map(|path| ids.intern(Machine::Local, &path)));
         let look = settings.appearance.clone();
         cx.set_scrollbar_visibility(look.scrollbars.into());
         cx.set_editor_text_size(editor::TextSize {
@@ -339,12 +344,20 @@ impl Workspace {
     pub(crate) fn save(&self) {
         state::save(&State {
             projects: self.paths(),
-            active: self.active.unwrap_or_default(),
+            active: self
+                .active
+                .map(|ix| {
+                    self.projects[..ix]
+                        .iter()
+                        .filter(|open| self.ids.kept(open.id).is_some())
+                        .count()
+                })
+                .unwrap_or_default(),
             collapsed: self
                 .projects
                 .iter()
                 .filter(|project| !project.expanded)
-                .map(|project| project.path.clone())
+                .filter_map(|project| Some(self.ids.kept(project.id)?.to_path_buf()))
                 .collect(),
             last: self.ids.path_keys(&self.last),
             order: self.ids.path_keys(&self.order),
@@ -379,6 +392,7 @@ impl Workspace {
                 .map(|(id, order)| {
                     let order = order
                         .iter()
+                        .filter(|member| self.keeps(member))
                         .map(|member| member.clone().map(|id| self.path_of(id).to_path_buf()))
                         .collect();
                     (id.clone(), order)
@@ -396,11 +410,13 @@ impl Workspace {
             tabs: Some(
                 self.strip
                     .iter()
+                    .filter(|slot| slot.entry().is_none_or(|member| self.keeps(member)))
                     .map(|slot| slot.clone().map(|id| self.path_of(id).to_path_buf()))
                     .collect(),
             ),
             front: self
                 .front_slot()
+                .filter(|slot| slot.entry().is_none_or(|member| self.keeps(member)))
                 .map(|slot| slot.clone().map(|id| self.path_of(id).to_path_buf())),
             cameras: self.ids.path_keys(&self.cameras),
             welcome: None,
@@ -659,7 +675,7 @@ impl Workspace {
                 Host::call(
                     cx,
                     protocol::sessions::Request::set_entry {
-                        session: held.id,
+                        session: held.id.id,
                         entry,
                     },
                 )

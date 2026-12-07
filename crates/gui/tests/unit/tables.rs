@@ -43,11 +43,10 @@ fn table_pages_survive_selecting_another_table(cx: &mut gpui::TestAppContext) {
     let first = table(cx, &path, "First");
     let second = table(cx, &path, "Second");
     let (first, second) = workspace.update(cx, |workspace, cx| {
-        let id = workspace.intern(&path);
+        let id = workspace.intern(crate::model::project::Machine::Local, &path);
         workspace.projects.push(Project::new(
             id,
             protocol::project::Project::new(path.clone()),
-            artifact::project::fs::Project::new(&path),
         ));
         workspace.reload_tables(id, cx).detach();
         let project = workspace.projects.last_mut().unwrap();
@@ -84,11 +83,10 @@ fn table_archive_targets_its_project(cx: &mut gpui::TestAppContext) {
     }
     let archived = workspace.update(cx, |workspace, cx| {
         for path in [&first, &second] {
-            let id = workspace.intern(path);
+            let id = workspace.intern(crate::model::project::Machine::Local, path);
             workspace.projects.push(Project::new(
                 id,
                 protocol::project::Project::new(path.clone()),
-                artifact::project::fs::Project::new(path),
             ));
             workspace.reload_tables(id, cx).detach();
         }
@@ -139,11 +137,10 @@ fn editing_a_table_keeps_other_projects_and_loaded_pages_intact(cx: &mut gpui::T
     };
     let (entry, source) = workspace.update(cx, |workspace, cx| {
         for path in [&first, &second] {
-            let id = workspace.intern(path);
+            let id = workspace.intern(crate::model::project::Machine::Local, path);
             workspace.projects.push(Project::new(
                 id,
                 protocol::project::Project::new(path.clone()),
-                artifact::project::fs::Project::new(path),
             ));
             workspace.reload_tables(id, cx).detach();
             workspace.projects.last().unwrap().load_table(0, cx);
@@ -211,11 +208,10 @@ fn queued_writes_are_drawn_before_they_are_answered(cx: &mut gpui::TestAppContex
         }
     };
     let (entry, source) = workspace.update(cx, |workspace, cx| {
-        let id = workspace.intern(&path);
+        let id = workspace.intern(crate::model::project::Machine::Local, &path);
         workspace.projects.push(Project::new(
             id,
             protocol::project::Project::new(path.clone()),
-            artifact::project::fs::Project::new(&path),
         ));
         workspace.reload_tables(id, cx).detach();
         workspace.projects.last().unwrap().load_table(0, cx);

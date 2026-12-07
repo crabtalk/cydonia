@@ -9,6 +9,8 @@
 use super::*;
 use crate::model::{
     host::Host,
+    project::{Machine, Project},
+    session::SessionId,
     settings::Settings,
     spaces::Shelf,
     state,
@@ -78,7 +80,9 @@ fn terminal_run_tabs_are_filed_and_go_when_their_process_exits(cx: &mut gpui::Te
             .now_or_never()
             .flatten()
             .expect("filed when it opens");
-        let member = workspace.member_of_session(id, cx).unwrap();
+        let member = workspace
+            .member_of_session(SessionId::local(id), cx)
+            .unwrap();
         assert_eq!(
             workspace.showing_of(&member, cx),
             Some((0, Showing::Session(id)))
@@ -86,7 +90,7 @@ fn terminal_run_tabs_are_filed_and_go_when_their_process_exits(cx: &mut gpui::Te
         workspace.open_tab(member.clone(), crate::model::workspace::Opening::Kept, cx);
         assert_eq!(workspace.tab_strip().last(), Some(&member));
         workspace.retain_active_session(id, cx);
-        let filed = workspace.projects[0].store.sessions();
+        let filed = artifact::project::fs::Project::new(&workspace.projects[0].path).sessions();
         assert_eq!(filed.len(), 1);
         assert_eq!(filed[0].mode, artifact::session::mode::Mode::Terminal);
         (id, member, identity_id)
@@ -186,11 +190,51 @@ fn a_project_is_found_by_the_path_it_resolves_to(cx: &mut gpui::TestAppContext) 
 
     workspace.update(cx, |workspace, _| {
         let id = workspace.projects[0].id;
-        assert_eq!(workspace.intern(&opened), id);
-        assert_eq!(workspace.intern(&settled), id);
-        let other = workspace.intern(&scratch.path().join("other"));
+        assert_eq!(workspace.intern(Machine::Local, &opened), id);
+        assert_eq!(workspace.intern(Machine::Local, &settled), id);
+        let other = workspace.intern(Machine::Local, &scratch.path().join("other"));
         assert_ne!(other, id);
         assert_eq!(workspace.project_ix(other), None);
+    });
+}
+
+/// One path on two machines is two projects, and one session id on each is
+/// two sessions, each found in its own project. The desktop keeps only this
+/// machine's.
+#[gpui::test]
+fn a_path_and_a_session_id_on_two_machines_are_two(cx: &mut gpui::TestAppContext) {
+    let scratch = Scratch::new("machines");
+    let (workspace, _, _) = two_boards(&scratch, cx);
+    let saved = Machine::Saved("7".parse().unwrap());
+
+    workspace.update(cx, |workspace, cx| {
+        let path = workspace.projects[0].path.clone();
+        let here = workspace.projects[0].id;
+        let there = workspace.intern(saved, &path);
+        assert_ne!(there, here);
+        assert_eq!(workspace.intern(saved, &path), there);
+        assert_eq!(workspace.machine_of(here), Machine::Local);
+        assert_eq!(workspace.machine_of(there), saved);
+
+        let local = resting_session(&path, cx);
+        let id = local.id.id;
+        let mut remote = resting_session(&path, cx);
+        remote.id = SessionId { machine: saved, id };
+        workspace.projects[0].sessions.push(local);
+        let mut project = Project::new(there, protocol::project::Project::new(path.clone()));
+        project.sessions.push(remote);
+        workspace.projects.push(project);
+
+        assert_eq!(workspace.project_of(SessionId::local(id)), Some(0));
+        assert_eq!(
+            workspace.project_of(SessionId { machine: saved, id }),
+            Some(1)
+        );
+        let member = workspace
+            .member_of_session(SessionId { machine: saved, id }, cx)
+            .expect("a member");
+        assert_eq!(member.project(), Some(&there));
+        assert_eq!(workspace.paths(), vec![path]);
     });
 }
 
@@ -238,7 +282,7 @@ fn a_member_in_a_shut_project_resolves_to_nothing(cx: &mut gpui::TestAppContext)
 
     workspace.update(cx, |workspace, cx| {
         let elsewhere = Member::new(
-            workspace.intern(&scratch.project("two")),
+            workspace.intern(Machine::Local, &scratch.project("two")),
             Kind::Board,
             a.id(),
         );
@@ -513,7 +557,7 @@ fn sending_into_a_pane_stays_in_the_space(cx: &mut gpui::TestAppContext) {
         // does around one.
         let path = workspace.projects[0].path.clone();
         let held = resting_session(&path, cx);
-        let id = held.id;
+        let id = held.id.id;
         workspace.projects[0].sessions.push(held);
         workspace.projects[0].active = Some(id);
         let chat = workspace
@@ -600,7 +644,7 @@ fn a_drop_off_the_edge_stacks_the_arrival(cx: &mut gpui::TestAppContext) {
         workspace.set_front(&a, cx);
         let read = Shelf::read(&id)
             .expect("on disk")
-            .map(&mut |path| workspace.intern(&path));
+            .map(&mut |path| workspace.intern(Machine::Local, &path));
         assert_eq!(read.front_of(&b), Some(a.clone()), "written");
     });
 }
@@ -788,7 +832,7 @@ fn a_space_keeps_the_place_it_was_dragged_to(cx: &mut gpui::TestAppContext) {
 
         let all = Shelf::all()
             .into_iter()
-            .map(|space| space.map(&mut |path| workspace.intern(&path)))
+            .map(|space| space.map(&mut |path| workspace.intern(Machine::Local, &path)))
             .collect();
         let reread: Vec<String> = Workspace::in_order(all, &moved)
             .into_iter()

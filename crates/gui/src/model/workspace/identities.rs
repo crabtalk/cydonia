@@ -102,7 +102,7 @@ impl Workspace {
         else {
             return Task::ready(None);
         };
-        let project = self.ids.intern(&identity.workspace);
+        let project = self.ids.intern(Machine::Local, &identity.workspace);
         if front || self.project_ix(project).is_none() {
             self.open_project(identity.workspace.clone(), cx);
         }
@@ -273,7 +273,7 @@ impl Workspace {
                     && identity.runs(&chat.entry)
                 {
                     let adopt = sessions::Request::adopt {
-                        session: held.id,
+                        session: held.id.id,
                         identity: identity.id.clone(),
                         preferences: identity.choices.clone(),
                     };

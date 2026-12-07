@@ -4,6 +4,7 @@
 use crate::{
     model::{
         host::Answered as _,
+        session::SessionId,
         workspace::{Entry, Showing},
     },
     view::{
@@ -200,7 +201,9 @@ impl Cydonia {
                     .iter()
                     .filter_map(|chat| {
                         Some(Row::Entry {
-                            project: workspace.projects[workspace.project_of(chat.id)?].id,
+                            project: workspace.projects
+                                [workspace.project_of(SessionId::local(chat.id))?]
+                            .id,
                             showing: Showing::Session(chat.id),
                         })
                     })

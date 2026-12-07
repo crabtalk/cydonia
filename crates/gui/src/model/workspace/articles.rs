@@ -82,7 +82,7 @@ impl Workspace {
         change: &Change,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let project = self.ids.intern(project);
+        let project = self.ids.intern(Machine::Local, project);
         let article = self
             .project_ix(project)
             .and_then(|ix| {
@@ -95,7 +95,7 @@ impl Workspace {
 
     /// Apply an `articles` event to the project it is about.
     pub(super) fn apply_article(&mut self, event: Event, cx: &mut Context<Self>) {
-        let id = self.ids.intern(event.project());
+        let id = self.ids.intern(Machine::Local, event.project());
         let Some(ix) = self.project_ix(id) else {
             return;
         };
@@ -231,7 +231,7 @@ impl Workspace {
             .map(|open| if open > at { open - 1 } else { open });
         // Its sessions went with it, and are held where it landed.
         self.drop_article_sessions(from, &id, cx);
-        let target = self.ids.intern(to);
+        let target = self.ids.intern(Machine::Local, to);
         if let Some(there) = self.project_ix(target)
             && let Some(ix) = self.projects[there].article_ix(&landed)
         {

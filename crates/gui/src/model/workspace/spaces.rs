@@ -235,9 +235,8 @@ impl Workspace {
             // The first drag. The space starts as the pane that was there,
             // which is what the arrival is being put beside.
             _ => {
-                let over = target.clone().map(|id| self.path_of(id).to_path_buf());
-                let space = Shelf::create(over)?.map(&mut |path| self.ids.intern(&path));
-                self.spaces.insert(0, space);
+                self.spaces.insert(0, Shelf::mint(target.clone())?);
+                self.write_space(0);
                 0
             }
         };
@@ -795,12 +794,39 @@ impl Workspace {
         }
     }
 
-    /// Write the space at `ix` to its file, each project by its path.
+    /// Whether the desktop keeps `member`: an app, or an entry of a project
+    /// on this machine — see [`ProjectIds::kept`].
+    pub(super) fn keeps(&self, member: &Member) -> bool {
+        member
+            .project()
+            .is_none_or(|project| self.ids.kept(*project).is_some())
+    }
+
+    /// Write the space at `ix` to its file, each project by its path, without
+    /// the members the desktop does not keep. A space of nothing else is not
+    /// written.
     pub(super) fn write_space(&mut self, ix: usize) {
         let Some(space) = self.spaces.get(ix) else {
             return;
         };
-        let mut written = space.clone().map(&mut |id| self.ids.path(id).to_path_buf());
+        let mut kept = space.clone();
+        let gone: Vec<Member> = kept
+            .entries()
+            .into_iter()
+            .filter(|member| !self.keeps(member))
+            .collect();
+        kept.prune(&gone);
+        if kept
+            .zoomed
+            .as_ref()
+            .is_some_and(|zoomed| !self.keeps(zoomed))
+        {
+            kept.zoomed = None;
+        }
+        if !kept.entries().iter().all(|member| self.keeps(member)) {
+            return;
+        }
+        let mut written = kept.map(&mut |id| self.ids.path(id).to_path_buf());
         Shelf::save(&mut written);
         self.spaces[ix].touched = written.touched;
     }

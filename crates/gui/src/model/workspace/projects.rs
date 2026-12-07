@@ -6,7 +6,7 @@
 //! `use super::*`: these methods work on the same struct and reach the same
 //! names as the rest of it.
 use super::*;
-use crate::model::{host::Host, project::HeldSession};
+use crate::model::{host::Host, project::HeldSession, session::SessionId};
 use artifact::kind::Kind;
 use protocol::{project, projects, sessions, terminals};
 use runtime::{
@@ -15,9 +15,13 @@ use runtime::{
 };
 
 impl Workspace {
-    /// The projects on the rail, in the order the sidebar lists them.
+    /// The projects on the rail the desktop keeps, in the order the sidebar
+    /// lists them: see [`ProjectIds::kept`].
     pub(super) fn paths(&self) -> Vec<PathBuf> {
-        self.projects.iter().map(|open| open.path.clone()).collect()
+        self.projects
+            .iter()
+            .filter_map(|open| Some(self.ids.kept(open.id)?.to_path_buf()))
+            .collect()
     }
 
     /// Follow the projects the runtime opens and closes, and the sessions it
@@ -54,7 +58,7 @@ impl Workspace {
     /// Whatever sessions it has on disk come back with it, and no more than
     /// that: a session is opened where one is asked for.
     pub fn open_project(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let id = self.ids.intern(&path);
+        let id = self.ids.intern(Machine::Local, &path);
         if self.project_ix(id).is_none() {
             self.call(projects::Request::open_project { path }, cx)
                 .detach();
@@ -146,38 +150,37 @@ impl Workspace {
     fn apply_project(&mut self, event: project::Event, cx: &mut Context<Self>) {
         match event {
             project::Event::Opened(project) => {
-                let id = self.ids.intern(&project.path);
+                let id = self.ids.intern(Machine::Local, &project.path);
                 if self.project_ix(id).is_some() {
                     return;
                 }
-                let store = cx.global::<Host>().runtime.store(&project.path);
-                self.projects.push(Project::new(id, project, store));
+                self.projects.push(Project::new(id, project));
                 self.reload_tables(id, cx).detach();
                 cx.notify();
             }
             project::Event::Closed(path) => {
-                let id = self.ids.intern(&path);
+                let id = self.ids.intern(Machine::Local, &path);
                 if let Some(ix) = self.project_ix(id) {
                     self.drop_project(ix, cx);
                 }
             }
             project::Event::Relabelled(relabel) => self.write_relabel(&relabel, cx),
             project::Event::SessionHeld { project, session } => {
-                let project = self.ids.intern(&project);
+                let project = self.ids.intern(Machine::Local, &project);
                 if self.session_entity(session).is_some() {
                     return;
                 }
                 let Some(ix) = self.project_ix(project) else {
                     return;
                 };
-                let Some(held) = HeldSession::show(session, cx) else {
+                let Some(held) = HeldSession::show(SessionId::local(session), cx) else {
                     return;
                 };
                 self.projects[ix].sessions.push(held);
                 cx.notify();
             }
             project::Event::Changed { project, paths } => {
-                let project = self.ids.intern(&project);
+                let project = self.ids.intern(Machine::Local, &project);
                 self.reload_changed_project(project, Some(&paths), cx);
             }
             project::Event::Found { .. } | project::Event::Usage { .. } => {}
@@ -228,13 +231,18 @@ impl Workspace {
 
     /// The id of the project at `path`, open or not. A path from outside the
     /// app becomes an id here.
-    pub fn intern(&mut self, path: &Path) -> ProjectId {
-        self.ids.intern(path)
+    pub fn intern(&mut self, machine: Machine, path: &Path) -> ProjectId {
+        self.ids.intern(machine, path)
     }
 
     /// The path `project` is written under.
     pub fn path_of(&self, project: ProjectId) -> &Path {
         self.ids.path(project)
+    }
+
+    /// The machine `project` is on.
+    pub fn machine_of(&self, project: ProjectId) -> Machine {
+        self.ids.machine(project)
     }
 
     /// Where the open project `project` is listed. Nothing where it is shut.
@@ -395,9 +403,9 @@ impl Workspace {
         for (ix, project) in self.projects.iter_mut().enumerate() {
             let active = self.active == Some(ix);
             for held in &project.sessions {
-                if !(active && kind == Some(Kind::Session) && project.active == Some(held.id)) {
+                if !(active && kind == Some(Kind::Session) && project.active == Some(held.id.id)) {
                     let request = sessions::Request::unload_history {
-                        session: held.id,
+                        session: held.id.id,
                         saving: held.chat.read(cx).draft_save.is_some(),
                     };
                     Host::call(cx, request).detach();

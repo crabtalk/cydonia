@@ -4,7 +4,7 @@
 
 use crate::model::{
     host::Answered as _,
-    project::HeldDesign,
+    project::{HeldDesign, Machine},
     workspace::{Entry, Member, Workspace},
 };
 use artifact::{
@@ -80,7 +80,7 @@ impl Workspace {
             | Event::Read { project, .. }
             | Event::Removed { project, .. } => project,
         };
-        let id = self.ids.intern(path);
+        let id = self.ids.intern(Machine::Local, path);
         let Some(ix) = self.project_ix(id) else {
             return;
         };

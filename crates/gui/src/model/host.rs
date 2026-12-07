@@ -6,7 +6,11 @@
 //! polls the runtime when it says something waits, and is the controller whose
 //! window services the runtime calls.
 
-use crate::model::{session::ChatSession, watch::directory::Directory};
+use crate::model::{
+    project::Machine,
+    session::{ChatSession, SessionId},
+    watch::directory::Directory,
+};
 use bezel::gpui::{
     App, AppContext as _, BorrowAppContext as _, Context, Entity, Global, Subscription, Task,
     WeakEntity, Window,
@@ -242,8 +246,8 @@ pub struct Host {
     pub runtime: Runtime,
     /// This window, as the runtime calls its services.
     controller: Controller,
-    /// The session showing each id.
-    chats: HashMap<u64, WeakEntity<ChatSession>>,
+    /// The session showing each session.
+    chats: HashMap<SessionId, WeakEntity<ChatSession>>,
     /// The projects' events not yet taken by the workspace.
     projects: Vec<project::Event>,
     /// The tables' events not yet taken by the workspace.
@@ -367,8 +371,8 @@ impl Host {
     }
 
     /// Run `f` on this machine's runtime, for what no service carries: its
-    /// settings, its agents' offers, its apps, its tools, a project's store
-    /// and the sessions the window shows. What it changed is handed on as
+    /// settings, its agents' offers, its apps, its tools and the sessions the
+    /// window shows. What it changed is handed on as
     /// after [`Self::call`].
     pub fn local<T>(cx: &mut App, f: impl FnOnce(&mut Runtime) -> T) -> T {
         let (value, changes, changed) = cx.update_global(|host: &mut Self, _| {
@@ -571,19 +575,31 @@ impl Host {
         cx.global::<Self>().runtime.offering(id)
     }
 
-    /// Show session `id`: the window's copy of it, from now on handed every
-    /// change the runtime makes to it.
-    pub fn show(cx: &mut App, id: u64) -> Option<Entity<ChatSession>> {
-        let state = Self::local(cx, |runtime| runtime.show(id))?;
-        let chat = cx.new(|cx| ChatSession::new(state, cx));
-        cx.global_mut::<Self>().chats.insert(id, chat.downgrade());
+    /// Show `session`: the window's copy of it, from now on handed every
+    /// change the runtime makes to it. `None` for a session on another
+    /// machine.
+    pub fn show(cx: &mut App, session: SessionId) -> Option<Entity<ChatSession>> {
+        if session.machine != Machine::Local {
+            return None;
+        }
+        let state = Self::local(cx, |runtime| runtime.show(session.id))?;
+        let chat = cx.new(|cx| ChatSession::new(session, state, cx));
+        cx.global_mut::<Self>()
+            .chats
+            .insert(session, chat.downgrade());
         Some(chat)
     }
 
-    /// Stop showing session `id`, and let the runtime's session go with it.
-    pub fn forget(cx: &mut App, id: u64) {
-        Self::call(cx, sessions::Request::remove { session: id }).detach();
-        cx.global_mut::<Self>().chats.remove(&id);
+    /// Stop showing `session`, and let the runtime's session go with it.
+    pub fn forget(cx: &mut App, session: SessionId) {
+        Self::call(
+            cx,
+            sessions::Request::remove {
+                session: session.id,
+            },
+        )
+        .detach();
+        cx.global_mut::<Self>().chats.remove(&session);
     }
 
     fn carry(changes: Vec<Change>, cx: &mut App) {
@@ -596,7 +612,7 @@ impl Host {
             let chat = cx
                 .global::<Self>()
                 .chats
-                .get(&session)
+                .get(&SessionId::local(session))
                 .and_then(WeakEntity::upgrade);
             if let Some(chat) = chat {
                 chat.update(cx, |chat, cx| chat.apply(&events, cx));

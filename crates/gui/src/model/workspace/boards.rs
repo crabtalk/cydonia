@@ -40,7 +40,7 @@ impl Workspace {
             | Event::Refused { project, .. }
             | Event::Removed { project, .. } => project,
         };
-        let id = self.ids.intern(path);
+        let id = self.ids.intern(Machine::Local, path);
         let Some(ix) = self.project_ix(id) else {
             return;
         };

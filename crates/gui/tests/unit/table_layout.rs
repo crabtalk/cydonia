@@ -88,11 +88,10 @@ fn open(
         })
     });
     let (entry, source) = workspace.update(cx, |workspace, cx| {
-        let id = workspace.intern(&path);
+        let id = workspace.intern(crate::model::project::Machine::Local, &path);
         workspace.projects.push(Project::new(
             id,
             protocol::project::Project::new(path.clone()),
-            artifact::project::fs::Project::new(&path),
         ));
         workspace.reload_tables(id, cx).detach();
         let entry = workspace.table_member(0, 0).unwrap().into_entry().unwrap();

@@ -64,11 +64,11 @@ impl Tab {
             if let Some(source) = workspace.design_entity(&design).cloned()
                 && let Some(project) = workspace.project(design.project)
             {
-                let store = project.store.clone();
+                let folder = project.root().design_dir(&design.id).ok();
                 let root = self.root.clone();
                 let workspace = self.workspace.clone();
                 let source_view =
-                    cx.new(|cx| DesignView::new(design, source, store, root, workspace, cx));
+                    cx.new(|cx| DesignView::new(design, source, folder, root, workspace, cx));
                 self.designs.push(source_view);
             }
         }

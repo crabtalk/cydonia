@@ -4,6 +4,7 @@
 use crate::{
     model::{
         host::Answered as _,
+        session::SessionId,
         workspace::{Entry, Member, Opening, Showing},
     },
     view::{
@@ -91,7 +92,10 @@ impl Cydonia {
         minted
             .answered_in(self, window, cx, move |this, record, window, cx| {
                 record?;
-                let member = this.workspace.read(cx).member_of_session(to, cx)?;
+                let member = this
+                    .workspace
+                    .read(cx)
+                    .member_of_session(SessionId::local(to), cx)?;
                 if member != from && this.workspace.read(cx).space_holding(&member).is_some() {
                     this.select_session(to, Opening::Preview, window, cx);
                     return Some(());
@@ -868,7 +872,7 @@ impl Cydonia {
         else {
             return;
         };
-        let dir = match project.store.design_dir(&entry.id) {
+        let dir = match project.root().design_dir(&entry.id) {
             Ok(dir) => dir,
             Err(error) => {
                 self.show_error("Cannot export design".into(), error.to_string(), window, cx);

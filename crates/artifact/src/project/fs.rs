@@ -16,7 +16,10 @@ use crate::{
     design::{self, Artboard, Design},
     document, entry, id,
     kind::Kind,
-    project::{self, Project as _, layout},
+    project::{
+        self, Project as _, layout,
+        root::{BOARDS, DIR, Root, SESSIONS},
+    },
     session::{index, number::Number, record::Record, summary::Summary},
     stamp,
 };
@@ -31,13 +34,7 @@ use std::{
 };
 use url::Url;
 
-/// Everything cydonia holds for a project lives here: its articles, its
-/// sessions, its boards and its database.
-const DIR: &str = ".cydonia";
-
-/// Where a project's boards live, a directory each — see [`super::layout`] —
-/// and what the one board a project used to be allowed was called.
-const BOARDS: &str = "boards";
+/// What the one board a project used to be allowed was called.
 const LEGACY_BOARD: &str = "board.toml";
 
 /// The project's SQL tables.
@@ -53,14 +50,10 @@ const ENTRIES: &str = "entries.db";
 /// kept under; see [`crate::backup`].
 const REPLACED: &str = "v0_1_26";
 
-/// Where a project's sessions live. One file each, so writing one does not
-/// rewrite the rest.
-const SESSIONS: &str = "sessions";
-
 /// A project on this disk.
 #[derive(Clone)]
 pub struct Project {
-    root: PathBuf,
+    root: Root,
     /// The entry registry, opened on the first number asked for and kept
     /// while this value or a clone of it lives. Clones share the one
     /// connection.
@@ -70,7 +63,7 @@ pub struct Project {
 impl Project {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self {
-            root: root.into(),
+            root: Root::new(root),
             registry: Arc::new(Mutex::new(None)),
         }
     }
@@ -82,27 +75,9 @@ impl Project {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let registry = match held.as_mut() {
             Some(registry) => registry,
-            None => held.insert(entry::Registry::open(&self.root)?),
+            None => held.insert(entry::Registry::open(self.path())?),
         };
         act(registry)
-    }
-
-    /// The directory this project is, which is what a session runs in.
-    pub fn root(&self) -> &Path {
-        &self.root
-    }
-
-    /// Where this project's work is kept, whether or not any of it has been
-    /// written yet.
-    pub fn cydonia(&self) -> PathBuf {
-        self.root.join(DIR)
-    }
-
-    /// Media that belongs to the project rather than to one article: what a
-    /// session's messages carry, and the pictures in articles written before
-    /// each held its own `assets/`.
-    pub fn assets(&self) -> PathBuf {
-        self.cydonia().join("assets")
     }
 
     /// The same directory, made if it is not there, and carrying the
@@ -129,7 +104,7 @@ impl Project {
         let state = dir.join(STATE);
         let entries = dir.join(ENTRIES);
         if !state.exists() && entries.exists() {
-            let _ = crate::backup::keep(REPLACED, &self.root, Path::new(ENTRIES));
+            let _ = crate::backup::keep(REPLACED, self.path(), Path::new(ENTRIES));
             match std::fs::rename(&entries, &state) {
                 // Another connection renamed it first.
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
@@ -137,16 +112,6 @@ impl Project {
             }
         }
         Ok(state)
-    }
-
-    fn boards_dir(&self) -> PathBuf {
-        self.cydonia().join(BOARDS)
-    }
-
-    /// The directory a board of this id is in. Derived rather than stored:
-    /// the id is the name, so there is no second copy of it to disagree.
-    pub fn board_dir(&self, id: &str) -> PathBuf {
-        self.boards_dir().join(id)
     }
 
     /// A board as it is on disk, in either layout: its directory, or a flat
@@ -203,7 +168,7 @@ impl Project {
         let Some(mut board) = read_flat_board(&old) else {
             return;
         };
-        let _ = crate::backup::keep(REPLACED, &self.root, Path::new(LEGACY_BOARD));
+        let _ = crate::backup::keep(REPLACED, self.path(), Path::new(LEGACY_BOARD));
         if std::fs::create_dir_all(self.boards_dir()).is_err() {
             return;
         }
@@ -212,7 +177,7 @@ impl Project {
         board.mint_ids();
         self.adopt_assets(&mut board);
         if self.write_board(&mut board).is_ok() {
-            let _ = crate::backup::note_legacy_board(REPLACED, &self.root, &board.id);
+            let _ = crate::backup::note_legacy_board(REPLACED, self.path(), &board.id);
             let _ = std::fs::remove_file(old);
         }
     }
@@ -229,7 +194,7 @@ impl Project {
         };
         let _ = crate::backup::keep(
             REPLACED,
-            &self.root,
+            self.path(),
             &Path::new(BOARDS).join(format!("{id}.toml")),
         );
         board.id = id;
@@ -265,11 +230,6 @@ impl Project {
             board::Page::Card(card) => self.card_dir(board, card),
             board::Page::Description => self.board_dir(board),
         }
-    }
-
-    /// The directory a card is — see [`layout`].
-    pub fn card_dir(&self, board: &str, card: &str) -> PathBuf {
-        self.board_dir(board).join(layout::CARDS).join(card)
     }
 
     /// Copy a card's directory to where it is landing on another board, which
@@ -451,7 +411,7 @@ impl Project {
     /// Every article's `content.md` in this project by the article's id,
     /// unread.
     pub fn article_files(&self) -> Vec<(String, PathBuf)> {
-        let Ok(entries) = std::fs::read_dir(article::dir(&self.root)) else {
+        let Ok(entries) = std::fs::read_dir(article::dir(self.path())) else {
             return Vec::new();
         };
         entries
@@ -486,34 +446,6 @@ impl Project {
         content.is_file().then(|| self.describe(content))
     }
 
-    /// Whether `dir` is the folder of a document filed here: an article's, a
-    /// board's description, or a card's on one of its boards.
-    pub fn files(&self, dir: &Path) -> bool {
-        let Some(parent) = dir.parent() else {
-            return false;
-        };
-        parent == article::dir(&self.root)
-            || parent == self.boards_dir()
-            || (parent.file_name().is_some_and(|name| name == layout::CARDS)
-                && parent.parent().and_then(Path::parent) == Some(self.boards_dir().as_path()))
-    }
-
-    /// Where an entry is on disk: an article's directory, a board's or a
-    /// session's file. `None` for one that is not there, and for a table,
-    /// whose rows are in the project's database.
-    pub fn place(&self, kind: Kind, id: &str) -> Option<PathBuf> {
-        let path = match kind {
-            Kind::Article => self.article_file(id).ok()?.parent()?.to_path_buf(),
-            Kind::Board => self.board_dir(component(id).ok()?),
-            Kind::Canvas => self.canvas_file(id).ok()?.parent()?.to_path_buf(),
-            Kind::Design => self.design_dir(id).ok()?,
-            Kind::Session => self.session_file(component(id).ok()?),
-            Kind::Table => return None,
-            Kind::App => return None,
-        };
-        path.exists().then_some(path)
-    }
-
     pub fn import_canvas(&self, source: &Path) -> Result<Canvas> {
         let mut bundle = canvas_artifact::bundle::Bundle::read(source)?;
         let title = source.file_stem().unwrap_or_default().to_string_lossy();
@@ -523,7 +455,7 @@ impl Project {
                 .join(canvas_artifact::DIR)
                 .join(&canvas.id)
                 .join("assets");
-            bundle.write_assets(&self.root, &relative)?;
+            bundle.write_assets(self.path(), &relative)?;
             canvas.document = bundle.document;
             self.save_canvas(&mut canvas)?;
             Ok(canvas.clone())
@@ -534,10 +466,6 @@ impl Project {
         result
     }
 
-    pub fn design_dir(&self, id: &str) -> Result<PathBuf> {
-        Ok(self.cydonia().join(design::DIR).join(component(id)?))
-    }
-
     /// Make the directory of a new artboard of design `design`, whose file
     /// must be written; answers the artboard's id.
     pub fn reserve_artboard(&self, design: &str) -> super::Result<String> {
@@ -546,14 +474,6 @@ impl Project {
             return Err(crate::error::Error::Stale);
         }
         Ok(reserve_directory(&dir)?)
-    }
-
-    pub fn canvas_file(&self, id: &str) -> Result<PathBuf> {
-        Ok(self
-            .cydonia()
-            .join(canvas_artifact::DIR)
-            .join(component(id)?)
-            .join(canvas_artifact::FILE))
     }
 
     fn entry_files(&self, dir: &str, filename: &str) -> Vec<(String, PathBuf)> {
@@ -609,7 +529,7 @@ impl Project {
 
     /// The `content.md` of an article that is here.
     pub fn article_file(&self, id: &str) -> Result<PathBuf> {
-        let content = article::content(&article::dir(&self.root).join(component(id)?));
+        let content = article::content(&article::dir(self.path()).join(component(id)?));
         anyhow::ensure!(content.is_file(), "no article {id}");
         Ok(content)
     }
@@ -628,18 +548,18 @@ impl Project {
         }
     }
 
-    fn sessions_dir(&self) -> PathBuf {
-        self.cydonia().join(SESSIONS)
-    }
-
-    fn session_file(&self, id: &str) -> PathBuf {
-        self.sessions_dir().join(format!("{id}.json"))
-    }
-
     /// The draft of session `id`: present, it is the draft, empty for none;
     /// absent, the draft is the one in the record.
     fn draft_file(&self, id: &str) -> PathBuf {
         self.sessions_dir().join(format!("{id}.draft"))
+    }
+}
+
+impl std::ops::Deref for Project {
+    type Target = Root;
+
+    fn deref(&self) -> &Root {
+        &self.root
     }
 }
 
@@ -979,7 +899,7 @@ impl super::Project for Project {
     }
 
     fn articles(&self) -> Vec<Article> {
-        let Ok(entries) = std::fs::read_dir(article::dir(&self.root)) else {
+        let Ok(entries) = std::fs::read_dir(article::dir(self.path())) else {
             return Vec::new();
         };
         let mut found: Vec<Article> = entries
@@ -999,7 +919,7 @@ impl super::Project for Project {
     }
 
     fn create_article(&self, markdown: &str) -> super::Result<Article> {
-        let dir = article::init(&self.root)?;
+        let dir = article::init(self.path())?;
         let landing = article::free(&dir, stamp::now());
         let content = article::content(&landing);
         crate::fs::save(&content, markdown)?;
@@ -1069,8 +989,8 @@ impl super::Project for Project {
         // The prefix every event is matched against, resolved once. FSEvents
         // reports the real path, so a project reached through a symlink would
         // never match the prefix it was armed with.
-        let dir = std::fs::canonicalize(&self.root)
-            .unwrap_or_else(|_| self.root.clone())
+        let dir = std::fs::canonicalize(self.path())
+            .unwrap_or_else(|_| self.path().to_path_buf())
             .join(DIR);
         let mut watcher =
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
@@ -1096,7 +1016,7 @@ impl super::Project for Project {
         match watcher.watch(&self.cydonia(), RecursiveMode::Recursive) {
             Ok(()) => Some(super::Watching::new(true, watcher)),
             Err(_) => watcher
-                .watch(&self.root, RecursiveMode::NonRecursive)
+                .watch(self.path(), RecursiveMode::NonRecursive)
                 .ok()
                 .map(|()| super::Watching::new(false, watcher)),
         }

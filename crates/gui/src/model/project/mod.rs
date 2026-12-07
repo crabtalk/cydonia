@@ -1,28 +1,34 @@
 //! A project: a directory, the sessions running in it, its boards and its
 //! articles.
 //!
-//! Named by its [`ProjectId`] inside the app. Its path is what every session
-//! in it is spawned with as its `cwd`, and what [`crate::model::state`]
-//! persists.
+//! Named by its [`ProjectId`] inside the app, by its machine and its path.
+//! Its path is what every session in it is spawned with as its `cwd`, and, on
+//! this machine, what [`crate::model::state`] persists.
 
 use crate::model::{
     article::Article,
     canvas::Canvas,
     host::Host,
-    session::ChatSession,
+    session::{ChatSession, SessionId},
     table::Table,
     workspace::{Entry, Showing},
 };
 use artifact::{
-    board::Board, canvas::Canvas as CanvasRecord, design::Design, kind::Kind, project::fs::Touched,
-    session::number::Number, table::Table as TableRecord, text,
+    board::Board,
+    canvas::Canvas as CanvasRecord,
+    design::Design,
+    kind::Kind,
+    project::{Root, fs::Touched},
+    session::number::Number,
+    table::Table as TableRecord,
+    text,
 };
 use bezel::gpui::{App, AppContext as _, Entity};
 use protocol::{articles, boards, canvases, designs, sessions};
 use std::{collections::HashMap, path::PathBuf};
 
 mod id;
-pub use id::{ProjectId, ProjectIds};
+pub use id::{Machine, ProjectId, ProjectIds};
 
 /// What every entry has, whatever its kind. `touched` is in milliseconds.
 #[derive(PartialEq)]
@@ -68,13 +74,13 @@ impl HeldBoard {
 /// which every view drawing any of it observes.
 #[derive(Clone)]
 pub struct HeldSession {
-    pub id: u64,
+    pub id: SessionId,
     pub chat: Entity<ChatSession>,
 }
 
 impl HeldSession {
     /// Hold session `id`, as the window shows it.
-    pub fn show(id: u64, cx: &mut App) -> Option<Self> {
+    pub fn show(id: SessionId, cx: &mut App) -> Option<Self> {
         let chat = Host::show(cx, id)?;
         Some(Self { id, chat })
     }
@@ -90,7 +96,7 @@ impl HeldSession {
         let id = Host::local(cx, |runtime| {
             sessions::Handler::restore(runtime, cwd, entry, stored, identity)
         });
-        Self::show(id, cx)
+        Self::show(SessionId::local(id), cx)
     }
 }
 
@@ -218,8 +224,6 @@ pub struct Project {
     pub path: PathBuf,
     /// What the sidebar and the tabs call it — [`protocol::project::Project`].
     pub name: String,
-    /// The runtime's store for it — [`runtime::Runtime::store`].
-    pub store: artifact::project::fs::Project,
     pub sessions: Vec<HeldSession>,
     pub active: Option<u64>,
     pub boards: Vec<HeldBoard>,
@@ -242,13 +246,8 @@ pub struct Project {
 }
 
 impl Project {
-    /// The window's hold on `project`, which the runtime opened with `store`,
-    /// its tables not yet listed.
-    pub fn new(
-        id: ProjectId,
-        project: protocol::project::Project,
-        store: artifact::project::fs::Project,
-    ) -> Self {
+    /// The window's hold on `project`, its tables not yet listed.
+    pub fn new(id: ProjectId, project: protocol::project::Project) -> Self {
         let protocol::project::Project { path, name } = project;
         Self {
             id,
@@ -260,7 +259,6 @@ impl Project {
             design: None,
             path,
             name,
-            store,
             sessions: Vec::new(),
             active: None,
             board: None,
@@ -270,6 +268,11 @@ impl Project {
             expanded: true,
             label: None,
         }
+    }
+
+    /// Where its entries are under its directory, on its machine.
+    pub fn root(&self) -> Root {
+        Root::new(self.path.clone())
     }
 
     /// The board whose key is `key`, matched as a handle matches it.
@@ -380,7 +383,7 @@ impl Project {
     pub fn session_entity(&self, id: u64) -> Option<&Entity<ChatSession>> {
         self.sessions
             .iter()
-            .find(|held| held.id == id)
+            .find(|held| held.id.id == id)
             .map(|held| &held.chat)
     }
 
@@ -598,7 +601,7 @@ impl Project {
     /// Where the entry `showing` names is listed among its kind.
     pub fn ix_of(&self, showing: &Showing) -> Option<usize> {
         match showing {
-            Showing::Session(id) => self.sessions.iter().position(|held| held.id == *id),
+            Showing::Session(id) => self.sessions.iter().position(|held| held.id.id == *id),
             Showing::Board(id) => self.board_ix(id),
             Showing::Article(id) => self.article_ix(id),
             Showing::Table(key) => self.table_ix(key),

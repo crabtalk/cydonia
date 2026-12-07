@@ -67,9 +67,8 @@ fn a_clicked_session_link_reaches_the_handler_with_the_session_folder(
         workspace.update(cx, |workspace, cx| {
             let cwd = PathBuf::from("/work/project");
             let mut project = Project::new(
-                workspace.intern(&cwd),
+                workspace.intern(crate::model::project::Machine::Local, &cwd),
                 protocol::project::Project::new(cwd.clone()),
-                artifact::project::fs::Project::new(&cwd),
             );
             let record = serde_json::from_value(serde_json::json!({
                 "id": "test", "agent": "test", "title": "", "name": null,

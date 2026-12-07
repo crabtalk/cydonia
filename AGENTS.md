@@ -235,20 +235,25 @@ Rules:
   with `host::Answered`, never from a value returned in place. A call made
   while drawing is `Host::call_soon`. `Host::local` runs what no service
   carries on this machine's runtime: its settings, the agents' offers, apps,
-  the tools, a project's store and the session state a window shows.
+  the tools and the session state a window shows.
 - `Host::call` updates the `ChatSession` of every session its call changed. It
   is never called while one of those is being updated.
 - Which projects are open, their stores, the numbers their entries are given
   and the labels they carry are the runtime's, behind
   `protocol::projects::Handler`. The `Workspace` makes those calls through
   `Workspace::call` and builds, drops and labels its `Project`s from
-  the events they make, and from those a poll leaves (`Host::on_projects`). A
-  `Project`'s `store` is the runtime's. Opening a project holds its filed
+  the events they make, and from those a poll leaves (`Host::on_projects`).
+  Opening a project holds its filed
   sessions, idle, on the desktop and on `cydonia-server` alike. Each of
   those, and a session the runtime opens for the MCP tools on the agent it
   picks, is announced as `project::Event::SessionHeld`, and the window shows
   it in its project; a terminal run's start answers once a window has run
   it.
+- The window names a project by its machine and path (`project::ProjectIds`,
+  `project::Machine`) and a session by its machine and id
+  (`session::SessionId`). Where an entry is under its project's directory is
+  `artifact::project::Root`'s, on the project's machine. `state.toml` and the
+  spaces keep nothing of a project on another machine.
 - The runtime watches each open project's `.cydonia/` (`runtime::watch`), on
   the desktop and on `cydonia-server` alike, and reads the articles, boards,
   canvases and designs a change there names again on its writer. Each run of

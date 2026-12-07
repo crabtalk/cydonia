@@ -4,7 +4,7 @@
 use crate::{
     model::{
         host::{Answered as _, Host},
-        session::ChatSession,
+        session::{ChatSession, SessionId},
         settings::Settings,
         state::State,
         workspace::{ExportFailed, Member, Opening, Reloaded, Showing, Slot, Workspace},
@@ -1448,7 +1448,7 @@ impl Cydonia {
         let member = self.workspace.update(cx, |workspace, cx| {
             workspace.select_session(id, cx);
             workspace.mint_record(id, cx).detach();
-            workspace.member_of_session(id, cx)
+            workspace.member_of_session(SessionId::local(id), cx)
         });
         let Some(member) = member else {
             return;

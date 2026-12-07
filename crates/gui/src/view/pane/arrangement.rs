@@ -7,6 +7,7 @@
 use crate::{
     model::{
         host::Answered as _,
+        session::SessionId,
         workspace::{Member, Opening, Space},
     },
     view::{
@@ -494,7 +495,7 @@ impl Cydonia {
                     cx,
                     move |workspace, record, cx| {
                         record?;
-                        workspace.member_of_session(id, cx)
+                        workspace.member_of_session(SessionId::local(id), cx)
                     },
                 )
             })

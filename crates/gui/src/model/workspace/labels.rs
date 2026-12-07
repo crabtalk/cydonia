@@ -5,6 +5,7 @@
 
 use crate::model::{
     host::Host,
+    session::SessionId,
     workspace::{Showing, Workspace},
 };
 use bezel::gpui::{App, Context};
@@ -97,7 +98,7 @@ impl Workspace {
         let Some(id) = self.session_by_key(record, cx).map(|chat| chat.id) else {
             return;
         };
-        let Some(project) = self.project_of(id) else {
+        let Some(project) = self.project_of(SessionId::local(id)) else {
             return;
         };
         self.set_labels(project, &Showing::Session(id), labels, cx);
@@ -111,7 +112,7 @@ impl Workspace {
             out.extend(
                 open.sessions
                     .iter()
-                    .map(|chat| (at, Showing::Session(chat.id))),
+                    .map(|held| (at, Showing::Session(held.id.id))),
             );
             out.extend(
                 open.articles

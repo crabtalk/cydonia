@@ -8,7 +8,7 @@
 //! built the page: a tab whose panel is not on screen has none.
 
 use crate::{
-    model::{host::Host, media::Png as _, settings::Browsing, workspace::Entry},
+    model::{host::Host, media::Png as _, project::Machine, settings::Browsing, workspace::Entry},
     view::{
         component::{browser::Browser, panel::Panel},
         design::preview::{self, LiveArtboard},
@@ -217,7 +217,7 @@ impl Cydonia {
     ) -> Result<Entity<crate::view::canvas::web::Page>, String> {
         let project = self
             .workspace
-            .update(cx, |workspace, _| workspace.intern(project));
+            .update(cx, |workspace, _| workspace.intern(Machine::Local, project));
         for leaf in self.shown_tabs(cx) {
             if let Some(view) = leaf.read(cx).canvas_shown(cx) {
                 let view = view.read(cx);
@@ -260,14 +260,13 @@ impl Cydonia {
     ) -> Result<(LiveArtboard, bool), String> {
         let project = self
             .workspace
-            .update(cx, |workspace, _| workspace.intern(project));
-        let store = self
+            .update(cx, |workspace, _| workspace.intern(Machine::Local, project));
+        let root = self
             .workspace
             .read(cx)
             .project(project)
             .ok_or("design project is closed")?
-            .store
-            .clone();
+            .root();
         let entry = Entry {
             project,
             kind: Kind::Design,
@@ -296,7 +295,7 @@ impl Cydonia {
                 }
             }
         }
-        let folder = store
+        let folder = root
             .place(Kind::Design, id)
             .ok_or("design directory is unavailable")?;
         let live = preview::open(&folder, artboard, design.viewport, false, window, cx)?;
@@ -314,7 +313,7 @@ impl Cydonia {
     ) -> Option<Entity<Panel>> {
         let id = self
             .workspace
-            .update(cx, |workspace, _| workspace.intern(path));
+            .update(cx, |workspace, _| workspace.intern(Machine::Local, path));
         let project = self.workspace.read(cx).project(id)?.path.clone();
         let cwd = if self
             .workspace

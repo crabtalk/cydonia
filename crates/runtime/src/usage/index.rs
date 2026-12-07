@@ -45,7 +45,7 @@ impl Index {
         connection.execute_batch(DDL)?;
         Ok(Self {
             connection,
-            project: settled(project.root()),
+            project: settled(project.path()),
         })
     }
 

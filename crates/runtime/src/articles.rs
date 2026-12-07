@@ -220,7 +220,7 @@ impl Kept for Held {
     }
 
     fn read_all(store: &fs::Project) -> Vec<Self> {
-        migrate(store.root());
+        migrate(store.path());
         store
             .articles()
             .into_iter()
@@ -393,7 +393,7 @@ impl Articles {
                 .unwrap_or_else(PoisonError::into_inner)
                 .push(Covered {
                     number,
-                    root: store.root().to_path_buf(),
+                    root: store.path().to_path_buf(),
                     id,
                     cover,
                 });

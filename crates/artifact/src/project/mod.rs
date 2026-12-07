@@ -17,11 +17,13 @@ use crate::{
     kind::Kind,
     session::{number::Number, record::Record, summary::Summary},
 };
+pub use root::Root;
 use sha2::{Digest as _, Sha256};
 use std::path::PathBuf;
 
 pub mod fs;
 pub mod layout;
+mod root;
 
 /// What a [`Project`] answers a write or a lookup with.
 pub type Result<T> = std::result::Result<T, crate::error::Error>;
