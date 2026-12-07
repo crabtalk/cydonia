@@ -11,7 +11,7 @@ use crate::{
         language::Grammars as _,
         project::ProjectId,
         session::ChatSession,
-        workspace::{Entry, Member, Opening, Workspace},
+        workspace::{BoardRefused, Entry, Member, Opening, Workspace},
     },
     view::{
         kit::{
@@ -837,6 +837,7 @@ pub(crate) struct BoardView {
     /// The open card's blocker picker.
     blockers: blockers::Blockers,
     _name: gpui::Subscription,
+    _refused: gpui::Subscription,
 }
 
 /// The session that last held a card, while it is still open.
@@ -1398,6 +1399,9 @@ impl BoardView {
             }
             cx.notify();
         });
+        let refused = cx.subscribe(&workspace, |this, _, refused: &BoardRefused, cx| {
+            this.refused(refused, cx);
+        });
         Self {
             board,
             pane,
@@ -1420,6 +1424,7 @@ impl BoardView {
             watch: Watch::default(),
             blockers: blockers::Blockers::default(),
             _name: name,
+            _refused: refused,
         }
     }
 
@@ -1608,6 +1613,37 @@ impl BoardView {
                 }
                 Err(error) => draft.error = Some(error),
             }
+        }
+        cx.notify();
+    }
+
+    /// Mark every draft of this board whose text the board, as the refusing
+    /// writer left it, does not hold as not saved.
+    fn refused(&mut self, refused: &BoardRefused, cx: &mut Context<Self>) {
+        if refused.project != self.board.project || refused.board != self.board.id {
+            return;
+        }
+        let Some((project, at)) = self.located(cx) else {
+            return;
+        };
+        let held: Vec<Option<String>> = {
+            let workspace = self.workspace.read(cx);
+            let Some(board) = workspace.board_in(project, at, cx) else {
+                return;
+            };
+            self.drafts
+                .iter()
+                .map(|draft| board.page_text(&draft.page).map(str::to_owned))
+                .collect()
+        };
+        for (draft, held) in self.drafts.iter_mut().zip(held) {
+            if held.as_deref() == Some(draft.editor.read(cx).source().as_str()) {
+                continue;
+            }
+            draft.error = Some(match draft.page {
+                Page::Card(_) => "The card was changed elsewhere and your draft was not saved. Copy your draft before cancelling to reload it.",
+                Page::Description => "The description was changed elsewhere and your draft was not saved. Copy your draft before cancelling to reload it.",
+            }.into());
         }
         cx.notify();
     }

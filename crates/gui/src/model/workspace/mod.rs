@@ -20,7 +20,7 @@ use crate::{
         skills::Skills,
         state::{self, State},
         update,
-        watch::{self, Watch},
+        watch::Watch,
     },
 };
 use artifact::board::Board;
@@ -39,6 +39,7 @@ use runtime::{
     Runtime,
     identity::{self, Identity},
     settings::Mcp,
+    watch,
 };
 use skills::Harness;
 use std::{
@@ -80,7 +81,7 @@ const RECENT_COMMANDS: usize = 20;
 const SENT_COMMANDS: usize = 5;
 
 /// A project was re-read off disk and something a pane was showing has been
-/// replaced — see [`crate::model::watch`].
+/// replaced — see [`runtime::watch`].
 ///
 /// What a view holds *about* an entry rather than the entry itself has to be
 /// let go of here: a card's position is not that card's any more, and the
@@ -90,6 +91,13 @@ pub struct Reloaded;
 /// A table's export failed, saying why.
 pub struct ExportFailed {
     pub error: String,
+}
+
+/// A write to a board, a card's draft among them, did not land over another
+/// writer's change and was dropped; the board is as that writer left it.
+pub struct BoardRefused {
+    pub project: ProjectId,
+    pub board: String,
 }
 
 /// The performance section's figures: what is in memory right now.
@@ -192,7 +200,7 @@ pub struct Workspace {
     /// Every app on this machine, by id — see [`apps`].
     pub apps: Vec<crate::model::apps::HeldApp>,
     /// The watch on the apps' records and loaded folders.
-    apps_watch: Option<crate::model::watch::Watch>,
+    apps_watch: Option<Watch>,
     /// What the configured agents' skills were last scanned as.
     pub skills: Entity<Skills>,
 }
@@ -243,7 +251,11 @@ impl Workspace {
         });
         crate::model::typography::set_terminal_size(look.mono_font_size, cx);
         crate::model::typography::set_file_size(look.mono_font_size, cx);
-        Host::install(Runtime::load(), cx);
+        let runtime = Runtime::load();
+        // gpui's test scheduler fails a test woken from another thread.
+        #[cfg(test)]
+        let runtime = runtime.without_watches();
+        Host::install(runtime, cx);
         let mut this = Self {
             settings,
             projects: Vec::new(),
@@ -882,17 +894,16 @@ impl Workspace {
     }
 
     /// Move the watch's bounce. Written through to `settings.toml` first, for
-    /// the reason [`Self::set_feature`] is, and clamped on the way in for
-    /// the reason [`crate::model::watch::bounce`] clamps on the way out.
+    /// the reason [`Self::set_feature`] is, and clamped on the way in.
     ///
-    /// Nothing is re-armed. The pump reads the interval on each pass, so the
-    /// next event to land uses whatever this leaves behind.
+    /// Nothing is re-armed: every watch reads the interval on each pass.
     pub fn set_watch_bounce(&mut self, ms: u64, cx: &mut Context<Self>) {
         let ms = ms.clamp(watch::BOUNCE_RANGE.0, watch::BOUNCE_RANGE.1);
         if settings::set_watch_bounce(ms).is_err() {
             return;
         }
         self.settings.watch_bounce = ms;
+        Host::run(cx, |runtime| runtime.set_watch_bounce(ms));
         cx.notify();
     }
 
@@ -1128,6 +1139,8 @@ impl Workspace {
 impl EventEmitter<Reloaded> for Workspace {}
 
 impl EventEmitter<ExportFailed> for Workspace {}
+
+impl EventEmitter<BoardRefused> for Workspace {}
 
 /// Point one session's entry at the file's copy of the agent it names.
 ///

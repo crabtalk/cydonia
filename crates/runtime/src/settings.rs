@@ -1,7 +1,7 @@
 //! This machine's `settings.toml`, in its config directory: the parts the
 //! runtime reads, and the edits every writer of the file makes through.
 
-use crate::config;
+use crate::{config, watch};
 use anyhow::{Context as _, Result};
 use artifact::board::View;
 use cydonia_acp::agents::program::Program;
@@ -84,6 +84,7 @@ pub(crate) struct File {
     browser: BrowserTable,
     features: Features,
     appearance: Appearance,
+    watch_bounce: Option<u64>,
 }
 
 /// The file's `[[agents]]`, read apart so an entry that does not read leaves
@@ -201,6 +202,11 @@ impl File {
 
     pub(crate) fn board_view(&self) -> View {
         self.appearance.board_view
+    }
+
+    /// The watches' bounce, in milliseconds.
+    pub(crate) fn watch_bounce(&self) -> u64 {
+        self.watch_bounce.unwrap_or(watch::BOUNCE)
     }
 }
 

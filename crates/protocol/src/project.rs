@@ -49,6 +49,13 @@ pub enum Event {
         project: PathBuf,
         session: u64,
     },
+    /// What a watch saw change under the project's `.cydonia/`, relative to
+    /// it, once the directory went quiet; an empty path names everything.
+    /// The runtime has read its boards, canvases and designs there again.
+    Changed {
+        project: PathBuf,
+        paths: Vec<PathBuf>,
+    },
 }
 
 /// A label taken off every entry carrying it, and `to` put on in its place.

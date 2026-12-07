@@ -99,7 +99,6 @@ impl Workspace {
                 self.projects.push(Project::new(id, project, store, cx));
                 let ix = self.projects.len() - 1;
                 self.restore_sessions(ix, cx);
-                self.watch_project(ix, cx);
                 cx.notify();
             }
             project::Event::Closed(path) => {
@@ -143,6 +142,10 @@ impl Workspace {
                 self.projects[ix].sessions.push(held);
                 self.prune_archived_for(Some(Kind::Session), cx);
                 cx.notify();
+            }
+            project::Event::Changed { project, paths } => {
+                let project = self.ids.intern(&project);
+                self.reload_changed_project(project, Some(&paths), cx);
             }
         }
     }
@@ -374,34 +377,17 @@ impl Workspace {
         self.active.and_then(|ix| self.projects.get(ix))
     }
 
-    // ── watching ─────────────────────────────────────────────────────
+    // ── re-reading ───────────────────────────────────────────────────
 
-    /// Put a watch on the project at `ix`, so what an agent writes into it
-    /// shows up without anyone asking for it. Every way of opening a project
-    /// arrives here, and closing one drops the watch with the project.
-    pub(super) fn watch_project(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let Some((path, id)) = self
-            .projects
-            .get(ix)
-            .map(|open| (open.path.clone(), open.id))
-        else {
-            return;
-        };
-        let watch = Watch::open(path, id, cx);
-        if let Some(project) = self.projects.get_mut(ix) {
-            project.watch = Some(watch);
-        }
-    }
-
-    /// Re-read one project off disk and reconcile it. Addressed by id rather
-    /// than by index because the watch that calls this outlives any index it
-    /// could have been armed with — the rail is reorderable, and closing a
-    /// project shifts every one after it.
+    /// Re-read one project off disk and reconcile it.
     pub fn reload_project(&mut self, project: ProjectId, cx: &mut Context<Self>) {
         self.reload_changed_project(project, None, cx);
     }
 
-    pub fn reload_changed_project(
+    /// Re-read what `paths` name of what the window reads itself in one
+    /// project, as [`project::Event::Changed`] lists them, and reconcile it;
+    /// everything for `None`.
+    fn reload_changed_project(
         &mut self,
         project: ProjectId,
         paths: Option<&[PathBuf]>,
@@ -411,8 +397,14 @@ impl Workspace {
             return;
         };
         let before: Vec<_> = self.projects[ix].entries(cx).collect();
-        let shown = self.shown_designs();
-        if self.projects[ix].reload(paths, &shown, cx) {
+        let moved = match paths {
+            Some(paths) => self.projects[ix].changed(paths, cx),
+            None => {
+                let shown = self.shown_designs();
+                self.projects[ix].reload(&shown, cx)
+            }
+        };
+        if moved {
             cx.emit(Reloaded);
         }
         self.prune_archived(cx);
@@ -440,7 +432,7 @@ impl Workspace {
         let mut moved = false;
         let shown = self.shown_designs();
         for ix in 0..self.projects.len() {
-            moved |= self.projects[ix].reload(None, &shown, cx);
+            moved |= self.projects[ix].reload(&shown, cx);
         }
         if moved {
             cx.emit(Reloaded);

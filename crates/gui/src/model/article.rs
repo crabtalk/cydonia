@@ -561,7 +561,7 @@ impl Article {
         self.stale = false;
     }
 
-    /// Take what a re-read of the project found — see [`crate::model::watch`].
+    /// Take what a re-read of the project found — see [`runtime::watch`].
     ///
     /// The file wins, except where the document is open with edits that have
     /// not been written. There the buffer stands and the pane is told the file

@@ -217,6 +217,11 @@ Rules:
   MCP tools, on the agent it picks, is announced as
   `project::Event::SessionStarted`, and the window shows it in its project; a
   terminal run's start answers once a window has run it.
+- The runtime watches each open project's `.cydonia/` (`runtime::watch`), on
+  the desktop and on `cydonia-server` alike, and reads the boards, canvases
+  and designs a change there names again on its writer. Each run of changes
+  is announced as `project::Event::Changed`, on which the window reads its
+  articles and tables again.
 - Tables are the runtime's, behind `protocol::tables::Handler`: their SQLite
   stores, one per project, every edit and their exports. A `model::table::Table`
   holds a record and the pages read so far; an edit goes through
@@ -233,8 +238,10 @@ Rules:
   makes through `Workspace::run_projects`; a `HeldBoard` changes only on the
   `protocol::board::Event`s they make, and on those a poll leaves. The runtime
   saves boards on its writer, and a save over another writer's makes its edit
-  again on the board as disk holds it, arriving as an event. A card's pictures
-  and the project's shared assets are files the window reads.
+  again on the board as disk holds it, arriving as an event. An edit that does
+  not apply there, a card's draft over another writer's text among them, is
+  dropped and arrives as `board::Event::Refused`, which the window shows. A
+  card's pictures and the project's shared assets are files the window reads.
 - What a project's directory holds beyond `.cydonia/` is the runtime's to
   read, behind `protocol::files::Handler`: a repository's status and a
   change's patch (`runtime::git`), a file tree, the skills the agents read and

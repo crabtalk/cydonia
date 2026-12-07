@@ -4,8 +4,9 @@
 //! A write changes the entry in memory, sealed with the versions its files will
 //! have, puts a [`Note`] in the outbox and is saved on the writer — see
 //! [`disk`]. A project not open is read off disk the first time a call names
-//! it, once the writes asked for before have landed, and kept until
-//! [`Shelves::forget_closed`].
+//! it, and kept until [`Shelves::forget_closed`]. A shelf with work queued on
+//! the writer is kept until that work lands. Nothing here waits for the
+//! writer.
 
 use crate::shelves::disk::{Disk, Landed};
 use artifact::{error::Error, project::fs, stamp};
@@ -87,6 +88,8 @@ struct Shelf<T> {
     held: Vec<Live<T>>,
     /// How many entries were made or removed here.
     seq: u64,
+    /// The jobs queued on the writer for it and not yet landed.
+    queued: u32,
 }
 
 struct Live<T> {
@@ -107,6 +110,7 @@ impl<T: Kept> Shelf<T> {
                 .collect(),
             store,
             seq: 0,
+            queued: 0,
         }
     }
 
@@ -128,28 +132,42 @@ impl<T: Kept> Shelves<T> {
         }
     }
 
-    /// Hold the entries of the project opened at `path`, read now, and list
-    /// them.
+    /// Hold the entries of the project opened at `path` and list them: read
+    /// now where no shelf is held for it, otherwise as held and read again
+    /// once the writes asked for before have landed.
     pub(crate) fn open(&mut self, path: &Path, store: fs::Project) {
-        self.close(path);
-        self.disk.settle();
-        let shelf = Shelf::new(path, store, true);
+        let s = match self.find(path) {
+            Some(s) => {
+                let shelf = &mut self.shelves[s];
+                shelf.path = path.to_path_buf();
+                shelf.store = store;
+                shelf.open = true;
+                self.reload(path, Box::new(|store| (None, T::read_all(store))));
+                s
+            }
+            None => {
+                self.shelves.push(Shelf::new(path, store, true));
+                self.shelves.len() - 1
+            }
+        };
+        let shelf = &self.shelves[s];
         self.notes
             .push(Note::Listed(shelf.path.clone(), shelf.records()));
-        self.shelves.push(shelf);
     }
 
-    /// Let the entries of the project opened at `path` go.
+    /// Let the entries of the project opened at `path` go, once nothing is
+    /// queued for it.
     pub(crate) fn close(&mut self, path: &Path) {
         if let Some(ix) = self.find(path) {
-            self.shelves.remove(ix);
+            self.shelves[ix].open = false;
         }
+        self.forget_closed();
     }
 
-    /// Let the entries of every project not open go, to be read again off
-    /// disk when next named.
+    /// Let the entries of every project not open and with nothing queued
+    /// go, to be read again off disk when next named.
     pub(crate) fn forget_closed(&mut self) {
-        self.shelves.retain(|shelf| shelf.open);
+        self.shelves.retain(|shelf| shelf.open || shelf.queued > 0);
     }
 
     /// The notes made since the last take, in the order they were made.
@@ -175,6 +193,10 @@ impl<T: Kept> Shelves<T> {
     /// Take what the writer left.
     pub(crate) fn land(&mut self) {
         for landed in self.disk.take() {
+            if let Some(s) = self.find(landed.root()) {
+                let shelf = &mut self.shelves[s];
+                shelf.queued = shelf.queued.saturating_sub(1);
+            }
             match landed {
                 Landed::Saved { root, id } => {
                     if let Some((_, live)) = self.live(&root, &id) {
@@ -217,6 +239,7 @@ impl<T: Kept> Shelves<T> {
                     records,
                     seq,
                 } => self.read(&root, ids, records, seq),
+                Landed::Removed { .. } => {}
                 Landed::Made { root, ticket, made } => {
                     let path = match self.find(&root) {
                         Some(s) => {
@@ -315,7 +338,6 @@ impl<T: Kept> Shelves<T> {
         if !path.is_dir() {
             return Err(format!("no directory at {}", path.display()));
         }
-        self.disk.settle();
         self.shelves
             .push(Shelf::new(path, fs::Project::new(path), false));
         Ok(self.shelves.len() - 1)
@@ -389,7 +411,8 @@ impl<T: Kept> Shelves<T> {
     pub(crate) fn make(&mut self, path: &Path, ticket: u64, maker: Maker<T>) {
         match self.shelf(path) {
             Ok(s) => {
-                let shelf = &self.shelves[s];
+                let shelf = &mut self.shelves[s];
+                shelf.queued += 1;
                 self.disk
                     .make(shelf.store.clone(), shelf.path.clone(), ticket, maker);
             }
@@ -427,6 +450,7 @@ impl<T: Kept> Shelves<T> {
         saved.rebase(&live.record);
         live.record = next.clone();
         live.pending += 1;
+        shelf.queued += 1;
         let edit: Option<Edit<T>> = remake.then(|| Arc::new(edit) as Edit<T>);
         self.disk
             .save(shelf.store.clone(), shelf.path.clone(), saved, edit);
@@ -468,7 +492,9 @@ impl<T: Kept> Shelves<T> {
             return false;
         }
         shelf.seq += 1;
-        self.disk.remove(shelf.store.clone(), id.to_owned());
+        shelf.queued += 1;
+        self.disk
+            .remove(shelf.store.clone(), shelf.path.clone(), id.to_owned());
         if shelf.open {
             self.notes
                 .push(Note::Removed(shelf.path.clone(), id.to_owned()));
@@ -487,7 +513,8 @@ impl<T: Kept> Shelves<T> {
         let Some(s) = self.find(path) else {
             return;
         };
-        let shelf = &self.shelves[s];
+        let shelf = &mut self.shelves[s];
+        shelf.queued += 1;
         self.disk
             .read(shelf.store.clone(), shelf.path.clone(), shelf.seq, reader);
     }

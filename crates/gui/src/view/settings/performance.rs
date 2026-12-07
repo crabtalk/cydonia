@@ -7,7 +7,7 @@
 //! an instrument you can watch, an inventory belongs on a page you open.
 
 use crate::{
-    model::{watch, workspace::Resident},
+    model::workspace::Resident,
     view::settings::{self, SettingsWindow, Switch, group, labelled},
 };
 use bezel::{
@@ -15,6 +15,7 @@ use bezel::{
     theme::{TextStyle, Theme, Typeset},
     ui::widgets::{Controls, Scaffolding},
 };
+use runtime::watch;
 
 /// The watch delays the row offers, named for what they buy rather than for
 /// what they are. The middle one is [`watch::BOUNCE`], which is what a file
@@ -62,8 +63,8 @@ impl SettingsWindow {
         )
     }
 
-    /// How long a project's `.cydonia/` has to go quiet before the watch
-    /// re-reads it — see [`crate::model::watch`].
+    /// How long after a change in a watched directory it is read again — see
+    /// [`runtime::watch`].
     ///
     /// A segmented control rather than a field: the useful values are three,
     /// and what they are worth saying is what they cost, not what they are.

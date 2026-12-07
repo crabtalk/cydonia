@@ -25,7 +25,7 @@ pub(crate) struct Open {
     pub(crate) project: Project,
     /// The directory as the filesystem resolves it, read once on open.
     settled: PathBuf,
-    store: fs::Project,
+    pub(crate) store: fs::Project,
 }
 
 impl Runtime {
@@ -95,6 +95,7 @@ impl Handler for Runtime {
             project: project.clone(),
         });
         self.emit_project(Event::Opened(project.clone()));
+        self.watches.watch(project.path.clone(), &store);
         self.boards().open(&project.path, store.clone());
         self.canvases().open(&project.path, store.clone());
         self.designs().open(&project.path, store);
@@ -106,6 +107,7 @@ impl Handler for Runtime {
             return;
         };
         let open = self.projects.remove(ix);
+        self.watches.unwatch(&open.project.path);
         self.tables.forget(&open.project.path);
         self.boards().close(&open.project.path);
         self.canvases().close(&open.project.path);

@@ -111,6 +111,16 @@ impl Designs {
         self.0.relabel(relabel);
     }
 
+    /// The designs of the project at `path` held with their artboards'
+    /// revisions.
+    pub(crate) fn shown(&self, path: &Path) -> Vec<String> {
+        self.0.held(path).map_or_else(Vec::new, |(_, held)| {
+            held.filter(|design| design.revisions_loaded)
+                .map(|design| design.id.clone())
+                .collect()
+        })
+    }
+
     /// The events made since the last take, in the order they were made.
     pub(crate) fn take_events(&mut self) -> Vec<Event> {
         self.0

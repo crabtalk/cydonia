@@ -67,6 +67,12 @@ pub enum Event {
         project: PathBuf,
         board: Held,
     },
+    /// A write that did not land on the board as another writer left it on
+    /// disk, and was dropped: the board as disk holds it.
+    Refused {
+        project: PathBuf,
+        board: Held,
+    },
     Removed {
         project: PathBuf,
         board: String,

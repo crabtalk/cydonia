@@ -13,7 +13,6 @@ use crate::{
         host::Host,
         session::ChatSession,
         table::Table,
-        watch::Watch,
         workspace::{Entry, Showing, Workspace},
     },
 };
@@ -27,7 +26,7 @@ use protocol::{
     tables::Handler as _,
 };
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::HashMap,
     path::{Path, PathBuf},
 };
 
@@ -143,51 +142,29 @@ impl HeldTable {
     }
 }
 
-/// Which kinds a run of watched paths names, each read again whole except
-/// boards, which are read by id where the paths name them.
+/// Which of what the window reads itself a run of changed paths names.
 struct Reread {
     articles: bool,
-    canvases: bool,
-    designs: bool,
     data: bool,
-    /// `Some(None)` reads every board.
-    boards: Option<Option<BTreeSet<String>>>,
 }
 
 impl Reread {
-    fn of(paths: Option<&[PathBuf]>) -> Self {
+    fn of(paths: &[PathBuf]) -> Self {
         let mut reread = Self {
             articles: false,
-            canvases: false,
-            designs: false,
             data: false,
-            boards: None,
-        };
-        let everything = Self {
-            articles: true,
-            canvases: true,
-            designs: true,
-            data: true,
-            boards: Some(None),
-        };
-        let Some(paths) = paths else {
-            return everything;
         };
         for path in paths {
             match Touched::of(path) {
                 Touched::Articles => reread.articles = true,
-                Touched::Canvases => reread.canvases = true,
-                Touched::Designs => reread.designs = true,
                 Touched::Data => reread.data = true,
-                Touched::Boards => reread.boards = Some(None),
-                Touched::Board(id) => match &mut reread.boards {
-                    Some(Some(ids)) => {
-                        ids.insert(id);
-                    }
-                    Some(None) => {}
-                    None => reread.boards = Some(Some(BTreeSet::from([id]))),
-                },
-                Touched::Everything => return everything,
+                Touched::Everything => {
+                    return Self {
+                        articles: true,
+                        data: true,
+                    };
+                }
+                Touched::Board(_) | Touched::Boards | Touched::Canvases | Touched::Designs => {}
             }
         }
         reread
@@ -220,9 +197,6 @@ pub struct Project {
     /// The one label the sidebar lists this project's entries by, or every
     /// entry. Runtime only: a relaunch lists them all.
     pub label: Option<String>,
-    /// The watch on this project's `.cydonia/`, once it is up. Held here so
-    /// closing the project drops it, which is what takes the watch down.
-    pub watch: Option<Watch>,
 }
 
 impl Project {
@@ -253,7 +227,6 @@ impl Project {
             table: None,
             expanded: true,
             label: None,
-            watch: None,
         };
         this.reload_tables(cx);
         this
@@ -272,39 +245,35 @@ impl Project {
         Some(self.boards.get(ix)?.board.read(cx))
     }
 
-    /// Re-read what `paths` name — see [`Touched`] — and merge it into what
-    /// is held; boards, canvases and designs are read again by the runtime,
-    /// and arrive as its events, the artboards' revisions read for the
-    /// designs in `shown`. `None` re-reads everything. Answers whether the
-    /// list of tables moved.
-    pub fn reload(
-        &mut self,
-        paths: Option<&[PathBuf]>,
-        shown: &[Entry],
-        cx: &mut Context<Workspace>,
-    ) -> bool {
+    /// Re-read everything off disk and merge it into what is held; boards,
+    /// canvases and designs are read again by the runtime, and arrive as its
+    /// events, the artboards' revisions read for the designs in `shown`.
+    /// Answers whether the list of tables moved.
+    pub fn reload(&mut self, shown: &[Entry], cx: &mut Context<Workspace>) -> bool {
+        let path = self.path.clone();
+        let shown = shown
+            .iter()
+            .filter(|entry| entry.project == self.id)
+            .map(|entry| entry.id.clone())
+            .collect();
+        Host::run(cx, |runtime| {
+            runtime.canvases().reload(path.clone());
+            runtime.designs().reload(path.clone(), None, shown);
+            runtime.boards().reload(path, None);
+        });
+        self.reload_articles(cx);
+        let before = self.shape();
+        self.reload_tables(cx);
+        before != self.shape()
+    }
+
+    /// Re-read the articles and tables `paths` name — see [`Touched`] — as
+    /// the runtime's [`protocol::project::Event::Changed`] lists them.
+    /// Answers whether the list of tables moved.
+    pub fn changed(&mut self, paths: &[PathBuf], cx: &mut Context<Workspace>) -> bool {
         let reread = Reread::of(paths);
         if reread.articles {
             self.reload_articles(cx);
-        }
-        if reread.canvases {
-            let path = self.path.clone();
-            Host::run(cx, |runtime| runtime.canvases().reload(path));
-        }
-        if reread.designs {
-            let path = self.path.clone();
-            let paths = paths.map(<[PathBuf]>::to_vec);
-            let shown = shown
-                .iter()
-                .filter(|entry| entry.project == self.id)
-                .map(|entry| entry.id.clone())
-                .collect();
-            Host::run(cx, |runtime| runtime.designs().reload(path, paths, shown));
-        }
-        if let Some(ids) = reread.boards {
-            let path = self.path.clone();
-            let ids = ids.map(|ids| ids.into_iter().collect());
-            Host::run(cx, |runtime| runtime.boards().reload(path, ids));
         }
         let before = self.shape();
         if reread.data {

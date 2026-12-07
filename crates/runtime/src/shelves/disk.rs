@@ -14,7 +14,7 @@ use crate::{
 use artifact::{error::Error, project::fs};
 use std::{
     collections::BTreeSet,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 use tokio::sync::Notify;
@@ -52,6 +52,24 @@ pub(crate) enum Landed<T> {
         ticket: u64,
         made: Result<T, String>,
     },
+    /// An entry deleted, or left where the delete failed.
+    Removed {
+        root: PathBuf,
+    },
+}
+
+impl<T> Landed<T> {
+    /// The project it landed for, as the shelf asking named it.
+    pub(crate) fn root(&self) -> &Path {
+        match self {
+            Self::Saved { root, .. }
+            | Self::Remade { root, .. }
+            | Self::Refused { root, .. }
+            | Self::Read { root, .. }
+            | Self::Made { root, .. }
+            | Self::Removed { root } => root,
+        }
+    }
 }
 
 pub(crate) struct Disk<T> {
@@ -82,11 +100,6 @@ impl<T: Kept> Disk<T> {
     /// What the writer left since the last take.
     pub(crate) fn take(&self) -> Vec<Landed<T>> {
         std::mem::take(&mut *lock(&self.landed))
-    }
-
-    /// Block until every write asked for so far is on disk.
-    pub(crate) fn settle(&self) {
-        self.writer.settle();
     }
 
     /// Save `record`, whose version is the one disk held when `edit` made it.
@@ -122,10 +135,13 @@ impl<T: Kept> Disk<T> {
         });
     }
 
-    /// Delete entry `id` and retire its number.
-    pub(crate) fn remove(&self, store: fs::Project, id: String) {
+    /// Delete entry `id` and retire its number, as [`Landed::Removed`] under
+    /// `root`.
+    pub(crate) fn remove(&self, store: fs::Project, root: PathBuf, id: String) {
+        let this = self.clone();
         self.writer.queue(move || {
             let _ = T::remove(&store, &id);
+            this.land(Landed::Removed { root });
         });
     }
 

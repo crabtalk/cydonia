@@ -322,3 +322,93 @@ fn a_board_another_writer_made_arrives_on_a_read() {
             .any(|held: &Held| held.board.id == made.id)
     );
 }
+
+#[test]
+fn a_board_another_writer_saves_is_read_again_by_the_runtime_alone() {
+    let scratch = Scratch::new();
+    let mut runtime = Runtime::load();
+    runtime.open_project(scratch.0.clone());
+    let (made, lane) = board(&mut runtime, &scratch, "WATCH");
+    runtime.settle_writes();
+
+    let other = scratch.store();
+    let mut theirs = other.board(&made.id).unwrap();
+    theirs.add_card(&lane, "theirs".into());
+    other.save_board(&mut theirs).unwrap();
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let read = loop {
+        runtime.poll();
+        runtime.settle_writes();
+        let read = runtime
+            .take()
+            .boards
+            .into_iter()
+            .find_map(|event| match event {
+                Event::Read { board, .. } => Some(Board::from(board)),
+                _ => None,
+            });
+        if let Some(read) = read {
+            break read;
+        }
+        assert!(std::time::Instant::now() < deadline, "never read again");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    assert_eq!(texts(&read), [(Some(1), "theirs".to_owned())]);
+}
+
+#[test]
+fn a_draft_over_another_writers_rewrite_is_refused_and_left_unsaved() {
+    let scratch = Scratch::new();
+    let mut runtime = Runtime::load();
+    runtime.open_project(scratch.0.clone());
+    let (made, lane) = board(&mut runtime, &scratch, "DRAFT");
+    let card = runtime
+        .boards()
+        .add_card(
+            scratch.0.clone(),
+            made.id.clone(),
+            lane,
+            "first".into(),
+            false,
+            None,
+        )
+        .unwrap();
+    runtime.settle_writes();
+    runtime.take();
+
+    let other = scratch.store();
+    let mut theirs = other.board(&made.id).unwrap();
+    theirs.rewrite_card(&card, "theirs");
+    other.save_board(&mut theirs).unwrap();
+
+    let sent = runtime.boards().rewrite_page(
+        scratch.0.clone(),
+        made.id.clone(),
+        Page::Card(card.clone()),
+        "first".into(),
+        "mine".into(),
+    );
+    assert_eq!(sent, Ok(()));
+    runtime.settle_writes();
+
+    let events = runtime.take().boards;
+    let Some(Event::Refused { board, .. }) = events.last() else {
+        panic!("{events:?}");
+    };
+    assert_eq!(
+        Board::from(board.clone()).card(&card).unwrap().text,
+        "theirs"
+    );
+    assert_eq!(
+        other.board(&made.id).unwrap().card(&card).unwrap().text,
+        "theirs"
+    );
+    assert_eq!(
+        held(&mut runtime, &scratch, &made.id)
+            .card(&card)
+            .unwrap()
+            .text,
+        "theirs"
+    );
+}

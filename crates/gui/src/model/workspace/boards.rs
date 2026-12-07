@@ -38,12 +38,14 @@ impl Workspace {
             Event::Listed(shelf) => &shelf.project,
             Event::Changed { project, .. }
             | Event::Read { project, .. }
+            | Event::Refused { project, .. }
             | Event::Removed { project, .. } => project,
         };
         let id = self.ids.intern(path);
         let Some(ix) = self.project_ix(id) else {
             return;
         };
+        let refused = matches!(event, Event::Refused { .. });
         let open = &mut self.projects[ix];
         match event {
             Event::Listed(shelf) => {
@@ -106,7 +108,13 @@ impl Workspace {
                     }
                 }
             }
-            Event::Read { board, .. } => {
+            Event::Read { board, .. } | Event::Refused { board, .. } => {
+                if refused {
+                    cx.emit(BoardRefused {
+                        project: id,
+                        board: board.board.id.clone(),
+                    });
+                }
                 let fresh = Board::from(board);
                 if let Some(at) = open.board_ix(&fresh.id) {
                     open.boards[at].board.update(cx, |held, cx| {

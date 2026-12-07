@@ -1,7 +1,6 @@
 //! Auto-generated settings — written with defaults on first run, read on
 //! launch. Editable, but never requires user maintenance.
 
-use crate::model::watch;
 use anyhow::{Context, Result};
 use artifact::kind::Kind;
 use bezel::{
@@ -10,7 +9,7 @@ use bezel::{
 };
 use cydonia_acp::agents;
 use protocol::agent::Agent;
-use runtime::settings;
+use runtime::{settings, watch};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -48,8 +47,8 @@ pub const SEARCH_ENGINES: [(&str, &str); 4] = [
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Settings {
-    /// How long a project's `.cydonia/` has to go quiet before the watch
-    /// re-reads it, in milliseconds — see [`crate::model::watch`]. A bare key,
+    /// How long after a change in a watched directory it is read again, in
+    /// milliseconds — see [`runtime::watch`]. A bare key,
     /// so it is declared above `features`: one written after that table would
     /// belong to it.
     ///

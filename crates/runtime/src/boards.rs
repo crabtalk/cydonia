@@ -124,7 +124,11 @@ impl Boards {
                     project,
                     board: Held::from(&board),
                 }),
-                Note::Read(project, board) | Note::Refused(project, board) => Some(Event::Read {
+                Note::Read(project, board) => Some(Event::Read {
+                    project,
+                    board: Held::from(&board),
+                }),
+                Note::Refused(project, board) => Some(Event::Refused {
                     project,
                     board: Held::from(&board),
                 }),
@@ -478,8 +482,8 @@ impl Handler for Boards {
             return Err("The board could not be read.".to_owned());
         };
         draft(&mut held.clone(), &page, &base, &text)?;
-        self.write(&project, &board, move |held| {
-            let _ = draft(held, &page, &base, &text);
+        self.0.write(&project, &board, true, move |held| {
+            draft(held, &page, &base, &text).is_ok()
         });
         Ok(())
     }

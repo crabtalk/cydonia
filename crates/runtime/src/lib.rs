@@ -27,6 +27,7 @@ use tokio::sync::{
     mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
 };
 use tools::Offered;
+use watch::Watches;
 use windows::Windows;
 use worker::Worker;
 
@@ -47,6 +48,7 @@ mod shelves;
 mod tables;
 mod terminals;
 pub mod tools;
+pub mod watch;
 pub mod windows;
 mod worker;
 
@@ -92,6 +94,8 @@ pub struct Runtime {
     pager: UnboundedSender<table::Event>,
     /// The files thread and the directories watched.
     files: Files,
+    /// The watches on the open projects' `.cydonia/`.
+    watches: Watches,
     /// The controllers attached, and the window services each serves.
     pub windows: Windows,
     offered: Offered,
@@ -116,6 +120,7 @@ impl Runtime {
         let wake = Arc::new(Notify::new());
         let writer = Worker::start("cydonia-writer");
         let files = Files::start(wake.clone());
+        let watches = Watches::start(file.watch_bounce(), wake.clone());
         Self {
             offers: OfferCache::load(),
             projects: Vec::new(),
@@ -143,6 +148,7 @@ impl Runtime {
             paged,
             pager,
             files,
+            watches,
             windows: Windows::default(),
             offered: Offered::default(),
             listed: Vec::new(),

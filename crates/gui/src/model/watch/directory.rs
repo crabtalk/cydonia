@@ -2,9 +2,10 @@
 //! root however many hold it, notifying once what changes under it goes
 //! quiet. The runtime's watch is taken down when the last holder lets go.
 
-use crate::model::{host::Host, watch, workspace::Workspace};
+use crate::model::{host::Host, workspace::Workspace};
 use bezel::gpui::{App, AppContext as _, Context, Entity, Task, WeakEntity};
 use protocol::files::Handler as _;
+use runtime::watch;
 use std::path::PathBuf;
 
 pub struct Directory {
