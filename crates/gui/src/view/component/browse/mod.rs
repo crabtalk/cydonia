@@ -172,11 +172,11 @@ impl Cydonia {
         let window = window.window_handle();
         let mut asks = Host::serve::<tabs::Service>(cx);
         cx.spawn(async move |this, cx| {
-            while let Some((request, reply)) = asks.next().await {
+            while let Some((machine, request, reply)) = asks.next().await {
                 let answer = match request {
-                    tabs::Request::act { project, tab, act } => {
-                        tabs::Response::act(on_tab(&this, window, &project, tab, act, cx).await)
-                    }
+                    tabs::Request::act { project, tab, act } => tabs::Response::act(
+                        on_tab(&this, window, machine, &project, tab, act, cx).await,
+                    ),
                     tabs::Request::Snapshot => tabs::Response::Snapshot(()),
                 };
                 let _ = reply.send(Ok(answer));
@@ -188,14 +188,14 @@ impl Cydonia {
         .detach();
         let mut artboards = Host::serve::<artboards::Service>(cx);
         cx.spawn(async move |this, cx| {
-            while let Some((request, reply)) = artboards.next().await {
+            while let Some((machine, request, reply)) = artboards.next().await {
                 let answer = match request {
                     artboards::Request::act {
                         project,
                         artboard,
                         act,
                     } => artboards::Response::act(
-                        on_artboard(&this, window, &project, artboard, act, cx).await,
+                        on_artboard(&this, window, machine, &project, artboard, act, cx).await,
                     ),
                     artboards::Request::Snapshot => artboards::Response::Snapshot(()),
                 };
@@ -210,6 +210,7 @@ impl Cydonia {
 
     fn shown_frame(
         &mut self,
+        machine: Machine,
         project: &Path,
         canvas: &str,
         node: &str,
@@ -217,7 +218,7 @@ impl Cydonia {
     ) -> Result<Entity<crate::view::canvas::web::Page>, String> {
         let project = self
             .workspace
-            .update(cx, |workspace, _| workspace.intern(Machine::Local, project));
+            .update(cx, |workspace, _| workspace.intern(machine, project));
         for leaf in self.shown_tabs(cx) {
             if let Some(view) = leaf.read(cx).canvas_shown(cx) {
                 let view = view.read(cx);
@@ -252,6 +253,7 @@ impl Cydonia {
 
     fn design_artboard(
         &mut self,
+        machine: Machine,
         project: &Path,
         id: &str,
         artboard: &str,
@@ -260,7 +262,7 @@ impl Cydonia {
     ) -> Result<(LiveArtboard, bool), String> {
         let project = self
             .workspace
-            .update(cx, |workspace, _| workspace.intern(Machine::Local, project));
+            .update(cx, |workspace, _| workspace.intern(machine, project));
         let root = self
             .workspace
             .read(cx)
@@ -304,34 +306,36 @@ impl Cydonia {
         Ok((live, true))
     }
 
-    /// The right panel of the open project at `path`.
+    /// The right panel of `machine`'s open project at `path`.
     fn project_panel(
         &mut self,
+        machine: Machine,
         path: &Path,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<Panel>> {
         let id = self
             .workspace
-            .update(cx, |workspace, _| workspace.intern(Machine::Local, path));
-        let project = self.workspace.read(cx).project(id)?.path.clone();
-        let cwd = if self
+            .update(cx, |workspace, _| workspace.intern(machine, path));
+        let project = (machine, self.workspace.read(cx).project(id)?.path.clone());
+        let place = if self
             .workspace
             .read(cx)
             .active_project()
-            .is_some_and(|active| active.path == project)
+            .is_some_and(|active| active.id == id)
         {
             self.shell_cwd(cx).unwrap_or(project)
         } else {
             project
         };
-        Some(self.right_panel(cwd, window, cx))
+        Some(self.right_panel(place, window, cx))
     }
 }
 
 async fn on_artboard(
     this: &WeakEntity<Cydonia>,
     window: AnyWindowHandle,
+    machine: Machine,
     project: &Path,
     artboard: Artboard,
     act: Act,
@@ -344,7 +348,9 @@ async fn on_artboard(
             node,
         } => {
             let frame = this
-                .update(cx, |this, cx| this.shown_frame(project, &canvas, &node, cx))
+                .update(cx, |this, cx| {
+                    this.shown_frame(machine, project, &canvas, &node, cx)
+                })
                 .map_err(|error| error.to_string())??;
             let page = frame.read_with(cx, |frame, _| frame.webview())?;
             if !frame.read_with(cx, |frame, cx| frame.ready(cx)) {
@@ -371,7 +377,7 @@ async fn on_artboard(
             let (live, temporary) = window
                 .update(cx, |_, window, cx| {
                     this.update(cx, |this, cx| {
-                        this.design_artboard(project, &design, &artboard, window, cx)
+                        this.design_artboard(machine, project, &design, &artboard, window, cx)
                     })
                 })
                 .map_err(|error| error.to_string())?
@@ -400,6 +406,7 @@ async fn on_artboard(
 async fn on_tab(
     this: &WeakEntity<Cydonia>,
     window: AnyWindowHandle,
+    machine: Machine,
     project: &Path,
     tab: Option<u64>,
     act: Act,
@@ -407,7 +414,9 @@ async fn on_tab(
 ) -> Result<Page, String> {
     let panel = window
         .update(cx, |_, window, cx| {
-            this.update(cx, |this, cx| this.project_panel(project, window, cx))
+            this.update(cx, |this, cx| {
+                this.project_panel(machine, project, window, cx)
+            })
         })
         .ok()
         .and_then(Result::ok)

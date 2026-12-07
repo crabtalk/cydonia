@@ -45,7 +45,7 @@ impl Service for Stall {
     type Event = ();
 }
 
-/// Answered by every client the controller makes.
+/// Answered by every client the controller makes, with its host's id.
 struct Whoami;
 
 impl Service for Whoami {
@@ -89,8 +89,8 @@ impl Connector for Mock {
         })
     }
 
-    fn serve(&self, client: &Client) {
-        client.register::<Whoami, _, _>(|()| async { Ok("client".to_owned()) });
+    fn serve(&self, host: HostId, client: &Client) {
+        client.register::<Whoami, _, _>(move |()| async move { Ok(host.to_string()) });
     }
 }
 
@@ -472,5 +472,5 @@ async fn a_server_that_calls_the_client_on_attach_gets_an_answer() {
     let asked = probe.server.service::<Whoami>().send(&());
     controller.client(id).unwrap();
     let answer = tokio::time::timeout(WAIT, asked).await.unwrap();
-    assert_eq!(answer.unwrap(), "client");
+    assert_eq!(answer.unwrap(), id.to_string());
 }

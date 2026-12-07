@@ -38,10 +38,10 @@ pub trait Connector: Send + Sync + 'static {
     /// The transport of a new session to the host `reach` names.
     fn transport(&self, reach: &Reach) -> anyhow::Result<Self::Transport>;
 
-    /// Registers on `client` the services it answers the server with. Called
-    /// on every new client before its session first opens.
-    fn serve(&self, client: &Client) {
-        let _ = client;
+    /// Registers on `client`, host `host`'s, the services it answers the
+    /// server with. Called on every new client before its session first opens.
+    fn serve(&self, host: HostId, client: &Client) {
+        let _ = (host, client);
     }
 }
 
@@ -122,8 +122,8 @@ impl<D: Delegate> Connector for Delegated<D> {
         })
     }
 
-    fn serve(&self, client: &Client) {
-        self.delegate.serve(client);
+    fn serve(&self, host: HostId, client: &Client) {
+        self.delegate.serve(host, client);
     }
 }
 
@@ -221,7 +221,7 @@ impl<C: Connector> Controller<C> {
             .clone();
         let transport = self.inner.connector.transport(&reach)?;
         let (client, handlers) = Client::new(self.inner.version);
-        self.inner.connector.serve(&client);
+        self.inner.connector.serve(id, &client);
         let session = Session::with_heartbeat(client.clone(), transport, self.inner.heartbeat);
         let session = Arc::new(session);
         let (abort, registration) = AbortHandle::new_pair();

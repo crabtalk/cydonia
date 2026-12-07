@@ -513,8 +513,8 @@ pub struct Cydonia {
     /// article and a board that share a working directory share the panel.
     /// [`Cydonia::shell_cwd`] is what names it, the same answer the bottom
     /// panel's shells open in.
-    pub(crate) changes_for: Option<std::path::PathBuf>,
-    pub(crate) changes_shown: std::collections::HashMap<std::path::PathBuf, bool>,
+    pub(crate) changes_for: Option<(Machine, std::path::PathBuf)>,
+    pub(crate) changes_shown: std::collections::HashMap<(Machine, std::path::PathBuf), bool>,
     /// The share of the row the right-hand panel was dragged to, and `None`
     /// for one nobody has dragged. See [`crate::view::detail::panel_width`].
     pub(crate) changes_share: Option<f32>,
@@ -535,8 +535,10 @@ pub struct Cydonia {
     /// The press on a [`crate::view::window::chrome::grip`], shared by every band in the
     /// window that carries one.
     pub(crate) drag: bezel::ui::titlebar::DragState,
-    pub(crate) right_panels:
-        std::collections::HashMap<std::path::PathBuf, Entity<crate::view::component::panel::Panel>>,
+    pub(crate) right_panels: std::collections::HashMap<
+        (Machine, std::path::PathBuf),
+        Entity<crate::view::component::panel::Panel>,
+    >,
     /// The right panel while the library is up — see [`Cydonia::library_panel`].
     pub(crate) library_panel: Option<Entity<crate::view::component::panel::Panel>>,
     /// The buffer each card's orb paints into, by card id — see
@@ -804,12 +806,13 @@ impl Cydonia {
     fn take_focus(&self, cx: &mut Context<Self>) {
         let mut asks = Host::serve::<focus::Service>(cx);
         cx.spawn(async move |this, cx| {
-            while let Some((request, reply)) = asks.next().await {
+            while let Some((machine, request, reply)) = asks.next().await {
                 let answer = this.update(cx, |this, cx| match request {
-                    focus::Request::shown {} => focus::Response::shown(this.shown(cx)),
+                    focus::Request::shown {} => focus::Response::shown(this.shown(machine, cx)),
                     focus::Request::front { project } => {
-                        this.workspace
-                            .update(cx, |workspace, cx| workspace.open_project(project, cx));
+                        this.workspace.update(cx, |workspace, cx| {
+                            workspace.open_project_on(machine, project, cx)
+                        });
                         focus::Response::front(())
                     }
                     focus::Request::Snapshot => focus::Response::Snapshot(()),
@@ -823,8 +826,9 @@ impl Cydonia {
         .detach();
     }
 
-    /// The entries on screen, as the `focus` service answers them.
-    fn shown(&self, cx: &App) -> Vec<Shown> {
+    /// The entries of `machine`'s projects on screen, as the `focus` service
+    /// answers them.
+    fn shown(&self, machine: Machine, cx: &App) -> Vec<Shown> {
         // A session is the chat the tools are talking in, not a thing shown.
         let kind = |kind: Kind| (kind != Kind::Session).then_some(kind);
         let fronts = self
@@ -839,6 +843,9 @@ impl Cydonia {
             .filter(|(_, leaf)| fronts.contains(&leaf.read(cx).entry))
             .filter_map(|(ix, leaf)| {
                 let entry = leaf.read(cx).entry.entry()?;
+                if workspace.machine_of(entry.project) != machine {
+                    return None;
+                }
                 Some(Shown {
                     project: workspace.path_of(entry.project).to_path_buf(),
                     kind: kind(entry.kind)?,
@@ -1745,3 +1752,7 @@ impl Render for Cydonia {
         bezel::ui::window::frame(surface, window, cx)
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/remote_window.rs"]
+mod remote_window_tests;

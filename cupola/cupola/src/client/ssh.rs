@@ -28,6 +28,7 @@ use crate::{
     Client,
     client::{
         askpass::Askpass,
+        host::HostId,
         platform::Platform,
         session::{Link, Mode, Transport},
     },
@@ -88,10 +89,10 @@ pub trait Delegate: Send + Sync + 'static {
         std::env::current_exe()
     }
 
-    /// Registers on `client` the services it answers the server with. Called
-    /// on every new client before it is first attached.
-    fn serve(&self, client: &Client) {
-        let _ = client;
+    /// Registers on `client`, host `host`'s, the services it answers the
+    /// server with. Called on every new client before it is first attached.
+    fn serve(&self, host: HostId, client: &Client) {
+        let _ = (host, client);
     }
 }
 
@@ -203,8 +204,8 @@ impl<D: Delegate> Delegate for Arc<D> {
         (**self).askpass_program()
     }
 
-    fn serve(&self, client: &Client) {
-        (**self).serve(client)
+    fn serve(&self, host: HostId, client: &Client) {
+        (**self).serve(host, client)
     }
 }
 

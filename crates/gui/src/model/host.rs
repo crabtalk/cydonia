@@ -41,6 +41,7 @@ use runtime::{
     windows::Controller,
 };
 use std::{
+    any::{Any, TypeId},
     cell::{Cell, RefCell},
     collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
@@ -110,11 +111,21 @@ impl From<oneshot::Sender<project::Event>> for Reply {
     }
 }
 
-/// One call of a window service `S`, and where its answer goes.
+/// One call of a window service `S`: the machine whose runtime made it, the
+/// request, and where its answer goes.
 pub type Asked<S> = (
+    Machine,
     <S as Service>::Request,
     oneshot::Sender<Result<<S as Service>::Response, String>>,
 );
+
+/// Where each window service's calls go, from this machine's runtime and
+/// from every connected machine's: the sender [`Host::serve`] made, by
+/// service. Clones share it.
+#[derive(Clone, Default)]
+pub struct Asks(Arc<Mutex<HashMap<TypeId, Box<dyn Any + Send>>>>);
+
+impl Global for Asks {}
 
 /// Carry on from an answer a call is to get.
 pub trait Answered<T> {
@@ -683,26 +694,25 @@ impl Host {
         host.runtime.windows.activate(host.controller);
     }
 
-    /// Serve window service `S` from this window: each call the runtime makes
-    /// arrives on the receiver with where its answer goes. A call whose
-    /// answer is dropped is refused.
+    /// Serve window service `S` from this window: each call this machine's
+    /// runtime makes, and each a machine's runtime makes where
+    /// [`Asks::register`] put `S` on its client, arrives on the receiver with
+    /// its machine and where its answer goes. A call whose answer is dropped
+    /// is refused.
     pub fn serve<S: Service>(cx: &mut App) -> UnboundedReceiver<Asked<S>> {
-        let (asked, asks) = mpsc::unbounded();
+        let (asked, receiver) = mpsc::unbounded();
+        let asks = Asks::of(cx);
+        asks.0
+            .lock()
+            .unwrap()
+            .insert(TypeId::of::<S>(), Box::new(asked));
         let host = cx.global::<Self>();
         host.runtime
             .windows
             .serve::<S>(host.controller, move |request| {
-                let (reply, answer) = oneshot::channel();
-                let sent = asked.unbounded_send((request, reply));
-                async move {
-                    sent.map_err(|_| "the cydonia window has closed".to_owned())?;
-                    answer
-                        .await
-                        .map_err(|_| "the cydonia window did not answer".to_owned())?
-                }
-                .boxed()
+                asks.ask::<S>(Machine::Local, request).boxed()
             });
-        asks
+        receiver
     }
 
     /// Follow machine `id` through `remote`, in place of how it was followed
@@ -1137,6 +1147,47 @@ impl Host {
             if let Some(chat) = chat {
                 chat.update(cx, |chat, cx| chat.apply(&events, cx));
             }
+        }
+    }
+}
+
+impl Asks {
+    /// The app's, made on first use.
+    pub fn of(cx: &mut App) -> Self {
+        cx.default_global::<Self>().clone()
+    }
+
+    /// Answer `S` on machine `id`'s `client` as this machine's runtime is
+    /// answered: by the handler [`Host::serve`] gave, with the machine.
+    pub fn register<S: Service>(&self, id: HostId, client: &cupola::Client) {
+        let asks = self.clone();
+        client.register::<S, _, _>(move |request| {
+            asks.ask::<S>(Machine::Saved(id), request)
+                .map(|answer| answer.map_err(anyhow::Error::msg))
+        });
+    }
+
+    /// Hand `machine`'s call `request` to the window's handler of `S`,
+    /// answered once it answers.
+    fn ask<S: Service>(
+        &self,
+        machine: Machine,
+        request: S::Request,
+    ) -> impl Future<Output = Result<S::Response, String>> + Send + use<S> {
+        let (reply, answer) = oneshot::channel();
+        let sent = match self.0.lock().unwrap().get(&TypeId::of::<S>()) {
+            Some(asked) => asked
+                .downcast_ref::<UnboundedSender<Asked<S>>>()
+                .expect("a window service's sender is of its service")
+                .unbounded_send((machine, request, reply))
+                .map_err(|_| "the cydonia window has closed".to_owned()),
+            None => Err(format!("the cydonia window does not serve {}", S::NAME)),
+        };
+        async move {
+            sent?;
+            answer
+                .await
+                .map_err(|_| "the cydonia window did not answer".to_owned())?
         }
     }
 }

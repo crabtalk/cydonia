@@ -1,14 +1,18 @@
 //! The machines the window connects to, where `cydonia-server` runs: saved in
 //! `machines.toml` in the config directory, each connected one's runtime
-//! holding the window as one of its controllers and followed by [`Host`].
+//! holding the window as one of its controllers, served the window services
+//! in [`SERVES`], and followed by [`Host`].
 
-use crate::model::host::Host;
+use crate::model::host::{Asks, Host};
 use anyhow::Context as _;
 use bezel::gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task};
-use cupola::client::{
-    controller::{Controller, Delegated, Reach},
-    host::HostId,
-    session::{Heartbeat, Status},
+use cupola::{
+    Client,
+    client::{
+        controller::{Controller, Delegated, Reach},
+        host::HostId,
+        session::{Heartbeat, Status},
+    },
 };
 use cydonia_server::{
     delegate::{Delegate, Prompt},
@@ -18,6 +22,7 @@ use futures::{
     StreamExt as _,
     channel::mpsc::{self, UnboundedSender},
 };
+use protocol::{browser, editors, focus, window::Served};
 use std::{
     collections::{HashMap, VecDeque},
     sync::Arc,
@@ -25,6 +30,9 @@ use std::{
 
 /// The file the saved machines are kept in, in the config directory.
 const FILE: &str = "machines.toml";
+/// The window services the window serves each machine: those
+/// [`Machines::serve`] registers on its client.
+pub(crate) const SERVES: [Served; 3] = [Served::Browser, Served::Focus, Served::Editors];
 
 /// Every saved machine, and the side of each connected one the window holds.
 pub struct Machines {
@@ -81,7 +89,9 @@ impl Machines {
         let path = runtime::config::dir()
             .context("no config directory")?
             .join(FILE);
-        let (delegate, mut prompts) = Delegate::new();
+        let asks = Asks::of(cx);
+        let (delegate, mut prompts) =
+            Delegate::new(move |id, client| Self::serve(&asks, id, client));
         let (controller, runner) = Controller::open(
             path,
             Delegated::new(delegate),
@@ -127,6 +137,13 @@ impl Machines {
                 _tasks: [prompted, changed],
             }
         }))
+    }
+
+    /// Answer [`SERVES`] on machine `id`'s `client` through `asks`.
+    pub(crate) fn serve(asks: &Asks, id: HostId, client: &Client) {
+        asks.register::<browser::Service>(id, client);
+        asks.register::<focus::Service>(id, client);
+        asks.register::<editors::Service>(id, client);
     }
 
     /// Every saved machine, in the order they were added.
@@ -182,8 +199,8 @@ impl Machines {
         Ok(())
     }
 
-    /// Connect to the machine, as a controller serving no window service,
-    /// and follow it from a fresh snapshot.
+    /// Connect to the machine, as a controller serving [`SERVES`], and
+    /// follow it from a fresh snapshot.
     pub fn connect(&mut self, id: HostId, cx: &mut Context<Self>) -> anyhow::Result<()> {
         if self.connected.contains_key(&id) {
             return Ok(());
@@ -197,7 +214,7 @@ impl Machines {
         let _ = statuses.unbounded_send(status);
         let attaching = remote.clone();
         let attach =
-            cx.background_spawn(async move { attaching.attach_on(watched, Vec::new()).await });
+            cx.background_spawn(async move { attaching.attach_on(watched, SERVES.to_vec()).await });
         self.connected.insert(
             id,
             Connected {

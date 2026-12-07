@@ -187,31 +187,36 @@ pub fn agent_missing(agent: Option<&str>) -> String {
 }
 
 impl Cydonia {
-    /// Where the window's shell opens: under a space, the project the first
-    /// pane is in; the session's working directory when a chat is in front —
-    /// its worktree, where it has one — and the project's otherwise.
+    /// Where the window's shell opens, and the machine it is on: under a
+    /// space, the project the first pane is in; the session's working
+    /// directory when a chat is in front — its worktree, where it has one —
+    /// and the project's otherwise.
     ///
     /// Asked again for each tab, not once for the panel: the panel outlives
     /// whatever was in front when it was opened.
-    pub(crate) fn shell_cwd(&self, cx: &App) -> Option<PathBuf> {
+    pub(crate) fn shell_cwd(&self, cx: &App) -> Option<(Machine, PathBuf)> {
         let workspace = self.workspace.read(cx);
         if let Some(space) = workspace.active_space() {
-            return space
-                .entries()
-                .into_iter()
-                .find_map(|pane| Some(workspace.path_of(*pane.project()?).to_path_buf()));
+            return space.entries().into_iter().find_map(|pane| {
+                let project = *pane.project()?;
+                Some((
+                    workspace.machine_of(project),
+                    workspace.path_of(project).to_path_buf(),
+                ))
+            });
         }
         if self.showing(cx) == Some(Kind::Session)
             && let Some(chat) = workspace.active_session(cx)
         {
-            return Some(chat.cwd.clone());
+            return Some((chat.session.machine, chat.cwd.clone()));
         }
-        Some(workspace.active_project()?.path.clone())
+        let project = workspace.active_project()?;
+        Some((project.machine, project.path.clone()))
     }
 
     pub(crate) fn show_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.terminal.is_none() {
-            let Some(cwd) = self.shell_cwd(cx) else {
+            let Some((_, cwd)) = self.shell_cwd(cx) else {
                 return;
             };
             let this = cx.weak_entity();
@@ -219,7 +224,7 @@ impl Cydonia {
                 super::component::terminal::TerminalPanel::new(
                     self.workspace.downgrade(),
                     &cwd,
-                    move |cx| this.upgrade()?.read(cx).shell_cwd(cx),
+                    move |cx| Some(this.upgrade()?.read(cx).shell_cwd(cx)?.1),
                     window,
                     cx,
                 )

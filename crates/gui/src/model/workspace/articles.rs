@@ -54,14 +54,14 @@ impl Workspace {
     pub(super) fn serve_editors(&self, cx: &mut Context<Self>) {
         let mut asks = Host::serve::<editors::Service>(cx);
         cx.spawn(async move |workspace, cx| {
-            while let Some((request, reply)) = asks.next().await {
+            while let Some((machine, request, reply)) = asks.next().await {
                 let answer = workspace.update(cx, |workspace, cx| match request {
                     editors::Request::edit {
                         project,
                         article,
                         change,
                     } => editors::Response::edit(
-                        workspace.edit_article(&project, &article, &change, cx),
+                        workspace.edit_article(machine, &project, &article, &change, cx),
                     ),
                     editors::Request::Snapshot => editors::Response::Snapshot(()),
                 });
@@ -74,16 +74,17 @@ impl Workspace {
         .detach();
     }
 
-    /// Make `change` in the document of article `id` of the project at
-    /// `project`, where it is open.
+    /// Make `change` in the document of article `id` of `machine`'s project
+    /// at `project`, where it is open.
     fn edit_article(
         &mut self,
+        machine: Machine,
         project: &Path,
         id: &str,
         change: &Change,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let project = self.ids.intern(Machine::Local, project);
+        let project = self.ids.intern(machine, project);
         let article = self
             .project_ix(project)
             .and_then(|ix| {

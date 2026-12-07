@@ -37,7 +37,7 @@ impl Workspace {
         });
         let mut asks = Host::serve::<terminals::Service>(cx);
         cx.spawn(async move |workspace, cx| {
-            while let Some((request, reply)) = asks.next().await {
+            while let Some((_, request, reply)) = asks.next().await {
                 let answer = workspace.update(cx, |workspace, cx| match request {
                     terminals::Request::start { session, launch } => {
                         workspace.run_terminal(session, launch, cx);
