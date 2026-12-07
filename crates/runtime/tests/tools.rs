@@ -11,7 +11,7 @@ use mcp::{
     tool::{Outcome, Trouble},
     tools,
 };
-use protocol::{agent::Agent, project, projects::Handler as _, sessions::Handler as _};
+use protocol::{project, projects::Handler as _, sessions::Handler as _};
 use serde_json::json;
 use std::{
     path::{Path, PathBuf},
@@ -49,8 +49,9 @@ fn the_tools_see_the_runtimes_projects_and_a_window_call_with_no_window_is_refus
 
 /// A scratch project with one session filed on disk, held open by a runtime
 /// that answers the tools under a config directory of its own, whose
-/// `settings.toml` is `settings`.
-fn filed(name: &str, settings: &str) -> (Runtime, PathBuf, Record, u64) {
+/// `settings.toml` is `settings`; the session the runtime holds for it, and
+/// its number.
+fn filed(name: &str, settings: &str) -> (Runtime, PathBuf, u64, u64) {
     let dir = std::env::temp_dir().join(format!("cydonia-send-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let config = dir.join("config");
@@ -72,7 +73,8 @@ fn filed(name: &str, settings: &str) -> (Runtime, PathBuf, Record, u64) {
     let mut runtime = Runtime::load();
     runtime.serve_tools();
     runtime.open_project(project.clone());
-    (runtime, project, record, number)
+    let session = runtime.by_record(&record.id).expect("held on open");
+    (runtime, project, session, number)
 }
 
 /// What `session_send` answers for session `number` of `project`, `runtime`
@@ -111,7 +113,8 @@ fn refused(outcome: Outcome) {
 
 #[test]
 fn a_send_to_a_session_the_runtime_does_not_hold_is_refused() {
-    let (mut runtime, project, _, number) = filed("unheld", "");
+    let (mut runtime, project, session, number) = filed("unheld", "");
+    runtime.remove(session);
 
     refused(send(&mut runtime, &project, number));
 
@@ -120,16 +123,8 @@ fn a_send_to_a_session_the_runtime_does_not_hold_is_refused() {
 
 #[test]
 fn a_send_with_sessions_off_is_refused_and_nothing_is_queued() {
-    let (mut runtime, project, record, number) =
+    let (mut runtime, project, id, number) =
         filed("sessions-off", "[features]\nsessions = false\n");
-    let agent = Agent {
-        name: "test".into(),
-        id: None,
-        command: "/bin/false".into(),
-        args: Vec::new(),
-        env: Default::default(),
-    };
-    let id = runtime.restore(project.clone(), agent, Ok(record), None);
 
     refused(send(&mut runtime, &project, number));
 
@@ -164,7 +159,7 @@ fn a_start_with_no_window_opens_a_session_in_the_runtime_and_announces_it() {
     let session = runtime.by_record(&id).expect("held by the runtime");
     assert!(runtime.take().projects.iter().any(|event| matches!(
         event,
-        project::Event::SessionStarted { session: started, .. } if *started == session
+        project::Event::SessionHeld { session: started, .. } if *started == session
     )));
     let _ = std::fs::remove_dir_all(project.parent().unwrap());
 }

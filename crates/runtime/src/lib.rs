@@ -99,7 +99,8 @@ pub struct Runtime {
     /// The controllers attached, and the window services each serves.
     pub windows: Windows,
     offered: Offered,
-    /// The agents `settings.toml` lists, as last read for the MCP tools.
+    /// The agents `settings.toml` lists, as last read for the MCP tools and
+    /// the sessions a project restores.
     listed: Vec<Agent>,
     /// What the MCP tools asked that changes the runtime.
     asks: UnboundedReceiver<rail::Request>,

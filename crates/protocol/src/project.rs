@@ -43,9 +43,9 @@ pub enum Event {
     /// relabelled set. Sessions, boards, canvases and designs are relabelled
     /// through their own events instead.
     Relabelled(Relabel),
-    /// The runtime opened session `session` in `project` on its own, for the
-    /// MCP tools.
-    SessionStarted {
+    /// The runtime holds session `session` in `project` on its own: one it
+    /// opened for the MCP tools, or one filed there it restored.
+    SessionHeld {
         project: PathBuf,
         session: u64,
     },

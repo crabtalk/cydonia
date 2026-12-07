@@ -611,8 +611,7 @@ impl Workspace {
     }
 
     /// The entry `settings.toml` files for the agent this one is a copy of —
-    /// see [`Agent::named`], and [`Self::restore_sessions`] for where the copy comes
-    /// from.
+    /// see [`Agent::named`].
     pub(super) fn agent_for(&self, held: &Agent) -> Option<&Agent> {
         Agent::named(&self.settings.agents, held.id.as_deref(), &held.name)
     }
@@ -1145,12 +1144,12 @@ impl EventEmitter<BoardRefused> for Workspace {}
 /// Point one session's entry at the file's copy of the agent it names.
 ///
 /// A session carries its own copy, taken when it was opened, and one restored
-/// while its agent was not on the machine carries the placeholder
-/// [`Workspace::restore_sessions`] leaves in its place — a name and no command,
-/// which is not [`ChatSession::resumable`]. Installing that agent writes the
-/// entry the placeholder stood in for, so re-reading the file without this
-/// leaves the session reading as stranded with the agent sitting right there
-/// in Settings › Agents.
+/// while its agent was not on the machine carries the placeholder the runtime
+/// leaves in its place — a name and no command, which is not
+/// [`ChatSession::resumable`]. Installing that agent writes the entry the
+/// placeholder stood in for, so re-reading the file without this leaves the
+/// session reading as stranded with the agent sitting right there in
+/// Settings › Agents.
 ///
 /// A session whose agent the file still does not name keeps what it has. That
 /// is the one nothing here can help, and it is what the notice is for.

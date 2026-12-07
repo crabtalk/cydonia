@@ -30,7 +30,7 @@ use window::{Act, Artboard, Page, Served, Shown};
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 16;
+pub const VERSION: u32 = 17;
 
 pub mod agent;
 pub mod board;
@@ -102,9 +102,18 @@ cupola::service! {
         /// What the agent offers the session, and what it is on.
         fn offered(session: u64) -> Offers;
         /// Switch the agent's mode; answers whether the agent offers it.
-        fn set_mode(session: u64, mode: String) -> bool;
+        /// `default` keeps an offered mode as the project's default for the
+        /// session's agent too.
+        fn set_mode(session: u64, mode: String, default: bool) -> bool;
         /// Set a config option; answers whether the agent offers it.
-        fn set_config(session: u64, config: String, value: SessionConfigOptionValue) -> bool;
+        /// `default` keeps an offered value as the project's default for the
+        /// session's agent too.
+        fn set_config(
+            session: u64,
+            config: String,
+            value: SessionConfigOptionValue,
+            default: bool
+        ) -> bool;
         /// Say something in the session's transcript.
         fn notice(session: u64, failed: bool, text: String);
         /// Answer the pending permission request with this option.
@@ -129,8 +138,9 @@ cupola::service! {
         const NAME = "projects";
         type Event = project::Event;
         type Snapshot = Vec<Project>;
-        /// Open the project at `path`; answers it. A path to a directory
-        /// already open answers that project and opens nothing.
+        /// Open the project at `path`; answers it. Its filed sessions are
+        /// held, idle, each announced after the project. A path to a
+        /// directory already open answers that project and opens nothing.
         fn open_project(path: PathBuf) -> Project;
         /// Close the project opened at `path`, or at another path to its
         /// directory.
@@ -147,6 +157,9 @@ cupola::service! {
         fn rename_label(from: String, to: String);
         /// Take label `name` off every entry of every open project.
         fn delete_label(name: String);
+        /// Hold the sessions filed in the open project at `project` under
+        /// article `article`, idle, and announce each.
+        fn restore_article_sessions(project: PathBuf, article: String);
     }
 }
 

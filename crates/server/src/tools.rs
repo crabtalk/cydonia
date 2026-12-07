@@ -12,10 +12,10 @@ impl Machine {
     pub fn serve_tools(&self) {
         let identities = Shelf::all();
         self.with(|runtime| {
+            runtime.serve_tools();
             for identity in identities {
                 runtime.open_project(identity.workspace);
             }
-            runtime.serve_tools();
         });
     }
 }

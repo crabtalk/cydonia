@@ -6,7 +6,7 @@
 //! through their own events; every other kind's are written by whoever holds
 //! that kind's entries, on the events here.
 
-use crate::Runtime;
+use crate::{Runtime, preferences};
 use artifact::{
     kind::Kind,
     label,
@@ -95,6 +95,13 @@ impl Handler for Runtime {
             project: project.clone(),
         });
         self.emit_project(Event::Opened(project.clone()));
+        let filed = store.sessions();
+        let path = project.path.clone();
+        let kept: Vec<String> = filed.iter().map(|summary| summary.id.clone()).collect();
+        self.writer.queue(move || {
+            let _ = preferences::keep_sessions(&path, kept.iter().map(String::as_str));
+        });
+        self.restore_filed(project.path.clone(), filed);
         self.watches.watch(project.path.clone(), &store);
         self.boards().open(&project.path, store.clone());
         self.canvases().open(&project.path, store.clone());
@@ -179,6 +186,20 @@ impl Handler for Runtime {
         self.canvases().relabel(&relabel);
         self.designs().relabel(&relabel);
         self.emit_project(Event::Relabelled(relabel));
+    }
+
+    fn restore_article_sessions(&mut self, project: PathBuf, article: String) {
+        let Some(ix) = self.open_ix(&project) else {
+            return;
+        };
+        let open = &self.projects[ix];
+        let filed = open
+            .store
+            .sessions()
+            .into_iter()
+            .filter(|summary| summary.article.as_deref() == Some(article.as_str()))
+            .collect();
+        self.restore_filed(open.project.path.clone(), filed);
     }
 
     fn snapshot(&mut self) -> Vec<Project> {

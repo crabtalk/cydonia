@@ -205,7 +205,11 @@ Rules:
   the events it made to the session's `ChatSession`. A `ChatSession` changes
   only by applying those events with `protocol::session::State::apply`; what
   it holds beyond the state is for drawing. The runtime writes its files on
-  its own thread, and `Host` polls it when its `waker` is notified.
+  its own thread, and `Host` polls it when its `waker` is notified. A
+  session's record and its preferences are the runtime's: `delete` removes
+  both. So are the project's defaults for an agent, which `set_mode` and
+  `set_config` keep when the window asks; a choice an agent identity owns is
+  the window's to write to the identity.
 - `Host::run` updates the `ChatSession` of every session its call changed. It
   is never called while one of those is being updated.
 - Which projects are open, their stores, the numbers their entries are given
@@ -213,10 +217,12 @@ Rules:
   `protocol::projects::Handler`. The `Workspace` makes those calls through
   `Workspace::run_projects` and builds, drops and labels its `Project`s from
   the events they make, and from those a poll leaves (`Host::on_projects`). A
-  `Project`'s `store` is the runtime's. A session the runtime opens for the
-  MCP tools, on the agent it picks, is announced as
-  `project::Event::SessionStarted`, and the window shows it in its project; a
-  terminal run's start answers once a window has run it.
+  `Project`'s `store` is the runtime's. Opening a project holds its filed
+  sessions, idle, on the desktop and on `cydonia-server` alike. Each of
+  those, and a session the runtime opens for the MCP tools on the agent it
+  picks, is announced as `project::Event::SessionHeld`, and the window shows
+  it in its project; a terminal run's start answers once a window has run
+  it.
 - The runtime watches each open project's `.cydonia/` (`runtime::watch`), on
   the desktop and on `cydonia-server` alike, and reads the boards, canvases
   and designs a change there names again on its writer. Each run of changes

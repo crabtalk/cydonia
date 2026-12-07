@@ -1,4 +1,8 @@
-use artifact::{kind::Kind, session::record::Record};
+use artifact::{
+    kind::Kind,
+    project::{Project as _, fs},
+    session::record::Record,
+};
 use cydonia_runtime::Runtime;
 use protocol::{
     agent::Agent,
@@ -175,4 +179,44 @@ fn deleting_a_label_takes_it_off() {
         runtime.session(session).unwrap().labels,
         vec!["q3".to_owned()]
     );
+}
+
+#[test]
+fn opening_a_project_holds_its_filed_sessions_and_deleting_one_removes_its_record() {
+    let scratch = Scratch::new();
+    let store = fs::Project::new(&scratch.0);
+    for (id, closed) in [("kept", false), ("archived", true)] {
+        let record: Record = serde_json::from_value(serde_json::json!({
+            "id": id, "agent": "test", "title": "", "name": null,
+            "updated": 1, "items": [], "closed": closed
+        }))
+        .unwrap();
+        store.save_session(&record).unwrap();
+    }
+    let mut runtime = Runtime::load();
+
+    runtime.open_project(scratch.0.clone());
+    let events = runtime.take().projects;
+    assert!(matches!(&events[0], Event::Opened(opened) if opened.path == scratch.0));
+    let held: Vec<u64> = events[1..]
+        .iter()
+        .map(|event| match event {
+            Event::SessionHeld { project, session } if *project == scratch.0 => *session,
+            other => panic!("not a session held in the project: {other:?}"),
+        })
+        .collect();
+    let filed = |runtime: &Runtime, record: &str| {
+        held.iter()
+            .copied()
+            .find(|id| runtime.session(*id).unwrap().record.as_deref() == Some(record))
+    };
+    assert_eq!(held.len(), 2);
+    let archived = filed(&runtime, "archived").unwrap();
+    assert!(filed(&runtime, "kept").is_some());
+
+    runtime.delete(archived);
+    runtime.settle_writes();
+    assert!(runtime.session(archived).is_none());
+    assert!(store.session("archived").is_none());
+    assert!(store.session("kept").is_some());
 }

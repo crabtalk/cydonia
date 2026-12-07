@@ -113,12 +113,9 @@ impl Workspace {
         // Its sessions went with it, and are held where it landed.
         self.drop_article_sessions(from, &id, cx);
         let landed = artifact::article::id_of(&arrived);
-        let carried = artifact::project::Project::sessions(&self.projects[to].store);
-        for stored in carried {
-            if stored.article.as_deref() == Some(landed.as_str()) {
-                self.restore_record(to, stored, cx);
-            }
-        }
+        self.run_projects(cx, |runtime| {
+            runtime.restore_article_sessions(target_path, landed)
+        });
         self.reload_project(source, cx);
         self.reload_project(target, cx);
     }

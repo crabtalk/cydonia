@@ -336,7 +336,7 @@ impl Runtime {
             }
         };
         let id = sessions::Handler::open(self, opening);
-        self.emit_project(project::Event::SessionStarted {
+        self.emit_project(project::Event::SessionHeld {
             project,
             session: id,
         });

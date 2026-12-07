@@ -97,8 +97,6 @@ impl Workspace {
                 }
                 let store = cx.global::<Host>().runtime.store(&project.path);
                 self.projects.push(Project::new(id, project, store, cx));
-                let ix = self.projects.len() - 1;
-                self.restore_sessions(ix, cx);
                 cx.notify();
             }
             project::Event::Closed(path) => {
@@ -128,7 +126,7 @@ impl Workspace {
                 }
             }
             project::Event::Relabelled(relabel) => self.write_relabel(&relabel, cx),
-            project::Event::SessionStarted { project, session } => {
+            project::Event::SessionHeld { project, session } => {
                 let project = self.ids.intern(&project);
                 if self.session_entity(session).is_some() {
                     return;
@@ -140,7 +138,6 @@ impl Workspace {
                     return;
                 };
                 self.projects[ix].sessions.push(held);
-                self.prune_archived_for(Some(Kind::Session), cx);
                 cx.notify();
             }
             project::Event::Changed { project, paths } => {

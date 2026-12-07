@@ -5,7 +5,7 @@
 //! names as the rest of it.
 use super::*;
 use crate::model::{host::Host, project::HeldSession, terminal::Exited, workspace::Member};
-use artifact::{kind::Kind, project::Project as _, session::mode::Mode};
+use artifact::{kind::Kind, session::mode::Mode};
 use bezel::gpui::Entity;
 use protocol::{
     agent::{Agent, Interactive},
@@ -256,63 +256,6 @@ impl Workspace {
             .position(|project| project.session_entity(id).is_some())
     }
 
-    /// Read the project's filed sessions back, minting an id for each — ids
-    /// mean nothing across a launch, so a reloaded one is as new as any. The
-    /// agent is resolved by name; a session whose agent has since left
-    /// `settings.toml` comes back readable but cannot reconnect.
-    pub(super) fn restore_sessions(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let path = self.projects[ix].path.clone();
-        let records = self.projects[ix].store.sessions();
-        let _ = session_preferences::keep_sessions(&path, records.iter().map(|r| r.id.as_str()));
-        for stored in records {
-            self.restore_record(ix, stored, cx);
-        }
-    }
-
-    /// Hold one filed session in the project at `ix`, idle.
-    pub(super) fn restore_record(
-        &mut self,
-        ix: usize,
-        stored: artifact::session::summary::Summary,
-        cx: &mut Context<Self>,
-    ) {
-        let path = self.projects[ix].path.clone();
-        let entry = Agent::named(
-            &self.settings.agents,
-            stored.agent_id.as_deref(),
-            &stored.agent,
-        )
-        .cloned()
-        // Nothing on this machine answers to it. The placeholder is a
-        // name to show and no command to start, which is what
-        // `Workspace::reachable` reads as stranded — and it keeps the
-        // id, so the record is written back as findable as it arrived.
-        .unwrap_or_else(|| Agent {
-            name: stored.agent.clone(),
-            id: stored.agent_id.clone(),
-            command: String::new(),
-            args: Vec::new(),
-            env: Default::default(),
-        });
-        let identity = stored
-            .identity
-            .as_deref()
-            .and_then(|id| self.identity(id))
-            .map(|identity| (identity.id.clone(), identity.choices.clone()));
-        // An archived session's transcript stays on disk until it is opened.
-        let stored = match (!stored.closed)
-            .then(|| self.projects[ix].store.session(&stored.id))
-            .flatten()
-        {
-            Some(record) => Ok(record),
-            None => Err(stored),
-        };
-        let Some(chat) = HeldSession::restore(path, entry, stored, identity, cx) else {
-            return;
-        };
-        self.projects[ix].sessions.push(chat);
-    }
-
     /// Send to a session, starting an agent for it when it has none — typing
     /// into a session read back from disk is what picks it up again.
     pub fn send(&mut self, id: u64, content: String, cx: &mut Context<Self>) {
@@ -546,13 +489,8 @@ impl Workspace {
         let Some(project) = self.project_of(id).map(|ix| &mut self.projects[ix]) else {
             return;
         };
-        // Closing a session is what deletes it: leaving the file would put
-        // the row back on the next launch.
-        if let Some(record) = project.session(id, cx).and_then(|chat| chat.record.clone()) {
-            let _ = project.store.remove_session(&record);
-            let _ = session_preferences::forget_session(&project.path, &record);
-        }
         project.sessions.retain(|held| held.id != id);
+        Host::run(cx, |runtime| runtime.delete(id));
         Host::forget(cx, id);
         if project.active == Some(id) {
             // The view chooses the next entry in sidebar order, across all
@@ -623,22 +561,16 @@ impl Workspace {
     /// becomes the identity's; one in any other session, the project's
     /// default for its agent.
     pub fn set_session_mode(&mut self, id: u64, mode_id: String, cx: &mut Context<Self>) {
-        let Some((identity, cwd, entry)) = Host::run(cx, |runtime| {
-            let taken = runtime.set_mode(id, mode_id.clone());
-            let chat = runtime.session(id).filter(|_| taken)?;
-            Some((chat.identity.clone(), chat.cwd.clone(), chat.entry.clone()))
-        }) else {
-            return;
-        };
-        if let Some(identity) = identity.filter(|id| self.identity(id).is_some()) {
+        let owner = self.session_owner(id, cx);
+        let taken = Host::run(cx, |runtime| {
+            runtime.set_mode(id, mode_id.clone(), owner.is_none())
+        });
+        if let Some(identity) = owner.filter(|_| taken) {
             self.edit_identity(
                 &identity,
                 |identity| identity.choices.mode = Some(mode_id),
                 cx,
             );
-        } else if let Err(error) = session_preferences::remember_mode(&cwd, &entry, &mode_id) {
-            let text = format!("Could not save session default: {error}");
-            Host::run(cx, |runtime| runtime.notice(id, true, text));
         }
     }
 
@@ -650,14 +582,11 @@ impl Workspace {
         value: SessionConfigOptionValue,
         cx: &mut Context<Self>,
     ) {
-        let Some((identity, cwd, entry)) = Host::run(cx, |runtime| {
-            let taken = runtime.set_config(id, config_id.clone(), value.clone());
-            let chat = runtime.session(id).filter(|_| taken)?;
-            Some((chat.identity.clone(), chat.cwd.clone(), chat.entry.clone()))
-        }) else {
-            return;
-        };
-        if let Some(identity) = identity.filter(|id| self.identity(id).is_some()) {
+        let owner = self.session_owner(id, cx);
+        let taken = Host::run(cx, |runtime| {
+            runtime.set_config(id, config_id.clone(), value.clone(), owner.is_none())
+        });
+        if let Some(identity) = owner.filter(|_| taken) {
             self.edit_identity(
                 &identity,
                 |identity| {
@@ -665,12 +594,15 @@ impl Workspace {
                 },
                 cx,
             );
-        } else if let Err(error) =
-            session_preferences::remember_config(&cwd, &entry, &config_id, value)
-        {
-            let text = format!("Could not save session default: {error}");
-            Host::run(cx, |runtime| runtime.notice(id, true, text));
         }
+    }
+
+    /// The kept agent identity session `id` runs as, if any.
+    fn session_owner(&self, id: u64, cx: &App) -> Option<String> {
+        self.session(id, cx)?
+            .identity
+            .clone()
+            .filter(|identity| self.identity(identity).is_some())
     }
 
     /// The session the chat pane would show. Gated, and it is the gate that

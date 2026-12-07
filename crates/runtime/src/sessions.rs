@@ -7,7 +7,12 @@
 //! arrives. Files are written by the runtime's writer, in the order the calls
 //! asked for them.
 
-use crate::{Runtime, agent::acp, preferences};
+use crate::{
+    Runtime,
+    agent::acp,
+    identity::{Shelf, Store as _},
+    preferences,
+};
 use artifact::{
     kind::Kind,
     label,
@@ -21,6 +26,7 @@ use cydonia_acp_events::Reply;
 use protocol::{
     agent::Agent,
     choices::{self, Choices, Offers},
+    project,
     session::{
         Change, Choice, Connection, Event, Flight, History, Opening, Prompt, Settled, Started,
         State,
@@ -28,7 +34,7 @@ use protocol::{
     sessions::Handler,
 };
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, mpsc},
     time::{Duration, SystemTime},
 };
@@ -153,6 +159,48 @@ impl Runtime {
             .values()
             .find(|held| held.state.navigation_key().as_deref() == Some(record))
             .map(|held| held.state.id)
+    }
+
+    /// Hold `filed`, sessions filed in the open project at `project`, idle,
+    /// and announce each. The agent is resolved by name among the agents
+    /// `settings.toml` lists, last read by [`Self::reload_agents`]; a session
+    /// whose agent is not among them holds a placeholder with its name and
+    /// id and no command, and cannot reconnect. An archived session's
+    /// transcript stays on disk.
+    pub(crate) fn restore_filed(&mut self, project: PathBuf, filed: Vec<Summary>) {
+        let store = self.store(&project);
+        let identities = match filed.iter().any(|summary| summary.identity.is_some()) {
+            true => Shelf::all(),
+            false => Vec::new(),
+        };
+        for summary in filed {
+            let entry = Agent::named(&self.listed, summary.agent_id.as_deref(), &summary.agent)
+                .cloned()
+                .unwrap_or_else(|| Agent {
+                    name: summary.agent.clone(),
+                    id: summary.agent_id.clone(),
+                    command: String::new(),
+                    args: Vec::new(),
+                    env: Default::default(),
+                });
+            let identity = summary
+                .identity
+                .as_deref()
+                .and_then(|id| identities.iter().find(|identity| identity.id == id))
+                .map(|identity| (identity.id.clone(), identity.choices.clone()));
+            let stored = match (!summary.closed)
+                .then(|| store.session(&summary.id))
+                .flatten()
+            {
+                Some(record) => Ok(record),
+                None => Err(summary),
+            };
+            let session = self.restore(project.clone(), entry, stored, identity);
+            self.emit_project(project::Event::SessionHeld {
+                project: project.clone(),
+                session,
+            });
+        }
     }
 
     /// Session `id` as it stands, for a window about to show it. Its events
@@ -337,6 +385,25 @@ impl Runtime {
         self.writer.queue(move || {
             if let Err(error) = preferences::remember_session(&cwd, &entry, &record, &choices) {
                 report.say(format!("Could not save session choices: {error}"));
+            }
+        });
+    }
+
+    /// Keep a choice as the project's default for session `id`'s agent with
+    /// `remember`, on the writer; a failure is said in the session.
+    fn remember_default(
+        &mut self,
+        id: u64,
+        remember: impl FnOnce(&Path, &Agent) -> anyhow::Result<()> + Send + 'static,
+    ) {
+        let Some(state) = self.session(id) else {
+            return;
+        };
+        let (cwd, entry) = (state.cwd.clone(), state.entry.clone());
+        let report = self.report(id);
+        self.writer.queue(move || {
+            if let Err(error) = remember(&cwd, &entry) {
+                report.say(format!("Could not save session default: {error}"));
             }
         });
     }
@@ -951,7 +1018,7 @@ impl Handler for Runtime {
 
     /// Applied here as well as sent: the agent's `CurrentModeUpdate` is the
     /// confirmation, and settles any disagreement when it lands.
-    fn set_mode(&mut self, session: u64, mode: String) -> bool {
+    fn set_mode(&mut self, session: u64, mode: String, default: bool) -> bool {
         let offered = self
             .offered(session)
             .modes
@@ -966,6 +1033,12 @@ impl Handler for Runtime {
         {
             live.set_mode(&mode);
         }
+        if default {
+            let kept = mode.clone();
+            self.remember_default(session, move |cwd, entry| {
+                preferences::remember_mode(cwd, entry, &kept)
+            });
+        }
         self.emit(session, Event::ModeSet(mode));
         self.save_preferences(session);
         true
@@ -976,6 +1049,7 @@ impl Handler for Runtime {
         session: u64,
         config: String,
         value: SessionConfigOptionValue,
+        default: bool,
     ) -> bool {
         let offered = self
             .offered(session)
@@ -991,6 +1065,12 @@ impl Handler for Runtime {
             .and_then(|held| held.live.as_ref())
         {
             live.set_config_option(&config, value.clone());
+        }
+        if default {
+            let (id, kept) = (config.clone(), value.clone());
+            self.remember_default(session, move |cwd, entry| {
+                preferences::remember_config(cwd, entry, &id, kept)
+            });
         }
         self.emit(session, Event::ConfigSet { id: config, value });
         self.save_preferences(session);
