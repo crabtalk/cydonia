@@ -10,7 +10,7 @@ use artifact::kind::Kind;
 use bezel::{
     gpui::{
         self, App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseButton,
-        Subscription, Window, actions, div, prelude::*,
+        Subscription, Task, Window, actions, div, prelude::*,
     },
     theme::{TextStyle, Theme, Typeset},
     ui::input::{Case, TextField},
@@ -34,6 +34,12 @@ pub(crate) enum NameEvent {
     Named(String),
     /// Dropped.
     Dismissed,
+}
+
+/// What giving a name came to: taken now, or asked and answered later.
+pub(crate) enum Named {
+    Now(Result<(), String>),
+    Asked(Task<Result<(), String>>),
 }
 
 /// What a name field is attached to. Each entry is held by what identifies it
@@ -148,7 +154,7 @@ impl Renaming {
         name: String,
         workspace: &mut Workspace,
         cx: &mut Context<Workspace>,
-    ) -> Result<(), String> {
+    ) -> Named {
         match self {
             Self::Session(id) => workspace.rename_session(id, name, cx),
             Self::Canvas(entry) => workspace.rename_canvas(&entry, name, cx),
@@ -157,16 +163,18 @@ impl Renaming {
             }
             Self::Artboard(entry, id) => {
                 let name = name.trim().to_owned();
-                if name.is_empty() {
-                    return Ok(());
+                if !name.is_empty() {
+                    return Named::Now(workspace.rename_artboard(&entry, &id, &name, cx));
                 }
-                workspace.rename_artboard(&entry, &id, &name, cx)?;
             }
-            Self::Table(entry) => return workspace.rename_table(&entry, name, cx),
+            Self::Table(entry) => {
+                let renamed = workspace.rename_table(&entry, name, cx);
+                return Named::Asked(cx.spawn(async move |_, _| renamed.await));
+            }
             Self::Space(id) => workspace.rename_space(&id, name, cx),
             Self::Agent(id) => workspace.rename_identity(&id, name, cx),
         }
-        Ok(())
+        Named::Now(Ok(()))
     }
 }
 
@@ -193,16 +201,20 @@ impl Rename {
             };
             match event {
                 NameEvent::Named(name) => {
-                    let result = rename
-                        .workspace
-                        .clone()
-                        .update(cx, |workspace, cx| what.commit(name.clone(), workspace, cx));
-                    match result {
-                        Ok(()) => rename.what = None,
-                        Err(error) => rename.field.update(cx, |field, cx| {
-                            field.error = Some(error);
-                            cx.notify();
-                        }),
+                    let named = rename.workspace.clone().update(cx, |workspace, cx| {
+                        what.clone().commit(name.clone(), workspace, cx)
+                    });
+                    match named {
+                        Named::Now(result) => rename.answered(&what, result, cx),
+                        Named::Asked(task) => cx
+                            .spawn(async move |this, cx| {
+                                let result = task.await;
+                                let _ = this.update(cx, |this, cx| {
+                                    held(this).answered(&what, result, cx);
+                                    cx.notify();
+                                });
+                            })
+                            .detach(),
                     }
                 }
                 NameEvent::Dismissed => rename.what = None,
@@ -214,6 +226,21 @@ impl Rename {
             what: None,
             workspace,
             _named: named,
+        }
+    }
+
+    /// Take what naming `what` came to, while the field is still on it: the
+    /// field closes, or shows the error.
+    fn answered(&mut self, what: &Renaming, result: Result<(), String>, cx: &mut App) {
+        if self.what.as_ref() != Some(what) {
+            return;
+        }
+        match result {
+            Ok(()) => self.what = None,
+            Err(error) => self.field.update(cx, |field, cx| {
+                field.error = Some(error);
+                cx.notify();
+            }),
         }
     }
 

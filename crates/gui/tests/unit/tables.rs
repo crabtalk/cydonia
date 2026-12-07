@@ -4,6 +4,7 @@ use crate::model::{
 };
 use artifact::table::{ColType, Column, Home};
 use bezel::gpui::{self, AppContext as _};
+use futures::FutureExt as _;
 use protocol::{table::Write, tables::Handler as _};
 use std::path::{Path, PathBuf};
 
@@ -81,7 +82,7 @@ fn table_archive_targets_its_project(cx: &mut gpui::TestAppContext) {
     for path in [&first, &second] {
         table(cx, path, "Tasks");
     }
-    workspace.update(cx, |workspace, cx| {
+    let archived = workspace.update(cx, |workspace, cx| {
         for path in [&first, &second] {
             let project = Project::new(
                 workspace.intern(path),
@@ -92,7 +93,12 @@ fn table_archive_targets_its_project(cx: &mut gpui::TestAppContext) {
             workspace.projects.push(project);
         }
         let entry = workspace.table_member(1, 0).unwrap().into_entry().unwrap();
-        workspace.archive_table(&entry, true, cx).unwrap();
+        workspace.archive_table(&entry, true, cx)
+    });
+    cx.update(|cx| cx.global::<Host>().runtime.settle_tables());
+    cx.run_until_parked();
+    assert_eq!(archived.now_or_never(), Some(Ok(())));
+    workspace.update(cx, |workspace, cx| {
         assert!(
             !workspace.projects[0].tables[0]
                 .table
@@ -153,7 +159,7 @@ fn editing_a_table_keeps_other_projects_and_loaded_pages_intact(cx: &mut gpui::T
         (entry, source)
     });
     settle(cx);
-    workspace.update(cx, |workspace, cx| {
+    let renamed = workspace.update(cx, |workspace, cx| {
         assert_eq!(
             source.read(cx).page(0).unwrap().rows[0].cells[0],
             "Second project"
@@ -168,12 +174,12 @@ fn editing_a_table_keeps_other_projects_and_loaded_pages_intact(cx: &mut gpui::T
                 .cells[0]
                 .is_null()
         );
-        workspace
-            .rename_table(&entry, "Renamed".into(), cx)
-            .unwrap();
+        let renamed = workspace.rename_table(&entry, "Renamed".into(), cx);
         workspace.projects[1].reload_tables(cx);
+        renamed
     });
     settle(cx);
+    assert_eq!(renamed.now_or_never(), Some(Ok(())));
     workspace.update(cx, |workspace, cx| {
         assert_eq!(*workspace.table_entity(&entry).unwrap(), source);
         assert_eq!(source.read(cx).page(0).unwrap().name, "Renamed");

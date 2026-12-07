@@ -618,13 +618,36 @@ impl Cydonia {
                     }
                 }
             }
-            if let Err(error) = self.workspace.update(cx, |workspace, cx| {
+            let written = self.workspace.update(cx, |workspace, cx| {
                 workspace.archive_table(&table, archived, cx)
-            }) {
-                self.show_error("Cannot archive table".into(), error, window, cx);
-                return;
-            }
+            });
+            let entry = entry.clone();
+            cx.spawn_in(window, async move |this, cx| {
+                let result = written.await;
+                let _ = this.update_in(cx, |this, window, cx| match result {
+                    Ok(()) => this.put_away(&entry, archived, landing, window, cx),
+                    Err(error) => this.show_error("Cannot archive table".into(), error, window, cx),
+                });
+            })
+            .detach();
+            return;
         }
+        self.put_away(entry, archived, landing, window, cx);
+    }
+
+    /// Take `entry`, its flag moved, out of the places that hold it up, and
+    /// land the pane on `landing`'s top entry where it was in front.
+    fn put_away(
+        &mut self,
+        entry: &Row,
+        archived: bool,
+        landing: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Row::Entry { project, showing } = entry else {
+            return;
+        };
         // Putting an entry away takes it out of the places that hold it up:
         // the pins at the top of the list, whatever space arranges it, and its
         // tab in the window's strip.

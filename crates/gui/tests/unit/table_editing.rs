@@ -137,7 +137,7 @@ fn failed_table_edits_reopen_the_draft_and_failed_archives_keep_the_tab(
         })
         .unwrap();
     settle(cx);
-    window
+    let row = window
         .update(cx, |root, window, cx| {
             assert_eq!(first(cx), "After schema change");
             let row = Row::Entry {
@@ -146,6 +146,12 @@ fn failed_table_edits_reopen_the_draft_and_failed_archives_keep_the_tab(
             };
             connection.execute_batch("CREATE TRIGGER reject_archive BEFORE UPDATE ON _tables WHEN NEW.archived = 1 BEGIN SELECT RAISE(ABORT, 'archive refused'); END;").unwrap();
             root.archive_entry(&row, true, window, cx);
+            row
+        })
+        .unwrap();
+    settle(cx);
+    window
+        .update(cx, |root, window, cx| {
             assert!(!source.read(cx).record.archived);
             assert!(
                 root.workspace
@@ -165,7 +171,21 @@ fn failed_table_edits_reopen_the_draft_and_failed_archives_keep_the_tab(
             connection
                 .execute_batch("DROP TRIGGER reject_archive")
                 .unwrap();
+            view.update(cx, |view, cx| {
+                view.cell = Some(Cell::Value {
+                    rowid: 1,
+                    column: "Name".into(),
+                });
+                view.cell_field
+                    .update(cx, |field, cx| field.set_content("Before the archive", cx));
+            });
             root.archive_entry(&row, true, window, cx);
+        })
+        .unwrap();
+    settle(cx);
+    window
+        .update(cx, |root, _, cx| {
+            assert_eq!(first(cx), "Before the archive");
             assert!(source.read(cx).record.archived);
             assert!(
                 !root

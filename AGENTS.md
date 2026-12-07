@@ -236,10 +236,9 @@ Rules:
   left; any other writer between them refuses it. The `Written` asks again
   for each page held, and the view carries what it drew from those
   revisions onto the page read at the last one. Renaming and archiving a
-  table are made on the window's thread through `Workspace::edit_table`. The
-  `Workspace` applies the tables' other events with the projects'
-  (`Workspace::run_projects`). The MCP table tools
-  ask the runtime through the rail, and their reads run on the tables thread.
+  table are such writes too. The `Workspace` applies the tables' other events
+  with the projects' (`Workspace::run_projects`). The MCP table tools ask the
+  runtime through the rail, and their reads run on the tables thread.
   An app's calls on its tables are answered on the window's thread by
   `model::apps::tables::TableCalls` on the runtime, through `Host::run`.
 - Boards and their cards are the runtime's, behind

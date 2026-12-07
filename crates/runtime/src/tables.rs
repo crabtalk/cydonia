@@ -94,6 +94,10 @@ impl Store {
             } => data
                 .move_column(&key, &column, after.as_deref(), before.as_deref())
                 .map(|()| Vec::new()),
+            Write::Rename(name) => data
+                .update(&key, Some(name.trim()), None)
+                .map(|_| Vec::new()),
+            Write::Archive(archived) => data.archive(&key, archived).map(|()| Vec::new()),
         }
         .map_err(failed)?;
         data.touch(&key).map_err(failed)?;
@@ -359,13 +363,13 @@ impl Handler for Runtime {
     }
 
     fn rename_table(&mut self, home: Home, table: String, name: String) -> Result<Table, String> {
-        self.edit_table(home, &table, |data, key| {
-            data.update(key, Some(name.trim()), None)
-        })
+        self.write_now(home, &table, Write::Rename(name))
+            .map(|made| made.table)
     }
 
     fn archive_table(&mut self, home: Home, table: String, archived: bool) -> Result<(), String> {
-        self.edit_table(home, &table, |data, key| data.archive(key, archived))
+        self.write_now(home, &table, Write::Archive(archived))
+            .map(|_| ())
     }
 
     fn remove_table(&mut self, home: Home, table: String) -> Result<String, String> {

@@ -13,7 +13,6 @@ use protocol::{
     table::{Answer, Event, Sort, Write},
     tables::Handler as _,
 };
-use runtime::Runtime;
 use std::path::{Path, PathBuf};
 
 const UNTITLED: &str = "Untitled";
@@ -100,34 +99,6 @@ impl Workspace {
         Some(&project.tables.get(project.table_ix(&entry.id)?)?.table)
     }
 
-    /// Run `edit` on the runtime now, with the table's home and key, once the
-    /// write asked of the tables thread is made. Its error is the table's;
-    /// the pages held are asked again once it is written.
-    fn edit_table<T>(
-        &mut self,
-        entry: &Entry,
-        cx: &mut Context<Self>,
-        edit: impl FnOnce(&mut Runtime, Home, String) -> Result<T, String>,
-    ) -> Result<T, String> {
-        let table = self
-            .table_entity(entry)
-            .ok_or("table is no longer open")?
-            .read(cx);
-        let (project, key, writing) = (
-            Home::Project(table.project.clone()),
-            table.record.key.clone(),
-            table.writing,
-        );
-        let result = self.run_projects(cx, |runtime| {
-            if writing {
-                runtime.settle_tables();
-            }
-            edit(runtime, project, key)
-        });
-        self.wrote(entry, &result, cx);
-        result
-    }
-
     /// Queue `write` on table `entry`, asked of the runtime once the writes
     /// queued before it are answered and made on its tables thread. Its
     /// answer is applied as the runtime's other writes are, and the future
@@ -205,7 +176,7 @@ impl Workspace {
     }
 
     /// Take what a write to table `entry` came to: its error is the table's.
-    fn wrote<T>(&mut self, entry: &Entry, result: &Result<T, String>, cx: &mut Context<Self>) {
+    fn wrote(&mut self, entry: &Entry, result: &Result<Answer, String>, cx: &mut Context<Self>) {
         if result.is_ok() && self.preview.as_ref().and_then(|member| member.entry()) == Some(entry)
         {
             self.preview = None;
@@ -224,10 +195,9 @@ impl Workspace {
         entry: &Entry,
         name: String,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        self.edit_table(entry, cx, |runtime, project, key| {
-            runtime.rename_table(project, key, name).map(|_| ())
-        })
+    ) -> impl Future<Output = Result<(), String>> + use<> {
+        let written = self.write_table(entry, Write::Rename(name), cx);
+        async move { written.await.map(|_| ()) }
     }
 
     pub fn archive_table(
@@ -235,10 +205,9 @@ impl Workspace {
         entry: &Entry,
         archived: bool,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        self.edit_table(entry, cx, |runtime, project, key| {
-            runtime.archive_table(project, key, archived)
-        })
+    ) -> impl Future<Output = Result<(), String>> + use<> {
+        let written = self.write_table(entry, Write::Archive(archived), cx);
+        async move { written.await.map(|_| ()) }
     }
 
     /// Write table `entry` as an `.xlsx` at `to`, ordered as it is on

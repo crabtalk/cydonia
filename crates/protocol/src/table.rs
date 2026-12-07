@@ -72,6 +72,9 @@ pub enum Write {
         after: Option<String>,
         before: Option<String>,
     },
+    /// The table's display name, trimmed.
+    Rename(String),
+    Archive(bool),
 }
 
 impl Write {

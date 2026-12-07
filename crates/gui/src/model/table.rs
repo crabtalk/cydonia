@@ -39,7 +39,7 @@ pub struct Table {
     /// The writes queued and not yet asked.
     writes: VecDeque<(Write, Reply)>,
     /// Whether a write is asked and not yet answered.
-    pub writing: bool,
+    writing: bool,
     /// The revision the window's last write left.
     pub written: Option<Revision>,
     /// The revisions the store stood at before the window's writes alone
