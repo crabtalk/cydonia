@@ -9,7 +9,7 @@ use super::*;
 use crate::model::{host::Host, project::HeldSession};
 use artifact::kind::Kind;
 use protocol::{project, terminals};
-use runtime::Runtime;
+use runtime::{Runtime, welcome};
 
 impl Workspace {
     /// The projects on the rail, in the order the sidebar lists them.
@@ -90,7 +90,30 @@ impl Workspace {
         for (id, content) in Host::take_sent(cx) {
             self.sent(id, &content, cx);
         }
+        self.land_on_welcome(cx);
         value
+    }
+
+    /// Open the welcome project's landing article in a tab of its own, once
+    /// the project has opened.
+    fn land_on_welcome(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.welcome else {
+            return;
+        };
+        let Some(ix) = self.project_ix(id) else {
+            return;
+        };
+        self.welcome = None;
+        let landing = welcome::landing();
+        self.last.insert(
+            id,
+            state::Entry {
+                kind: Kind::Article,
+                id: landing.clone(),
+            },
+        );
+        self.open_tab(Member::new(id, Kind::Article, landing), Opening::Kept, cx);
+        self.select_project(ix, cx);
     }
 
     fn apply_project(&mut self, event: project::Event, cx: &mut Context<Self>) {

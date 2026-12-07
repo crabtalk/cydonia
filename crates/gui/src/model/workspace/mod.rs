@@ -203,6 +203,8 @@ pub struct Workspace {
     apps_watch: Option<Watch>,
     /// What the configured agents' skills were last scanned as.
     pub skills: Entity<Skills>,
+    /// The welcome project asked of the runtime and not opened yet.
+    welcome: Option<ProjectId>,
 }
 
 impl Workspace {
@@ -213,6 +215,7 @@ impl Workspace {
         for path in &state.projects {
             ids.intern(path);
         }
+        let welcome = state.welcome.as_deref().map(|path| ids.intern(path));
         let last = ids.intern_keys(state.last);
         let order = ids.intern_keys(state.order);
         let pinned = ids.intern_keys(state.pinned);
@@ -293,9 +296,13 @@ impl Workspace {
             apps: Vec::new(),
             apps_watch: None,
             skills: cx.new(|_| Skills::default()),
+            welcome,
         };
         this.app_recorded(cx);
         this.run_projects(cx, |runtime| {
+            if let Some(path) = state.welcome {
+                runtime.open_welcome(path);
+            }
             for path in state.projects {
                 runtime.open_project(path);
             }
@@ -386,6 +393,7 @@ impl Workspace {
                 .front_slot()
                 .map(|slot| slot.clone().map(|id| self.path_of(id).to_path_buf())),
             cameras: self.ids.path_keys(&self.cameras),
+            welcome: None,
         });
     }
 

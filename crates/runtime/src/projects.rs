@@ -8,6 +8,7 @@
 use crate::{
     Runtime, preferences,
     usage::{self, Logs},
+    welcome,
 };
 use artifact::{
     kind::Kind,
@@ -60,6 +61,14 @@ impl Runtime {
     /// outbox.
     pub(crate) fn take_answered(&mut self) {
         self.outbox.projects.extend(self.answered.take());
+    }
+
+    /// Open each welcome project the writer has written.
+    pub(crate) fn take_welcomed(&mut self) {
+        let written: Vec<PathBuf> = self.welcomed.take().flatten().collect();
+        for path in written {
+            self.open_project(path);
+        }
     }
 
     /// Put `event` in the outbox, and tell the tools which projects are open.
@@ -117,6 +126,16 @@ impl Handler for Runtime {
         self.canvases().open(&project.path, store.clone());
         self.designs().open(&project.path, store);
         project
+    }
+
+    fn open_welcome(&mut self, path: PathBuf) {
+        if path.is_dir() {
+            self.open_project(path);
+            return;
+        }
+        self.welcomed.answer_on(&self.writer, move || {
+            welcome::write(&path).ok().map(|()| path)
+        });
     }
 
     fn close_project(&mut self, path: PathBuf) {

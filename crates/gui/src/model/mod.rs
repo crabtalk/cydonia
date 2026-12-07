@@ -28,7 +28,6 @@ pub mod table;
 pub mod update;
 pub mod version;
 pub mod watch;
-pub mod welcome;
 pub mod workspace;
 
 pub mod fonts;

@@ -32,7 +32,7 @@ use window::{Act, Artboard, Page, Served, Shown};
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 20;
+pub const VERSION: u32 = 21;
 
 pub mod agent;
 pub mod article;
@@ -146,6 +146,10 @@ cupola::service! {
         /// held, idle, each announced after the project. A path to a
         /// directory already open answers that project and opens nothing.
         fn open_project(path: PathBuf) -> Project;
+        /// Write the welcome project at `path` where no directory is there,
+        /// on the runtime's writer, then open it as `open_project` does.
+        /// Where it could not be written, nothing opens.
+        fn open_welcome(path: PathBuf);
         /// Close the project opened at `path`, or at another path to its
         /// directory.
         fn close_project(path: PathBuf);

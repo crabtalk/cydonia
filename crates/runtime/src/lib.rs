@@ -22,6 +22,7 @@ use settings::Mcp;
 use shelves::disk::Disk;
 use std::{
     collections::BTreeMap,
+    path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 use tables::Stores;
@@ -55,6 +56,7 @@ mod terminals;
 pub mod tools;
 pub mod usage;
 pub mod watch;
+pub mod welcome;
 pub mod windows;
 mod worker;
 
@@ -102,6 +104,9 @@ pub struct Runtime {
     paged: Answers<table::Event>,
     /// What the `projects` calls answered off the runtime's thread.
     answered: Answers<project::Event>,
+    /// The welcome projects the writer wrote, to open; `None` for one it
+    /// could not write.
+    welcomed: Answers<Option<PathBuf>>,
     /// The files thread and the directories watched.
     files: Files,
     /// The watches on the open projects' `.cydonia/`.
@@ -131,7 +136,11 @@ impl Runtime {
         let writer = Worker::start("cydonia-writer");
         let files = Files::start(wake.clone());
         let watches = Watches::start(file.watch_bounce(), wake.clone());
-        let (paged, answered) = (Answers::new(wake.clone()), Answers::new(wake.clone()));
+        let (paged, answered, welcomed) = (
+            Answers::new(wake.clone()),
+            Answers::new(wake.clone()),
+            Answers::new(wake.clone()),
+        );
         Self {
             offers: OfferCache::load(),
             projects: Vec::new(),
@@ -162,6 +171,7 @@ impl Runtime {
             tables_thread: Worker::start("cydonia-tables"),
             paged,
             answered,
+            welcomed,
             files,
             watches,
             windows: Windows::default(),

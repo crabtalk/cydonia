@@ -148,6 +148,10 @@ pub struct State {
     /// Where each canvas and design was last looked at, by project path.
     #[serde(default)]
     pub cameras: BTreeMap<PathBuf, Vec<Camera>>,
+    /// Where the runtime writes and opens the welcome project, on the launch
+    /// [`welcome`] names one for alone. Never written.
+    #[serde(skip)]
+    pub welcome: Option<PathBuf>,
 }
 
 /// Where a canvas or a design was last looked at: the canvas point in the
@@ -216,6 +220,15 @@ pub fn restore() -> State {
         },
         ..stored
     }
+}
+
+/// Where the runtime writes and opens the welcome project: on a launch with
+/// no state file where there is a place for one, and nowhere otherwise.
+pub fn welcome() -> Option<PathBuf> {
+    path()
+        .is_some_and(|path| !path.exists())
+        .then(runtime::welcome::path)
+        .flatten()
 }
 
 /// Best effort: a state file that cannot be written is not worth failing a

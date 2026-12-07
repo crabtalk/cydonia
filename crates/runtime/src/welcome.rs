@@ -1,20 +1,19 @@
 //! The project a first run opens on: two articles and a board, written into a
 //! directory of cydonia's own.
 //!
-//! The content lives at `crates/cydonia/assets/welcome/.cydonia/` and is a
-//! project in its own right — open that directory in the app to edit it. It is
-//! embedded rather than fetched: a launch that cannot reach the network is
-//! still a first launch, and the welcome describes the build it ships in.
+//! The content lives at `crates/runtime/assets/welcome/.cydonia/` and is a
+//! project in its own right: open that directory in the app to edit it. It is
+//! embedded in the binary.
 
-use crate::model::{state, state::State};
-use artifact::{kind::Kind, project::fs};
+use crate::config;
+use artifact::{article, project::fs};
 use std::{
     io::{self, Write as _},
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
 
-/// A directory under `assets/welcome/.cydonia`, and the file's bytes.
+/// A file's path under `assets/welcome/.cydonia`, and its bytes.
 type File = (&'static str, &'static [u8]);
 
 macro_rules! file {
@@ -34,9 +33,8 @@ macro_rules! file {
 ///
 /// Entries are listed newest first, so this is the reading order reversed:
 /// `Start here`, then `Writing in Cydonia`, then `Getting started`. The order
-/// is written into the mtimes by [`write`] rather than left to the filesystem
-/// — every file of one seed is created inside the same millisecond, which is
-/// the resolution the sort reads.
+/// is written into the mtimes by [`write`]: every file of one seed is created
+/// inside the same millisecond, which is the resolution the sort reads.
 const SEED: &[&[File]] = &[
     &[
         file!("boards/1789958240578/board.toml"),
@@ -78,58 +76,18 @@ pub fn files() -> impl Iterator<Item = File> {
 }
 
 /// `~/.local/share/cydonia/welcome`, beside the agents and the grammars.
-///
-/// Cydonia's own directory rather than one of the user's: this is content the
-/// app shipped, and deleting it costs nobody their work.
 pub fn path() -> Option<PathBuf> {
-    runtime::config::data_dir()
-        .ok()
-        .map(|dir| dir.join("welcome"))
+    config::data_dir().ok().map(|dir| dir.join("welcome"))
 }
 
-/// Put the welcome project on disk and name it in `state`, on the launch that
-/// has no `state.toml` to restore.
-///
-/// That file is the whole record of having done this. It is written as soon as
-/// the project list changes, so a welcome project the user deletes stays
-/// deleted, and a machine that has ever opened cydonia is never seeded again.
-///
-/// Best effort: a seed that cannot be written leaves the front door standing,
-/// which is what a launch with no projects shows anyway.
-pub fn seed(state: &mut State) {
-    if state::path().is_none_or(|path| path.exists()) {
-        return;
-    }
-    let Some(root) = path() else {
-        return;
-    };
-    // A directory already there is one whose `state.toml` went missing rather
-    // than a first run. Its contents are the user's by now.
-    if !root.is_dir() && write(&root).is_err() {
-        return;
-    }
-    // Straight into the first article rather than the front door: a project
-    // with something to read in it that opens on `Nothing open` reads as an
-    // empty one.
-    state.last.insert(root.clone(), landing());
-    state.projects.insert(0, root);
-    state.active = 0;
+/// The id of the article a welcome project opens on.
+pub fn landing() -> String {
+    article::id_of(Path::new(LANDING))
 }
 
-/// The entry a welcome project opens on.
-pub fn landing() -> state::Entry {
-    state::Entry {
-        kind: Kind::Article,
-        id: artifact::article::id_of(Path::new(LANDING)),
-    }
-}
-
-/// Write the seed under `root`, oldest entry first.
-fn write(root: &Path) -> io::Result<()> {
-    // The project's own `.cydonia/`, and the `*` ignore file with it — the
-    // copy checked in beside the content ignores databases only, and shipping
-    // that one would leave the seeded project visible to a repository the user
-    // later makes here.
+/// Write the seed under `root`, oldest entry first, with the project's own
+/// `.cydonia/` and ignore file.
+pub(crate) fn write(root: &Path) -> io::Result<()> {
     let dir = fs::Project::new(root).init()?;
     let span = APART * SEED.len() as u32;
     let base = SystemTime::now()
@@ -149,7 +107,3 @@ fn write(root: &Path) -> io::Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/welcome.rs"]
-mod tests;
