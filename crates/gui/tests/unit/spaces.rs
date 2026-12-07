@@ -15,6 +15,7 @@ use crate::model::{
     workspace::{Member, Showing},
 };
 use artifact::{kind::Kind, project::Project as _, space::Side, testing::Scratch};
+use futures::FutureExt as _;
 
 /// A workspace on one scratch project holding two boards, and the members that
 /// name them.
@@ -26,8 +27,8 @@ fn two_boards(
     let workspace = cx.new(|cx| Workspace::new(Settings::default(), state::State::default(), cx));
     let (a, b) = workspace.update(cx, |workspace, cx| {
         workspace.open_project(scratch.project("one"), cx);
-        workspace.new_board(0, "First".into(), "ONE", cx).ok();
-        workspace.new_board(0, "Second".into(), "TWO", cx).ok();
+        workspace.new_board(0, "First".into(), "ONE", cx).detach();
+        workspace.new_board(0, "Second".into(), "TWO", cx).detach();
         (
             workspace.board_member(0, 0).expect("a member"),
             workspace.board_member(0, 1).expect("a member"),
@@ -68,9 +69,15 @@ fn terminal_run_tabs_are_filed_and_go_when_their_process_exits(cx: &mut gpui::Te
                 true,
                 cx,
             )
+            .now_or_never()
+            .flatten()
             .unwrap();
         workspace.select_session(id, cx);
-        let record = workspace.mint_record(id, cx).expect("filed when it opens");
+        workspace
+            .mint_record(id, cx)
+            .now_or_never()
+            .flatten()
+            .expect("filed when it opens");
         let member = workspace.member_of_session(id, cx).unwrap();
         assert_eq!(
             workspace.showing_of(&member, cx),
@@ -78,7 +85,7 @@ fn terminal_run_tabs_are_filed_and_go_when_their_process_exits(cx: &mut gpui::Te
         );
         workspace.open_tab(member.clone(), crate::model::workspace::Opening::Kept, cx);
         assert_eq!(workspace.tab_strip().last(), Some(&member));
-        assert_eq!(workspace.retain_active_session(id, cx), Some(record));
+        workspace.retain_active_session(id, cx);
         let filed = workspace.projects[0].store.sessions();
         assert_eq!(filed.len(), 1);
         assert_eq!(filed[0].mode, artifact::session::mode::Mode::Terminal);
@@ -136,7 +143,7 @@ fn later_drags_land_in_the_same_space(cx: &mut gpui::TestAppContext) {
         // Made before the first drag: making an entry opens it, and opening
         // one leaves the arrangement — so a board made half way through would
         // have the next drag mint a second space.
-        workspace.new_board(0, "Third".into(), "THR", cx).ok();
+        workspace.new_board(0, "Third".into(), "THR", cx).detach();
         let c = workspace.board_member(0, 0).expect("a member");
 
         workspace.arrange(&a, &b, Side::Right, cx);
@@ -198,8 +205,8 @@ fn a_space_can_span_projects(cx: &mut gpui::TestAppContext) {
     let id = workspace.update(cx, |workspace, cx| {
         workspace.open_project(scratch.project("one"), cx);
         workspace.open_project(scratch.project("two"), cx);
-        workspace.new_board(0, "Here".into(), "ONE", cx).ok();
-        workspace.new_board(1, "There".into(), "TWO", cx).ok();
+        workspace.new_board(0, "Here".into(), "ONE", cx).detach();
+        workspace.new_board(1, "There".into(), "TWO", cx).detach();
         let here = workspace.board_member(0, 0).expect("a member");
         let there = workspace.board_member(1, 0).expect("a member");
         assert_ne!(here.project(), there.project(), "two repositories");
@@ -271,7 +278,7 @@ fn an_entry_belongs_to_one_space(cx: &mut gpui::TestAppContext) {
     let (workspace, a, b) = two_boards(&scratch, cx);
 
     workspace.update(cx, |workspace, cx| {
-        workspace.new_board(0, "Third".into(), "THR", cx).ok();
+        workspace.new_board(0, "Third".into(), "THR", cx).detach();
         let c = workspace.board_member(0, 2).expect("a member");
 
         workspace.arrange(&a, &c, Side::Right, cx);
@@ -383,7 +390,7 @@ fn the_pane_dropped_on_leaves_the_space_that_held_it(cx: &mut gpui::TestAppConte
     let scratch = Scratch::config_home("exclusive");
     let (workspace, a, b) = two_boards(&scratch, cx);
     let c = workspace.update(cx, |workspace, cx| {
-        workspace.new_board(0, "Third".into(), "THR", cx).ok();
+        workspace.new_board(0, "Third".into(), "THR", cx).detach();
         workspace.board_member(0, 2).expect("a member")
     });
 
@@ -452,7 +459,7 @@ fn an_entry_can_be_dropped_from_the_space_holding_it(cx: &mut gpui::TestAppConte
     let (workspace, a, b) = two_boards(&scratch, cx);
 
     workspace.update(cx, |workspace, cx| {
-        workspace.new_board(0, "Third".into(), "THR", cx).ok();
+        workspace.new_board(0, "Third".into(), "THR", cx).detach();
         let c = workspace.board_member(0, 0).expect("a member");
         workspace.arrange(&a, &b, Side::Right, cx);
         workspace.arrange(&b, &c, Side::Below, cx);
@@ -498,7 +505,7 @@ fn sending_into_a_pane_stays_in_the_space(cx: &mut gpui::TestAppContext) {
 
     workspace.update(cx, |workspace, cx| {
         workspace.open_project(scratch.project("one"), cx);
-        workspace.new_board(0, "First".into(), "ONE", cx).ok();
+        workspace.new_board(0, "First".into(), "ONE", cx).detach();
         let board = workspace.board_member(0, 0).expect("a member");
 
         // Restored rather than opened: a session made through `new_session`
@@ -634,7 +641,7 @@ fn a_pane_put_on_an_article_opens_it(cx: &mut gpui::TestAppContext) {
 
     workspace.update(cx, |workspace, cx| {
         workspace.open_project(path, cx);
-        workspace.new_board(0, "First".into(), "ONE", cx).ok();
+        workspace.new_board(0, "First".into(), "ONE", cx).detach();
         let board = workspace.board_member(0, 0).expect("a member");
         let article = workspace.article_member(0, 0).expect("a member");
         assert!(
@@ -650,7 +657,7 @@ fn a_pane_put_on_an_article_opens_it(cx: &mut gpui::TestAppContext) {
         let id = workspace.projects[0].articles[0].id.clone();
         workspace.select_showing(0, Showing::Article(id), cx);
         cx.global::<Host>().runtime.settle_writes();
-        workspace.run_projects(cx, |_| ());
+        workspace.take_events(cx);
 
         assert!(
             workspace
@@ -698,7 +705,7 @@ fn leaving_the_space_is_remembered(cx: &mut gpui::TestAppContext) {
 
     workspace.update(cx, |workspace, cx| {
         workspace.arrange(&a, &b, Side::Right, cx);
-        workspace.new_board(0, "Third".into(), "THR", cx).ok();
+        workspace.new_board(0, "Third".into(), "THR", cx).detach();
         let c = workspace.board_member(0, 0).expect("a member");
         workspace.open_tab(c, crate::model::workspace::Opening::Kept, cx);
     });
@@ -737,7 +744,7 @@ fn making_an_entry_leaves_the_project_folded(cx: &mut gpui::TestAppContext) {
         workspace.toggle_project(0, cx);
         assert!(!workspace.projects[0].expanded, "folded to start");
 
-        workspace.new_board(0, "First".into(), "ONE", cx).ok();
+        workspace.new_board(0, "First".into(), "ONE", cx).detach();
         assert!(!workspace.projects[0].expanded);
     });
 }
@@ -754,8 +761,8 @@ fn a_space_keeps_the_place_it_was_dragged_to(cx: &mut gpui::TestAppContext) {
         workspace.arrange(&a, &b, Side::Right, cx);
         // A second space, over two boards the first one does not hold: an
         // entry is in one space at a time.
-        workspace.new_board(0, "Third".into(), "THR", cx).ok();
-        workspace.new_board(0, "Fourth".into(), "FOU", cx).ok();
+        workspace.new_board(0, "Third".into(), "THR", cx).detach();
+        workspace.new_board(0, "Fourth".into(), "FOU", cx).detach();
         let c = workspace.board_member(0, 0).expect("a member");
         let d = workspace.board_member(0, 1).expect("a member");
         workspace.open_tab(c.clone(), crate::model::workspace::Opening::Kept, cx);
@@ -826,7 +833,7 @@ fn a_pane_answers_for_its_own_board(cx: &mut gpui::TestAppContext) {
     workspace.update(cx, |workspace, cx| {
         workspace.open_project(scratch.project("one"), cx);
         for (name, key) in [("First", "ONE"), ("Second", "TWO")] {
-            workspace.new_board(0, name.into(), key, cx).ok();
+            workspace.new_board(0, name.into(), key, cx).detach();
         }
         let a = workspace.board_member(0, 0).expect("a member");
         let b = workspace.board_member(0, 1).expect("a member");
@@ -850,9 +857,15 @@ fn a_pane_answers_for_its_own_board(cx: &mut gpui::TestAppContext) {
             "and no pane falls back to the project's own",
         );
 
-        let column = workspace.new_column(&on_a, cx).expect("the pane's board");
+        let column = workspace
+            .new_column(&on_a, cx)
+            .now_or_never()
+            .flatten()
+            .expect("the pane's board");
         workspace
             .add_card(&on_a, &column, "written in the left pane".into(), false, cx)
+            .now_or_never()
+            .flatten()
             .expect("the pane's board");
 
         assert_eq!(
@@ -907,7 +920,7 @@ fn archiving_an_entry_takes_it_out_of_its_space(cx: &mut gpui::TestAppContext) {
     let (workspace, a, b) = two_boards(&scratch, cx);
 
     workspace.update(cx, |workspace, cx| {
-        workspace.new_board(0, "Third".into(), "THR", cx).ok();
+        workspace.new_board(0, "Third".into(), "THR", cx).detach();
         let c = workspace.board_member(0, 0).expect("a member");
         workspace.arrange(&a, &b, Side::Right, cx);
         workspace.arrange(&b, &c, Side::Below, cx);
@@ -947,7 +960,7 @@ fn a_loaded_app_keeps_its_place_with_developer_mode_off(cx: &mut gpui::TestAppCo
     let workspace = cx.new(|cx| Workspace::new(settings, state::State::default(), cx));
     workspace.update(cx, |workspace, cx| {
         workspace.open_project(scratch.project("one"), cx);
-        workspace.new_board(0, "First".into(), "ONE", cx).ok();
+        workspace.new_board(0, "First".into(), "ONE", cx).detach();
         let board = workspace.board_member(0, 0).expect("a member");
         let app = Member::app("hello");
         assert_eq!(workspace.listed_apps(cx).count(), 1);
@@ -972,7 +985,7 @@ fn a_preview_is_replaced_and_a_kept_tab_is_not(cx: &mut gpui::TestAppContext) {
     let scratch = Scratch::config_home("tab-preview");
     let (workspace, a, b) = two_boards(&scratch, cx);
     workspace.update(cx, |workspace, cx| {
-        workspace.new_board(0, "Third".into(), "THREE", cx).ok();
+        workspace.new_board(0, "Third".into(), "THREE", cx).detach();
         let c = workspace.board_member(0, 0).expect("a member");
 
         workspace.open_tab(a.clone(), Opening::Preview, cx);
@@ -1002,7 +1015,7 @@ fn an_edited_preview_is_kept(cx: &mut gpui::TestAppContext) {
     let (workspace, a, _) = two_boards(&scratch, cx);
     workspace.update(cx, |workspace, cx| {
         workspace.open_tab(a.clone(), Opening::Preview, cx);
-        workspace.new_column(a.id(), cx);
+        workspace.new_column(a.id(), cx).detach();
         assert_eq!(workspace.preview_tab(), None);
     });
 }
@@ -1039,7 +1052,7 @@ fn a_space_is_a_tab_of_the_strip(cx: &mut gpui::TestAppContext) {
     let scratch = Scratch::config_home("space-tab");
     let (workspace, a, b) = two_boards(&scratch, cx);
     workspace.update(cx, |workspace, cx| {
-        workspace.new_board(0, "Third".into(), "THR", cx).ok();
+        workspace.new_board(0, "Third".into(), "THR", cx).detach();
         let c = workspace.board_member(0, 0).expect("a member");
         workspace.open_tab(a.clone(), Opening::Kept, cx);
         workspace.open_tab(c.clone(), Opening::Kept, cx);

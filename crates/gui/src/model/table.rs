@@ -7,7 +7,7 @@ use bezel::gpui::{App, Context};
 use futures::channel::oneshot;
 use protocol::{
     table::{Answer, Event, Sort, Write},
-    tables::Handler as _,
+    tables,
 };
 use serde_json::{Map, Value};
 use std::{collections::VecDeque, mem, path::PathBuf};
@@ -167,13 +167,23 @@ impl Table {
         let home = Home::Project(self.project.clone());
         let table = self.record.key.clone();
         let sort = self.sort.clone();
-        Host::ask(cx, move |runtime, ticket| match read {
-            Read::Page { offset, limit } => {
-                runtime.read_page(home, table, sort, offset, limit, ticket);
-            }
-            Read::More { after, limit } => {
-                runtime.read_more(home, table, sort, after, limit, ticket);
-            }
+        Host::ask(cx, move |ticket| match read {
+            Read::Page { offset, limit } => tables::Request::read_page {
+                home,
+                table,
+                sort,
+                offset,
+                limit,
+                ticket,
+            },
+            Read::More { after, limit } => tables::Request::read_more {
+                home,
+                table,
+                sort,
+                after,
+                limit,
+                ticket,
+            },
         })
     }
 

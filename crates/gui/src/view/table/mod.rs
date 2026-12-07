@@ -2,6 +2,7 @@
 //!
 use crate::{
     model::{
+        host::Answered as _,
         table::Table,
         workspace::{Entry, Member, Opening, Workspace},
     },
@@ -439,14 +440,16 @@ impl Cydonia {
     ) {
         self.commit(cx);
         self.select_project(project, cx);
-        let ix = self
-            .workspace
-            .update(cx, |workspace, cx| workspace.new_table(cx));
-        if let Some(ix) = ix
-            && let Some(member) = self.workspace.read(cx).table_member(project, ix)
-        {
-            self.land_member(member, window, cx);
-        }
+        self.workspace
+            .update(cx, |workspace, cx| workspace.new_table(cx))
+            .answered_in(self, window, cx, move |this, ix, window, cx| {
+                if let Some(ix) = ix
+                    && let Some(member) = this.workspace.read(cx).table_member(project, ix)
+                {
+                    this.land_member(member, window, cx);
+                }
+            })
+            .detach();
     }
 
     pub(crate) fn open_table(

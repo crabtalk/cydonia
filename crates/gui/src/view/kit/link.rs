@@ -1014,7 +1014,8 @@ impl Cydonia {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.workspace
-            .update(cx, |workspace, cx| workspace.load_history(id, cx));
+            .update(cx, |workspace, cx| workspace.load_history(id, cx))
+            .detach();
         let (workspace, root) = (self.workspace.clone(), cx.entity().downgrade());
         window
             .use_keyed_state(

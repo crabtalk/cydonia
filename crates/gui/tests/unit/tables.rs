@@ -15,7 +15,7 @@ use std::path::Path;
 /// text column `Name` and one empty row.
 fn table(cx: &mut gpui::TestAppContext, path: &Path, name: &str) -> String {
     cx.update(|cx| {
-        Host::run(cx, |runtime| {
+        Host::local(cx, |runtime| {
             let home = Home::Project(path.to_path_buf());
             let key = runtime
                 .create_table(
@@ -43,20 +43,20 @@ fn table_pages_survive_selecting_another_table(cx: &mut gpui::TestAppContext) {
     let first = table(cx, &path, "First");
     let second = table(cx, &path, "Second");
     let (first, second) = workspace.update(cx, |workspace, cx| {
-        let mut project = Project::new(
-            workspace.intern(&path),
+        let id = workspace.intern(&path);
+        workspace.projects.push(Project::new(
+            id,
             protocol::project::Project::new(path.clone()),
             artifact::project::fs::Project::new(&path),
-            cx,
-        );
+        ));
+        workspace.reload_tables(id, cx).detach();
+        let project = workspace.projects.last_mut().unwrap();
         project.table = project.table_ix(&first);
         project.load_table(project.table.unwrap(), cx);
         project.table = project.table_ix(&second);
         project.load_table(project.table.unwrap(), cx);
         let held = |key: &str| project.tables[project.table_ix(key).unwrap()].table.clone();
-        let tables = (held(&first), held(&second));
-        workspace.projects.push(project);
-        tables
+        (held(&first), held(&second))
     });
     cx.update(|cx| cx.global::<Host>().runtime.settle_tables());
     cx.run_until_parked();
@@ -84,13 +84,13 @@ fn table_archive_targets_its_project(cx: &mut gpui::TestAppContext) {
     }
     let archived = workspace.update(cx, |workspace, cx| {
         for path in [&first, &second] {
-            let project = Project::new(
-                workspace.intern(path),
+            let id = workspace.intern(path);
+            workspace.projects.push(Project::new(
+                id,
                 protocol::project::Project::new(path.clone()),
                 artifact::project::fs::Project::new(path),
-                cx,
-            );
-            workspace.projects.push(project);
+            ));
+            workspace.reload_tables(id, cx).detach();
         }
         let entry = workspace.table_member(1, 0).unwrap().into_entry().unwrap();
         workspace.archive_table(&entry, true, cx)
@@ -139,14 +139,14 @@ fn editing_a_table_keeps_other_projects_and_loaded_pages_intact(cx: &mut gpui::T
     };
     let (entry, source) = workspace.update(cx, |workspace, cx| {
         for path in [&first, &second] {
-            let project = Project::new(
-                workspace.intern(path),
+            let id = workspace.intern(path);
+            workspace.projects.push(Project::new(
+                id,
                 protocol::project::Project::new(path.clone()),
                 artifact::project::fs::Project::new(path),
-                cx,
-            );
-            project.load_table(0, cx);
-            workspace.projects.push(project);
+            ));
+            workspace.reload_tables(id, cx).detach();
+            workspace.projects.last().unwrap().load_table(0, cx);
         }
         let entry = workspace.table_member(1, 0).unwrap().into_entry().unwrap();
         let source = workspace.table_entity(&entry).unwrap().clone();
@@ -177,7 +177,8 @@ fn editing_a_table_keeps_other_projects_and_loaded_pages_intact(cx: &mut gpui::T
                 .is_null()
         );
         let renamed = workspace.rename_table(&entry, "Renamed".into(), cx);
-        workspace.projects[1].reload_tables(cx);
+        let project = workspace.projects[1].id;
+        workspace.reload_tables(project, cx).detach();
         renamed
     });
     settle(cx);
@@ -210,14 +211,14 @@ fn queued_writes_are_drawn_before_they_are_answered(cx: &mut gpui::TestAppContex
         }
     };
     let (entry, source) = workspace.update(cx, |workspace, cx| {
-        let project = Project::new(
-            workspace.intern(&path),
+        let id = workspace.intern(&path);
+        workspace.projects.push(Project::new(
+            id,
             protocol::project::Project::new(path.clone()),
             artifact::project::fs::Project::new(&path),
-            cx,
-        );
-        project.load_table(0, cx);
-        workspace.projects.push(project);
+        ));
+        workspace.reload_tables(id, cx).detach();
+        workspace.projects.last().unwrap().load_table(0, cx);
         let entry = workspace.table_member(0, 0).unwrap().into_entry().unwrap();
         let source = workspace.table_entity(&entry).unwrap().clone();
         (entry, source)

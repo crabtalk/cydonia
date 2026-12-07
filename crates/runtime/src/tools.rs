@@ -393,7 +393,7 @@ impl Runtime {
                 }
                 Request::Send(delivery) => {
                     let sent = match self.by_record(&delivery.session) {
-                        Some(id) => self.deliver(id, delivery.message),
+                        Some(id) => sessions::Handler::deliver(self, id, delivery.message),
                         None => Err("the session is not open in Cydonia".to_owned()),
                     };
                     let _ = delivery.reply.send(sent);
@@ -553,33 +553,5 @@ impl Runtime {
             article: None,
         };
         Ok((cwd, opening))
-    }
-
-    /// Send `content` to session `id` as a person typing into it would: its
-    /// transcript read back, an archived session brought back into use, and
-    /// an idle one pointed at its agent again. Refused where the session is
-    /// not held, or where it has no agent and `[features] sessions` is off;
-    /// the latter is said in the session too.
-    pub fn deliver(&mut self, id: u64, content: String) -> Result<(), String> {
-        if !self.load_history(id) {
-            return Err("the session is not open in Cydonia".to_owned());
-        }
-        let (sessions, _) = self.gates;
-        if !sessions && !self.session(id).is_some_and(|state| state.live()) {
-            let off = "sessions are off — turn them on in Settings › Features".to_owned();
-            self.notice(id, true, off.clone());
-            return Err(off);
-        }
-        if self.session(id).is_some_and(|state| state.closed) {
-            self.unarchive(id);
-        }
-        if self
-            .session(id)
-            .is_some_and(|state| state.idle() && state.resumable())
-        {
-            self.resume(id);
-        }
-        self.send(id, content);
-        Ok(())
     }
 }

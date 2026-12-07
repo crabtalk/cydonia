@@ -11,7 +11,7 @@ use cydonia_acp::proto::SessionUpdate;
 use protocol::{
     agent::Interactive,
     session::{Connection, Event, State},
-    sessions::Handler as _,
+    sessions,
 };
 use std::{cell::RefCell, collections::BTreeMap, ops::Deref, rc::Rc, time::Instant};
 
@@ -183,7 +183,16 @@ impl ChatSession {
         let id = self.id;
         cx.observe(&buffer, move |_, buffer, cx| {
             let failed = buffer.read(cx).state.failed();
-            cx.defer(move |cx| Host::run(cx, |runtime| runtime.terminal(id, failed)));
+            cx.defer(move |cx| {
+                Host::call(
+                    cx,
+                    sessions::Request::terminal {
+                        session: id,
+                        failed,
+                    },
+                )
+                .detach()
+            });
         })
         .detach();
         cx.on_release(|chat: &mut Self, cx| chat.stop_terminal(cx))

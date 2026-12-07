@@ -7,6 +7,7 @@ pub mod thread;
 use crate::{
     model::{
         article,
+        host::Answered as _,
         palette::Washes,
         workspace::{Entry, Member, Opening, Showing, Workspace},
     },
@@ -455,16 +456,18 @@ impl Cydonia {
     ) {
         self.commit(cx);
         self.select_project(project, cx);
-        let ix = self
-            .workspace
-            .update(cx, |workspace, cx| workspace.new_article(cx));
-        if let Some(ix) = ix {
-            let Some(member) = self.workspace.read(cx).article_member(project, ix) else {
-                return;
-            };
-            self.land_member(member.clone(), window, cx);
-            self.focus_article(member, window, cx);
-        }
+        self.workspace
+            .update(cx, |workspace, cx| workspace.new_article(cx))
+            .answered_in(self, window, cx, move |this, ix, window, cx| {
+                let Some(member) =
+                    ix.and_then(|ix| this.workspace.read(cx).article_member(project, ix))
+                else {
+                    return;
+                };
+                this.land_member(member.clone(), window, cx);
+                this.focus_article(member, window, cx);
+            })
+            .detach();
     }
 
     /// Show the article and put the caret in it — the pane is a document and
@@ -1754,9 +1757,7 @@ impl Note {
                 root.update(cx, |root, cx| {
                     root.workspace.update(cx, |workspace, cx| {
                         workspace.ask_on_comment(&path, id, question, cx);
-                        if let Some(session) = workspace.article_session(&path, cx) {
-                            workspace.send(session, text, cx);
-                        }
+                        workspace.send_to_article(&path, text, cx);
                     })
                 })
                 .ok();

@@ -669,7 +669,8 @@ impl Cydonia {
             } => {
                 let id = *id;
                 self.workspace
-                    .update(cx, |workspace, cx| workspace.load_history(id, cx));
+                    .update(cx, |workspace, cx| workspace.load_history(id, cx))
+                    .detach();
             }
             Row::Entry {
                 showing: Showing::Article(_),

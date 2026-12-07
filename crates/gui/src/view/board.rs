@@ -8,6 +8,7 @@ mod send;
 
 use crate::{
     model::{
+        host::Answered as _,
         language::Grammars as _,
         project::ProjectId,
         session::ChatSession,
@@ -37,8 +38,8 @@ use bezel::{
     agent::orbs::engine::Frame,
     gpui::{
         self, AnyElement, App, ClipboardItem, Context, Div, Entity, EntityId, Focusable as _,
-        FontWeight, KeyBinding, Pixels, ScrollHandle, SharedString, Stateful, WeakEntity, Window,
-        actions, div, prelude::*, px,
+        FontWeight, KeyBinding, Pixels, ScrollHandle, SharedString, Stateful, Task, WeakEntity,
+        Window, actions, div, prelude::*, px,
     },
     theme::{TextStyle, Theme, Typeset},
     ui::{
@@ -1583,25 +1584,30 @@ impl BoardView {
         );
         let text = editor.read(cx).source();
         let board = self.board.clone();
-        let result = match text == shown {
-            true => Ok(()),
+        let saved = match text == shown {
+            true => Task::ready(Ok(())),
             false => self.workspace.update(cx, |workspace, cx| {
                 workspace.save_page_draft(&board, page, &base, &text, cx)
             }),
         };
-        if let Some(draft) = self.draft_mut(page) {
-            match result {
-                Ok(()) => {
-                    if text != draft.shown {
-                        draft.base = text.clone();
-                        draft.shown = text;
+        let page = page.clone();
+        saved
+            .answered(self, cx, move |this, saved, cx| {
+                if let Some(draft) = this.draft_mut(&page) {
+                    match saved {
+                        Ok(()) => {
+                            if text != draft.shown {
+                                draft.base = text.clone();
+                                draft.shown = text;
+                            }
+                            draft.error = None;
+                        }
+                        Err(error) => draft.error = Some(error),
                     }
-                    draft.error = None;
                 }
-                Err(error) => draft.error = Some(error),
-            }
-        }
-        cx.notify();
+                cx.notify();
+            })
+            .detach();
     }
 
     /// Mark every draft of this board whose text the board, as the refusing
@@ -1859,7 +1865,9 @@ impl BoardView {
             }
             Editing::New(place, column) => {
                 if !text.is_empty() {
-                    workspace.add_card(&id, column, text, matches!(place, Place::Top), cx);
+                    workspace
+                        .add_card(&id, column, text, matches!(place, Place::Top), cx)
+                        .detach();
                 }
             }
             Editing::Card(card) => workspace.rewrite_card(&id, card, text, cx),
@@ -2131,12 +2139,14 @@ impl BoardView {
     fn new_column(&mut self, board: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_edit(cx);
         let board = board.to_owned();
-        let id = self
-            .workspace
-            .update(cx, |workspace, cx| workspace.new_column(&board, cx));
-        if let Some(id) = id {
-            self.start_rename(id, window, cx);
-        }
+        self.workspace
+            .update(cx, |workspace, cx| workspace.new_column(&board, cx))
+            .answered_in(self, window, cx, |this, id, window, cx| {
+                if let Some(id) = id {
+                    this.start_rename(id, window, cx);
+                }
+            })
+            .detach();
     }
 
     /// A lane beside the one the menu is on, opened straight into its name —
@@ -2151,12 +2161,16 @@ impl BoardView {
     ) {
         self.commit_edit(cx);
         let (board, id) = (board.to_owned(), id.to_owned());
-        let minted = self.workspace.update(cx, |workspace, cx| {
-            workspace.new_column_beside(&board, &id, after, cx)
-        });
-        if let Some(minted) = minted {
-            self.start_rename(minted, window, cx);
-        }
+        self.workspace
+            .update(cx, |workspace, cx| {
+                workspace.new_column_beside(&board, &id, after, cx)
+            })
+            .answered_in(self, window, cx, |this, minted, window, cx| {
+                if let Some(minted) = minted {
+                    this.start_rename(minted, window, cx);
+                }
+            })
+            .detach();
     }
 
     /// The card's markdown, as it was written. The source and not what the lane

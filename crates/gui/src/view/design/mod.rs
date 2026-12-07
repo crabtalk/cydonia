@@ -1,5 +1,6 @@
 use crate::{
     model::{
+        host::Answered as _,
         media::Png,
         workspace::{Entry, Workspace},
     },
@@ -189,13 +190,13 @@ impl Cydonia {
     ) {
         self.commit(cx);
         self.select_project(project, cx);
-        let made = self
-            .workspace
-            .update(cx, |workspace, cx| workspace.new_design(project, cx));
-        match made {
-            Ok(member) => self.land_member(member, window, cx),
-            Err(error) => self.show_error("Cannot create design".into(), error, window, cx),
-        }
+        self.workspace
+            .update(cx, |workspace, cx| workspace.new_design(project, cx))
+            .answered_in(self, window, cx, |this, made, window, cx| match made {
+                Ok(member) => this.land_member(member, window, cx),
+                Err(error) => this.show_error("Cannot create design".into(), error, window, cx),
+            })
+            .detach();
     }
 }
 
@@ -715,26 +716,30 @@ impl DesignView {
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
-        edit: impl FnOnce(&mut Workspace, &Entry, &mut Context<Workspace>) -> Result<T, String>
+        edit: impl FnOnce(&mut Workspace, &Entry, &mut Context<Workspace>) -> Task<Result<T, String>>
         + 'static,
         saved: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     ) {
         let view = cx.weak_entity();
         let entry = self.entry.clone();
         self.defer_window(window, cx, move |root, _, cx| {
-            let result = root
+            let edited = root
                 .workspace
                 .update(cx, |workspace, cx| edit(workspace, &entry, cx));
-            let _ = view.update(cx, |this, cx| {
-                match result {
-                    Ok(value) => {
-                        this.error = None;
-                        saved(this, value, cx);
-                    }
-                    Err(error) => this.error = Some(error),
-                }
-                cx.notify();
-            });
+            edited
+                .answered_in_app(cx, move |result, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        match result {
+                            Ok(value) => {
+                                this.error = None;
+                                saved(this, value, cx);
+                            }
+                            Err(error) => this.error = Some(error),
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
         });
     }
 

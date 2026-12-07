@@ -312,7 +312,7 @@ fn a_draft_over_an_agents_rewrite_is_kept_until_discarded(cx: &mut TestAppContex
             member.id.clone(),
             cards[0].clone(),
         );
-        crate::model::host::Host::run(cx, |runtime| {
+        crate::model::host::Host::local(cx, |runtime| {
             use protocol::boards::Handler as _;
             runtime
                 .boards()

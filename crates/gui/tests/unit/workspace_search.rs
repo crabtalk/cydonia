@@ -75,7 +75,7 @@ fn workspace_search_keeps_results_beyond_the_palette_limit(cx: &mut gpui::TestAp
                 cx.global::<crate::model::host::Host>()
                     .runtime
                     .settle_writes();
-                workspace.run_projects(cx, |_| ());
+                workspace.take_events(cx);
             });
             this.sync_items(cx);
             let editor = this.pane_editor(cx).unwrap();

@@ -14,7 +14,7 @@ use bezel::{
 };
 use protocol::{
     file::{Entry, Event},
-    files::Handler as _,
+    files,
 };
 use std::{collections::HashSet, path::PathBuf};
 
@@ -84,8 +84,11 @@ impl Files {
         let expanded = self.expanded.iter().cloned().collect();
         let query = self.filter.read(cx).content().to_string();
         self.loading = true;
-        let tree = Host::ask(cx, move |runtime, ticket| {
-            runtime.tree(root, expanded, query, ticket)
+        let tree = Host::ask(cx, move |ticket| files::Request::tree {
+            root,
+            expanded,
+            query,
+            ticket,
         });
         self.load = Some(cx.spawn(async move |this, cx| {
             let Ok(Event::Tree { tree, .. }) = tree.await else {

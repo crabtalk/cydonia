@@ -2,7 +2,10 @@
 //! it, name it, and the rows of its menu — whichever view's menu asked.
 
 use crate::{
-    model::workspace::{Entry, Member, Opening, Showing},
+    model::{
+        host::Answered as _,
+        workspace::{Entry, Member, Opening, Showing},
+    },
     view::{
         article::TogglePlainText,
         design::{DesignView, Rendered},
@@ -81,22 +84,26 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let member = self.workspace.update(cx, |workspace, cx| {
-            workspace.mint_record(to, cx)?;
-            workspace.member_of_session(to, cx)
-        });
-        let Some(member) = member else {
-            return;
-        };
-        if member != *from && self.workspace.read(cx).space_holding(&member).is_some() {
-            self.select_session(to, Opening::Preview, window, cx);
-            return;
-        }
-        if member != *from {
-            self.workspace
-                .update(cx, |workspace, cx| workspace.repoint_tab(from, member, cx));
-        }
-        self.select_session(to, Opening::Kept, window, cx);
+        let minted = self
+            .workspace
+            .update(cx, |workspace, cx| workspace.mint_record(to, cx));
+        let from = from.clone();
+        minted
+            .answered_in(self, window, cx, move |this, record, window, cx| {
+                record?;
+                let member = this.workspace.read(cx).member_of_session(to, cx)?;
+                if member != from && this.workspace.read(cx).space_holding(&member).is_some() {
+                    this.select_session(to, Opening::Preview, window, cx);
+                    return Some(());
+                }
+                if member != from {
+                    this.workspace
+                        .update(cx, |workspace, cx| workspace.repoint_tab(&from, member, cx));
+                }
+                this.select_session(to, Opening::Kept, window, cx);
+                Some(())
+            })
+            .detach();
     }
 
     /// Start a session as the identity with this id, shown where `from`
@@ -108,12 +115,17 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let id = self.workspace.update(cx, |workspace, cx| {
-            workspace.new_session_as(identity, None, None, true, cx)
-        });
-        if let Some(id) = id {
-            self.switch_session(from, id, window, cx);
-        }
+        let from = from.clone();
+        self.workspace
+            .update(cx, |workspace, cx| {
+                workspace.new_session_as(identity, None, None, true, cx)
+            })
+            .answered_in(self, window, cx, move |this, id, window, cx| {
+                if let Some(id) = id {
+                    this.switch_session(&from, id, window, cx);
+                }
+            })
+            .detach();
     }
 
     /// What the window is showing, as the sidebar's rows light against it.
@@ -676,31 +688,39 @@ impl Cydonia {
         let Row::Entry { project, showing } = entry else {
             return;
         };
-        if let Showing::Canvas(id) = showing {
-            let entry = Entry {
-                project: *project,
-                kind: Kind::Canvas,
-                id: id.clone(),
-            };
-            let saved = self.workspace.update(cx, |workspace, cx| {
-                workspace.archive_canvas(&entry, archived, cx)
-            });
-            if !saved {
-                return;
+        let saved = match showing {
+            Showing::Canvas(id) => {
+                let entry = Entry {
+                    project: *project,
+                    kind: Kind::Canvas,
+                    id: id.clone(),
+                };
+                Some(self.workspace.update(cx, |workspace, cx| {
+                    workspace.archive_canvas(&entry, archived, cx)
+                }))
             }
-        }
-        if let Showing::Design(id) = showing {
-            let entry = Entry {
-                project: *project,
-                kind: Kind::Design,
-                id: id.clone(),
-            };
-            let saved = self.workspace.update(cx, |workspace, cx| {
-                workspace.archive_design(&entry, archived, cx)
-            });
-            if !saved {
-                return;
+            Showing::Design(id) => {
+                let entry = Entry {
+                    project: *project,
+                    kind: Kind::Design,
+                    id: id.clone(),
+                };
+                Some(self.workspace.update(cx, |workspace, cx| {
+                    workspace.archive_design(&entry, archived, cx)
+                }))
             }
+            _ => None,
+        };
+        if let Some(saved) = saved {
+            let entry = entry.clone();
+            saved
+                .answered_in(self, window, cx, move |this, saved, window, cx| {
+                    if saved {
+                        this.put_away(&entry, archived, landing, window, cx);
+                    }
+                })
+                .detach();
+            return;
         }
         if let Showing::Table(key) = showing {
             let table = Entry {

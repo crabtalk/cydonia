@@ -15,6 +15,7 @@ pub(crate) use list::List;
 
 use crate::{
     model::{
+        host::Answered as _,
         project::ProjectId,
         session::{ChatSession, Status},
         settings::Features,
@@ -285,25 +286,39 @@ impl Row {
     /// rather than at the drag keeps a gesture that went nowhere from leaving
     /// a session behind on disk. An agent's heading lands as a new session
     /// started as it, made at the drop for the same reason.
-    pub(crate) fn landed(&self, workspace: &Entity<Workspace>, cx: &mut App) -> Option<Member> {
+    pub(crate) fn landed(
+        &self,
+        workspace: &Entity<Workspace>,
+        cx: &mut App,
+    ) -> Task<Option<Member>> {
         if let Some(member) = self.member(workspace.read(cx), cx) {
-            return Some(member);
+            return Task::ready(Some(member));
         }
-        let id = match self {
-            Row::Entry {
-                showing: Showing::Session(id),
-                ..
-            } => *id,
-            Row::Agent(identity) => workspace.update(cx, |workspace, cx| {
-                workspace
-                    .current_session(identity, cx)
-                    .or_else(|| workspace.new_session_as(identity, None, None, true, cx))
-            })?,
-            _ => return None,
-        };
         workspace.update(cx, |workspace, cx| {
-            workspace.retain_session(id, cx)?;
-            workspace.member_of(workspace.project_of(id)?, Showing::Session(id), cx)
+            let id = match self {
+                Row::Entry {
+                    showing: Showing::Session(id),
+                    ..
+                } => Task::ready(Some(*id)),
+                Row::Agent(identity) => match workspace.current_session(identity, cx) {
+                    Some(id) => Task::ready(Some(id)),
+                    None => workspace.new_session_as(identity, None, None, true, cx),
+                },
+                _ => return Task::ready(None),
+            };
+            id.answered_then(workspace, cx, |workspace, id, cx| {
+                let Some(id) = id else {
+                    return Task::ready(None);
+                };
+                workspace.retain_session(id, cx).answered(
+                    workspace,
+                    cx,
+                    move |workspace, record, cx| {
+                        record?;
+                        workspace.member_of(workspace.project_of(id)?, Showing::Session(id), cx)
+                    },
+                )
+            })
         })
     }
 

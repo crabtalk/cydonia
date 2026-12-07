@@ -218,9 +218,9 @@ Rules:
   sidebar and the library list: an entry made, deleted, renamed, archived or
   labelled.
 - A session is the runtime's (`crates/runtime`, no GPUI): its state, its agent
-  process and every change to it. A change is a call on the runtime's
-  `protocol::sessions::Handler` through `model::host::Host::run`, which hands
-  the events it made to the session's `ChatSession`. A `ChatSession` changes
+  process and every change to it. A change is a `protocol::sessions` call
+  through `model::host::Host::call`, which hands the events it made to the
+  session's `ChatSession`. A `ChatSession` changes
   only by applying those events with `protocol::session::State::apply`; what
   it holds beyond the state is for drawing. The runtime writes its files on
   its own thread, and `Host` polls it when its `waker` is notified. A
@@ -228,12 +228,20 @@ Rules:
   both. So are the project's defaults for an agent, which `set_mode` and
   `set_config` keep when the window asks; a choice an agent identity owns is
   the window's to write to the identity.
-- `Host::run` updates the `ChatSession` of every session its call changed. It
+- Every call the window makes on the runtime is a request of one of its
+  services, made with `Host::call` (`Workspace::call` where the workspace
+  applies the events it made) or, for one answered later with a ticket,
+  `Host::ask`. Its answer arrives on a task; the caller carries on from it
+  with `host::Answered`, never from a value returned in place. A call made
+  while drawing is `Host::call_soon`. `Host::local` runs what no service
+  carries on this machine's runtime: its settings, the agents' offers, apps,
+  the tools, a project's store and the session state a window shows.
+- `Host::call` updates the `ChatSession` of every session its call changed. It
   is never called while one of those is being updated.
 - Which projects are open, their stores, the numbers their entries are given
   and the labels they carry are the runtime's, behind
   `protocol::projects::Handler`. The `Workspace` makes those calls through
-  `Workspace::run_projects` and builds, drops and labels its `Project`s from
+  `Workspace::call` and builds, drops and labels its `Project`s from
   the events they make, and from those a poll leaves (`Host::on_projects`). A
   `Project`'s `store` is the runtime's. Opening a project holds its filed
   sessions, idle, on the desktop and on `cydonia-server` alike. Each of
@@ -283,15 +291,15 @@ Rules:
   widths a queued write puts in the table are drawn from when it is queued
   until a page asked after its answer lands, and are dropped once it fails. Renaming and
   archiving a table are such writes too. The `Workspace` applies the tables' other events
-  with the projects' (`Workspace::run_projects`). The MCP table tools ask the
+  with the projects' (`Workspace::take_events`). The MCP table tools ask the
   runtime through the rail, and their reads run on the tables thread.
   An app's calls on its tables are answered on the window's thread by
-  `model::apps::tables::TableCalls` on the runtime, through `Host::run`.
+  `model::apps::tables::TableCalls` on the runtime, through `Host::local`.
 - Boards and their cards are the runtime's, behind
   `protocol::boards::Handler`, answered by `runtime::boards::Boards`
   (`Runtime::boards`) over a `runtime::shelves::Shelves`. Every write to a
   board or a card, its labels included, is such a call, which the `Workspace`
-  makes through `Workspace::run_projects`; a `HeldBoard` changes only on the
+  makes through `Workspace::call`; a `HeldBoard` changes only on the
   `protocol::board::Event`s they make, and on those a poll leaves. The runtime
   saves boards on its writer, and a save over another writer's makes its edit
   again on the board as disk holds it, arriving as an event. An edit that does

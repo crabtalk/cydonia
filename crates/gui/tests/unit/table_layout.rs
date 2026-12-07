@@ -25,7 +25,7 @@ impl Directory {
     /// Run `f` on the runtime with the project's home.
     fn run<T>(&self, cx: &mut VisualTestContext, f: impl FnOnce(&mut Runtime, Home) -> T) -> T {
         let home = Home::Project(self.0.path().to_path_buf());
-        cx.update(|_, cx| Host::run(cx, |runtime| f(runtime, home)))
+        cx.update(|_, cx| Host::local(cx, |runtime| f(runtime, home)))
     }
 
     /// The table `stories` as the runtime reads it.
@@ -78,7 +78,7 @@ fn open(
     settings.features.tables = true;
     let workspace = cx.new(|cx| Workspace::new(settings, State::default(), cx));
     cx.update(|cx| {
-        Host::run(cx, |runtime| {
+        Host::local(cx, |runtime| {
             let home = Home::Project(path.clone());
             let key = runtime
                 .create_table(home.clone(), "Stories".into(), None, columns)
@@ -88,13 +88,13 @@ fn open(
         })
     });
     let (entry, source) = workspace.update(cx, |workspace, cx| {
-        let project = Project::new(
-            workspace.intern(&path),
+        let id = workspace.intern(&path);
+        workspace.projects.push(Project::new(
+            id,
             protocol::project::Project::new(path.clone()),
             artifact::project::fs::Project::new(&path),
-            cx,
-        );
-        workspace.projects.push(project);
+        ));
+        workspace.reload_tables(id, cx).detach();
         let entry = workspace.table_member(0, 0).unwrap().into_entry().unwrap();
         let source = workspace.table_entity(&entry).unwrap().clone();
         (entry, source)

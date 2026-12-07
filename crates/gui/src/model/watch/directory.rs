@@ -4,7 +4,7 @@
 
 use crate::model::{host::Host, workspace::Workspace};
 use bezel::gpui::{App, AppContext as _, Context, Entity, Task, WeakEntity};
-use protocol::files::Handler as _;
+use protocol::files;
 use runtime::watch;
 use std::path::PathBuf;
 
@@ -27,7 +27,7 @@ impl Directory {
         if let Some(directory) = held {
             return directory;
         }
-        Host::run(cx, |runtime| runtime.watch(root.clone()));
+        Host::call(cx, files::Request::watch { root: root.clone() }).detach();
         let directory = cx.new(|cx: &mut Context<Self>| {
             let watched = root.clone();
             cx.on_release(move |_, cx| {
@@ -38,7 +38,7 @@ impl Directory {
                 {
                     directories.remove(&watched);
                 }
-                Host::run(cx, |runtime| runtime.unwatch(watched));
+                Host::call(cx, files::Request::unwatch { root: watched }).detach();
             })
             .detach();
             Self {

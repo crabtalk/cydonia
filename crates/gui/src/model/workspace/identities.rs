@@ -3,7 +3,7 @@
 use super::*;
 use crate::model::host::Host;
 use artifact::session::mode::Mode;
-use protocol::session::State;
+use protocol::{session::State, sessions};
 use runtime::{Runtime, identity::Store as _};
 
 impl Workspace {
@@ -93,15 +93,22 @@ impl Workspace {
         explicit: Option<Mode>,
         front: bool,
         cx: &mut Context<Self>,
-    ) -> Option<u64> {
-        let identity = self.identity(identity)?.clone();
-        let entry =
-            Agent::named(&self.settings.agents, Some(&identity.acp), &identity.acp)?.clone();
+    ) -> Task<Option<u64>> {
+        let Some(identity) = self.identity(identity).cloned() else {
+            return Task::ready(None);
+        };
+        let Some(entry) =
+            Agent::named(&self.settings.agents, Some(&identity.acp), &identity.acp).cloned()
+        else {
+            return Task::ready(None);
+        };
         let project = self.ids.intern(&identity.workspace);
         if front || self.project_ix(project).is_none() {
             self.open_project(identity.workspace.clone(), cx);
         }
-        let ix = self.project_ix(project)?;
+        let Some(ix) = self.project_ix(project) else {
+            return Task::ready(None);
+        };
         let mode = identity.creation.resolve(explicit);
         let opening = protocol::session::Opening {
             entry,
@@ -125,7 +132,7 @@ impl Workspace {
         let identity = identity::Shelf::create(identity)?;
         let id = identity.id.clone();
         self.identities.push(identity);
-        Host::run(cx, Runtime::reload_agents);
+        Host::local(cx, Runtime::reload_agents);
         cx.notify();
         Some(id)
     }
@@ -161,7 +168,7 @@ impl Workspace {
         identity::Shelf::remove(&identity.handle);
         self.forget_agent(id);
         self.save();
-        Host::run(cx, Runtime::reload_agents);
+        Host::local(cx, Runtime::reload_agents);
         cx.notify();
     }
 
@@ -185,14 +192,17 @@ impl Workspace {
         let Some(chat) = self.session(session, cx) else {
             return;
         };
-        let choices = match identity.runs(&chat.entry) {
+        let preferences = match identity.runs(&chat.entry) {
             true => identity.choices.clone(),
             false => chat.preferences.clone(),
         };
-        Host::run(cx, |runtime| {
-            runtime.adopt(session, identity.id.clone(), choices);
-            runtime.flush(session);
-        });
+        let adopt = sessions::Request::adopt {
+            session,
+            identity: identity.id,
+            preferences,
+        };
+        Host::call(cx, adopt).detach();
+        Host::call(cx, sessions::Request::flush { session }).detach();
         cx.notify();
     }
 
@@ -255,17 +265,19 @@ impl Workspace {
         change(identity);
         identity::Shelf::save(identity);
         let identity = identity.clone();
-        Host::run(cx, Runtime::reload_agents);
+        Host::local(cx, Runtime::reload_agents);
         for project in &self.projects {
             for held in &project.sessions {
                 let chat = held.chat.read(cx);
                 if chat.identity.as_deref() == Some(identity.id.as_str())
                     && identity.runs(&chat.entry)
                 {
-                    let id = held.id;
-                    Host::run(cx, |runtime| {
-                        runtime.adopt(id, identity.id.clone(), identity.choices.clone())
-                    });
+                    let adopt = sessions::Request::adopt {
+                        session: held.id,
+                        identity: identity.id.clone(),
+                        preferences: identity.choices.clone(),
+                    };
+                    Host::call(cx, adopt).detach();
                 }
             }
         }

@@ -5,7 +5,7 @@
 
 use super::{BoardMenu, BoardView, card_action};
 use crate::{
-    model::session::ChatSession,
+    model::{host::Answered as _, session::ChatSession},
     view::{
         component::composer,
         kit::{
@@ -17,7 +17,7 @@ use crate::{
 };
 use artifact::reference::{self, Reference, Target};
 use bezel::{
-    gpui::{AnyElement, App, Context, SharedString, Window, prelude::*},
+    gpui::{AnyElement, App, Context, SharedString, Task, Window, prelude::*},
     ui::{icons, menu::Item},
 };
 
@@ -195,25 +195,33 @@ impl BoardView {
             let id = match to {
                 To::Session(id) => {
                     workspace.send(id, text, cx);
-                    id
+                    Task::ready(Some(id))
                 }
                 To::New(at) => {
                     let identity = at.map(String::from).or_else(|| {
                         let home = workspace.path_of(project).to_path_buf();
                         Some(workspace.identity_for(&home, cx)?.id.clone())
                     });
-                    let Some(id) = identity.and_then(|identity| {
-                        workspace.new_session_as(&identity, Some(text), None, true, cx)
-                    }) else {
-                        return;
-                    };
-                    id
+                    match identity {
+                        Some(identity) => {
+                            workspace.new_session_as(&identity, Some(text), None, true, cx)
+                        }
+                        None => Task::ready(None),
+                    }
                 }
             };
-            let Some(record) = workspace.mint_record(id, cx) else {
-                return;
-            };
-            workspace.hold_cards(&on, &cards, &record, cx);
+            id.answered(workspace, cx, |workspace, id, cx| {
+                workspace
+                    .mint_record(id?, cx)
+                    .answered(workspace, cx, move |workspace, record, cx| {
+                        if let Some(record) = record {
+                            workspace.hold_cards(&on, &cards, &record, cx);
+                        }
+                    })
+                    .detach();
+                Some(())
+            })
+            .detach();
         });
         cx.notify();
     }

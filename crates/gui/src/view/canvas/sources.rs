@@ -1,5 +1,5 @@
 use crate::{
-    model::workspace::references,
+    model::{host::Answered as _, workspace::references},
     view::{
         canvas::{CanvasView, embed, image},
         component::file::external,
@@ -249,13 +249,14 @@ impl CanvasView {
         let made = self
             .source
             .update(cx, |source, cx| source.convert_to_article(id, &name, cx));
-        match made {
+        made.answered_in(self, window, cx, move |this, made, window, cx| match made {
             Ok(_) => workspace.update(cx, |workspace, cx| {
-                workspace.reload_project(self.canvas.project, cx)
+                workspace.reload_project(this.canvas.project, cx)
             }),
-            Err(error) => self.defer_window(window, cx, move |root, window, cx| {
+            Err(error) => this.defer_window(window, cx, move |root, window, cx| {
                 root.show_error("Cannot convert card".into(), error, window, cx)
             }),
-        }
+        })
+        .detach();
     }
 }

@@ -3,7 +3,7 @@
 
 use crate::{
     model::{
-        host::Host,
+        host::{Answered as _, Host},
         session::ChatSession,
         settings::Settings,
         state::State,
@@ -1303,12 +1303,16 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let id = self.workspace.update(cx, |workspace, cx| {
-            workspace.new_session_as(identity, None, mode, true, cx)
-        });
-        if let Some(id) = id {
-            self.land_session(id, window, cx);
-        }
+        self.workspace
+            .update(cx, |workspace, cx| {
+                workspace.new_session_as(identity, None, mode, true, cx)
+            })
+            .answered_in(self, window, cx, |this, id, window, cx| {
+                if let Some(id) = id {
+                    this.land_session(id, window, cx);
+                }
+            })
+            .detach();
     }
 
     /// In a session run as an agent, a new session of that agent in its
@@ -1443,7 +1447,7 @@ impl Cydonia {
     ) {
         let member = self.workspace.update(cx, |workspace, cx| {
             workspace.select_session(id, cx);
-            workspace.mint_record(id, cx);
+            workspace.mint_record(id, cx).detach();
             workspace.member_of_session(id, cx)
         });
         let Some(member) = member else {

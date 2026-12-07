@@ -22,7 +22,7 @@ use bezel::{
 };
 use protocol::{
     file::{Change, Event, Repository},
-    files::Handler as _,
+    files,
 };
 use std::{collections::HashSet, ops::Range, path::PathBuf, sync::Arc};
 
@@ -79,7 +79,7 @@ impl Changes {
         let selected = self.selected.clone();
         let previous = self.preview.clone();
         self.loading = true;
-        let status = Host::ask(cx, move |runtime, ticket| runtime.status(cwd, ticket));
+        let status = Host::ask(cx, move |ticket| files::Request::status { cwd, ticket });
         self.load = Some(cx.spawn(async move |this, cx| {
             let Ok(Event::Status { repository, .. }) = status.await else {
                 return;
@@ -104,8 +104,11 @@ impl Changes {
                             let (root, change) = (repo.root.clone(), file.clone());
                             let sources = Preview::highlights(&file.path);
                             let diff = cx.update(|cx| {
-                                Host::ask(cx, move |runtime, ticket| {
-                                    runtime.diff(root, change, sources, ticket)
+                                Host::ask(cx, move |ticket| files::Request::diff {
+                                    root,
+                                    change,
+                                    sources,
+                                    ticket,
                                 })
                             });
                             match diff.await {

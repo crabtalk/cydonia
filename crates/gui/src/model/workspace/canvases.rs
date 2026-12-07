@@ -3,13 +3,13 @@
 
 use crate::model::{
     canvas::Canvas,
-    host::Host,
+    host::{Answered as _, Host},
     project::{HeldCanvas, ProjectId},
     workspace::{Entry, Member, Workspace},
 };
 use artifact::kind::Kind;
 use bezel::gpui::{Context, Entity, Task};
-use protocol::{canvas::Event, canvases::Handler as _};
+use protocol::{canvas::Event, canvases};
 use std::{collections::HashMap, path::PathBuf};
 
 impl Workspace {
@@ -127,21 +127,27 @@ impl Workspace {
         &mut self,
         project: usize,
         cx: &mut Context<Self>,
-    ) -> Result<Member, String> {
+    ) -> Task<Result<Member, String>> {
         if !self.settings.features.canvases {
-            return Err("Canvas is switched off.".to_owned());
+            return Task::ready(Err("Canvas is switched off.".to_owned()));
         }
-        let path = self.canvas_home(project)?;
-        let made = self.run_projects(cx, |runtime| {
-            runtime
-                .canvases()
-                .create(path, String::new(), Default::default())
-        })?;
-        Ok(Member::new(
+        let path = match self.canvas_home(project) {
+            Ok(path) => path,
+            Err(error) => return Task::ready(Err(error)),
+        };
+        let (id, create) = (
             self.projects[project].id,
-            Kind::Canvas,
-            made.id,
-        ))
+            canvases::Request::create {
+                project: path,
+                title: String::new(),
+                document: Default::default(),
+            },
+        );
+        self.call(create, cx)
+            .answered(self, cx, move |_, made, _| match made {
+                canvases::Response::create(made) => Ok(Member::new(id, Kind::Canvas, made?.id)),
+                _ => Err("the canvas was not made".to_owned()),
+            })
     }
 
     /// Make a canvas of the `.canvas` file at `source` in `project`, on the
@@ -158,8 +164,10 @@ impl Workspace {
             .ok_or_else(|| "project is no longer open".to_owned())
             .and_then(|ix| self.canvas_home(ix))
             .map(|path| {
-                Host::ask(cx, move |runtime, ticket| {
-                    runtime.canvases().import(path, source, ticket)
+                Host::ask(cx, move |ticket| canvases::Request::import {
+                    project: path,
+                    source,
+                    ticket,
                 })
             });
         cx.spawn(async move |workspace, cx| {
@@ -171,7 +179,7 @@ impl Workspace {
             };
             let made = canvas?;
             workspace
-                .update(cx, |workspace, cx| workspace.run_projects(cx, |_| ()))
+                .update(cx, |workspace, cx| workspace.take_events(cx))
                 .map_err(|_| "the window has closed".to_owned())?;
             Ok(Member::new(project, Kind::Canvas, made.id))
         })
@@ -179,8 +187,12 @@ impl Workspace {
 
     pub fn rename_canvas(&mut self, entry: &Entry, title: String, cx: &mut Context<Self>) {
         if let Some(path) = self.project(entry.project).map(|open| open.path.clone()) {
-            let id = entry.id.clone();
-            self.run_projects(cx, |runtime| runtime.canvases().rename(path, id, title));
+            let rename = canvases::Request::rename {
+                project: path,
+                canvas: entry.id.clone(),
+                title,
+            };
+            self.call(rename, cx).detach();
         }
     }
 
@@ -189,17 +201,24 @@ impl Workspace {
         entry: &Entry,
         archived: bool,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) -> Task<bool> {
         let Some(path) = self.project(entry.project).map(|open| open.path.clone()) else {
-            return false;
+            return Task::ready(false);
         };
-        let id = entry.id.clone();
-        if !self.run_projects(cx, |runtime| runtime.canvases().archive(path, id, archived)) {
-            return false;
-        }
-        self.prune_archived(cx);
-        cx.notify();
-        true
+        let archive = canvases::Request::archive {
+            project: path,
+            canvas: entry.id.clone(),
+            archived,
+        };
+        self.call(archive, cx)
+            .answered(self, cx, |this, archived, cx| {
+                if !matches!(archived, canvases::Response::archive(true)) {
+                    return false;
+                }
+                this.prune_archived(cx);
+                cx.notify();
+                true
+            })
     }
 
     pub fn delete_canvas(&mut self, project: usize, ix: usize, cx: &mut Context<Self>) {
@@ -210,6 +229,10 @@ impl Workspace {
         else {
             return;
         };
-        self.run_projects(cx, |runtime| runtime.canvases().remove(path, id));
+        let remove = canvases::Request::remove {
+            project: path,
+            canvas: id,
+        };
+        self.call(remove, cx).detach();
     }
 }

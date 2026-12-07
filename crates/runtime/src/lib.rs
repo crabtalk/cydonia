@@ -36,6 +36,7 @@ use windows::Windows;
 use worker::{Answers, Worker};
 
 pub mod agent;
+pub mod answer;
 pub mod articles;
 pub mod attachment;
 pub mod boards;

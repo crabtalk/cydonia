@@ -13,7 +13,7 @@ use crate::{
     model::{
         article::Article,
         fonts,
-        host::Host,
+        host::{Answered as _, Host},
         project::{Project, ProjectId, ProjectIds},
         session::ChatSession,
         settings::{self, Feature, Settings},
@@ -25,7 +25,7 @@ use crate::{
 };
 use artifact::board::Board;
 use bezel::{
-    gpui::{App, AppContext as _, Context, Entity, EntityId, EventEmitter},
+    gpui::{App, AppContext as _, Context, Entity, EntityId, EventEmitter, Task},
     theme::{AppExt as _, Brand, Tint, Vibrancy, appearance::AppearanceMode},
     ui::{AppExt as _, icons::Icon},
 };
@@ -34,7 +34,7 @@ use cydonia_acp::proto::SessionConfigOptionValue;
 use editor::AppExt as _;
 use futures::StreamExt as _;
 use markdown::AppExt as _;
-use protocol::{agent::Agent, projects::Handler as _, sessions::Handler as _};
+use protocol::agent::Agent;
 use runtime::{
     Runtime,
     identity::{self, Identity},
@@ -305,14 +305,7 @@ impl Workspace {
             welcome,
         };
         this.app_recorded(cx);
-        this.run_projects(cx, |runtime| {
-            if let Some(path) = state.welcome {
-                runtime.open_welcome(path);
-            }
-            for path in state.projects {
-                runtime.open_project(path);
-            }
-        });
+        this.reopen(state.welcome, state.projects, cx);
         for project in &mut this.projects {
             project.expanded = !state.collapsed.contains(&project.path);
         }
@@ -328,13 +321,17 @@ impl Workspace {
         // so a turn can be verified without a composer. Here rather than on
         // connect, which a resume would fire again.
         if let Ok(prompt) = std::env::var("CYDONIA_TEST_PROMPT") {
-            let id = this.active_id().or_else(|| {
-                let entry = this.settings.agents.first().cloned()?;
-                this.new_session(entry, None, cx)
-            });
-            if let Some(id) = id {
-                this.send(id, prompt, cx);
-            }
+            let id = match (this.active_id(), this.settings.agents.first().cloned()) {
+                (Some(id), _) => Task::ready(Some(id)),
+                (None, Some(entry)) => this.new_session(entry, None, cx),
+                (None, None) => Task::ready(None),
+            };
+            id.answered(&mut this, cx, |this, id, cx| {
+                if let Some(id) = id {
+                    this.send(id, prompt, cx);
+                }
+            })
+            .detach();
         }
         this
     }
@@ -644,7 +641,7 @@ impl Workspace {
         if let Ok(settings) = settings::load() {
             self.settings = settings;
             cx.set_global(self.settings.browser.clone());
-            Host::run(cx, Runtime::reload_agents);
+            Host::local(cx, Runtime::reload_agents);
             self.readopt_agents(cx);
             self.load_agent_icons(cx);
         }
@@ -659,8 +656,14 @@ impl Workspace {
             for held in &project.sessions {
                 let mut entry = held.chat.read(cx).entry.clone();
                 readopt(agents, &mut entry);
-                let id = held.id;
-                crate::model::host::Host::run(cx, |runtime| runtime.set_entry(id, entry));
+                Host::call(
+                    cx,
+                    protocol::sessions::Request::set_entry {
+                        session: held.id,
+                        entry,
+                    },
+                )
+                .detach();
             }
         }
     }
@@ -747,7 +750,7 @@ impl Workspace {
             return;
         }
         feature.set(&mut self.settings.features, on);
-        Host::run(cx, Runtime::reload_mcp);
+        Host::local(cx, Runtime::reload_mcp);
         cx.notify();
     }
 
@@ -784,7 +787,7 @@ impl Workspace {
     /// `settings.toml` and serves the tools under them. A failed write
     /// changes nothing.
     fn set_mcp(&mut self, change: impl FnOnce(&mut Mcp), cx: &mut Context<Self>) {
-        let set = Host::run(cx, |runtime| {
+        let set = Host::local(cx, |runtime| {
             let mut mcp = runtime.mcp();
             change(&mut mcp);
             runtime.set_mcp(mcp)
@@ -923,7 +926,7 @@ impl Workspace {
             return;
         }
         self.settings.watch_bounce = ms;
-        Host::run(cx, |runtime| runtime.set_watch_bounce(ms));
+        Host::local(cx, |runtime| runtime.set_watch_bounce(ms));
         cx.notify();
     }
 

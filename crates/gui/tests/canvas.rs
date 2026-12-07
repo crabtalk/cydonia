@@ -5,6 +5,7 @@ use artifact::{
 use bezel::gpui::{AppContext as _, Entity, TestAppContext};
 use canvas::{Canvas, CanvasView, Change, layout};
 use cydonia_gui::model::{canvas::Canvas as HeldCanvas, host::Host};
+use futures::FutureExt as _;
 use protocol::{canvas::Event, canvases::Handler as _, projects::Handler as _};
 use runtime::Runtime;
 
@@ -19,7 +20,7 @@ fn open(cx: &mut TestAppContext) -> (Store, Scratch, Entity<HeldCanvas>) {
     cx.update(|cx| Host::install(Runtime::load(), cx));
     let held = cx.update(|cx| {
         let path = root.clone();
-        let made = Host::run(cx, |runtime| {
+        let made = Host::local(cx, |runtime| {
             runtime.open_project(path.clone());
             runtime
                 .canvases()
@@ -114,10 +115,9 @@ fn converting_a_card_creates_an_article_and_keeps_canvas_undo(cx: &mut TestAppCo
     let (store, _scratch, held) = open(cx);
     let document = held.read_with(cx, |held, _| held.document.clone());
     let pane = cx.update(|cx| cx.new(|cx| CanvasView::for_document(document, layout::FREE, cx)));
-    let article = held.update(cx, |held, cx| {
-        held.convert_to_article("a", "project", cx).unwrap()
-    });
+    let article = held.update(cx, |held, cx| held.convert_to_article("a", "project", cx));
     cx.run_until_parked();
+    let article = article.now_or_never().unwrap().unwrap();
     assert_eq!(store.read_article(&article.id).unwrap(), "original");
     held.read_with(cx, |held, cx| {
         let node = &held.document.read(cx).nodes[0];
@@ -154,14 +154,13 @@ fn failed_conversion_keeps_the_text_and_does_not_leave_an_article(cx: &mut TestA
     let root = scratch.path().to_path_buf();
     let id = held.read_with(cx, |held, _| held.record.id.clone());
     cx.update(|cx| {
-        Host::run(cx, |runtime| {
+        Host::local(cx, |runtime| {
             runtime.canvases().rename(root, id, "another writer".into())
         })
     });
-    assert!(
-        held.update(cx, |held, cx| held.convert_to_article("a", "project", cx))
-            .is_err()
-    );
+    let converted = held.update(cx, |held, cx| held.convert_to_article("a", "project", cx));
+    cx.run_until_parked();
+    assert!(converted.now_or_never().unwrap().is_err());
     cx.update(|cx| cx.global::<Host>().runtime.settle_writes());
     assert!(store.articles().is_empty());
     held.read_with(cx, |held, cx| {

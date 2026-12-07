@@ -102,7 +102,7 @@ fn a_table_mention_resolves_to_its_entry(cx: &mut gpui::TestAppContext) {
             kind: ColType::Text,
         };
         let workspace = cx.new(|cx| Workspace::new(Settings::default(), State::default(), cx));
-        let table = Host::run(cx, |runtime| {
+        let table = Host::local(cx, |runtime| {
             runtime.create_table(
                 Home::Project(dir.clone()),
                 "Prices".into(),
@@ -117,10 +117,10 @@ fn a_table_mention_resolves_to_its_entry(cx: &mut gpui::TestAppContext) {
                 workspace.intern(&dir),
                 protocol::project::Project::new(dir.clone()),
                 artifact::project::fs::Project::new(&dir),
-                cx,
             );
             let id = project.id;
             workspace.projects.push(project);
+            workspace.reload_tables(id, cx).detach();
             workspace.active = Some(0);
             let entries = mention::read(workspace, cx);
             cx.set_global(entries);

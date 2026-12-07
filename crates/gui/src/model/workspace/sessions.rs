@@ -11,11 +11,12 @@ use crate::model::{
     workspace::Member,
 };
 use artifact::{kind::Kind, session::mode::Mode};
-use bezel::gpui::Entity;
+use bezel::gpui::{ClipboardItem, Entity};
 use protocol::{
     agent::{Agent, Interactive},
     choices::Offers,
     session::Opening,
+    sessions,
 };
 use runtime::preferences as session_preferences;
 
@@ -38,16 +39,25 @@ impl Workspace {
         entry: Agent,
         seed: Option<String>,
         cx: &mut Context<Self>,
-    ) -> Option<u64> {
-        let ix = self.active?;
+    ) -> Task<Option<u64>> {
+        let Some(ix) = self.active else {
+            return Task::ready(None);
+        };
         self.new_session_in(ix, entry, seed, true, cx)
     }
 
-    /// The link to turns `from..=to` of a session, from 1, filing the session
-    /// first so it has the number the link names.
-    pub fn turn_link(&mut self, id: u64, from: usize, to: usize, cx: &mut App) -> Option<String> {
-        self.mint_record(id, cx)?;
-        self.session(id, cx)?.turn_link(from, to)
+    /// Put the link to turns `from..=to` of a session, from 1, on the
+    /// clipboard, filing the session first so it has the number the link
+    /// names.
+    pub fn copy_turn_link(&mut self, id: u64, from: usize, to: usize, cx: &mut Context<Self>) {
+        self.mint_record(id, cx)
+            .answered(self, cx, move |this, minted, cx| {
+                minted?;
+                let link = this.session(id, cx)?.turn_link(from, to)?;
+                cx.write_to_clipboard(ClipboardItem::new_string(link));
+                Some(())
+            })
+            .detach();
     }
 
     /// [`Self::new_session`] in the project at `ix` rather than the active one.
@@ -60,8 +70,10 @@ impl Workspace {
         seed: Option<String>,
         front: bool,
         cx: &mut Context<Self>,
-    ) -> Option<u64> {
-        let cwd = self.projects.get(ix)?.path.clone();
+    ) -> Task<Option<u64>> {
+        let Some(cwd) = self.projects.get(ix).map(|open| open.path.clone()) else {
+            return Task::ready(None);
+        };
         let preferences = session_preferences::load(&cwd, &entry, None);
         let opening = Opening {
             entry,
@@ -84,20 +96,29 @@ impl Workspace {
         front: bool,
         opening: Opening,
         cx: &mut Context<Self>,
-    ) -> Option<u64> {
+    ) -> Task<Option<u64>> {
         if !self.settings.features.sessions || ix >= self.projects.len() {
-            return None;
+            return Task::ready(None);
         }
-        let id = Host::run(cx, |runtime| runtime.open(opening));
-        let chat = Host::show(cx, id)?;
-        let project = &mut self.projects[ix];
-        project.sessions.push(HeldSession { id, chat });
-        if front {
-            project.active = Some(id);
-        }
-        self.prune_archived_for(Some(Kind::Session), cx);
-        cx.notify();
-        Some(id)
+        let project = self.projects[ix].id;
+        Host::call(cx, sessions::Request::open { opening }).answered(
+            self,
+            cx,
+            move |this, opened, cx| {
+                let sessions::Response::open(id) = opened else {
+                    return None;
+                };
+                let chat = Host::show(cx, id)?;
+                let project = this.project_ix(project).map(|ix| &mut this.projects[ix])?;
+                project.sessions.push(HeldSession { id, chat });
+                if front {
+                    project.active = Some(id);
+                }
+                this.prune_archived_for(Some(Kind::Session), cx);
+                cx.notify();
+                Some(id)
+            },
+        )
     }
 
     /// Run terminal session `id` as `launch` says, in this window. Its row
@@ -117,7 +138,14 @@ impl Workspace {
             .terminal
             .as_ref()
             .is_some_and(|buffer| buffer.read(cx).state.failed());
-        Host::run(cx, |runtime| runtime.terminal(id, failed));
+        Host::call(
+            cx,
+            sessions::Request::terminal {
+                session: id,
+                failed,
+            },
+        )
+        .detach();
         if let Some(buffer) = chat.read(cx).terminal.clone() {
             cx.subscribe(&buffer, move |_, _, _: &Exited, cx| {
                 let workspace = cx.weak_entity();
@@ -133,7 +161,8 @@ impl Workspace {
             .detach();
             cx.subscribe(&buffer, move |_, buffer, _: &Titled, cx| {
                 if let Some(title) = buffer.read(cx).emulator.title().map(str::to_owned) {
-                    Host::run(cx, |runtime| runtime.terminal_title(id, title));
+                    Host::call(cx, sessions::Request::terminal_title { session: id, title })
+                        .detach();
                 }
             })
             .detach();
@@ -148,10 +177,18 @@ impl Workspace {
 
     /// Give a session the name that keeps, and write its file — what anything
     /// pointing at a session from outside the process needs.
-    pub fn retain_session(&mut self, id: u64, cx: &mut Context<Self>) -> Option<String> {
-        let record = Host::run(cx, |runtime| runtime.retain(id))?;
-        cx.notify();
-        Some(record)
+    pub fn retain_session(&mut self, id: u64, cx: &mut Context<Self>) -> Task<Option<String>> {
+        Host::call(cx, sessions::Request::retain { session: id }).answered(
+            self,
+            cx,
+            |_, retained, cx| {
+                let sessions::Response::retain(record) = retained else {
+                    return None;
+                };
+                cx.notify();
+                record
+            },
+        )
     }
 
     /// Keep the session in front on disk, and remember it as its project's
@@ -160,42 +197,81 @@ impl Workspace {
     /// Called from [`Cydonia::save_panel_layout`], which is the only thing
     /// that runs often enough to catch a quit: nothing else writes a session's
     /// record between the one that opened it and the one that closes it.
-    pub fn retain_active_session(&mut self, id: u64, cx: &mut Context<Self>) -> Option<String> {
-        let ix = self.project_of(id)?;
-        let record = self.retain_session(id, cx)?;
-        self.note_landing(ix, Kind::Session, record.clone(), cx);
-        cx.notify();
-        Some(record)
+    pub fn retain_active_session(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.retain_session(id, cx)
+            .answered(self, cx, move |this, record, cx| {
+                let (Some(ix), Some(record)) = (this.project_of(id), record) else {
+                    return;
+                };
+                this.note_landing(ix, Kind::Session, record, cx);
+                cx.notify();
+            })
+            .detach();
     }
 
-    pub fn fork_session(
-        &mut self,
-        source: u64,
-        before: usize,
-        cx: &mut Context<Self>,
-    ) -> Option<u64> {
+    pub fn fork_session(&mut self, source: u64, before: usize, cx: &mut Context<Self>) {
         if !self.settings.features.sessions {
-            return None;
+            return;
         }
-        let ix = self.project_of(source)?;
-        self.mint_record(source, cx)?;
-        let id = Host::run(cx, |runtime| runtime.fork(source, before))?;
-        let fork = HeldSession::show(id, cx)?;
-        self.projects[ix].sessions.push(fork);
-        self.select_session(id, cx);
-        Some(id)
+        let Some(project) = self.project_of(source).map(|ix| self.projects[ix].id) else {
+            return;
+        };
+        self.mint_record(source, cx)
+            .answered(self, cx, move |this, minted, cx| {
+                minted?;
+                let fork = sessions::Request::fork { source, before };
+                Host::call(cx, fork)
+                    .answered(this, cx, move |this, forked, cx| {
+                        let sessions::Response::fork(Some(id)) = forked else {
+                            return;
+                        };
+                        let (Some(ix), Some(fork)) =
+                            (this.project_ix(project), HeldSession::show(id, cx))
+                        else {
+                            return;
+                        };
+                        this.projects[ix].sessions.push(fork);
+                        this.select_session(id, cx);
+                    })
+                    .detach();
+                Some(())
+            })
+            .detach();
     }
 
-    /// See [`runtime::Runtime::rewind`].
-    pub fn rewind_session(&mut self, id: u64, at: usize, cx: &mut Context<Self>) -> Option<String> {
-        self.session_entity(id)?;
-        Host::run(cx, |runtime| runtime.rewind(id, at))
+    /// See [`protocol::sessions::Handler::rewind`].
+    pub fn rewind_session(
+        &mut self,
+        id: u64,
+        at: usize,
+        cx: &mut Context<Self>,
+    ) -> Task<Option<String>> {
+        if self.session_entity(id).is_none() {
+            return Task::ready(None);
+        }
+        Host::call(cx, sessions::Request::rewind { session: id, at }).answered(
+            self,
+            cx,
+            |_, rewound, _| match rewound {
+                sessions::Response::rewind(text) => text,
+                _ => None,
+            },
+        )
     }
 
     pub fn set_draft(&mut self, id: u64, draft: String, cx: &mut Context<Self>) {
-        if !self.load_history(id, cx) {
-            return;
-        }
+        self.load_history(id, cx)
+            .answered(self, cx, move |this, loaded, cx| {
+                if loaded {
+                    this.write_draft(id, draft, cx);
+                }
+            })
+            .detach();
+    }
+
+    /// Give session `id`, its turns read, `draft`, written once typing
+    /// pauses.
+    fn write_draft(&mut self, id: u64, draft: String, cx: &mut Context<Self>) {
         if self.session(id, cx).is_none_or(|chat| chat.draft == draft) {
             return;
         }
@@ -204,25 +280,39 @@ impl Workspace {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(500))
                 .await;
-            let _ = workspace.update(cx, |_, cx| Host::run(cx, |runtime| runtime.save_draft(id)));
+            let _ = workspace.update(cx, |_, cx| {
+                Host::call(cx, sessions::Request::save_draft { session: id }).detach()
+            });
             let _ = workspace.update(cx, |workspace, cx| {
                 workspace.with_session(id, cx, |chat| chat.draft_save = None);
                 workspace.prune_archived(cx);
             });
         });
-        Host::run(cx, |runtime| runtime.set_draft(id, draft));
+        Host::call(cx, sessions::Request::set_draft { session: id, draft }).detach();
         self.with_session(id, cx, |chat| chat.draft_save = Some(save));
     }
 
     /// Every project's sessions are on show, so picking one brings its project
     /// forward with it.
     pub fn select_session(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.project_of(id).is_none() {
+            return;
+        }
+        self.load_history(id, cx)
+            .answered(self, cx, move |this, loaded, cx| {
+                if loaded {
+                    this.bring_session_forward(id, cx);
+                }
+            })
+            .detach();
+    }
+
+    /// Put session `id`, its turns read, in front of its project and the
+    /// project in front.
+    fn bring_session_forward(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(ix) = self.project_of(id) else {
             return;
         };
-        if !self.load_history(id, cx) {
-            return;
-        }
         self.projects[ix].active = Some(id);
         self.active = Some(ix);
         // A session with no file yet is not somewhere to come back to.
@@ -262,7 +352,7 @@ impl Workspace {
                     Mode::Gui => chat.resumable(),
                 }
         }) {
-            Host::run(cx, |runtime| runtime.resume(id));
+            Host::call(cx, sessions::Request::resume { session: id }).detach();
         }
     }
 
@@ -278,7 +368,11 @@ impl Workspace {
     pub fn send(&mut self, id: u64, content: String, cx: &mut Context<Self>) {
         if self.session_entity(id).is_some() {
             // The runtime says in the session why a send is refused.
-            let _ = self.run_projects(cx, |runtime| runtime.deliver(id, content));
+            let deliver = sessions::Request::deliver {
+                session: id,
+                content,
+            };
+            self.call(deliver, cx).detach();
         }
     }
 
@@ -310,9 +404,22 @@ impl Workspace {
     /// The session the article at `path` shows: the newest opened under it, or
     /// a new one on the preferred agent. Nothing while article threads are
     /// off.
-    pub fn article_session(&mut self, path: &Path, cx: &mut Context<Self>) -> Option<u64> {
-        self.article_thread(path, cx)
-            .or_else(|| self.new_article_session(path, cx))
+    pub fn article_session(&mut self, path: &Path, cx: &mut Context<Self>) -> Task<Option<u64>> {
+        match self.article_thread(path, cx) {
+            Some(id) => Task::ready(Some(id)),
+            None => self.new_article_session(path, cx),
+        }
+    }
+
+    /// Send `content` to [`Self::article_session`].
+    pub fn send_to_article(&mut self, path: &Path, content: String, cx: &mut Context<Self>) {
+        self.article_session(path, cx)
+            .answered(self, cx, |this, id, cx| {
+                if let Some(id) = id {
+                    this.send(id, content, cx);
+                }
+            })
+            .detach();
     }
 
     /// The newest session opened under the article at `path`, opening none.
@@ -329,11 +436,22 @@ impl Workspace {
     /// Open another session under the article at `path`, as the article's
     /// agent — see [`Self::article_identity`]. The article shows it from then
     /// on — see [`Self::article_thread`].
-    pub fn new_article_session(&mut self, path: &Path, cx: &mut Context<Self>) -> Option<u64> {
-        let (ix, article) = self.thread_article(path)?;
-        let identity = self.article_identity(path)?.clone();
-        let entry =
-            Agent::named(&self.settings.agents, Some(&identity.acp), &identity.acp)?.clone();
+    pub fn new_article_session(
+        &mut self,
+        path: &Path,
+        cx: &mut Context<Self>,
+    ) -> Task<Option<u64>> {
+        let Some((ix, article)) = self.thread_article(path) else {
+            return Task::ready(None);
+        };
+        let Some(identity) = self.article_identity(path).cloned() else {
+            return Task::ready(None);
+        };
+        let Some(entry) =
+            Agent::named(&self.settings.agents, Some(&identity.acp), &identity.acp).cloned()
+        else {
+            return Task::ready(None);
+        };
         let opening = Opening {
             entry,
             cwd: identity.workspace.clone(),
@@ -343,11 +461,21 @@ impl Workspace {
             identity: Some(identity.id.clone()),
             article: Some(article),
         };
-        let id = Host::run(cx, |runtime| runtime.open(opening));
-        let chat = HeldSession::show(id, cx)?;
-        self.projects[ix].sessions.push(chat);
-        cx.notify();
-        Some(id)
+        let project = self.projects[ix].id;
+        Host::call(cx, sessions::Request::open { opening }).answered(
+            self,
+            cx,
+            move |this, opened, cx| {
+                let sessions::Response::open(id) = opened else {
+                    return None;
+                };
+                let chat = HeldSession::show(id, cx)?;
+                let ix = this.project_ix(project)?;
+                this.projects[ix].sessions.push(chat);
+                cx.notify();
+                Some(id)
+            },
+        )
     }
 
     /// The agent an article's session starts as: the first in
@@ -367,12 +495,7 @@ impl Workspace {
     pub fn article_offer(&self, path: &Path, cx: &App) -> Option<(Agent, Offers)> {
         let identity = self.article_identity(path)?;
         let entry = Agent::named(&self.settings.agents, Some(&identity.acp), &identity.acp)?;
-        let offers = cx
-            .global::<Host>()
-            .runtime
-            .offers
-            .get(&identity.workspace, entry)
-            .with(&identity.choices);
+        let offers = Host::offers(cx, &identity.workspace, entry).with(&identity.choices);
         Some((entry.clone(), offers))
     }
 
@@ -485,17 +608,18 @@ impl Workspace {
         if archived && let Some(chat) = self.session_entity(id).cloned() {
             chat.update(cx, |chat, cx| chat.stop_terminal(cx));
         }
-        Host::run(cx, |runtime| match archived {
-            true => runtime.close(id),
-            false => runtime.unarchive(id),
-        });
+        let request = match archived {
+            true => sessions::Request::close { session: id },
+            false => sessions::Request::unarchive { session: id },
+        };
+        Host::call(cx, request).detach();
         self.prune_archived(cx);
     }
 
     pub fn rename_session(&mut self, id: u64, name: String, cx: &mut Context<Self>) {
         let name = name.trim();
         let name = (!name.is_empty()).then(|| name.to_owned());
-        Host::run(cx, |runtime| runtime.rename(id, name));
+        Host::call(cx, sessions::Request::rename { session: id, name }).detach();
         self.prune_archived(cx);
     }
 
@@ -507,7 +631,7 @@ impl Workspace {
             return;
         };
         project.sessions.retain(|held| held.id != id);
-        Host::run(cx, |runtime| runtime.delete(id));
+        Host::call(cx, sessions::Request::delete { session: id }).detach();
         Host::forget(cx, id);
         if project.active == Some(id) {
             // The view chooses the next entry in sidebar order, across all
@@ -546,10 +670,17 @@ impl Workspace {
     }
 
     /// Read session `id`'s turns back off disk, where they were left unloaded.
-    /// `false` for no such session, or turns that would not read. Loading
-    /// does not notify: nothing drawn changes until the turns are read.
-    pub fn load_history(&self, id: u64, cx: &mut App) -> bool {
-        self.session_entity(id).is_some() && Host::run(cx, |runtime| runtime.load_history(id))
+    /// Answers `false` for no such session, or turns that would not read.
+    /// Loading does not notify: nothing drawn changes until the turns are
+    /// read.
+    pub fn load_history(&self, id: u64, cx: &mut App) -> Task<bool> {
+        if self.session_entity(id).is_none() {
+            return Task::ready(false);
+        }
+        Host::call(cx, sessions::Request::load_history { session: id })
+            .answered_in_app(cx, |loaded, _| {
+                matches!(loaded, sessions::Response::load_history(true))
+            })
     }
 
     pub fn session_by_key<'a>(&'a self, record: &str, cx: &'a App) -> Option<&'a ChatSession> {
@@ -559,9 +690,17 @@ impl Workspace {
 
     /// The id a session is filed under, minted if it has none — what a
     /// card sent to it writes down.
-    pub fn mint_record(&self, id: u64, cx: &mut App) -> Option<String> {
-        self.session_entity(id)?;
-        Host::run(cx, |runtime| runtime.mint_record(id))
+    pub fn mint_record(&self, id: u64, cx: &mut App) -> Task<Option<String>> {
+        if self.session_entity(id).is_none() {
+            return Task::ready(None);
+        }
+        Host::call(cx, sessions::Request::mint_record { session: id }).answered_in_app(
+            cx,
+            |minted, _| match minted {
+                sessions::Response::mint_record(record) => record,
+                _ => None,
+            },
+        )
     }
 
     pub fn with_session(&self, id: u64, cx: &mut App, f: impl FnOnce(&mut ChatSession)) {
@@ -579,16 +718,23 @@ impl Workspace {
     /// default for its agent.
     pub fn set_session_mode(&mut self, id: u64, mode_id: String, cx: &mut Context<Self>) {
         let owner = self.session_owner(id, cx);
-        let taken = Host::run(cx, |runtime| {
-            runtime.set_mode(id, mode_id.clone(), owner.is_none())
-        });
-        if let Some(identity) = owner.filter(|_| taken) {
-            self.edit_identity(
-                &identity,
-                |identity| identity.choices.mode = Some(mode_id),
-                cx,
-            );
-        }
+        let set = sessions::Request::set_mode {
+            session: id,
+            mode: mode_id.clone(),
+            default: owner.is_none(),
+        };
+        Host::call(cx, set)
+            .answered(self, cx, move |this, taken, cx| {
+                let taken = matches!(taken, sessions::Response::set_mode(true));
+                if let Some(identity) = owner.filter(|_| taken) {
+                    this.edit_identity(
+                        &identity,
+                        |identity| identity.choices.mode = Some(mode_id),
+                        cx,
+                    );
+                }
+            })
+            .detach();
     }
 
     /// The same for a config option, which is where the model lives.
@@ -600,18 +746,26 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let owner = self.session_owner(id, cx);
-        let taken = Host::run(cx, |runtime| {
-            runtime.set_config(id, config_id.clone(), value.clone(), owner.is_none())
-        });
-        if let Some(identity) = owner.filter(|_| taken) {
-            self.edit_identity(
-                &identity,
-                |identity| {
-                    identity.choices.config.insert(config_id, value);
-                },
-                cx,
-            );
-        }
+        let set = sessions::Request::set_config {
+            session: id,
+            config: config_id.clone(),
+            value: value.clone(),
+            default: owner.is_none(),
+        };
+        Host::call(cx, set)
+            .answered(self, cx, move |this, taken, cx| {
+                let taken = matches!(taken, sessions::Response::set_config(true));
+                if let Some(identity) = owner.filter(|_| taken) {
+                    this.edit_identity(
+                        &identity,
+                        |identity| {
+                            identity.choices.config.insert(config_id, value);
+                        },
+                        cx,
+                    );
+                }
+            })
+            .detach();
     }
 
     /// The kept agent identity whose choices session `id` takes, if any: the

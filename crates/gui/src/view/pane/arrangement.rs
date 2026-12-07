@@ -5,7 +5,10 @@
 //! means. This is only how it lands on the window.
 
 use crate::{
-    model::workspace::{Member, Opening, Space},
+    model::{
+        host::Answered as _,
+        workspace::{Member, Opening, Space},
+    },
     view::{
         component::divider,
         kit::{icon, menu},
@@ -24,6 +27,7 @@ use bezel::{
     theme::Theme,
     ui::{docking, icons, menu::Item},
 };
+use futures::FutureExt as _;
 use std::{borrow::Cow, collections::HashMap, time::Instant};
 
 /// The least of a split a pane may be squeezed to. A pane thinner than this
@@ -482,17 +486,27 @@ impl Cydonia {
     }
 
     pub(crate) fn land_session(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
-        let member = self.workspace.update(cx, |workspace, cx| {
-            workspace.select_session(id, cx);
-            workspace.mint_record(id, cx)?;
-            workspace.member_of_session(id, cx)
-        });
-        let Some(member) = member else {
-            return;
-        };
-        self.land_member(member, window, cx);
-        self.sync_composer(cx);
-        self.focus_composer_of(id, window, cx);
+        self.workspace
+            .update(cx, |workspace, cx| {
+                workspace.select_session(id, cx);
+                workspace.mint_record(id, cx).answered(
+                    workspace,
+                    cx,
+                    move |workspace, record, cx| {
+                        record?;
+                        workspace.member_of_session(id, cx)
+                    },
+                )
+            })
+            .answered_in(self, window, cx, move |this, member, window, cx| {
+                let Some(member) = member else {
+                    return;
+                };
+                this.land_member(member, window, cx);
+                this.sync_composer(cx);
+                this.focus_composer_of(id, window, cx);
+            })
+            .detach();
     }
 
     /// A release on a pane: beside it where it lands on an edge, and in front
@@ -503,24 +517,33 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Member> {
-        let target = &event.pane;
-        let arriving = event.item.landed(&self.workspace.clone(), cx)?;
-        if arriving == *target {
-            return None;
-        }
-        let side = match event.zone {
-            docking::Zone::Join => None,
-            docking::Zone::Left => Some(Side::Left),
-            docking::Zone::Right => Some(Side::Right),
-            docking::Zone::Top => Some(Side::Above),
-            docking::Zone::Bottom => Some(Side::Below),
-        };
-        self.workspace.update(cx, |workspace, cx| match side {
-            Some(side) => workspace.arrange(target, &arriving, side, cx),
-            None => workspace.stack_pane(target, &arriving, cx),
+        let (target, zone) = (event.pane.clone(), event.zone);
+        let landed = event.item.landed(&self.workspace.clone(), cx);
+        let mut docked = landed.answered_in(self, window, cx, move |this, arriving, window, cx| {
+            let arriving = arriving.filter(|arriving| *arriving != target)?;
+            let side = match zone {
+                docking::Zone::Join => None,
+                docking::Zone::Left => Some(Side::Left),
+                docking::Zone::Right => Some(Side::Right),
+                docking::Zone::Top => Some(Side::Above),
+                docking::Zone::Bottom => Some(Side::Below),
+            };
+            this.workspace.update(cx, |workspace, cx| match side {
+                Some(side) => workspace.arrange(&target, &arriving, side, cx),
+                None => workspace.stack_pane(&target, &arriving, cx),
+            });
+            this.refocus(&arriving, window, cx);
+            Some(arriving)
         });
-        self.refocus(&arriving, window, cx);
-        Some(arriving)
+        // Where the row lands only once its session is made, the focus moves
+        // when it does.
+        match (&mut docked).now_or_never() {
+            Some(arriving) => arriving,
+            None => {
+                docked.detach();
+                None
+            }
+        }
     }
 
     /// The ways the pane on `entry` can move across a seam: each side with a

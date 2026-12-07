@@ -2,7 +2,10 @@
 //! from a card's, so it lives beside neither.
 
 use crate::{
-    model::workspace::{Entry, Showing},
+    model::{
+        host::Answered as _,
+        workspace::{Entry, Showing},
+    },
     view::{
         kit::{
             dialog::{Dialog, answers},
@@ -177,17 +180,16 @@ impl Cydonia {
             Doomed::Entry(entry) => self.delete_entry(entry, window, cx),
             Doomed::Card(board, card) => self.delete_card(board, card, cx),
             Doomed::Artboard(design, artboard) => {
-                let removed = self.workspace.update(cx, |workspace, cx| {
-                    workspace.remove_design_artboard(design, artboard, cx)
-                });
-                if let Err(error) = removed {
-                    self.show_error(
-                        "Cannot delete artboard".into(),
-                        error.to_string(),
-                        window,
-                        cx,
-                    );
-                }
+                self.workspace
+                    .update(cx, |workspace, cx| {
+                        workspace.remove_design_artboard(design, artboard, cx)
+                    })
+                    .answered_in(self, window, cx, |this, removed, window, cx| {
+                        if let Err(error) = removed {
+                            this.show_error("Cannot delete artboard".into(), error, window, cx);
+                        }
+                    })
+                    .detach();
             }
             Doomed::Column(board, column) => self.drop_column(board, column, cx),
             Doomed::Turn(id, at) => self.rewind(*id, *at, window, cx),
@@ -404,12 +406,25 @@ impl Cydonia {
     }
 
     fn rewind(&mut self, id: u64, at: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(text) = self
-            .workspace
+        self.workspace
             .update(cx, |workspace, cx| workspace.rewind_session(id, at, cx))
-        else {
-            return;
-        };
+            .answered_in(self, window, cx, move |this, text, window, cx| {
+                if let Some(text) = text {
+                    this.restore_rewound(id, text, window, cx);
+                }
+            })
+            .detach();
+    }
+
+    /// Put `text`, the message a rewind of session `id` took back, in the
+    /// composers on it, or in its draft where none is.
+    fn restore_rewound(
+        &mut self,
+        id: u64,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let composers: Vec<_> = self
             .leaves
             .iter()

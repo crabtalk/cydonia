@@ -155,8 +155,15 @@ impl DesignView {
                             if !dropped.is_empty() {
                                 workspace.place_artboards(entry, dropped, cx);
                             }
-                            renamed.iter().try_for_each(|(id, title)| {
-                                workspace.rename_artboard(entry, id, title, cx)
+                            let renames: Vec<_> = renamed
+                                .iter()
+                                .map(|(id, title)| workspace.rename_artboard(entry, id, title, cx))
+                                .collect();
+                            cx.background_spawn(async move {
+                                for rename in renames {
+                                    rename.await?;
+                                }
+                                Ok(())
                             })
                         },
                         |_, (), _| {},

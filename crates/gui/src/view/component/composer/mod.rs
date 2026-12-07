@@ -129,6 +129,7 @@ pub struct Agent {
 /// What a row of the tools menu sends when it is chosen.
 type Emit = fn() -> ComposerEvent;
 
+#[derive(Clone)]
 pub enum ComposerEvent {
     Draft(u64, String),
     /// The message, and the pictures going with it.

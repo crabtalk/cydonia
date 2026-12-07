@@ -70,7 +70,6 @@ fn a_clicked_session_link_reaches_the_handler_with_the_session_folder(
                 workspace.intern(&cwd),
                 protocol::project::Project::new(cwd.clone()),
                 artifact::project::fs::Project::new(&cwd),
-                cx,
             );
             let record = serde_json::from_value(serde_json::json!({
                 "id": "test", "agent": "test", "title": "", "name": null,

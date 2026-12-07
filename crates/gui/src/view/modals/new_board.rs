@@ -7,7 +7,10 @@
 //! one.
 
 use crate::{
-    model::workspace::{Opening, Workspace},
+    model::{
+        host::Answered as _,
+        workspace::{Opening, Workspace},
+    },
     view::{
         kit::{
             dialog::{Dialog, answers},
@@ -136,22 +139,24 @@ impl NewBoard {
             "" => board::NAMED.to_owned(),
             typed => typed.to_owned(),
         };
-        let made = self.workspace.update(cx, |workspace, cx| {
-            workspace.new_board(project, name, &key, cx)
-        });
-        match made {
-            Ok(ix) => {
-                let _ = self.root.update(cx, |root, cx| {
-                    root.open_board(project, ix, Opening::Kept, window, cx)
-                });
-                cx.emit(DismissEvent);
-            }
-            // Left open, holding what was typed.
-            Err(why) => {
-                self.error = Some(why.into());
-                cx.notify();
-            }
-        }
+        self.workspace
+            .update(cx, |workspace, cx| {
+                workspace.new_board(project, name, &key, cx)
+            })
+            .answered_in(self, window, cx, move |this, made, window, cx| match made {
+                Ok(ix) => {
+                    let _ = this.root.update(cx, |root, cx| {
+                        root.open_board(project, ix, Opening::Kept, window, cx)
+                    });
+                    cx.emit(DismissEvent);
+                }
+                // Left open, holding what was typed.
+                Err(why) => {
+                    this.error = Some(why.into());
+                    cx.notify();
+                }
+            })
+            .detach();
     }
 }
 

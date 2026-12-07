@@ -302,12 +302,7 @@ impl AgentModal {
             cx.notify();
             return;
         };
-        let offers = cx
-            .global::<Host>()
-            .runtime
-            .offers
-            .get(&self.draft.workspace, agent)
-            .with(&self.draft.choices);
+        let offers = Host::offers(cx, &self.draft.workspace, agent).with(&self.draft.choices);
         let mut events = Vec::new();
         self.switches = Switch::of(&offers)
             .into_iter()

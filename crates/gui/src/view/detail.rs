@@ -2,7 +2,7 @@
 
 use crate::{
     model::{
-        host::Host,
+        host::{Answered as _, Host},
         session::ChatSession,
         workspace::{AgentChoice, Member, Showing, Workspace},
     },
@@ -46,7 +46,7 @@ use cydonia_acp::proto::{PermissionOptionKind, SessionConfigOptionValue};
 use protocol::{
     choices::Offers,
     session::{Choice, Command, Usage},
-    sessions::Handler as _,
+    sessions,
 };
 use std::path::{Path, PathBuf};
 
@@ -323,7 +323,9 @@ impl Cydonia {
                     ComposerEvent::Submit(text, attachments) => {
                         self.submit(id, text.clone(), attachments.clone(), cx)
                     }
-                    ComposerEvent::Cancel => Host::run(cx, |runtime| runtime.cancel(id)),
+                    ComposerEvent::Cancel => {
+                        Host::call(cx, sessions::Request::cancel { session: id }).detach()
+                    }
                     ComposerEvent::Reconnect => self
                         .workspace
                         .update(cx, |workspace, cx| workspace.wake_session(id, cx)),
@@ -429,9 +431,18 @@ impl Cydonia {
         cx: &mut Context<Self>,
     ) {
         let session = match event {
-            composer::ComposerEvent::Submit(..) | composer::ComposerEvent::Reconnect => self
-                .workspace
-                .update(cx, |workspace, cx| workspace.article_session(path, cx)),
+            composer::ComposerEvent::Submit(..) | composer::ComposerEvent::Reconnect => {
+                let opened = self
+                    .workspace
+                    .update(cx, |workspace, cx| workspace.article_session(path, cx));
+                let event = event.clone();
+                opened
+                    .answered_in(self, window, cx, move |this, session, window, cx| {
+                        this.composer_event(session, &event, window, cx)
+                    })
+                    .detach();
+                return;
+            }
             _ => self.workspace.read(cx).article_thread(path, cx),
         };
         if let composer::ComposerEvent::Switch(id, value) = event
@@ -461,7 +472,7 @@ impl Cydonia {
                 .and_then(|id| workspace.session(id, cx))
                 .is_some_and(|chat| !chat.unsaid());
             if said {
-                workspace.new_article_session(path, cx);
+                workspace.new_article_session(path, cx).detach();
             }
         });
     }
@@ -844,9 +855,7 @@ impl Pointing {
                     .iter()
                     .position(|agent| agent.name == chat.entry.name)
             }),
-            switches: chat.map_or_else(Vec::new, |chat| {
-                Switch::of(&cx.global::<Host>().runtime.offering(chat.id))
-            }),
+            switches: chat.map_or_else(Vec::new, |chat| Switch::of(&Host::offering(cx, chat.id))),
             usage: live.and_then(|chat| chat.usage),
         }
     }

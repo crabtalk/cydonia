@@ -8,8 +8,11 @@
 use super::*;
 use crate::model::{host::Host, project::HeldSession};
 use artifact::kind::Kind;
-use protocol::{project, terminals};
-use runtime::{Runtime, welcome};
+use protocol::{project, projects, sessions, terminals};
+use runtime::{
+    answer::{Answer, Response},
+    welcome,
+};
 
 impl Workspace {
     /// The projects on the rail, in the order the sidebar lists them.
@@ -25,7 +28,7 @@ impl Workspace {
         self.serve_editors(cx);
         let workspace = cx.weak_entity();
         Host::on_projects(cx, move |cx| {
-            let _ = workspace.update(cx, |workspace, cx| workspace.run_projects(cx, |_| ()));
+            let _ = workspace.update(cx, |workspace, cx| workspace.take_events(cx));
         });
         let mut asks = Host::serve::<terminals::Service>(cx);
         cx.spawn(async move |workspace, cx| {
@@ -53,22 +56,47 @@ impl Workspace {
     pub fn open_project(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let id = self.ids.intern(&path);
         if self.project_ix(id).is_none() {
-            self.run_projects(cx, |runtime| runtime.open_project(path));
+            self.call(projects::Request::open_project { path }, cx)
+                .detach();
         }
         if let Some(ix) = self.project_ix(id) {
             self.select_project(ix, cx);
         }
     }
 
-    /// Run `f` on the runtime, then apply the projects', tables', articles',
-    /// boards', canvases' and designs' events and the sends it, and every call
-    /// before it, made.
-    pub(crate) fn run_projects<T>(
+    /// Open the welcome project at `welcome`, where there is one, and the
+    /// projects at `paths`.
+    pub(super) fn reopen(
         &mut self,
+        welcome: Option<PathBuf>,
+        paths: Vec<PathBuf>,
         cx: &mut Context<Self>,
-        f: impl FnOnce(&mut Runtime) -> T,
-    ) -> T {
-        let value = Host::run(cx, f);
+    ) {
+        if let Some(path) = welcome {
+            Host::call(cx, projects::Request::open_welcome { path }).detach();
+        }
+        for path in paths {
+            Host::call(cx, projects::Request::open_project { path }).detach();
+        }
+        self.take_events(cx);
+    }
+
+    /// Make call `request` on the machine, then apply the events it, and
+    /// every call before it, made.
+    pub(crate) fn call<R: Answer>(
+        &mut self,
+        request: R,
+        cx: &mut Context<Self>,
+    ) -> Task<Response<R>> {
+        let answer = Host::call(cx, request);
+        self.take_events(cx);
+        answer
+    }
+
+    /// Apply the projects', tables', articles', boards', canvases' and
+    /// designs' events and the sends the machine made since the last take.
+    pub(crate) fn take_events(&mut self, cx: &mut Context<Self>) {
+        Host::flush(cx);
         for event in Host::take_projects(cx) {
             self.apply_project(event, cx);
         }
@@ -91,7 +119,6 @@ impl Workspace {
             self.sent(id, &content, cx);
         }
         self.land_on_welcome(cx);
-        value
     }
 
     /// Open the welcome project's landing article in a tab of its own, once
@@ -124,7 +151,8 @@ impl Workspace {
                     return;
                 }
                 let store = cx.global::<Host>().runtime.store(&project.path);
-                self.projects.push(Project::new(id, project, store, cx));
+                self.projects.push(Project::new(id, project, store));
+                self.reload_tables(id, cx).detach();
                 cx.notify();
             }
             project::Event::Closed(path) => {
@@ -224,7 +252,8 @@ impl Workspace {
         let Some(path) = self.projects.get(ix).map(|open| open.path.clone()) else {
             return;
         };
-        self.run_projects(cx, |runtime| runtime.close_project(path));
+        self.call(projects::Request::close_project { path }, cx)
+            .detach();
     }
 
     /// Drop the project the runtime closed: its sessions go with it, and each
@@ -367,8 +396,11 @@ impl Workspace {
             let active = self.active == Some(ix);
             for held in &project.sessions {
                 if !(active && kind == Some(Kind::Session) && project.active == Some(held.id)) {
-                    let (id, saving) = (held.id, held.chat.read(cx).draft_save.is_some());
-                    crate::model::host::Host::run(cx, |runtime| runtime.unload_history(id, saving));
+                    let request = sessions::Request::unload_history {
+                        session: held.id,
+                        saving: held.chat.read(cx).draft_save.is_some(),
+                    };
+                    Host::call(cx, request).detach();
                 }
             }
             for (at, article) in project.articles.iter_mut().enumerate() {
@@ -403,23 +435,35 @@ impl Workspace {
             return;
         };
         let before: Vec<_> = self.projects[ix].entries(cx).collect();
-        let moved = match paths {
-            Some(paths) => self.projects[ix].changed(paths, cx),
+        let tables = match paths {
+            Some(paths) => crate::model::project::tables_touched(paths),
             None => {
                 let shown = self.shown_designs();
-                self.projects[ix].reload(&shown, cx)
+                self.projects[ix].reload(&shown, cx);
+                true
             }
         };
-        if moved {
-            cx.emit(Reloaded);
-        }
-        self.prune_archived(cx);
-        // An entry deleted from under a space leaves a member naming a
-        // number nothing answers to.
-        self.prune_spaces(cx);
-        if before != self.projects[ix].entries(cx).collect::<Vec<_>>() {
-            cx.notify();
-        }
+        let moved = match tables {
+            true => self.reload_tables(project, cx),
+            false => Task::ready(false),
+        };
+        moved
+            .answered(self, cx, move |this, moved, cx| {
+                if moved {
+                    cx.emit(Reloaded);
+                }
+                this.prune_archived(cx);
+                // An entry deleted from under a space leaves a member naming
+                // a number nothing answers to.
+                this.prune_spaces(cx);
+                let after = this
+                    .project(project)
+                    .map(|open| open.entries(cx).collect::<Vec<_>>());
+                if after.is_none_or(|after| before != after) {
+                    cx.notify();
+                }
+            })
+            .detach();
     }
 
     /// Re-read every open project: the backstop under the watch.
@@ -430,27 +474,9 @@ impl Workspace {
     /// event dropped while the queue overflowed — none of those reach the
     /// watch, and all of them are corrected here.
     pub fn reload_projects(&mut self, cx: &mut Context<Self>) {
-        let before: Vec<_> = self
-            .projects
-            .iter()
-            .flat_map(|project| project.entries(cx))
-            .collect();
-        let mut moved = false;
-        let shown = self.shown_designs();
-        for ix in 0..self.projects.len() {
-            moved |= self.projects[ix].reload(&shown, cx);
-        }
-        if moved {
-            cx.emit(Reloaded);
-        }
-        if before
-            != self
-                .projects
-                .iter()
-                .flat_map(|project| project.entries(cx))
-                .collect::<Vec<_>>()
-        {
-            cx.notify();
+        let ids: Vec<_> = self.projects.iter().map(|project| project.id).collect();
+        for project in ids {
+            self.reload_changed_project(project, None, cx);
         }
     }
 }

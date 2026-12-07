@@ -233,7 +233,7 @@ impl Program {
             .context("The app has no manifest")
             .and_then(|manifest| manifest.home());
         match home {
-            Ok(dir) => Host::run(cx, |runtime| runtime.app_call(Home::App(dir), call)),
+            Ok(dir) => Host::local(cx, |runtime| runtime.app_call(Home::App(dir), call)),
             Err(error) => Answer::Error(format!("{error:#}")),
         }
     }

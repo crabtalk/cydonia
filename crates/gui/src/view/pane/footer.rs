@@ -5,7 +5,10 @@
 
 use super::Tab;
 use crate::{
-    model::{host::Host, workspace::Workspace},
+    model::{
+        host::{Answered as _, Host},
+        workspace::Workspace,
+    },
     view::{
         component::{composer, ribbon, transcript},
         detail::{adrift, agent_missing, footer},
@@ -17,7 +20,7 @@ use artifact::session::{chat::PlanStatus, mode::Mode};
 use bezel::{
     gpui::{
         self, AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
-        IntoElement, Pixels, SharedString, Window, div, prelude::*, px,
+        IntoElement, Pixels, SharedString, Task, Window, div, prelude::*, px,
     },
     motion::{Fade, Painter},
     theme::{TextStyle, Theme, Typeset},
@@ -28,7 +31,7 @@ use bezel::{
     },
 };
 use cydonia_acp::proto::PermissionOptionKind;
-use protocol::sessions::Handler as _;
+use protocol::sessions;
 use std::{cell::Cell, rc::Rc};
 
 /// What a press on the band does.
@@ -137,8 +140,15 @@ impl Band {
                         .button(label.to_owned(), style, Some(fade))
                         .id(SharedString::from(key.to_owned()))
                         .on_click(move |_, _, cx| {
-                            let option_id = option_id.clone();
-                            Host::run(cx, |runtime| runtime.respond_permission(id, option_id));
+                            let option = option_id.clone();
+                            Host::call(
+                                cx,
+                                sessions::Request::respond_permission {
+                                    session: id,
+                                    option,
+                                },
+                            )
+                            .detach();
                         })
                 };
                 let always = workspace.clone();
@@ -476,12 +486,10 @@ impl Tab {
                         let view = view.read(cx);
                         Some((view.session, view.selected_turn(cx)? + 1))
                     });
-                    let link = turn.and_then(|(id, turn)| {
-                        this.workspace
-                            .update(cx, |workspace, cx| workspace.turn_link(id, turn, turn, cx))
-                    });
-                    if let Some(link) = link {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(link));
+                    if let Some((id, turn)) = turn {
+                        this.workspace.update(cx, |workspace, cx| {
+                            workspace.copy_turn_link(id, turn, turn, cx)
+                        });
                     }
                     this.clear_transcript_selection(cx);
                 },
@@ -538,20 +546,23 @@ impl Tab {
         ix: usize,
         expected: &str,
         cx: &mut Context<Self>,
-    ) -> Option<String> {
-        let mut text = None;
-        self.workspace.update(cx, |workspace, cx| {
-            if workspace.active_id() != Some(id) {
-                return;
-            }
-            let queued = workspace
+    ) -> Task<Option<String>> {
+        let workspace = self.workspace.read(cx);
+        let queued = workspace.active_id() == Some(id)
+            && workspace
                 .session(id, cx)
                 .is_some_and(|chat| chat.queue.get(ix).is_some_and(|queued| queued == expected));
-            if queued {
-                text = Host::run(cx, |runtime| runtime.unqueue(id, ix));
-            }
-        });
-        text
+        if !queued {
+            return Task::ready(None);
+        }
+        Host::call(cx, sessions::Request::unqueue { session: id, ix }).answered(
+            self,
+            cx,
+            |_, answer, _| match answer {
+                sessions::Response::unqueue(text) => text,
+                _ => None,
+            },
+        )
     }
 
     /// Prompts waiting for the current turn, with edit and cancel actions.
@@ -630,16 +641,18 @@ impl Tab {
                                         Tooltip::text("Edit queued message", window, cx)
                                     })
                                     .on_click(cx.listener(move |this, _, window, cx| {
-                                        let Some(text) = this.take_queued(id, ix, &edit_text, cx)
-                                        else {
-                                            return;
-                                        };
                                         // Back into the composer it was typed
                                         // in, which is the one under this pane.
-                                        this.composer.update(cx, |composer, cx| {
-                                            composer.restore(text, cx);
-                                            window.focus(&composer.focus_handle(cx), cx);
-                                        });
+                                        window.focus(&this.composer.focus_handle(cx), cx);
+                                        this.take_queued(id, ix, &edit_text, cx)
+                                            .answered(this, cx, |this, text, cx| {
+                                                if let Some(text) = text {
+                                                    this.composer.update(cx, |composer, cx| {
+                                                        composer.restore(text, cx)
+                                                    });
+                                                }
+                                            })
+                                            .detach();
                                     })),
                             )
                             .child(
@@ -658,7 +671,7 @@ impl Tab {
                                         Tooltip::text("Cancel queued message", window, cx)
                                     })
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.take_queued(id, ix, &cancel_text, cx);
+                                        this.take_queued(id, ix, &cancel_text, cx).detach();
                                     })),
                             ),
                     ),

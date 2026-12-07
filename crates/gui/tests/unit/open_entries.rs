@@ -87,7 +87,11 @@ fn expanded_sidebar_grows_only_when_an_entry_has_details(cx: &mut gpui::TestAppC
         .update(cx, |root, _, cx| {
             root.workspace.update(cx, |workspace, cx| {
                 workspace.open_project(scratch.project("one"), cx);
-                workspace.new_board(0, "Board".into(), "DEV", cx).unwrap();
+                workspace
+                    .new_board(0, "Board".into(), "DEV", cx)
+                    .now_or_never()
+                    .unwrap()
+                    .unwrap();
                 let project = &workspace.projects[0];
                 let held = &project.boards[0];
                 let row = Row::Entry {
@@ -150,9 +154,9 @@ fn opening_an_entry_outside_the_space_lands_on_it(cx: &mut gpui::TestAppContext)
                 workspace.open_project(scratch.project("one"), cx);
                 // Newest first, so the third made is board 0 and the first
                 // made is board 2.
-                workspace.new_board(0, "First".into(), "ONE", cx).ok();
-                workspace.new_board(0, "Second".into(), "TWO", cx).ok();
-                workspace.new_board(0, "Third".into(), "THR", cx).ok();
+                workspace.new_board(0, "First".into(), "ONE", cx).detach();
+                workspace.new_board(0, "Second".into(), "TWO", cx).detach();
+                workspace.new_board(0, "Third".into(), "THR", cx).detach();
                 (
                     workspace.board_member(0, 0).expect("a member"),
                     workspace.board_member(0, 1).expect("a member"),
@@ -207,8 +211,8 @@ fn making_entries_inside_a_space_lands_in_the_focused_pane(cx: &mut gpui::TestAp
         .update(cx, |root, window, cx| {
             let (a, b) = root.workspace.update(cx, |workspace, cx| {
                 workspace.open_project(scratch.project("one"), cx);
-                workspace.new_board(0, "First".into(), "ONE", cx).ok();
-                workspace.new_board(0, "Second".into(), "TWO", cx).ok();
+                workspace.new_board(0, "First".into(), "ONE", cx).detach();
+                workspace.new_board(0, "Second".into(), "TWO", cx).detach();
                 (
                     workspace.board_member(0, 0).expect("a member"),
                     workspace.board_member(0, 1).expect("a member"),
@@ -307,8 +311,8 @@ fn starting_a_session_inside_a_space_lands_in_the_focused_pane(cx: &mut gpui::Te
                     Default::default(),
                 );
                 workspace.create_identity(identity, cx).expect("kept");
-                workspace.new_board(0, "First".into(), "ONE", cx).ok();
-                workspace.new_board(0, "Second".into(), "TWO", cx).ok();
+                workspace.new_board(0, "First".into(), "ONE", cx).detach();
+                workspace.new_board(0, "Second".into(), "TWO", cx).detach();
                 (
                     workspace.board_member(0, 0).expect("a member"),
                     workspace.board_member(0, 1).expect("a member"),
@@ -355,9 +359,9 @@ fn opening_an_entry_a_space_holds_enters_the_space(cx: &mut gpui::TestAppContext
             // Newest first, so the third made is board 0 and the first is 2.
             let (a, b) = root.workspace.update(cx, |workspace, cx| {
                 workspace.open_project(scratch.project("one"), cx);
-                workspace.new_board(0, "First".into(), "ONE", cx).ok();
-                workspace.new_board(0, "Second".into(), "TWO", cx).ok();
-                workspace.new_board(0, "Third".into(), "THR", cx).ok();
+                workspace.new_board(0, "First".into(), "ONE", cx).detach();
+                workspace.new_board(0, "Second".into(), "TWO", cx).detach();
+                workspace.new_board(0, "Third".into(), "THR", cx).detach();
                 (
                     workspace.board_member(0, 0).expect("a member"),
                     workspace.board_member(0, 1).expect("a member"),
@@ -423,7 +427,7 @@ fn syncing_the_composers_leaves_the_focus_where_it_was(cx: &mut gpui::TestAppCon
         .update(cx, |root, window, cx| {
             let (board, session) = root.workspace.update(cx, |workspace, cx| {
                 workspace.open_project(scratch.project("one"), cx);
-                workspace.new_board(0, "First".into(), "ONE", cx).ok();
+                workspace.new_board(0, "First".into(), "ONE", cx).detach();
                 let board = workspace.board_member(0, 0).expect("a member");
 
                 let path = workspace.projects[0].path.clone();
@@ -518,7 +522,10 @@ fn an_agent_lands_as_a_session_started_as_it(cx: &mut gpui::TestAppContext) {
 
             let landed = Row::Agent(id.clone()).landed(&root.workspace, cx);
 
-            assert!(landed.is_some(), "lands as a member");
+            assert!(
+                landed.now_or_never().flatten().is_some(),
+                "lands as a member"
+            );
             assert_eq!(sessions(cx), 1, "one session, started as the agent");
             let workspace = root.workspace.read(cx);
             assert_eq!(workspace.projects[0].path, project, "in its workspace");
@@ -539,8 +546,10 @@ fn an_archived_entry_leaves_the_sidebar(cx: &mut gpui::TestAppContext) {
         .update(cx, |root, _, cx| {
             let (kept, put_away) = root.workspace.update(cx, |workspace, cx| {
                 workspace.open_project(scratch.project("one"), cx);
-                workspace.new_board(0, "Kept".into(), "ONE", cx).ok();
-                workspace.new_board(0, "Put away".into(), "TWO", cx).ok();
+                workspace.new_board(0, "Kept".into(), "ONE", cx).detach();
+                workspace
+                    .new_board(0, "Put away".into(), "TWO", cx)
+                    .detach();
                 let id = workspace.projects[0].boards[1].id.clone();
                 let row = |at| Row::of_member(&workspace.board_member(0, at)?, workspace, cx);
                 let rows = (row(0), row(1));
@@ -569,7 +578,7 @@ fn the_library_is_a_tab_of_the_strip(cx: &mut gpui::TestAppContext) {
         .update(cx, |root, window, cx| {
             root.workspace.update(cx, |workspace, cx| {
                 workspace.open_project(scratch.project("one"), cx);
-                workspace.new_board(0, "First".into(), "ONE", cx).ok();
+                workspace.new_board(0, "First".into(), "ONE", cx).detach();
             });
             let library = Slot::Library {};
             let held =
@@ -606,8 +615,8 @@ fn the_focus_landing_in_a_pane_makes_it_the_focused_one(cx: &mut gpui::TestAppCo
         .update(cx, |root, window, cx| {
             let (a, b) = root.workspace.update(cx, |workspace, cx| {
                 workspace.open_project(scratch.project("one"), cx);
-                workspace.new_board(0, "First".into(), "ONE", cx).ok();
-                workspace.new_board(0, "Second".into(), "TWO", cx).ok();
+                workspace.new_board(0, "First".into(), "ONE", cx).detach();
+                workspace.new_board(0, "Second".into(), "TWO", cx).detach();
                 (
                     workspace.board_member(0, 0).expect("a member"),
                     workspace.board_member(0, 1).expect("a member"),
@@ -675,17 +684,31 @@ fn an_article_session_starts_as_its_projects_agent(cx: &mut gpui::TestAppContext
                     env: Default::default(),
                 }];
                 workspace.open_project(project.clone(), cx);
-                let at = workspace.create_article(cx).expect("an article");
+                let at = workspace
+                    .create_article(cx)
+                    .now_or_never()
+                    .flatten()
+                    .expect("an article");
                 let path = workspace.projects[0].articles[at].path.clone();
 
                 assert!(workspace.article_wants_agent(&path, cx));
-                assert!(workspace.article_session(&path, cx).is_none());
+                assert!(
+                    workspace
+                        .article_session(&path, cx)
+                        .now_or_never()
+                        .flatten()
+                        .is_none()
+                );
 
                 let identity =
                     Identity::new("Alice", project.clone(), "test-acp", Default::default());
                 let id = workspace.create_identity(identity, cx).expect("kept");
                 assert!(!workspace.article_wants_agent(&path, cx));
-                let session = workspace.article_session(&path, cx).expect("a session");
+                let session = workspace
+                    .article_session(&path, cx)
+                    .now_or_never()
+                    .flatten()
+                    .expect("a session");
                 let chat = workspace.session(session, cx).expect("held");
                 assert_eq!(chat.identity.as_deref(), Some(id.as_str()));
                 assert!(chat.article.is_some());

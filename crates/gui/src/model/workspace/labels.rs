@@ -8,7 +8,7 @@ use crate::model::{
     workspace::{Showing, Workspace},
 };
 use bezel::gpui::{App, Context};
-use protocol::{project::Relabel, projects::Handler as _, sessions::Handler as _};
+use protocol::{project::Relabel, projects, sessions};
 use std::collections::BTreeMap;
 
 impl Workspace {
@@ -54,8 +54,14 @@ impl Workspace {
         let path = self.projects[project].path.clone();
         let id = match showing {
             Showing::Session(id) => {
-                let id = *id;
-                Host::run(cx, |runtime| runtime.label(id, labels));
+                Host::call(
+                    cx,
+                    sessions::Request::label {
+                        session: *id,
+                        labels,
+                    },
+                )
+                .detach();
                 cx.notify();
                 return;
             }
@@ -66,7 +72,13 @@ impl Workspace {
             | Showing::Design(id) => id.clone(),
         };
         let kind = showing.kind();
-        self.run_projects(cx, |runtime| runtime.label_entry(path, kind, id, labels));
+        let label = projects::Request::label_entry {
+            project: path,
+            kind,
+            id,
+            labels,
+        };
+        self.call(label, cx).detach();
     }
 
     /// Apply the runtime's [`protocol::project::Event::Relabelled`] to the
@@ -168,14 +180,19 @@ impl Workspace {
     /// Rename `from` to `to` on every entry carrying it. Onto a label already
     /// in use, the two become one.
     pub fn rename_label(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
-        let (from, to) = (from.to_owned(), to.to_owned());
-        self.run_projects(cx, |runtime| runtime.rename_label(from, to));
+        let rename = projects::Request::rename_label {
+            from: from.to_owned(),
+            to: to.to_owned(),
+        };
+        self.call(rename, cx).detach();
     }
 
     /// Take `name` off every entry carrying it.
     pub fn delete_label(&mut self, name: &str, cx: &mut Context<Self>) {
-        let name = name.to_owned();
-        self.run_projects(cx, |runtime| runtime.delete_label(name));
+        let delete = projects::Request::delete_label {
+            name: name.to_owned(),
+        };
+        self.call(delete, cx).detach();
     }
 
     /// Take `from` off one entry and put `to` on in its place.

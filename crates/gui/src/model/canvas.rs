@@ -1,15 +1,15 @@
 //! A canvas the window shows: the runtime's record of it, and the document
 //! its panes edit. Every write is a `protocol::canvases` call on the runtime.
 
-use crate::model::host::Host;
+use crate::model::host::{Answered as _, Host};
 use artifact::{
     canvas::{Canvas as Record, Edit},
     error::Error,
     reference::Reference,
 };
-use bezel::gpui::{AppContext as _, Context, Entity, Subscription};
+use bezel::gpui::{AppContext as _, Context, Entity, Subscription, Task};
 use canvas::{Change, Document, DocumentChange, DocumentEvent, model};
-use protocol::{article::Held, articles::Handler as _, canvases::Handler as _};
+use protocol::{article::Held, articles, canvases};
 use std::path::PathBuf;
 
 pub struct Canvas {
@@ -45,67 +45,97 @@ impl Canvas {
         if self.record.document == current && self.error.is_none() {
             return;
         }
-        let (project, id) = (self.project.clone(), self.record.id.clone());
-        let version = self.record.version.clone().unwrap_or_default();
-        let saved = Host::run(cx, |runtime| {
-            runtime.canvases().save(project, id, current, version)
-        });
-        match saved {
-            Ok(held) => {
-                self.record = held.into();
-                self.error = None;
-            }
-            Err(error) => self.error = Some(error),
-        }
-        cx.notify();
+        let save = canvases::Request::save {
+            project: self.project.clone(),
+            canvas: self.record.id.clone(),
+            document: current,
+            version: self.record.version.clone().unwrap_or_default(),
+        };
+        Host::call(cx, save)
+            .answered(self, cx, |this, saved, cx| {
+                match saved {
+                    canvases::Response::save(Ok(held)) => {
+                        this.record = held.into();
+                        this.error = None;
+                    }
+                    canvases::Response::save(Err(error)) => this.error = Some(error),
+                    _ => return,
+                }
+                cx.notify();
+            })
+            .detach();
     }
 
+    /// Make text card `id` an article of `project`, the card a link to it.
+    /// Answers the article.
     pub fn convert_to_article(
         &mut self,
         id: &str,
         project: &str,
         cx: &mut Context<Self>,
-    ) -> Result<Held, String> {
-        let mut node = self
-            .document
-            .read(cx)
-            .node(id)
-            .cloned()
-            .ok_or("card no longer exists")?;
-        if node.kind != model::TEXT {
-            return Err("only a text card can become an article".into());
-        }
-        let (project_path, text) = (self.project.clone(), node.text.clone().unwrap_or_default());
-        let article = Host::run(cx, |runtime| {
-            runtime.articles().create(project_path, String::new(), text)
-        })?;
-        let number = article.number.ok_or("the article could not be numbered")?;
-        node.kind = model::LINK.into();
-        node.text = None;
-        node.url = Some(Reference::entry(Some(project), number, None).link());
-        let edit = Edit {
-            nodes: vec![node.clone()],
-            ..Edit::default()
+    ) -> Task<Result<Held, String>> {
+        let Some(mut node) = self.document.read(cx).node(id).cloned() else {
+            return Task::ready(Err("card no longer exists".into()));
         };
-        let (path, canvas) = (self.project.clone(), self.record.id.clone());
-        let version = self.record.version.clone().unwrap_or_default();
-        let edited = Host::run(cx, |runtime| {
-            runtime.canvases().edit(path, canvas, edit, version)
-        });
-        match edited {
-            Ok(held) => self.record = held.into(),
-            Err(error) => {
-                let (project, id) = (self.project.clone(), article.id.clone());
-                Host::run(cx, |runtime| runtime.articles().remove(project, id));
-                return Err(error);
-            }
+        if node.kind != model::TEXT {
+            return Task::ready(Err("only a text card can become an article".into()));
         }
-        self.document.update(cx, |document, cx| {
-            document.edit(vec![Change::UpdateNode { node }], cx)
-        });
-        self.error = None;
-        cx.notify();
-        Ok(article)
+        let create = articles::Request::create {
+            project: self.project.clone(),
+            title: String::new(),
+            markdown: node.text.clone().unwrap_or_default(),
+        };
+        let project = project.to_owned();
+        let created = Host::call(cx, create);
+        cx.spawn(async move |this, cx| {
+            let closed = |_| "the canvas has closed".to_owned();
+            let article = match created.await {
+                articles::Response::create(article) => article?,
+                _ => return Err("the article was not made".to_owned()),
+            };
+            let number = article.number.ok_or("the article could not be numbered")?;
+            node.kind = model::LINK.into();
+            node.text = None;
+            node.url = Some(Reference::entry(Some(&project), number, None).link());
+            let edited = this
+                .update(cx, |this, cx| {
+                    let edit = canvases::Request::edit {
+                        project: this.project.clone(),
+                        canvas: this.record.id.clone(),
+                        edit: Edit {
+                            nodes: vec![node.clone()],
+                            ..Edit::default()
+                        },
+                        version: this.record.version.clone().unwrap_or_default(),
+                    };
+                    Host::call(cx, edit)
+                })
+                .map_err(closed)?
+                .await;
+            this.update(cx, |this, cx| match edited {
+                canvases::Response::edit(Ok(held)) => {
+                    this.record = held.into();
+                    this.document.update(cx, |document, cx| {
+                        document.edit(vec![Change::UpdateNode { node }], cx)
+                    });
+                    this.error = None;
+                    cx.notify();
+                    Ok(article)
+                }
+                edited => {
+                    let remove = articles::Request::remove {
+                        project: this.project.clone(),
+                        article: article.id.clone(),
+                    };
+                    Host::call(cx, remove).detach();
+                    Err(match edited {
+                        canvases::Response::edit(Err(error)) => error,
+                        _ => "the canvas was not edited".to_owned(),
+                    })
+                }
+            })
+            .map_err(closed)?
+        })
     }
 
     /// Take `record`, the canvas as the runtime holds it now. While a save is
@@ -139,29 +169,43 @@ impl Canvas {
         cx.notify();
     }
 
-    /// The canvas as the runtime holds it, read now.
-    fn held(&self, cx: &mut Context<Self>) -> Option<Record> {
-        let (project, id) = (self.project.clone(), self.record.id.clone());
-        Host::run(cx, |runtime| runtime.canvases().read(project, id)).map(Record::from)
+    /// The canvas as the runtime holds it, read.
+    fn held(&self, cx: &mut Context<Self>) -> Task<canvases::Response> {
+        let read = canvases::Request::read {
+            project: self.project.clone(),
+            canvas: self.record.id.clone(),
+        };
+        Host::call(cx, read)
     }
 
     /// Drop what is here for the canvas as the runtime holds it.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
-        if let Some(record) = self.held(cx) {
-            self.document.update(cx, |document, cx| {
-                document.reload(record.document.clone(), cx)
-            });
-            self.record = record;
-            self.error = None;
-            cx.notify();
-        }
+        self.held(cx)
+            .answered(self, cx, |this, held, cx| {
+                let canvases::Response::read(Some(held)) = held else {
+                    return;
+                };
+                let record = Record::from(held);
+                this.document.update(cx, |document, cx| {
+                    document.reload(record.document.clone(), cx)
+                });
+                this.record = record;
+                this.error = None;
+                cx.notify();
+            })
+            .detach();
     }
 
     /// Save the document here over the canvas as the runtime holds it.
     pub fn keep(&mut self, cx: &mut Context<Self>) {
-        if let Some(record) = self.held(cx) {
-            self.record.version = record.version;
-            self.save(cx);
-        }
+        self.held(cx)
+            .answered(self, cx, |this, held, cx| {
+                let canvases::Response::read(Some(held)) = held else {
+                    return;
+                };
+                this.record.version = Record::from(held).version;
+                this.save(cx);
+            })
+            .detach();
     }
 }

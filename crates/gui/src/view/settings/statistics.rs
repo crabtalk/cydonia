@@ -22,7 +22,7 @@ use bezel::{
 };
 use protocol::{
     project::{self, Spend, Tokens, Usage},
-    projects::Handler as _,
+    projects,
 };
 use std::rc::Rc;
 
@@ -130,8 +130,10 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> impl Future<Output = Option<Usage>> + use<> {
         let days = self.statistics.days;
-        let answer = Host::ask(cx, move |runtime, ticket| {
-            runtime.usage(days, refresh, ticket)
+        let answer = Host::ask(cx, move |ticket| projects::Request::usage {
+            days,
+            refresh,
+            ticket,
         });
         async move {
             match answer.await {

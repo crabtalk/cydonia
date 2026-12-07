@@ -12,24 +12,23 @@ use artifact::{
     kind::Kind,
 };
 use bezel::gpui::Entity;
-use protocol::{board::Event, boards::Handler as _};
-use runtime::boards::Boards;
+use protocol::{board::Event, boards};
 use std::collections::{HashMap, HashSet};
 
 impl Workspace {
-    /// Make a `boards` call on the runtime, then apply the events it, and
-    /// every call before it, made. Taking board `id` out of preview, where it
-    /// names one.
-    fn run_boards<T>(
+    /// Make `boards` call `request` on the machine, then apply the events
+    /// it, and every call before it, made. Taking board `id` out of preview,
+    /// where it names one.
+    fn call_boards(
         &mut self,
         id: Option<&str>,
+        request: boards::Request,
         cx: &mut Context<Self>,
-        f: impl FnOnce(&mut Boards) -> T,
-    ) -> T {
+    ) -> Task<boards::Response> {
         if let Some(id) = id {
             self.keep_edited(Kind::Board, id);
         }
-        self.run_projects(cx, |runtime| f(&mut runtime.boards()))
+        self.call(request, cx)
     }
 
     /// Apply a `boards` event to the project it is about.
@@ -155,15 +154,22 @@ impl Workspace {
         base: &str,
         text: &str,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        let path = self
-            .project(member.project)
-            .map(|open| open.path.clone())
-            .ok_or("The project is no longer open.")?;
-        let (page, base, text) = (page.clone(), base.to_owned(), text.to_owned());
-        self.run_boards(Some(&member.id), cx, |boards| {
-            boards.rewrite_page(path, member.id.clone(), page, base, text)
-        })
+    ) -> Task<Result<(), String>> {
+        let Some(project) = self.project(member.project).map(|open| open.path.clone()) else {
+            return Task::ready(Err("The project is no longer open.".to_owned()));
+        };
+        let rewrite = boards::Request::rewrite_page {
+            project,
+            board: member.id.clone(),
+            page: page.clone(),
+            base: base.to_owned(),
+            text: text.to_owned(),
+        };
+        self.call_boards(Some(&member.id), rewrite, cx)
+            .answered(self, cx, |_, answer, _| match answer {
+                boards::Response::rewrite_page(written) => written,
+                _ => Err("the page was not written".to_owned()),
+            })
     }
 
     /// The key a board called `name` would take in `project`, clear of the
@@ -195,25 +201,37 @@ impl Workspace {
         name: String,
         key: &str,
         cx: &mut Context<Self>,
-    ) -> Result<usize, String> {
+    ) -> Task<Result<usize, String>> {
         if !self.settings.features.boards {
-            return Err("Boards are switched off.".to_owned());
+            return Task::ready(Err("Boards are switched off.".to_owned()));
         }
-        let view = self.board_view;
-        let path = self
-            .projects
-            .get(project)
-            .map(|open| open.path.clone())
-            .ok_or("That project is not open.".to_owned())?;
-        let key = key.to_owned();
-        let made = self.run_boards(None, cx, |boards| boards.create(path, name, key, view))?;
-        let ix = self
-            .projects
-            .get(project)
-            .and_then(|open| open.board_ix(&made.board.id))
-            .ok_or("The board could not be read.")?;
-        self.open_board(project, ix, cx);
-        Ok(ix)
+        let Some(open) = self.projects.get(project) else {
+            return Task::ready(Err("That project is not open.".to_owned()));
+        };
+        let (id, create) = (
+            open.id,
+            boards::Request::create {
+                project: open.path.clone(),
+                name,
+                key: key.to_owned(),
+                view: self.board_view,
+            },
+        );
+        self.call_boards(None, create, cx)
+            .answered(self, cx, move |this, made, cx| {
+                let made = match made {
+                    boards::Response::create(made) => made?,
+                    _ => return Err("The board could not be made.".to_owned()),
+                };
+                let project = this
+                    .project_ix(id)
+                    .ok_or("That project is not open.".to_owned())?;
+                let ix = this.projects[project]
+                    .board_ix(&made.board.id)
+                    .ok_or("The board could not be read.")?;
+                this.open_board(project, ix, cx);
+                Ok(ix)
+            })
     }
 
     /// Every project's boards are on show, so picking one brings its project
@@ -241,7 +259,11 @@ impl Workspace {
         else {
             return;
         };
-        self.run_boards(Some(&id), cx, |boards| boards.remove(path, id.clone()));
+        let remove = boards::Request::remove {
+            project: path,
+            board: id.clone(),
+        };
+        self.call_boards(Some(&id), remove, cx).detach();
         cx.notify();
     }
 
@@ -253,17 +275,26 @@ impl Workspace {
         name: String,
         key: &str,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        let Some(path) = self.board_home(id) else {
-            return Ok(());
+    ) -> Task<Result<(), String>> {
+        let Some(project) = self.board_home(id) else {
+            return Task::ready(Ok(()));
         };
-        let (board, key) = (id.to_owned(), key.to_owned());
-        self.run_boards(Some(id), cx, |boards| {
-            boards.rename(path, board, name, Some(key))
-        })?;
-        self.prune_archived(cx);
-        cx.notify();
-        Ok(())
+        let rename = boards::Request::rename {
+            project,
+            board: id.to_owned(),
+            name,
+            key: Some(key.to_owned()),
+        };
+        self.call_boards(Some(id), rename, cx)
+            .answered(self, cx, |this, renamed, cx| {
+                match renamed {
+                    boards::Response::rename(renamed) => renamed?,
+                    _ => return Err("The board could not be renamed.".to_owned()),
+                }
+                this.prune_archived(cx);
+                cx.notify();
+                Ok(())
+            })
     }
 
     /// Lay one board out the other way — see [`artifact::board::View`].
@@ -273,16 +304,24 @@ impl Workspace {
         view: artifact::board::View,
         cx: &mut Context<Self>,
     ) {
-        if let Some(path) = self.board_home(id) {
-            let board = id.to_owned();
-            self.run_boards(Some(id), cx, |boards| boards.set_view(path, board, view));
+        if let Some(project) = self.board_home(id) {
+            let set = boards::Request::set_view {
+                project,
+                board: id.to_owned(),
+                view,
+            };
+            self.call_boards(Some(id), set, cx).detach();
         }
     }
 
     pub fn archive_board(&mut self, id: &str, archived: bool, cx: &mut Context<Self>) {
-        if let Some(path) = self.board_home(id) {
-            let board = id.to_owned();
-            self.run_boards(Some(id), cx, |boards| boards.archive(path, board, archived));
+        if let Some(project) = self.board_home(id) {
+            let archive = boards::Request::archive {
+                project,
+                board: id.to_owned(),
+                archived,
+            };
+            self.call_boards(Some(id), archive, cx).detach();
         }
         self.prune_archived(cx);
         cx.notify();
@@ -313,7 +352,7 @@ impl Workspace {
     }
 
     /// A lane at the end of one board; answers its id.
-    pub fn new_column(&mut self, board: &str, cx: &mut Context<Self>) -> Option<String> {
+    pub fn new_column(&mut self, board: &str, cx: &mut Context<Self>) -> Task<Option<String>> {
         self.add_column(board, None, false, cx)
     }
 
@@ -325,7 +364,7 @@ impl Workspace {
         id: &str,
         after: bool,
         cx: &mut Context<Self>,
-    ) -> Option<String> {
+    ) -> Task<Option<String>> {
         self.add_column(board, Some(id.to_owned()), after, cx)
     }
 
@@ -335,27 +374,33 @@ impl Workspace {
         beside: Option<String>,
         after: bool,
         cx: &mut Context<Self>,
-    ) -> Option<String> {
-        let path = self.board_home(board)?;
-        let id = board.to_owned();
-        self.run_boards(Some(board), cx, |boards| {
-            boards.add_column(
-                path,
-                id,
-                artifact::board::column::NAMED.to_owned(),
-                beside,
-                after,
-            )
-        })
+    ) -> Task<Option<String>> {
+        let Some(project) = self.board_home(board) else {
+            return Task::ready(None);
+        };
+        let add = boards::Request::add_column {
+            project,
+            board: board.to_owned(),
+            name: artifact::board::column::NAMED.to_owned(),
+            beside,
+            after,
+        };
+        self.call_boards(Some(board), add, cx)
+            .answered(self, cx, |_, added, _| match added {
+                boards::Response::add_column(column) => column,
+                _ => None,
+            })
     }
 
     pub fn rename_column(&mut self, board: &str, id: &str, name: String, cx: &mut Context<Self>) {
-        if let Some(path) = self.board_home(board) {
-            let (board_id, column) = (board.to_owned(), id.to_owned());
-            let name = name.trim().to_owned();
-            self.run_boards(Some(board), cx, |boards| {
-                boards.rename_column(path, board_id, column, name)
-            });
+        if let Some(project) = self.board_home(board) {
+            let rename = boards::Request::rename_column {
+                project,
+                board: board.to_owned(),
+                column: id.to_owned(),
+                name: name.trim().to_owned(),
+            };
+            self.call_boards(Some(board), rename, cx).detach();
         }
     }
 
@@ -389,12 +434,14 @@ impl Workspace {
         before: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(path) = self.board_home(board) {
-            let (board_id, column) = (board.to_owned(), id.to_owned());
-            let before = before.map(str::to_owned);
-            self.run_boards(Some(board), cx, |boards| {
-                boards.move_column(path, board_id, column, before)
-            });
+        if let Some(project) = self.board_home(board) {
+            let move_column = boards::Request::move_column {
+                project,
+                board: board.to_owned(),
+                column: id.to_owned(),
+                before: before.map(str::to_owned),
+            };
+            self.call_boards(Some(board), move_column, cx).detach();
         }
     }
 
@@ -407,21 +454,26 @@ impl Workspace {
         else {
             return;
         };
-        if let Some(path) = self.board_home(board) {
-            let (board_id, column) = (board.to_owned(), id.to_owned());
-            self.run_boards(Some(board), cx, |boards| {
-                boards.fold_column(path, board_id, column, collapsed)
-            });
+        if let Some(project) = self.board_home(board) {
+            let fold = boards::Request::fold_column {
+                project,
+                board: board.to_owned(),
+                column: id.to_owned(),
+                collapsed,
+            };
+            self.call_boards(Some(board), fold, cx).detach();
         }
     }
 
     /// Drop a lane, which a board refuses while it still holds cards.
     pub fn remove_column(&mut self, board: &str, id: &str, cx: &mut Context<Self>) {
-        if let Some(path) = self.board_home(board) {
-            let (board_id, column) = (board.to_owned(), id.to_owned());
-            self.run_boards(Some(board), cx, |boards| {
-                boards.remove_column(path, board_id, column)
-            });
+        if let Some(project) = self.board_home(board) {
+            let remove = boards::Request::remove_column {
+                project,
+                board: board.to_owned(),
+                column: id.to_owned(),
+            };
+            self.call_boards(Some(board), remove, cx).detach();
         }
     }
 
@@ -433,20 +485,34 @@ impl Workspace {
         text: String,
         head: bool,
         cx: &mut Context<Self>,
-    ) -> Option<String> {
-        let path = self.board_home(board)?;
-        let (board_id, column) = (board.to_owned(), column.to_owned());
-        self.run_boards(Some(board), cx, |boards| {
-            boards.add_card(path, board_id, column, text, head, None)
-        })
+    ) -> Task<Option<String>> {
+        let Some(project) = self.board_home(board) else {
+            return Task::ready(None);
+        };
+        let add = boards::Request::add_card {
+            project,
+            board: board.to_owned(),
+            column: column.to_owned(),
+            text,
+            head,
+            session: None,
+        };
+        self.call_boards(Some(board), add, cx)
+            .answered(self, cx, |_, added, _| match added {
+                boards::Response::add_card(card) => card,
+                _ => None,
+            })
     }
 
     pub fn rewrite_card(&mut self, board: &str, card: &str, text: String, cx: &mut Context<Self>) {
-        if let Some(path) = self.board_home(board) {
-            let (board_id, card) = (board.to_owned(), card.to_owned());
-            self.run_boards(Some(board), cx, |boards| {
-                boards.rewrite_card(path, board_id, card, text)
-            });
+        if let Some(project) = self.board_home(board) {
+            let rewrite = boards::Request::rewrite_card {
+                project,
+                board: board.to_owned(),
+                card: card.to_owned(),
+                text,
+            };
+            self.call_boards(Some(board), rewrite, cx).detach();
         }
     }
 
@@ -462,16 +528,15 @@ impl Workspace {
         let Some(path) = self.board_home(board) else {
             return;
         };
-        self.run_boards(Some(board), cx, |boards| {
-            for card in cards {
-                boards.hold(
-                    path.clone(),
-                    board.to_owned(),
-                    card.clone(),
-                    record.to_owned(),
-                );
-            }
-        });
+        for card in cards {
+            let hold = boards::Request::hold {
+                project: path.clone(),
+                board: board.to_owned(),
+                card: card.clone(),
+                session: record.to_owned(),
+            };
+            self.call_boards(Some(board), hold, cx).detach();
+        }
     }
 
     /// Move a card between the lanes of the board listed at `ix` in
@@ -483,27 +548,25 @@ impl Workspace {
         column: &str,
         before: Option<&str>,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) {
         let Some((path, id)) = self
             .projects
             .get(project)
             .and_then(|open| Some((open.path.clone(), open.boards.get(ix)?.id.clone())))
         else {
-            return false;
+            return;
         };
-        let (card, column, before) = (
-            card.to_owned(),
-            column.to_owned(),
-            before.map(str::to_owned),
-        );
-        self.run_boards(Some(&id.clone()), cx, |boards| {
-            boards.move_card(path, id, card, column, before)
-        })
+        let move_card = boards::Request::move_card {
+            project: path,
+            board: id.clone(),
+            card: card.to_owned(),
+            column: column.to_owned(),
+            before: before.map(str::to_owned),
+        };
+        self.call_boards(Some(&id), move_card, cx).detach();
     }
 
     /// Carry a card to another board, which may be in another project.
-    /// Answers what it is called where it landed — `PLAN-3` — and nothing
-    /// where it did not move.
     pub fn carry_card(
         &mut self,
         from: (usize, usize),
@@ -511,53 +574,60 @@ impl Workspace {
         card: &str,
         column: Option<&str>,
         cx: &mut Context<Self>,
-    ) -> Option<String> {
+    ) {
         if from == to {
-            return None;
+            return;
         }
         let at = |(project, ix): (usize, usize)| {
             let open = self.projects.get(project)?;
             Some((open.path.clone(), open.boards.get(ix)?.id.clone()))
         };
-        let (path, board) = at(from)?;
-        let (to_path, to_board) = at(to)?;
-        let (card, column) = (card.to_owned(), column.map(str::to_owned));
-        self.run_boards(Some(&board.clone()), cx, |boards| {
-            boards.carry_card(path, board, card, to_path, to_board, column)
-        })
-        .ok()
-        .map(|landed| landed.said)
+        let (Some((path, board)), Some((to_project, to_board))) = (at(from), at(to)) else {
+            return;
+        };
+        let carry = boards::Request::carry_card {
+            project: path,
+            board: board.clone(),
+            card: card.to_owned(),
+            to_project,
+            to_board,
+            column: column.map(str::to_owned),
+        };
+        self.call_boards(Some(&board), carry, cx).detach();
     }
 
     /// Give card `card` of board `board` exactly `wanted` to wait on, each as
-    /// its project writes it. Answers the first of `wanted` that names no
-    /// card.
+    /// its project writes it.
     pub fn set_card_blockers(
         &mut self,
         board: &str,
         card: &str,
         wanted: &[String],
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        let Some(path) = self.board_home(board) else {
-            return Ok(());
+    ) {
+        let Some(project) = self.board_home(board) else {
+            return;
         };
-        let (board_id, card, wanted) = (board.to_owned(), card.to_owned(), wanted.to_vec());
-        self.run_boards(Some(board), cx, |boards| {
-            boards.set_blockers(path, board_id, card, wanted)
-        })
-        .map(drop)
+        let set = boards::Request::set_blockers {
+            project,
+            board: board.to_owned(),
+            card: card.to_owned(),
+            blockers: wanted.to_vec(),
+        };
+        self.call_boards(Some(board), set, cx).detach();
     }
 
     /// Take card `card` off board `board`, and off the lists of every card
-    /// naming it. Says whether it was there.
-    pub fn remove_card(&mut self, board: &str, card: &str, cx: &mut Context<Self>) -> bool {
-        let Some(path) = self.board_home(board) else {
-            return false;
+    /// naming it.
+    pub fn remove_card(&mut self, board: &str, card: &str, cx: &mut Context<Self>) {
+        let Some(project) = self.board_home(board) else {
+            return;
         };
-        let (board_id, card) = (board.to_owned(), card.to_owned());
-        self.run_boards(Some(board), cx, |boards| {
-            boards.remove_card(path, board_id, card)
-        })
+        let remove = boards::Request::remove_card {
+            project,
+            board: board.to_owned(),
+            card: card.to_owned(),
+        };
+        self.call_boards(Some(board), remove, cx).detach();
     }
 }

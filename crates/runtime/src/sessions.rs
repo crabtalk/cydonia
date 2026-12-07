@@ -1006,6 +1006,29 @@ impl Handler for Runtime {
         self.flush(session);
     }
 
+    fn deliver(&mut self, session: u64, content: String) -> Result<(), String> {
+        if !self.load_history(session) {
+            return Err("the session is not open in Cydonia".to_owned());
+        }
+        let (sessions, _) = self.gates;
+        if !sessions && !self.session(session).is_some_and(|state| state.live()) {
+            let off = "sessions are off — turn them on in Settings › Features".to_owned();
+            self.notice(session, true, off.clone());
+            return Err(off);
+        }
+        if self.session(session).is_some_and(|state| state.closed) {
+            self.unarchive(session);
+        }
+        if self
+            .session(session)
+            .is_some_and(|state| state.idle() && state.resumable())
+        {
+            self.resume(session);
+        }
+        self.send(session, content);
+        Ok(())
+    }
+
     fn send(&mut self, session: u64, content: String) {
         let Some(state) = self.session(session) else {
             return;

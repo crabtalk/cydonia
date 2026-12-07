@@ -369,9 +369,7 @@ impl Tab {
         };
         let text = format!("{}\n\n{question}", composer::blockquote(&quoted));
         self.workspace.update(cx, |workspace, cx| {
-            if let Some(id) = workspace.article_session(&path, cx) {
-                workspace.send(id, text, cx);
-            }
+            workspace.send_to_article(&path, text, cx)
         });
         if let Some(editor) = self.open_editor(cx) {
             editor.update(cx, |editor, cx| {

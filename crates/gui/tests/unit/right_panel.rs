@@ -59,8 +59,8 @@ fn an_article_and_a_board_in_one_project_share_its_panel(cx: &mut gpui::TestAppC
         .update(cx, |root, window, cx| {
             root.workspace.update(cx, |workspace, cx| {
                 workspace.open_project(path.clone(), cx);
-                workspace.new_article(cx);
-                workspace.new_board(0, "First".into(), "ONE", cx).ok();
+                workspace.new_article(cx).detach();
+                workspace.new_board(0, "First".into(), "ONE", cx).detach();
             });
             root.open_article(0, 0, Opening::Preview, window, cx);
             assert_eq!(root.showing(cx), Some(Kind::Article));
@@ -107,7 +107,7 @@ fn a_second_project_gets_a_panel_of_its_own(cx: &mut gpui::TestAppContext) {
         .update(cx, |root, window, cx| {
             root.workspace.update(cx, |workspace, cx| {
                 workspace.open_project(one.clone(), cx);
-                workspace.new_article(cx);
+                workspace.new_article(cx).detach();
             });
             root.open_article(0, 0, Opening::Preview, window, cx);
             root.show_changes(window, cx);
@@ -115,7 +115,7 @@ fn a_second_project_gets_a_panel_of_its_own(cx: &mut gpui::TestAppContext) {
 
             root.workspace.update(cx, |workspace, cx| {
                 workspace.open_project(two.clone(), cx);
-                workspace.new_article(cx);
+                workspace.new_article(cx).detach();
             });
             let project = root
                 .workspace

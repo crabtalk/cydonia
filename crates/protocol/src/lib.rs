@@ -32,7 +32,7 @@ use window::{Act, Artboard, Page, Served, Shown};
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 24;
+pub const VERSION: u32 = 25;
 
 pub mod agent;
 pub mod article;
@@ -100,6 +100,12 @@ cupola::service! {
         fn unarchive(session: u64);
         /// Send now, or queue for whenever there is an agent to send it to.
         fn send(session: u64, content: String);
+        /// Send as a person typing into the session would: its transcript
+        /// read back, an archived session brought back into use, and an idle
+        /// one pointed at its agent again. Refused where the session is not
+        /// held, or where it has no agent and `[features] sessions` is off;
+        /// the latter is said in the session too.
+        fn deliver(session: u64, content: String) -> Result<(), String>;
         /// The turn the session ended on, once nothing is in flight or queued.
         fn settled(session: u64) -> Option<Settled>;
         /// Cancel the turn in flight.

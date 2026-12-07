@@ -1,10 +1,13 @@
 //! A board's identity panel: its name and the key its handles carry, edited in
 //! one place because one is derived from the other.
 
-use crate::view::{
-    kit::{dialog::answers, form},
-    pane::Tab,
-    window::reach::InWindow as _,
+use crate::{
+    model::host::Answered as _,
+    view::{
+        kit::{dialog::answers, form},
+        pane::Tab,
+        window::reach::InWindow as _,
+    },
 };
 use bezel::{
     gpui::{
@@ -97,19 +100,23 @@ impl Tab {
         let board = info.board.clone();
         let name = info.name.read(cx).content().trim().to_owned();
         let key = info.key.read(cx).content().trim().to_owned();
-        let filed = self.workspace.update(cx, |workspace, cx| {
-            workspace.edit_board(&board, name, &key, cx)
-        });
-        match filed {
-            Ok(()) => self.info = None,
-            // Left open, holding what was typed.
-            Err(why) => {
-                if let Some(info) = self.info.as_mut() {
-                    info.error = Some(why.into());
+        self.workspace
+            .update(cx, |workspace, cx| {
+                workspace.edit_board(&board, name, &key, cx)
+            })
+            .answered(self, cx, |this, filed, cx| {
+                match filed {
+                    Ok(()) => this.info = None,
+                    // Left open, holding what was typed.
+                    Err(why) => {
+                        if let Some(info) = this.info.as_mut() {
+                            info.error = Some(why.into());
+                        }
+                    }
                 }
-            }
-        }
-        cx.notify();
+                cx.notify();
+            })
+            .detach();
     }
 
     pub(crate) fn dismiss_info(&mut self, _: &DismissInfo, _: &mut Window, cx: &mut Context<Self>) {

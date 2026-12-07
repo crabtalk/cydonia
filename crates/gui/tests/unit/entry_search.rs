@@ -48,8 +48,9 @@ fn local_references_keep_the_canvas_project_and_heading(cx: &mut gpui::TestAppCo
             workspace.active = Some(0);
             // The heading is read off the article's text, fetched and landed.
             workspace.projects[1].articles[0].disk(cx);
+            Host::flush(cx);
             cx.global::<Host>().runtime.settle_writes();
-            workspace.run_projects(cx, |_| ());
+            workspace.take_events(cx);
             let entries = mention::read(workspace, cx);
             cx.set_global(entries);
             let project = &workspace.projects[1];

@@ -731,7 +731,7 @@ impl Palette {
         let id = *id;
         let theme = Theme::of(cx).clone();
         let count = self.workspace.update(cx, |workspace, cx| {
-            workspace.load_history(id, cx);
+            workspace.load_history(id, cx).detach();
             let chat = workspace.session(id, cx)?;
             Some(artifact::session::chat::turns(&chat.items).len())
         });
