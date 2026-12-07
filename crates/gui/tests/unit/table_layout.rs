@@ -335,6 +335,11 @@ fn select_options_are_shared_and_rename_existing_choices(cx: &mut TestAppContext
             ));
             let revision = view.page(cx).unwrap().revision;
             view.choose_option(1, "Field 0", "Done", revision, cx);
+        });
+    });
+    settle(&mut cx);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
             let revision = view.page(cx).unwrap().revision;
             view.choose_option(3, "Field 0", "", revision, cx);
         });
@@ -372,6 +377,7 @@ fn the_grid_selects_a_rectangle_and_pastes_and_undoes_atomically(cx: &mut TestAp
         cx.write_to_clipboard(ClipboardItem::new_string("alpha\t3\nbeta\tbad".into()))
     });
     cx.simulate_keystrokes("cmd-v");
+    settle(&mut cx);
     assert!(view.read_with(&cx, |view, _| view.clipboard.error.is_some()));
     let page = data.read("stories", None, false, 2, 0).unwrap();
     assert!(
@@ -383,7 +389,10 @@ fn the_grid_selects_a_rectangle_and_pastes_and_undoes_atomically(cx: &mut TestAp
     cx.update(|_, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string("\"a\tb\"\t3\nbeta\t2".into()))
     });
-    cx.simulate_keystrokes("cmd-v shift-right shift-down cmd-c");
+    cx.simulate_keystrokes("cmd-v");
+    settle(&mut cx);
+    cx.simulate_keystrokes("shift-right shift-down cmd-c");
+    settle(&mut cx);
     assert_eq!(
         cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
             .as_deref(),
@@ -399,6 +408,7 @@ fn the_grid_selects_a_rectangle_and_pastes_and_undoes_atomically(cx: &mut TestAp
         [serde_json::json!("beta"), serde_json::json!(2)]
     );
     cx.simulate_keystrokes("cmd-z");
+    settle(&mut cx);
     let page = data.read("stories", None, false, 2, 0).unwrap();
     assert!(
         page.rows
@@ -410,6 +420,7 @@ fn the_grid_selects_a_rectangle_and_pastes_and_undoes_atomically(cx: &mut TestAp
         cx.write_to_clipboard(ClipboardItem::new_string("north\r\n\r\nsouth".into()))
     });
     cx.simulate_keystrokes("cmd-v");
+    settle(&mut cx);
     let page = data.read("stories", None, false, 3, 0).unwrap();
     assert_eq!(page.rows[0].cells[0], "north");
     assert!(page.rows[1].cells[0].is_null());

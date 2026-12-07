@@ -37,6 +37,7 @@ type OnProjects = Box<dyn Fn(&mut App)>;
 pub enum Reply {
     File(oneshot::Sender<file::Event>),
     Canvas(oneshot::Sender<canvas::Event>),
+    Table(oneshot::Sender<table::Event>),
 }
 
 impl Reply {
@@ -44,6 +45,7 @@ impl Reply {
         match self {
             Self::File(reply) => reply.is_canceled(),
             Self::Canvas(reply) => reply.is_canceled(),
+            Self::Table(reply) => reply.is_canceled(),
         }
     }
 }
@@ -57,6 +59,12 @@ impl From<oneshot::Sender<file::Event>> for Reply {
 impl From<oneshot::Sender<canvas::Event>> for Reply {
     fn from(reply: oneshot::Sender<canvas::Event>) -> Self {
         Self::Canvas(reply)
+    }
+}
+
+impl From<oneshot::Sender<table::Event>> for Reply {
+    fn from(reply: oneshot::Sender<table::Event>) -> Self {
+        Self::Table(reply)
     }
 }
 
@@ -158,7 +166,16 @@ impl Host {
             let value = f(&mut host.runtime);
             let outbox = host.runtime.take();
             host.projects.extend(outbox.projects);
-            host.tables.extend(outbox.tables);
+            for event in outbox.tables {
+                match event.ticket() {
+                    Some(ticket) => {
+                        if let Some(Reply::Table(reply)) = host.asked.remove(&ticket) {
+                            let _ = reply.send(event);
+                        }
+                    }
+                    None => host.tables.push(event),
+                }
+            }
             host.boards.extend(outbox.boards);
             let mut changed = Vec::new();
             for event in outbox.files {
@@ -209,10 +226,10 @@ impl Host {
         value
     }
 
-    /// Make a call answered later, a `files` read or a canvas import, with
-    /// `f`, which gets the ticket to give it; its answer arrives on the
-    /// receiver once a poll takes it, and is dropped where the receiver is
-    /// gone.
+    /// Make a call answered later, a `files` read, a canvas import or a
+    /// table's page, with `f`, which gets the ticket to give it; its answer
+    /// arrives on the receiver once a poll takes it, and is dropped where the
+    /// receiver is gone.
     pub fn ask<E>(cx: &mut App, f: impl FnOnce(&mut Runtime, u64)) -> oneshot::Receiver<E>
     where
         oneshot::Sender<E>: Into<Reply>,

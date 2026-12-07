@@ -48,3 +48,14 @@ pub enum Event {
         result: Result<(), String>,
     },
 }
+
+impl Event {
+    /// The ticket of the call it answers; `None` for every event but
+    /// [`Event::Paged`].
+    pub fn ticket(&self) -> Option<u64> {
+        match self {
+            Self::Paged { ticket, .. } => Some(*ticket),
+            _ => None,
+        }
+    }
+}

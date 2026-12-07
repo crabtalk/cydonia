@@ -127,7 +127,11 @@ fn editing_a_table_keeps_other_projects_and_loaded_pages_intact(cx: &mut gpui::T
     let mut settings = Settings::default();
     settings.features.tables = true;
     let workspace = cx.new(|cx| Workspace::new(settings, State::default(), cx));
-    workspace.update(cx, |workspace, cx| {
+    let settle = |cx: &mut gpui::TestAppContext| {
+        cx.update(|cx| cx.global::<Host>().runtime.settle_tables());
+        cx.run_until_parked();
+    };
+    let (entry, source) = workspace.update(cx, |workspace, cx| {
         for path in [&first, &second] {
             let project = Project::new(
                 workspace.intern(path),
@@ -150,6 +154,10 @@ fn editing_a_table_keeps_other_projects_and_loaded_pages_intact(cx: &mut gpui::T
                 )
             })
             .unwrap();
+        (entry, source)
+    });
+    settle(cx);
+    workspace.update(cx, |workspace, cx| {
         assert_eq!(
             source.read(cx).page(0).unwrap().rows[0].cells[0],
             "Second project"
@@ -158,7 +166,7 @@ fn editing_a_table_keeps_other_projects_and_loaded_pages_intact(cx: &mut gpui::T
             workspace.projects[0].tables[0]
                 .table
                 .read(cx)
-                .read_rows(0, 1, cx)
+                .page(0)
                 .unwrap()
                 .rows[0]
                 .cells[0]
@@ -168,6 +176,9 @@ fn editing_a_table_keeps_other_projects_and_loaded_pages_intact(cx: &mut gpui::T
             .rename_table(&entry, "Renamed".into(), cx)
             .unwrap();
         workspace.projects[1].reload_tables(cx);
+    });
+    settle(cx);
+    workspace.update(cx, |workspace, cx| {
         assert_eq!(*workspace.table_entity(&entry).unwrap(), source);
         assert_eq!(source.read(cx).page(0).unwrap().name, "Renamed");
         assert_eq!(

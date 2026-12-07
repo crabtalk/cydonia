@@ -415,6 +415,9 @@ pub(crate) struct TableView {
     /// What the field is attached to, and the field itself.
     pub(crate) cell: Option<Cell>,
     revision: Option<Revision>,
+    /// The revision this pane's own edit was made over, until the page read
+    /// after it lands.
+    landing: Option<Revision>,
     original: Option<String>,
     pub(crate) cell_field: Entity<TextField>,
     menu: ContextMenu<Self, TableMenu>,
@@ -447,6 +450,9 @@ impl TableView {
                 this.wanted = None;
                 this.land(offset);
             }
+            if this.wanted.is_none() {
+                this.land_edit(cx);
+            }
             cx.notify();
         })
         .detach();
@@ -476,6 +482,7 @@ impl TableView {
             root,
             cell: None,
             revision: None,
+            landing: None,
             original: None,
             cell_field: field(cx),
             menu: ContextMenu::default(),
@@ -607,11 +614,63 @@ impl TableView {
             })
         });
         if saved.is_ok() {
-            self.refresh_grid_after_edit(cx);
+            self.edited(cx);
             self.drop_cell(cx);
         }
         cx.notify();
         saved.is_ok()
+    }
+
+    /// Hold what this pane drew from the page on screen until the page read
+    /// after its own edit lands.
+    fn edited(&mut self, cx: &App) {
+        if self.landing.is_none() {
+            self.landing = self.page(cx).map(|page| page.revision);
+        }
+    }
+
+    /// Once the page on screen is read again after this pane's own edit,
+    /// move what was drawn from the revision the edit was made over onto
+    /// the one it left: the open cell, the paste's undo, and the selection
+    /// where its row stays in place.
+    fn land_edit(&mut self, cx: &App) {
+        let Some(from) = self.landing else { return };
+        let table = self.source.read(cx);
+        if table.reading(self.offset) {
+            return;
+        }
+        self.landing = None;
+        let Some(page) = table.page(self.offset) else {
+            self.grid.range = None;
+            return;
+        };
+        let to = page.revision;
+        if self.revision == Some(from) {
+            self.revision = Some(to);
+        }
+        if let Some(undo) = &mut self.clipboard.undo
+            && undo.revision.is_none()
+        {
+            undo.revision = Some(to);
+        }
+        let Some(range) = &mut self.grid.range else {
+            return;
+        };
+        if range.revision != from {
+            return;
+        }
+        let kept = table.sort.is_none()
+            && range
+                .active
+                .row
+                .checked_sub(page.offset)
+                .and_then(|index| page.rows.get(index as usize))
+                .is_some_and(|row| row.rowid == range.active.rowid);
+        if kept {
+            range.revision = to;
+        } else {
+            self.grid.range = None;
+        }
     }
 
     /// Let go of the field without filing it.
@@ -699,7 +758,7 @@ impl TableView {
             })
         });
         if saved.is_ok() {
-            self.refresh_grid_after_edit(cx);
+            self.edited(cx);
         }
     }
 
@@ -729,6 +788,9 @@ impl TableView {
                     .map(|ids| ids.first().copied().unwrap_or_default())
             })
         });
+        if rowid.is_ok() {
+            self.edited(cx);
+        }
         if let Ok(rowid) = rowid
             && let Some(column) = self
                 .source

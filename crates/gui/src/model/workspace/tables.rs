@@ -96,8 +96,9 @@ impl Workspace {
         Some(&project.tables.get(project.table_ix(&entry.id)?)?.table)
     }
 
-    /// Run `edit` on the runtime with the table's project path and key, then
-    /// read the pages of it held again. Its error is the table's.
+    /// Run `edit` on the runtime with the table's project path and key. Its
+    /// error is the table's; the pages held are asked again once it is
+    /// written.
     pub fn edit_table<T>(
         &mut self,
         entry: &Entry,
@@ -119,13 +120,7 @@ impl Workspace {
         }
         let source = self.table_entity(entry).cloned().unwrap_or(source);
         source.update(cx, |table, cx| {
-            match &result {
-                Ok(_) => {
-                    table.error = None;
-                    table.refresh(cx);
-                }
-                Err(error) => table.error = Some(error.clone()),
-            }
+            table.error = result.as_ref().err().cloned();
             cx.notify();
         });
         cx.notify();
@@ -178,24 +173,7 @@ impl Workspace {
                     cx.notify();
                 }
             }
-            Event::Paged {
-                project,
-                table,
-                ticket,
-                offset,
-                page,
-            } => {
-                let Some(open) = self.open_at(&project) else {
-                    return;
-                };
-                let open = &self.projects[open];
-                if let Some(ix) = open.table_ix(&table) {
-                    open.tables[ix]
-                        .table
-                        .clone()
-                        .update(cx, |held, cx| held.paged(ticket, offset, page, cx));
-                }
-            }
+            Event::Paged { .. } => {}
             Event::Exported { result, .. } => {
                 if let Err(error) = result {
                     cx.emit(ExportFailed { error });

@@ -224,13 +224,14 @@ Rules:
   articles and tables again.
 - Tables are the runtime's, behind `protocol::tables::Handler`: their SQLite
   stores, one per project, every edit and their exports. A `model::table::Table`
-  holds a record and the pages read so far; an edit goes through
-  `Workspace::edit_table`, which reads the held pages again on the window's
-  thread. A page not yet held is asked for with `read_page` and arrives as a
-  `Paged` event from the runtime's tables thread; the `Workspace` applies the
-  tables' events with the projects' (`Workspace::run_projects`). The MCP table
-  tools ask the runtime through the rail, and their reads run on the tables
-  thread.
+  holds a record and the pages read so far. Every page the window reads, the
+  clipboard's included, is a `read_page` asked with `Host::ask` and answered
+  by a `Paged` event from the runtime's tables thread. An edit goes through
+  `Workspace::edit_table`; the `Written` it makes asks again for each page
+  held, and the table view carries what it drew from the revision before the
+  edit onto the page read after it. The `Workspace` applies the tables' other
+  events with the projects' (`Workspace::run_projects`). The MCP table tools
+  ask the runtime through the rail, and their reads run on the tables thread.
 - Boards and their cards are the runtime's, behind
   `protocol::boards::Handler`, answered by `runtime::boards::Boards`
   (`Runtime::boards`) over a `runtime::shelves::Shelves`. Every write to a

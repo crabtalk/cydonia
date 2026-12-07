@@ -112,20 +112,6 @@ impl Runtime {
             .ok_or_else(|| NO_DATABASE.to_owned())
     }
 
-    /// A page of table `table` of the project at `project`, read on the
-    /// calling thread.
-    pub fn table_page(
-        &self,
-        project: &Path,
-        table: &str,
-        sort: Option<&Sort>,
-        offset: i64,
-        limit: i64,
-    ) -> Result<Page, String> {
-        self.existing_store(&self.table_home(project))?
-            .page(table, sort, offset, limit)
-    }
-
     /// Block until the tables thread has run everything asked of it so far.
     /// What it answered waits for [`Runtime::poll`].
     pub fn settle_tables(&self) {
@@ -278,7 +264,8 @@ impl Handler for Runtime {
         offset: i64,
         limit: i64,
     ) -> Result<Page, String> {
-        self.table_page(&project, &table, sort.as_ref(), offset, limit)
+        self.existing_store(&self.table_home(&project))?
+            .page(&table, sort.as_ref(), offset, limit)
     }
 
     fn query(&mut self, project: PathBuf, sql: String) -> Result<Rows, String> {

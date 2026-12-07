@@ -261,32 +261,6 @@ impl TableView {
         }
     }
 
-    pub(super) fn refresh_grid_after_edit(&mut self, cx: &Context<Self>) {
-        let Some(range) = &self.grid.range else {
-            return;
-        };
-        let updated = self
-            .page(cx)
-            .filter(|page| {
-                self.source.read(cx).sort.is_none()
-                    && range
-                        .active
-                        .row
-                        .checked_sub(page.offset)
-                        .and_then(|index| page.rows.get(index as usize))
-                        .is_some_and(|row| row.rowid == range.active.rowid)
-            })
-            .map(|page| page.revision);
-        match updated {
-            Some(revision) => {
-                if let Some(range) = &mut self.grid.range {
-                    range.revision = revision;
-                }
-            }
-            None => self.grid.range = None,
-        }
-    }
-
     pub(super) fn reveal_cell(&self, cx: &Context<Self>) -> AnyElement {
         let horizontal = self.horizontal.clone();
         let vertical = self.vertical.clone();

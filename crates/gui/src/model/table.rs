@@ -3,7 +3,10 @@ use crate::{
     model::host::Host,
 };
 use bezel::gpui::{App, Context};
-use protocol::{table::Sort, tables::Handler as _};
+use protocol::{
+    table::{Event, Sort},
+    tables::Handler as _,
+};
 use serde_json::Value;
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -12,14 +15,15 @@ const COLUMN: &str = "Column";
 
 /// A table of a project as the window holds it: its record and the pages of
 /// it read so far. Pages not yet held are asked of the runtime and arrive
-/// through [`Table::paged`].
+/// later; each held page is asked again when the record is adopted.
 pub struct Table {
     pub record: Record,
     /// The project's path, as the runtime's `tables` calls name it.
     pub project: PathBuf,
     pub sort: Option<Sort>,
     pages: BTreeMap<i64, Page>,
-    /// The ticket of the read last asked for each offset not yet answered.
+    /// The read last asked for each offset not yet answered, by the number
+    /// it was given.
     asked: BTreeMap<i64, u64>,
     next: u64,
     pub error: Option<String>,
@@ -57,23 +61,50 @@ impl Table {
         }
     }
 
-    fn ask(&mut self, offset: i64, cx: &mut App) {
+    /// Whether a read of the page at `offset` is asked and not yet answered.
+    pub fn reading(&self, offset: i64) -> bool {
+        self.asked.contains_key(&offset)
+    }
+
+    fn ask(&mut self, offset: i64, cx: &mut Context<Self>) {
         self.next += 1;
         let ticket = self.next;
         self.asked.insert(offset, ticket);
+        let read = self.read(offset, PAGE, cx);
+        cx.spawn(async move |this, cx| {
+            let page = read.await;
+            let _ = this.update(cx, |this, cx| this.paged(ticket, offset, page, cx));
+        })
+        .detach();
+    }
+
+    /// Ask the runtime for `limit` rows from `offset` in the order on screen;
+    /// the future resolves once a poll takes the answer.
+    pub fn read(
+        &self,
+        offset: i64,
+        limit: i64,
+        cx: &mut App,
+    ) -> impl Future<Output = Result<Page, String>> + use<> {
         let (project, table, sort) = (
             self.project.clone(),
             self.record.key.clone(),
             self.sort.clone(),
         );
-        Host::run(cx, |runtime| {
-            runtime.read_page(project, table, sort, offset, PAGE, ticket)
+        let answer = Host::ask(cx, move |runtime, ticket| {
+            runtime.read_page(project, table, sort, offset, limit, ticket)
         });
+        async move {
+            match answer.await {
+                Ok(Event::Paged { page, .. }) => page,
+                _ => Err("the page was not answered".to_owned()),
+            }
+        }
     }
 
     /// Take the answer to the read `ticket` asked for `offset`. An answer to
-    /// a read asked for since, or let go, is dropped.
-    pub fn paged(
+    /// a read asked for since, or let go, is dropped; every other notifies.
+    fn paged(
         &mut self,
         ticket: u64,
         offset: i64,
@@ -86,18 +117,11 @@ impl Table {
         self.asked.remove(&offset);
         match page {
             Ok(page) => {
-                if self.pages.get(&offset) != Some(&page) {
-                    self.pages.insert(offset, page);
-                    cx.notify();
-                }
+                self.pages.insert(offset, page);
             }
-            Err(error) => {
-                if self.error.as_ref() != Some(&error) {
-                    self.error = Some(error);
-                    cx.notify();
-                }
-            }
+            Err(error) => self.error = Some(error),
         }
+        cx.notify();
     }
 
     pub fn set_sort(&mut self, sort: Option<Sort>, cx: &mut Context<Self>) {
@@ -149,38 +173,10 @@ impl Table {
         offsets
     }
 
-    fn reload_pages(&mut self, cx: &mut App) {
+    fn reload_pages(&mut self, cx: &mut Context<Self>) {
         for offset in self.held_offsets() {
             self.ask(offset, cx);
         }
-    }
-
-    /// Read every page held again now, on this thread, dropping the reads
-    /// asked for before.
-    pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        let offsets = self.held_offsets();
-        self.asked.clear();
-        for offset in offsets {
-            let page = self.read_rows(offset, PAGE, cx);
-            match page {
-                Ok(page) => {
-                    self.pages.insert(offset, page);
-                }
-                Err(error) => self.error = Some(error),
-            }
-        }
-        cx.notify();
-    }
-
-    /// `limit` rows from `offset` in the order on screen, read now.
-    pub fn read_rows(&self, offset: i64, limit: i64, cx: &App) -> Result<Page, String> {
-        cx.global::<Host>().runtime.table_page(
-            &self.project,
-            &self.record.key,
-            self.sort.as_ref(),
-            offset,
-            limit,
-        )
     }
 
     /// The edit that writes `text` into a cell; empty text clears it.

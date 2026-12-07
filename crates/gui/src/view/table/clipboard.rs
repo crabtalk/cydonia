@@ -1,5 +1,5 @@
 use crate::{
-    data::{ColType, Edit, Revision},
+    data::{ColType, Edit, Page, Revision},
     view::table::{TableView, grid::Range, text},
 };
 use bezel::{
@@ -12,11 +12,12 @@ use serde_json::{Number, Value};
 #[derive(Default)]
 pub(super) struct Clipboard {
     pub(super) error: Option<String>,
-    undo: Option<PasteUndo>,
+    pub(super) undo: Option<PasteUndo>,
 }
 
-struct PasteUndo {
-    revision: Revision,
+pub(super) struct PasteUndo {
+    /// The revision the paste left, once the page read after it lands.
+    pub(super) revision: Option<Revision>,
     edits: Vec<Edit>,
 }
 
@@ -31,28 +32,53 @@ impl TableView {
             cx.propagate();
             return;
         }
-        self.clipboard.error = match self.copy_block(cx) {
-            Ok(text) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
-                None
-            }
-            Err(error) => Some(error),
-        };
+        self.clipboard.error = self.copy_block(cx).err();
         cx.notify();
     }
 
-    fn copy_block(&self, cx: &App) -> Result<String, String> {
-        let range = self.clipboard_range(cx)?;
+    /// Ask for the selected rows, and write them to the clipboard when they
+    /// arrive at the revision the selection was drawn from.
+    fn copy_block(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        let range = self.clipboard_range(cx)?.clone();
         let table = self.source.read(cx);
         let page = self.page(cx).ok_or("The table could not be loaded")?;
         let order = table.record.column_layout.order(&page.columns);
-        let (rows, columns) = range
+        let (rows, _) = range
             .limits(&page.columns, &order)
             .ok_or("The selected columns changed")?;
-        let page = table.read_rows(*rows.start(), rows.end() - rows.start() + 1, cx)?;
-        if !range.current(page.revision, table.sort.as_ref()) {
+        let read = self.source.update(cx, |table, cx| {
+            table.read(*rows.start(), rows.end() - rows.start() + 1, cx)
+        });
+        cx.spawn(async move |this, cx| {
+            let page = read.await;
+            let _ = this.update(cx, |this, cx| {
+                match page.and_then(|page| this.copied(&range, &page, cx)) {
+                    Ok(text) => {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        this.clipboard.error = None;
+                    }
+                    Err(error) => this.clipboard.error = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    fn copied(&self, range: &Range, page: &Page, cx: &App) -> Result<String, String> {
+        if !self.selects(range, page.revision, cx) {
             return Err("The table changed. Select the cells again.".into());
         }
+        let order = self
+            .source
+            .read(cx)
+            .record
+            .column_layout
+            .order(&page.columns);
+        let (_, columns) = range
+            .limits(&page.columns, &order)
+            .ok_or("The selected columns changed")?;
         let mut writer = csv::WriterBuilder::new()
             .delimiter(b'\t')
             .from_writer(Vec::new());
@@ -85,12 +111,13 @@ impl TableView {
         cx.notify();
     }
 
+    /// Ask for the rows the copied cells land on, and write them over those
+    /// rows when they arrive at the revision the selection was drawn from.
     fn paste_block(&mut self, raw: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let range = self.clipboard_range(cx)?.clone();
         let table = self.source.read(cx);
         let page = self.page(cx).ok_or("The table could not be loaded")?;
-        let layout = &table.record.column_layout;
-        let order = layout.order(&page.columns);
+        let order = table.record.column_layout.order(&page.columns);
         let column = order
             .iter()
             .position(|&ix| page.columns[ix].name == range.active.column)
@@ -102,12 +129,44 @@ impl TableView {
         if width > order.len() - column || records.len() as i64 > page.total - range.active.row {
             return Err("The copied cells do not fit in the table.".into());
         }
-        let targets = table.read_rows(range.active.row, records.len() as i64, cx)?;
-        if !range.current(targets.revision, table.sort.as_ref())
+        let read = self.source.update(cx, |table, cx| {
+            table.read(range.active.row, records.len() as i64, cx)
+        });
+        cx.spawn(async move |this, cx| {
+            let targets = read.await;
+            let _ = this.update(cx, |this, cx| {
+                this.clipboard.error = targets
+                    .and_then(|targets| this.paste_over(&range, &records, width, &targets, cx))
+                    .err();
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    fn paste_over(
+        &mut self,
+        range: &Range,
+        records: &[Option<csv::StringRecord>],
+        width: usize,
+        targets: &Page,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if !self.selects(range, targets.revision, cx)
             || targets.rows.len() != records.len()
             || targets.rows.first().map(|row| row.rowid) != Some(range.active.rowid)
         {
             return Err("The table changed. Select the starting cell again.".into());
+        }
+        let layout = &self.source.read(cx).record.column_layout;
+        let order = layout.order(&targets.columns);
+        let column = order
+            .iter()
+            .position(|&ix| targets.columns[ix].name == range.active.column)
+            .ok_or("The selected column changed")?;
+        if width > order.len() - column {
+            return Err("The copied cells do not fit in the table.".into());
         }
         let mut edits = Vec::new();
         let mut undo = Vec::new();
@@ -150,8 +209,8 @@ impl TableView {
             return Ok(());
         }
         self.write_clipboard_batch(&edits, targets.revision, cx)?;
-        self.clipboard.undo = self.page(cx).map(|page| PasteUndo {
-            revision: page.revision,
+        self.clipboard.undo = Some(PasteUndo {
+            revision: None,
             edits: undo,
         });
         Ok(())
@@ -167,12 +226,14 @@ impl TableView {
             cx.propagate();
             return;
         }
-        let Some(undo) = self.clipboard.undo.take() else {
+        let Some(PasteUndo {
+            revision: Some(revision),
+            edits,
+        }) = self.clipboard.undo.take_if(|undo| undo.revision.is_some())
+        else {
             return;
         };
-        self.clipboard.error = self
-            .write_clipboard_batch(&undo.edits, undo.revision, cx)
-            .err();
+        self.clipboard.error = self.write_clipboard_batch(&edits, revision, cx).err();
         cx.notify();
     }
 
@@ -184,6 +245,16 @@ impl TableView {
             return Err("The table changed. Select the cells again.".into());
         }
         Ok(range)
+    }
+
+    /// Whether the grid still selects what `range` does, drawn from
+    /// `revision`.
+    fn selects(&self, range: &Range, revision: Revision, cx: &App) -> bool {
+        self.grid.range.as_ref().is_some_and(|held| {
+            held.anchor == range.anchor
+                && held.active == range.active
+                && held.current(revision, self.source.read(cx).sort.as_ref())
+        })
     }
 
     fn write_clipboard_batch(
@@ -198,7 +269,7 @@ impl TableView {
                 runtime.write_cells(project, key, edits.to_vec(), Some(revision))
             })
         })?;
-        self.refresh_grid_after_edit(cx);
+        self.edited(cx);
         Ok(())
     }
 }
