@@ -2,7 +2,7 @@
 //! articles, boards, canvases, designs, files and windows services.
 
 use cupola::{Emitter, Server, Service};
-use protocol::{articles, boards, canvases, designs, files, projects, sessions, tables};
+use protocol::{articles, boards, canvases, designs, files, projects, session, sessions, tables};
 use runtime::{Runtime, answer::Answer};
 use std::{
     future,
@@ -88,7 +88,10 @@ impl Machine {
             let _ = self.designs.emit(&event);
         }
         for change in outbox.sessions {
-            let _ = self.sessions.emit(&change);
+            let _ = self.sessions.emit(&session::Pushed::Change(change));
+        }
+        if let Some(identities) = outbox.identities {
+            let _ = self.sessions.emit(&session::Pushed::Identities(identities));
         }
         for event in outbox.tables {
             let _ = self.tables.emit(&event);

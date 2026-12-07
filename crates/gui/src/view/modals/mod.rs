@@ -13,5 +13,7 @@ pub mod new_board;
 pub mod new_machine;
 pub mod no_agent;
 pub mod palette;
+#[cfg(unix)]
+pub mod remote_folder;
 pub mod team;
 pub mod whats_new;

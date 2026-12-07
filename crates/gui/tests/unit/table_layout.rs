@@ -91,6 +91,7 @@ fn open(
         let id = workspace.intern(crate::model::project::Machine::Local, &path);
         workspace.projects.push(Project::new(
             id,
+            crate::model::project::Machine::Local,
             protocol::project::Project::new(path.clone()),
         ));
         workspace.reload_tables(id, cx).detach();

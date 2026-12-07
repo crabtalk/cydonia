@@ -486,7 +486,12 @@ impl Cydonia {
         }
     }
 
-    pub(crate) fn land_session(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn land_session(
+        &mut self,
+        id: SessionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.workspace
             .update(cx, |workspace, cx| {
                 workspace.select_session(id, cx);
@@ -495,7 +500,7 @@ impl Cydonia {
                     cx,
                     move |workspace, record, cx| {
                         record?;
-                        workspace.member_of_session(SessionId::local(id), cx)
+                        workspace.member_of_session(id, cx)
                     },
                 )
             })

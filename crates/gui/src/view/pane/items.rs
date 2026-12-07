@@ -4,7 +4,10 @@
 
 use super::{Tab, find::Searchable as _};
 use crate::{
-    model::workspace::{Entry, Member},
+    model::{
+        session::SessionId,
+        workspace::{Entry, Member},
+    },
     view::{
         app::AppView,
         article::ArticleView,
@@ -36,7 +39,7 @@ impl Tab {
     }
 
     /// The session the pane shows.
-    pub(crate) fn shown_session(&self, cx: &App) -> Option<u64> {
+    pub(crate) fn shown_session(&self, cx: &App) -> Option<SessionId> {
         self.workspace.read(cx).session_id_of(Some(&self.entry), cx)
     }
 
@@ -245,7 +248,11 @@ impl Tab {
     }
 
     /// The pane's view of session `id`, made the first time it shows it.
-    pub(crate) fn session_view(&mut self, id: u64, cx: &mut Context<Self>) -> Entity<SessionView> {
+    pub(crate) fn session_view(
+        &mut self,
+        id: SessionId,
+        cx: &mut Context<Self>,
+    ) -> Entity<SessionView> {
         if let Some(view) = self
             .sessions
             .iter()

@@ -53,3 +53,29 @@ three failed attempts in a row, the machine is Gone.
 
 A press on a machine's row, or its `···`, opens its menu: **Connect** or
 **Disconnect**, and **Remove**, which disconnects and forgets the machine.
+
+## Projects on a machine
+
+While a machine is connected, the **+** on the sidebar's **Projects** heading
+offers **Folder on this machine…** and a **Folder on** each connected machine.
+A machine's folder picker starts in its home directory: a press on a directory
+lists it, **..** goes up, and **Open** opens the folder named in the field.
+
+A machine's projects are listed under its row in the **Machines** section,
+with its agents after them. Its projects hold its sessions, articles, boards,
+tables, canvases and designs, as a project on this machine does. Its agents are
+the ones kept on that machine, and a session started as one runs there.
+
+## While a machine is not connected
+
+A machine that is not connected keeps its projects listed, and each of its
+entries says **Not connected** in its title row. Articles, boards, tables,
+canvases and designs on it can still be edited: the changes are sent once the
+machine is connected again, and a change made over one another writer saved in
+the meantime is handled as it is on this machine. Its sessions take no prompt
+and no permission answer, and the composer names the machine that is not
+connected.
+
+Connecting again sends what is waiting first, then reads the machine afresh.
+
+Removing a machine closes its projects in the window.

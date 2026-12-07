@@ -8,8 +8,8 @@
 //! nothing but the state and the event.
 
 use crate::{
-    agent::Agent,
-    choices::{self, Choices},
+    agent::{Agent, Identity},
+    choices::{self, Choices, Offers},
 };
 use artifact::session::{
     chat::{self, ChatItem, PlanStatus, ToolStatus},
@@ -271,6 +271,10 @@ pub enum Event {
     HistoryUnloaded {
         preview: String,
     },
+    /// The runtime holds the session from now on, as it stands.
+    Held(Box<State>),
+    /// The runtime holds the session no longer.
+    Released,
 }
 
 /// A change to the session with this id.
@@ -280,14 +284,23 @@ pub struct Change {
     pub event: Event,
 }
 
+/// What the `sessions` service pushes: a change to one session, or the agent
+/// identities the machine keeps, whole, whenever they change.
+#[derive(Clone, Serialize, Deserialize)]
+pub enum Pushed {
+    Change(Change),
+    Identities(Vec<Identity>),
+}
+
 /// How a session is opened.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Opening {
     pub entry: Agent,
     pub cwd: PathBuf,
     pub mode: Mode,
-    /// The choices the launch starts from.
-    pub preferences: Choices,
+    /// The choices the launch starts from; where `None`, the ones the
+    /// machine keeps for the agent in `cwd`.
+    pub preferences: Option<Choices>,
     /// Its first prompt, sent as soon as the agent is up.
     pub seed: Option<String>,
     pub identity: Option<String>,
@@ -501,6 +514,19 @@ impl State {
         self.connection == Connection::Live
     }
 
+    /// What the agent offers the session and what it is on: what it says
+    /// while live, else `stored`, what it last offered in the project, with
+    /// the session's choices on.
+    pub fn offering(&self, stored: &Offers) -> Offers {
+        match self.live() {
+            true => Offers {
+                modes: self.modes.clone(),
+                config: self.config.clone(),
+            },
+            false => stored.with(&self.preferences),
+        }
+    }
+
     /// Whether sending to it would start an agent: it is not talking to one,
     /// and one is not already on the way.
     pub fn idle(&self) -> bool {
@@ -687,6 +713,8 @@ impl State {
                 self.draft = draft;
                 self.history_unloaded = false;
             }
+            Event::Held(state) => *self = (**state).clone(),
+            Event::Released => {}
             Event::HistoryUnloaded { preview } => {
                 self.unloaded_preview = preview.clone();
                 self.items = Vec::new();

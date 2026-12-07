@@ -15,7 +15,7 @@ use crate::{
         fonts,
         host::{Answered as _, Host},
         project::{Machine, Project, ProjectId, ProjectIds},
-        session::ChatSession,
+        session::{ChatSession, SessionId},
         settings::{self, Feature, Settings},
         skills::Skills,
         state::{self, State},
@@ -650,6 +650,22 @@ impl Workspace {
         Agent::named(&self.settings.agents, held.id.as_deref(), &held.name)
     }
 
+    /// Under a test: `agents` written to `settings.toml`, where the runtime
+    /// reads them, and held as the file's.
+    #[cfg(test)]
+    pub(crate) fn install_agents(&mut self, agents: Vec<Agent>, cx: &mut Context<Self>) {
+        #[derive(serde::Serialize)]
+        struct Listed<'a> {
+            agents: &'a [Agent],
+        }
+        let path = runtime::settings::path().unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let listed = toml::to_string(&Listed { agents: &agents }).unwrap();
+        std::fs::write(path, listed).unwrap();
+        self.settings.agents = agents;
+        Host::local(cx, Runtime::reload_agents);
+    }
+
     /// Re-read `settings.toml`. Installing an agent writes that file, and
     /// reading it back is what keeps this list identical to it — cheaper than
     /// a second copy of the rule for which entry an install replaces.
@@ -668,12 +684,17 @@ impl Workspace {
     /// [`readopt`], which is the rule for one of them.
     fn readopt_agents(&self, cx: &mut App) {
         let agents = &self.settings.agents;
-        for project in &self.projects {
+        for project in self
+            .projects
+            .iter()
+            .filter(|project| project.machine == Machine::Local)
+        {
             for held in &project.sessions {
                 let mut entry = held.chat.read(cx).entry.clone();
                 readopt(agents, &mut entry);
                 Host::call(
                     cx,
+                    Machine::Local,
                     protocol::sessions::Request::set_entry {
                         session: held.id.id,
                         entry,

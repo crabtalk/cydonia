@@ -43,6 +43,16 @@ pub struct SessionId {
     pub id: u64,
 }
 
+/// The id alone on this machine, after its machine's on another.
+impl std::fmt::Display for SessionId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.machine {
+            Machine::Local => write!(f, "{}", self.id),
+            Machine::Saved(host) => write!(f, "{host}:{}", self.id),
+        }
+    }
+}
+
 impl SessionId {
     /// Session `id` on this machine.
     pub fn local(id: u64) -> Self {
@@ -54,8 +64,13 @@ impl SessionId {
 }
 
 pub struct ChatSession {
+    /// Which session it is.
+    pub session: SessionId,
     /// The runtime's state, as of the last event applied.
     pub state: State,
+    /// Whether its machine is connected. A session on a machine that is not
+    /// refuses input.
+    pub reached: bool,
     pub terminal: Option<Entity<Buffer>>,
     /// The draft's write, waiting for typing to pause.
     pub(crate) draft_save: Option<Task<()>>,
@@ -97,7 +112,9 @@ impl ChatSession {
         cx.on_release(move |_: &mut Self, cx| Host::forget(cx, session))
             .detach();
         Self {
+            session,
             state,
+            reached: true,
             terminal: None,
             draft_save: None,
             review: false,
@@ -182,6 +199,9 @@ impl ChatSession {
     }
 
     pub fn accepts_input(&self) -> bool {
+        if !self.reached {
+            return false;
+        }
         if self.mode == Mode::Terminal {
             return self.terminal.is_some();
         }
@@ -198,14 +218,15 @@ impl ChatSession {
     /// fails is the runtime's to know.
     pub fn start_terminal(&mut self, launch: Option<&Interactive>, cx: &mut Context<Self>) {
         let buffer = cx.new(|cx| Buffer::agent(&self.cwd, launch, cx));
-        let id = self.id;
+        let session = self.session;
         cx.observe(&buffer, move |_, buffer, cx| {
             let failed = buffer.read(cx).state.failed();
             cx.defer(move |cx| {
                 Host::call(
                     cx,
+                    session.machine,
                     sessions::Request::terminal {
-                        session: id,
+                        session: session.id,
                         failed,
                     },
                 )

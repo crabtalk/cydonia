@@ -1,14 +1,15 @@
-//! A directory the runtime watches, outside its `.cydonia/`: one entity per
-//! root however many hold it, notifying once what changes under it goes
+//! A directory a machine's runtime watches, outside its `.cydonia/`: one
+//! entity per machine and root however many hold it, notifying once what changes under it goes
 //! quiet. The runtime's watch is taken down when the last holder lets go.
 
-use crate::model::{host::Host, workspace::Workspace};
+use crate::model::{host::Host, project::Machine, workspace::Workspace};
 use bezel::gpui::{App, AppContext as _, Context, Entity, Task, WeakEntity};
 use protocol::files;
 use runtime::watch;
 use std::path::PathBuf;
 
 pub struct Directory {
+    pub machine: Machine,
     pub root: PathBuf,
     /// Whose settings the quiet is read from.
     workspace: WeakEntity<Workspace>,
@@ -17,19 +18,25 @@ pub struct Directory {
 }
 
 impl Directory {
-    /// The watch on `root`: the one already held, or a new one.
-    pub fn open(root: PathBuf, workspace: WeakEntity<Workspace>, cx: &mut App) -> Entity<Self> {
+    /// The watch on `root` on `machine`: the one already held, or a new one.
+    pub fn open(
+        machine: Machine,
+        root: PathBuf,
+        workspace: WeakEntity<Workspace>,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        let key = (machine, root.clone());
         let held = cx
             .global::<Host>()
             .directories
-            .get(&root)
+            .get(&key)
             .and_then(WeakEntity::upgrade);
         if let Some(directory) = held {
             return directory;
         }
-        Host::call(cx, files::Request::watch { root: root.clone() }).detach();
+        Host::call(cx, machine, files::Request::watch { root: root.clone() }).detach();
         let directory = cx.new(|cx: &mut Context<Self>| {
-            let watched = root.clone();
+            let watched = key.clone();
             cx.on_release(move |_, cx| {
                 let directories = &mut cx.global_mut::<Host>().directories;
                 if directories
@@ -38,10 +45,12 @@ impl Directory {
                 {
                     directories.remove(&watched);
                 }
-                Host::call(cx, files::Request::unwatch { root: watched }).detach();
+                let (machine, root) = watched;
+                Host::call(cx, machine, files::Request::unwatch { root }).detach();
             })
             .detach();
             Self {
+                machine,
                 root: root.clone(),
                 workspace,
                 settle: None,
@@ -49,7 +58,7 @@ impl Directory {
         });
         cx.global_mut::<Host>()
             .directories
-            .insert(root, directory.downgrade());
+            .insert(key, directory.downgrade());
         directory
     }
 

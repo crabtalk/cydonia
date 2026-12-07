@@ -10,7 +10,7 @@ use artifact::{
     canvas::Document,
     design::{Artboard as Sheet, Cell},
     kind::Kind,
-    session::{record::Record, summary::Summary},
+    session::{mode::Mode as SessionMode, record::Record, summary::Summary},
     table::{
         ColType, Column, ColumnFormat, Home, Table,
         rows::{self, Edit, Revision, Rows},
@@ -32,7 +32,7 @@ use window::{Act, Artboard, Page, Served, Shown};
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 25;
+pub const VERSION: u32 = 26;
 
 pub mod agent;
 pub mod article;
@@ -50,12 +50,17 @@ cupola::service! {
     /// The sessions a machine runs and the agents they talk to.
     pub service sessions {
         const NAME = "sessions";
-        type Event = session::Change;
+        type Event = session::Pushed;
         type Snapshot = Vec<State>;
         /// Open a session; answers its id. One shown in the transcript is
         /// filed and gets an agent at once; a terminal run is started through
         /// [`terminals`], refused where no window serves it.
         fn open(opening: Opening) -> u64;
+        /// Open a session as the agent identity `identity` keeps, in its
+        /// project, the machine's program for it and its choices on, `seed`
+        /// its first prompt; `mode` in place of the identity's own. Refused,
+        /// in words, where the identity or its program is gone.
+        fn open_as(identity: String, seed: Option<String>, mode: Option<SessionMode>) -> Result<u64, String>;
         /// Hold a filed session, idle. Its transcript is read when the record
         /// is given, and left on disk otherwise. `identity` is the identity it
         /// is filed as, with the choices it takes from it; without them it
@@ -112,6 +117,8 @@ cupola::service! {
         fn cancel(session: u64);
         /// What the agent offers the session, and what it is on.
         fn offered(session: u64) -> Offers;
+        /// What `agent` last offered in the project at `cwd`.
+        fn offers(cwd: PathBuf, agent: Agent) -> Offers;
         /// Switch the agent's mode; answers whether the agent offers it.
         /// `default` keeps an offered mode as the project's default for the
         /// session's agent too.
@@ -460,7 +467,8 @@ cupola::service! {
 cupola::service! {
     /// What the directories of a machine's projects hold beyond `.cydonia/`:
     /// their repositories' changes and patches, their file trees and the
-    /// changes made under them, and the skills the agents read. Each read runs
+    /// changes made under them, the skills the agents read, and the
+    /// directories a project can be opened in. Each read runs
     /// off the caller's thread and answers later with the [`file::Event`]
     /// carrying its `ticket`, in the order the reads were asked for. Its
     /// snapshot is the directories watched.
@@ -477,6 +485,9 @@ cupola::service! {
         /// `expanded`, or with a `query` every row whose name holds it,
         /// ignoring case.
         fn tree(root: PathBuf, expanded: Vec<PathBuf>, query: String, ticket: u64);
+        /// The directories in `path`, or in the machine's home directory
+        /// where `None`.
+        fn directories(path: Option<PathBuf>, ticket: u64);
         /// Report what changes under `root`, outside its `.cydonia/`, as
         /// [`file::Event::Changed`] until as many `unwatch` calls as `watch`
         /// calls are made.

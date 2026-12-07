@@ -115,6 +115,7 @@ fn a_table_mention_resolves_to_its_entry(cx: &mut gpui::TestAppContext) {
         workspace.update(cx, |workspace, cx| {
             let project = Project::new(
                 workspace.intern(crate::model::project::Machine::Local, &dir),
+                crate::model::project::Machine::Local,
                 protocol::project::Project::new(dir.clone()),
             );
             let id = project.id;

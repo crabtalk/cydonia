@@ -5,7 +5,7 @@
 
 use crate::model::{
     host::Host,
-    session::SessionId,
+    project::Machine,
     workspace::{Showing, Workspace},
 };
 use bezel::gpui::{App, Context};
@@ -23,7 +23,7 @@ impl Workspace {
     ) -> Option<&'a [String]> {
         let open = self.projects.get(project)?;
         match showing {
-            Showing::Session(id) => open.session(*id, cx).map(|chat| chat.labels.as_slice()),
+            Showing::Session(id) => open.session(id.id, cx).map(|chat| chat.labels.as_slice()),
             Showing::Article(id) => open
                 .article_ix(id)
                 .map(|ix| open.articles[ix].labels.as_slice()),
@@ -52,13 +52,17 @@ impl Workspace {
         if self.labels_of(project, showing, cx) == Some(labels.as_slice()) {
             return;
         }
-        let path = self.projects[project].path.clone();
+        let (machine, path) = (
+            self.projects[project].machine,
+            self.projects[project].path.clone(),
+        );
         let id = match showing {
             Showing::Session(id) => {
                 Host::call(
                     cx,
+                    machine,
                     sessions::Request::label {
-                        session: *id,
+                        session: id.id,
                         labels,
                     },
                 )
@@ -79,14 +83,19 @@ impl Workspace {
             id,
             labels,
         };
-        self.call(label, cx).detach();
+        self.call(machine, label, cx).detach();
     }
 
     /// Apply the runtime's [`protocol::project::Event::Relabelled`] to the
     /// sidebar's filters.
-    pub(super) fn write_relabel(&mut self, relabel: &Relabel, cx: &mut Context<Self>) {
+    pub(super) fn write_relabel(
+        &mut self,
+        machine: Machine,
+        relabel: &Relabel,
+        cx: &mut Context<Self>,
+    ) {
         for open in &mut self.projects {
-            if open.label.as_deref() == Some(relabel.from.as_str()) {
+            if open.machine == machine && open.label.as_deref() == Some(relabel.from.as_str()) {
                 open.label = relabel.to.clone();
             }
         }
@@ -95,13 +104,13 @@ impl Workspace {
 
     /// An agent's labelling of the session filed under `record`.
     pub fn label_record(&mut self, record: &str, labels: Vec<String>, cx: &mut Context<Self>) {
-        let Some(id) = self.session_by_key(record, cx).map(|chat| chat.id) else {
+        let Some(session) = self.session_by_key(record, cx).map(|chat| chat.session) else {
             return;
         };
-        let Some(project) = self.project_of(SessionId::local(id)) else {
+        let Some(project) = self.project_of(session) else {
             return;
         };
-        self.set_labels(project, &Showing::Session(id), labels, cx);
+        self.set_labels(project, &Showing::Session(session), labels, cx);
     }
 
     /// Every entry of every open project that can carry labels, by project
@@ -112,7 +121,7 @@ impl Workspace {
             out.extend(
                 open.sessions
                     .iter()
-                    .map(|held| (at, Showing::Session(held.id.id))),
+                    .map(|held| (at, Showing::Session(held.id))),
             );
             out.extend(
                 open.articles
@@ -181,19 +190,34 @@ impl Workspace {
     /// Rename `from` to `to` on every entry carrying it. Onto a label already
     /// in use, the two become one.
     pub fn rename_label(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
-        let rename = projects::Request::rename_label {
-            from: from.to_owned(),
-            to: to.to_owned(),
-        };
-        self.call(rename, cx).detach();
+        for machine in self.machines() {
+            let rename = projects::Request::rename_label {
+                from: from.to_owned(),
+                to: to.to_owned(),
+            };
+            self.call(machine, rename, cx).detach();
+        }
     }
 
     /// Take `name` off every entry carrying it.
     pub fn delete_label(&mut self, name: &str, cx: &mut Context<Self>) {
-        let delete = projects::Request::delete_label {
-            name: name.to_owned(),
-        };
-        self.call(delete, cx).detach();
+        for machine in self.machines() {
+            let delete = projects::Request::delete_label {
+                name: name.to_owned(),
+            };
+            self.call(machine, delete, cx).detach();
+        }
+    }
+
+    /// This machine, and every other machine a project is open on.
+    fn machines(&self) -> Vec<Machine> {
+        let mut machines = vec![Machine::Local];
+        for open in &self.projects {
+            if !machines.contains(&open.machine) {
+                machines.push(open.machine);
+            }
+        }
+        machines
     }
 
     /// Take `from` off one entry and put `to` on in its place.

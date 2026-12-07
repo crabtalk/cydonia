@@ -11,7 +11,7 @@ use crate::{
         host::Answered as _,
         language::Grammars as _,
         project::ProjectId,
-        session::ChatSession,
+        session::{ChatSession, SessionId},
         workspace::{BoardRefused, Entry, Member, Opening, Workspace},
     },
     view::{
@@ -560,7 +560,7 @@ struct CardMark {
     busy: bool,
     /// The linked session's project entry number, for the idle mark.
     number: Option<Number>,
-    session: Option<(u64, String)>,
+    session: Option<(SessionId, String)>,
     orb: orb::Working,
 }
 
@@ -854,7 +854,7 @@ fn card_session<'a>(card: &Card, workspace: &'a Workspace, cx: &'a App) -> Optio
 /// [`SessionRow`] rule, and for the same reason: the orb leases the frame
 /// clock, which wants the app mutably.
 fn card_working(card: &Card, chat: Option<&ChatSession>, marks: &Marks) -> Option<CardMark> {
-    let session = chat.map(|chat| (chat.id, chat.label()));
+    let session = chat.map(|chat| (chat.session, chat.label()));
     let number = chat.and_then(|chat| chat.number.clone());
     if !card.busy {
         return chat.map(|chat| CardMark {

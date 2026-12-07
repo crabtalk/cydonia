@@ -69,6 +69,8 @@ mod worker;
 #[derive(Default)]
 pub struct Outbox {
     pub sessions: Vec<Change>,
+    /// The agent identities kept, where they changed.
+    pub identities: Option<Vec<protocol::agent::Identity>>,
     pub projects: Vec<project::Event>,
     pub tables: Vec<table::Event>,
     pub articles: Vec<article::Event>,

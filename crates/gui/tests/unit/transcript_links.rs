@@ -35,7 +35,12 @@ impl gpui::Render for LinkedTranscript {
         cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
         let held = &self.held;
-        let chat = self.workspace.read(cx).session_entity(1).unwrap().clone();
+        let chat = self
+            .workspace
+            .read(cx)
+            .session_entity(crate::model::session::SessionId::local(1))
+            .unwrap()
+            .clone();
         let prose = chat.update(cx, |chat, cx| {
             super::prose(
                 chat,
@@ -68,6 +73,7 @@ fn a_clicked_session_link_reaches_the_handler_with_the_session_folder(
             let cwd = PathBuf::from("/work/project");
             let mut project = Project::new(
                 workspace.intern(crate::model::project::Machine::Local, &cwd),
+                crate::model::project::Machine::Local,
                 protocol::project::Project::new(cwd.clone()),
             );
             let record = serde_json::from_value(serde_json::json!({

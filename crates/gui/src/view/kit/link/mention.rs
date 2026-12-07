@@ -3,7 +3,6 @@
 use crate::{
     model::{
         project::ProjectId,
-        session::SessionId,
         workspace::{
             Showing, Workspace,
             references::{self, Part},
@@ -155,9 +154,9 @@ fn sessions(query: &str, cx: &App) -> Option<Vec<Mention>> {
             .into_iter()
             .filter(|chat| chat.label().to_lowercase().contains(&rest))
             .filter_map(|chat| {
-                let project = workspace.project_of(SessionId::local(chat.id))?;
+                let project = workspace.project_of(chat.session)?;
                 let id = workspace.projects[project].id;
-                let url = workspace.link_of(id, &Showing::Session(chat.id), cx)?;
+                let url = workspace.link_of(id, &Showing::Session(chat.session), cx)?;
                 Some(Mention {
                     icon: Some(kind_icon(Kind::Session)),
                     label: SharedString::from(chat.label()),

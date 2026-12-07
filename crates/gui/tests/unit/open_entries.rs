@@ -9,6 +9,7 @@
 use super::*;
 use crate::{
     model::{
+        project::Machine,
         settings::Settings,
         state,
         workspace::{Opening, Showing, Slot, Workspace},
@@ -296,13 +297,16 @@ fn starting_a_session_inside_a_space_lands_in_the_focused_pane(cx: &mut gpui::Te
         .update(cx, |root, window, cx| {
             let (a, b) = root.workspace.update(cx, |workspace, cx| {
                 workspace.settings.features.sessions = true;
-                workspace.settings.agents = vec![protocol::agent::Agent {
-                    name: "test".into(),
-                    id: Some("test-acp".into()),
-                    command: String::new(),
-                    args: vec![],
-                    env: Default::default(),
-                }];
+                workspace.install_agents(
+                    vec![protocol::agent::Agent {
+                        name: "test".into(),
+                        id: Some("test-acp".into()),
+                        command: String::new(),
+                        args: vec![],
+                        env: Default::default(),
+                    }],
+                    cx,
+                );
                 workspace.open_project(scratch.project("one"), cx);
                 let identity = Identity::new(
                     "Alice",
@@ -506,13 +510,16 @@ fn an_agent_lands_as_a_session_started_as_it(cx: &mut gpui::TestAppContext) {
             let project = scratch.project("one");
             let id = root.workspace.update(cx, |workspace, cx| {
                 workspace.settings.features.sessions = true;
-                workspace.settings.agents = vec![protocol::agent::Agent {
-                    name: "test".into(),
-                    id: Some("test-acp".into()),
-                    command: String::new(),
-                    args: vec![],
-                    env: Default::default(),
-                }];
+                workspace.install_agents(
+                    vec![protocol::agent::Agent {
+                        name: "test".into(),
+                        id: Some("test-acp".into()),
+                        command: String::new(),
+                        args: vec![],
+                        env: Default::default(),
+                    }],
+                    cx,
+                );
                 let identity =
                     Identity::new("Alice", project.clone(), "test-acp", Default::default());
                 workspace.create_identity(identity, cx).expect("kept")
@@ -520,7 +527,7 @@ fn an_agent_lands_as_a_session_started_as_it(cx: &mut gpui::TestAppContext) {
             let sessions = |cx: &App| root.workspace.read(cx).identity_sessions(&id, cx).len();
             assert_eq!(sessions(cx), 0, "nothing before the drop");
 
-            let landed = Row::Agent(id.clone()).landed(&root.workspace, cx);
+            let landed = Row::Agent(Machine::Local, id.clone()).landed(&root.workspace, cx);
 
             assert!(
                 landed.now_or_never().flatten().is_some(),
@@ -676,13 +683,16 @@ fn an_article_session_starts_as_its_projects_agent(cx: &mut gpui::TestAppContext
             root.workspace.update(cx, |workspace, cx| {
                 workspace.settings.features.sessions = true;
                 workspace.settings.features.article_threads = true;
-                workspace.settings.agents = vec![protocol::agent::Agent {
-                    name: "test".into(),
-                    id: Some("test-acp".into()),
-                    command: String::new(),
-                    args: vec![],
-                    env: Default::default(),
-                }];
+                workspace.install_agents(
+                    vec![protocol::agent::Agent {
+                        name: "test".into(),
+                        id: Some("test-acp".into()),
+                        command: String::new(),
+                        args: vec![],
+                        env: Default::default(),
+                    }],
+                    cx,
+                );
                 workspace.open_project(project.clone(), cx);
                 let at = workspace
                     .create_article(cx)

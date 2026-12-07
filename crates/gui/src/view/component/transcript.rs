@@ -11,7 +11,7 @@
 
 use crate::{
     model::{
-        session::ChatSession,
+        session::{ChatSession, SessionId},
         workspace::{Member, Workspace},
     },
     view::{
@@ -610,7 +610,7 @@ struct Hold<'a> {
 /// entry embeds. Where it is scrolled, what is open in it and what is selected
 /// are its own.
 pub(crate) struct SessionView {
-    pub(crate) session: u64,
+    pub(crate) session: SessionId,
     pub(crate) terminal: Option<Entity<crate::view::component::terminal::Terminal>>,
     /// The pane drawing it, as [`crate::view::pane::leaf::Leaf::entry`] names
     /// it. Only a pane's queue and find answer to it.
@@ -631,7 +631,7 @@ pub(crate) struct SessionView {
 
 impl SessionView {
     pub(crate) fn new(
-        session: u64,
+        session: SessionId,
         pane: Option<Member>,
         drawn: Drawn,
         width: f32,
@@ -867,7 +867,10 @@ impl Render for SessionView {
                     .into_any_element()
             }
             Drawn::Nested | Drawn::Attached => div()
-                .id(SharedString::from(format!("session-card-transcript-{id}")))
+                .id(SharedString::from(format!(
+                    "session-card-transcript-{}",
+                    id.id
+                )))
                 .relative()
                 .flex_1()
                 .min_h_0()
@@ -897,7 +900,7 @@ fn render(
     _window: &mut Window,
     cx: &mut Context<ChatSession>,
 ) -> AnyElement {
-    let id = chat.id;
+    let id = chat.session;
     let state = hold.state;
     state.find.replace(find);
     let rows = Rc::new(Rows::of(chat, state, true));
@@ -1094,8 +1097,9 @@ fn render(
                     let workspace = hold.workspace.clone();
                     move |_, _, cx| {
                         let _ = workspace.update(cx, |workspace, cx| {
-                            if let Some(id) =
-                                workspace.session_by_key(&source, cx).map(|chat| chat.id)
+                            if let Some(id) = workspace
+                                .session_by_key(&source, cx)
+                                .map(|chat| chat.session)
                             {
                                 workspace.select_session(id, cx);
                             }
@@ -1577,7 +1581,7 @@ fn asked(
     let caption_size = TextStyle::Caption.painted();
     let button_size = px(caption_size * 2.);
     let copied = text.to_owned();
-    let id = chat.id;
+    let id = chat.session;
     let copy_done = hold.state.copy_feedback.contains_key(&first);
     let timestamp = chat
         .sent_at
@@ -1630,7 +1634,7 @@ fn asked(
                         .gap(px(caption_size * 0.2))
                         .children(rewind.map(|rewind| {
                             let edit_group =
-                                SharedString::from(format!("edit-message-{id}-{first}"));
+                                SharedString::from(format!("edit-message-{}-{first}", id.id));
                             div()
                                 .id(("edit-user-message", first))
                                 .group(edit_group.clone())
@@ -1655,7 +1659,7 @@ fn asked(
                         }))
                         .child({
                             let link_group =
-                                SharedString::from(format!("link-message-{id}-{first}"));
+                                SharedString::from(format!("link-message-{}-{first}", id.id));
                             let turn = turn + 1;
                             div()
                                 .id(("link-user-message", first))

@@ -1,4 +1,4 @@
-use crate::model::host::Host;
+use crate::model::{host::Host, project::Machine};
 use artifact::table::{
     Home, Table as Record,
     rows::{Continuation, Edit, Page, Revision},
@@ -29,6 +29,8 @@ pub struct Table {
     pub record: Record,
     /// The record as last adopted.
     adopted: Record,
+    /// The machine of its project.
+    pub machine: Machine,
     /// The project's path, as the runtime's `tables` calls name it.
     pub project: PathBuf,
     pub sort: Option<Sort>,
@@ -64,10 +66,11 @@ pub struct Table {
 }
 
 impl Table {
-    pub fn new(record: Record, project: PathBuf) -> Self {
+    pub fn new(record: Record, machine: Machine, project: PathBuf) -> Self {
         Self {
             adopted: record.clone(),
             record,
+            machine,
             project,
             sort: None,
             window: None,
@@ -167,7 +170,7 @@ impl Table {
         let home = Home::Project(self.project.clone());
         let table = self.record.key.clone();
         let sort = self.sort.clone();
-        Host::ask(cx, move |ticket| match read {
+        Host::ask(cx, self.machine, move |ticket| match read {
             Read::Page { offset, limit } => tables::Request::read_page {
                 home,
                 table,

@@ -3,7 +3,9 @@
 use crate::{
     model::{
         host::{Answered as _, Host},
-        session::ChatSession,
+        machines,
+        project::Machine,
+        session::{ChatSession, SessionId},
         workspace::{AgentChoice, Member, Showing, Workspace},
     },
     view::{
@@ -279,7 +281,7 @@ impl Cydonia {
 
     fn submit(
         &mut self,
-        id: u64,
+        id: SessionId,
         text: String,
         attachments: Vec<crate::model::media::Attachment>,
         cx: &mut Context<Self>,
@@ -300,7 +302,7 @@ impl Cydonia {
     /// and an article card's alike.
     pub(crate) fn composer_event(
         &mut self,
-        session: Option<u64>,
+        session: Option<SessionId>,
         event: &composer::ComposerEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -324,7 +326,8 @@ impl Cydonia {
                         self.submit(id, text.clone(), attachments.clone(), cx)
                     }
                     ComposerEvent::Cancel => {
-                        Host::call(cx, sessions::Request::cancel { session: id }).detach()
+                        Host::call(cx, id.machine, sessions::Request::cancel { session: id.id })
+                            .detach()
                     }
                     ComposerEvent::Reconnect => self
                         .workspace
@@ -805,7 +808,7 @@ pub(crate) fn composer_agents(workspace: &Workspace) -> Vec<composer::Agent> {
 /// What a composer shows of the session it is pointed at, read out of the
 /// workspace before any composer is written.
 pub(crate) struct Pointing {
-    session: Option<u64>,
+    session: Option<SessionId>,
     draft: String,
     placeholder: String,
     commands: Vec<Command>,
@@ -831,7 +834,7 @@ impl Pointing {
         // a session read back off disk shows none until it reconnects.
         let live = chat.filter(|chat| chat.live());
         Self {
-            session: chat.map(|chat| chat.id),
+            session: chat.map(|chat| chat.session),
             draft: chat.map(|chat| chat.draft.clone()).unwrap_or_default(),
             placeholder: chat.map_or_else(
                 || "message the agent…".to_owned(),
@@ -848,14 +851,26 @@ impl Pointing {
                     _ => None,
                 })
             }),
-            activity: chat.and_then(composer::Activity::of),
+            activity: chat.and_then(|chat| {
+                let unreached = match chat.session.machine {
+                    Machine::Saved(id) if !chat.reached => Some(
+                        machines::of(cx)
+                            .and_then(|machines| machines.read(cx).name(id))
+                            .unwrap_or_else(|| "The machine".to_owned()),
+                    ),
+                    _ => None,
+                };
+                composer::Activity::of(chat, unreached)
+            }),
             agents: agents.to_vec(),
             current: chat.and_then(|chat| {
                 agents
                     .iter()
                     .position(|agent| agent.name == chat.entry.name)
             }),
-            switches: chat.map_or_else(Vec::new, |chat| Switch::of(&Host::offering(cx, chat.id))),
+            switches: chat.map_or_else(Vec::new, |chat| {
+                Switch::of(&Host::offering(cx, chat.session))
+            }),
             usage: live.and_then(|chat| chat.usage),
         }
     }
@@ -968,16 +983,16 @@ impl Cydonia {
     /// row.
     fn launch_rows(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<(Item, menu::Act)> {
         let workspace = self.workspace.read(cx);
-        let home = workspace
-            .active_project()
-            .map(|project| project.path.as_path());
-        new::offered(workspace, home)
+        let active = workspace.active_project();
+        let machine = active.map_or(Machine::Local, |project| project.machine);
+        let home = active.map(|project| project.path.as_path());
+        new::offered(workspace, machine, home, cx)
             .agents
             .into_iter()
             .map(|(id, name, icon)| {
                 menu::row::<Self>(
                     Item::action(name).with_icon(icon),
-                    move |this, window, cx| this.new_session_as(&id, None, window, cx),
+                    move |this, window, cx| this.new_session_as(machine, &id, None, window, cx),
                 )
             })
             .collect()
@@ -996,11 +1011,10 @@ impl Cydonia {
             .get(ix)
             .map(|project| project.path.shown())
             .unwrap_or_default();
-        let home = workspace
-            .projects
-            .get(ix)
-            .map(|project| project.path.as_path());
-        let offered = new::offered(workspace, home);
+        let open = workspace.projects.get(ix);
+        let machine = open.map_or(Machine::Local, |project| project.machine);
+        let home = open.map(|project| project.path.as_path());
+        let offered = new::offered(workspace, machine, home, cx);
         let mut rows: Vec<AnyElement> = Vec::new();
         // One row, and a panel of agents under it once there is a choice to
         // make: a bare "New session" opens on whichever agent is first, and
@@ -1142,7 +1156,7 @@ impl Cydonia {
     /// Every pane's view of session `id`.
     pub(crate) fn session_views(
         &self,
-        id: u64,
+        id: SessionId,
         cx: &App,
     ) -> Vec<gpui::Entity<transcript::SessionView>> {
         self.leaves
@@ -1154,7 +1168,12 @@ impl Cydonia {
     }
 
     /// Scroll the focused pane's view of session `id` to turn `turn`, from 0.
-    pub(crate) fn reveal_session_turn(&mut self, id: u64, turn: usize, cx: &mut Context<Self>) {
+    pub(crate) fn reveal_session_turn(
+        &mut self,
+        id: SessionId,
+        turn: usize,
+        cx: &mut Context<Self>,
+    ) {
         self.sync_items(cx);
         if let Some(view) = self
             .session_view_of(self.focused_entry(cx).as_ref(), cx)
@@ -1176,7 +1195,7 @@ impl Cydonia {
     /// [`Tab::queue`].
     pub(crate) fn queue(
         &mut self,
-        id: u64,
+        id: SessionId,
         on: Option<&Member>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1191,7 +1210,7 @@ impl Cydonia {
     /// config option like the model.
     fn switch(
         &mut self,
-        session: u64,
+        session: SessionId,
         id: &SwitchId,
         value: &SharedString,
         cx: &mut Context<Self>,

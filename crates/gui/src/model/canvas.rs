@@ -1,7 +1,10 @@
 //! A canvas the window shows: the runtime's record of it, and the document
 //! its panes edit. Every write is a `protocol::canvases` call on the runtime.
 
-use crate::model::host::{Answered as _, Host};
+use crate::model::{
+    host::{Answered as _, Host},
+    project::Machine,
+};
 use artifact::{
     canvas::{Canvas as Record, Edit},
     error::Error,
@@ -18,13 +21,15 @@ pub struct Canvas {
     pub record: Record,
     pub document: Entity<Document>,
     pub error: Option<String>,
+    /// The machine of its project.
+    machine: Machine,
     /// The directory of its project, as the runtime holds it open.
     project: PathBuf,
     _changed: Subscription,
 }
 
 impl Canvas {
-    pub fn new(record: Record, project: PathBuf, cx: &mut Context<Self>) -> Self {
+    pub fn new(record: Record, machine: Machine, project: PathBuf, cx: &mut Context<Self>) -> Self {
         let document = cx.new(|_| Document::new(record.document.clone()));
         let changed = cx.subscribe(&document, |this, _, event: &DocumentEvent, cx| {
             if matches!(event.change, DocumentChange::Edited(_)) {
@@ -35,6 +40,7 @@ impl Canvas {
             record,
             document,
             error: None,
+            machine,
             project,
             _changed: changed,
         }
@@ -51,7 +57,7 @@ impl Canvas {
             document: current,
             version: self.record.version.clone().unwrap_or_default(),
         };
-        Host::call(cx, save)
+        Host::call(cx, self.machine, save)
             .answered(self, cx, |this, saved, cx| {
                 match saved {
                     canvases::Response::save(Ok(held)) => {
@@ -86,7 +92,7 @@ impl Canvas {
             markdown: node.text.clone().unwrap_or_default(),
         };
         let project = project.to_owned();
-        let created = Host::call(cx, create);
+        let created = Host::call(cx, self.machine, create);
         cx.spawn(async move |this, cx| {
             let closed = |_| "the canvas has closed".to_owned();
             let article = match created.await {
@@ -108,7 +114,7 @@ impl Canvas {
                         },
                         version: this.record.version.clone().unwrap_or_default(),
                     };
-                    Host::call(cx, edit)
+                    Host::call(cx, this.machine, edit)
                 })
                 .map_err(closed)?
                 .await;
@@ -127,7 +133,7 @@ impl Canvas {
                         project: this.project.clone(),
                         article: article.id.clone(),
                     };
-                    Host::call(cx, remove).detach();
+                    Host::call(cx, this.machine, remove).detach();
                     Err(match edited {
                         canvases::Response::edit(Err(error)) => error,
                         _ => "the canvas was not edited".to_owned(),
@@ -175,7 +181,7 @@ impl Canvas {
             project: self.project.clone(),
             canvas: self.record.id.clone(),
         };
-        Host::call(cx, read)
+        Host::call(cx, self.machine, read)
     }
 
     /// Drop what is here for the canvas as the runtime holds it.

@@ -4,6 +4,7 @@
 use crate::{
     model::{
         host::{Answered as _, Host},
+        project::Machine,
         session::{ChatSession, SessionId},
         settings::Settings,
         state::State,
@@ -17,7 +18,7 @@ use crate::{
             terminal::TerminalPanel,
         },
         design::preview,
-        kit::{menu::Menu, watch::Watch},
+        kit::{menu::Menu, new, watch::Watch},
         pane::{Pane, Tab},
         settings,
         sidebar::{Row, Sidebar},
@@ -452,7 +453,7 @@ pub fn on_notification(cx: &mut App) {
                 continue;
             };
             let _ = window.update(cx, |root, window, cx| {
-                root.select_session(id, Opening::Preview, window, cx)
+                root.select_session(SessionId::local(id), Opening::Preview, window, cx)
             });
         }
     });
@@ -549,7 +550,7 @@ pub struct Cydonia {
     /// The composer each session drawn in a drawer types into, by the
     /// session's id — see [`Cydonia::session_transcript`].
     pub(crate) session_cards:
-        std::collections::HashMap<u64, Entity<crate::view::component::composer::Composer>>,
+        std::collections::HashMap<SessionId, Entity<crate::view::component::composer::Composer>>,
     /// The thread each article's composer opens, by the article's file — see
     /// [`crate::view::article::thread`].
     pub(crate) threads: std::collections::HashMap<
@@ -1277,7 +1278,7 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.new_session_as(&action.identity, None, window, cx);
+        self.new_session_as(Machine::Local, &action.identity, None, window, cx);
     }
 
     /// Show the current session of the identity with this id, as its own row
@@ -1291,13 +1292,15 @@ impl Cydonia {
     ) {
         match self.workspace.read(cx).current_session(identity, cx) {
             Some(id) => self.select_session(id, Opening::Preview, window, cx),
-            None => self.new_session_as(identity, None, window, cx),
+            None => self.new_session_as(Machine::Local, identity, None, window, cx),
         }
     }
 
-    /// Start a session as the identity with this id, and show it.
+    /// Start a session as the identity with this id on `machine`, and show
+    /// it once it is made.
     pub(crate) fn new_session_as(
         &mut self,
+        machine: Machine,
         identity: &str,
         mode: Option<Mode>,
         window: &mut Window,
@@ -1305,7 +1308,7 @@ impl Cydonia {
     ) {
         self.workspace
             .update(cx, |workspace, cx| {
-                workspace.new_session_as(identity, None, mode, true, cx)
+                workspace.new_session_as(machine, identity, None, mode, true, cx)
             })
             .answered_in(self, window, cx, |this, id, window, cx| {
                 if let Some(id) = id {
@@ -1336,12 +1339,25 @@ impl Cydonia {
             self.new_session_in(&focused, &identity, window, cx);
             return;
         }
+        // A project on another machine starts a session as one of its agents.
+        if let Some(open) = workspace
+            .active_project()
+            .filter(|open| open.machine != Machine::Local)
+        {
+            let machine = open.machine;
+            let offered = new::offered(workspace, machine, Some(&open.path), cx);
+            if let Some((identity, ..)) = offered.agents.first() {
+                let identity = identity.to_string();
+                self.new_session_as(machine, &identity, None, window, cx);
+            }
+            return;
+        }
         let identity = workspace
             .session_identity(cx)
             .map(|identity| identity.id.clone());
         let installed = !workspace.settings.agents.is_empty();
         match identity {
-            Some(identity) => self.new_session_as(&identity, None, window, cx),
+            Some(identity) => self.new_session_as(Machine::Local, &identity, None, window, cx),
             None if installed => {
                 let new = EditAgent {
                     id: None,
@@ -1440,7 +1456,7 @@ impl Cydonia {
     /// a message leaves the focus where it was.
     pub(crate) fn select_session(
         &mut self,
-        id: u64,
+        id: SessionId,
         opening: Opening,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1448,7 +1464,7 @@ impl Cydonia {
         let member = self.workspace.update(cx, |workspace, cx| {
             workspace.select_session(id, cx);
             workspace.mint_record(id, cx).detach();
-            workspace.member_of_session(SessionId::local(id), cx)
+            workspace.member_of_session(id, cx)
         });
         let Some(member) = member else {
             return;
@@ -1462,7 +1478,7 @@ impl Cydonia {
     /// Put the caret in the composer of session `id`, where it can be sent to.
     pub(crate) fn focus_composer_of(
         &mut self,
-        id: u64,
+        id: SessionId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

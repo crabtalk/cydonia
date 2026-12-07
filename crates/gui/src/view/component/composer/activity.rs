@@ -23,11 +23,15 @@ pub struct Activity {
     permission: Option<String>,
     disconnected: bool,
     reconnectable: bool,
+    /// The name of the session's machine, while it is not connected.
+    unreached: Option<String>,
 }
 
 impl Activity {
-    pub fn of(chat: &ChatSession) -> Option<Self> {
-        let disconnected = matches!(chat.connection, Connection::Lost);
+    /// What `chat` is doing; `unreached` names its machine while it is not
+    /// connected.
+    pub fn of(chat: &ChatSession, unreached: Option<String>) -> Option<Self> {
+        let disconnected = matches!(chat.connection, Connection::Lost) || unreached.is_some();
         let connecting = matches!(chat.connection, Connection::Connecting);
         if !chat.streaming && !connecting && !disconnected && chat.permission.is_none() {
             return None;
@@ -84,7 +88,8 @@ impl Activity {
                 .collect(),
             permission,
             disconnected,
-            reconnectable: disconnected && chat.resumable(),
+            reconnectable: disconnected && unreached.is_none() && chat.resumable(),
+            unreached,
         })
     }
 }
@@ -177,7 +182,10 @@ impl Composer {
                                     |label| label.child(format!("{}…", activity.word)),
                                 )
                                 .when(activity.disconnected, |label| {
-                                    label.child("Connection lost")
+                                    label.child(match &activity.unreached {
+                                        Some(machine) => format!("{machine} is not connected"),
+                                        None => "Connection lost".to_owned(),
+                                    })
                                 })
                                 .when(
                                     !activity.disconnected && activity.permission.is_some(),

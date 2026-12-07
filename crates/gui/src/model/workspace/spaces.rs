@@ -31,7 +31,7 @@ pub type Space = space::Space<ProjectId>;
 /// one project, by the id it has there.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Showing {
-    Session(u64),
+    Session(SessionId),
     /// A board's id.
     Board(String),
     /// An article's id.
@@ -590,7 +590,7 @@ impl Workspace {
             return self.filed_member(project, showing).map(Member::from);
         };
         let open = self.projects.get(project)?;
-        let record = open.session(id, cx)?.navigation_key()?.into_owned();
+        let record = open.session(id.id, cx)?.navigation_key()?.into_owned();
         Some(Member::new(open.id, Kind::Session, record))
     }
 
@@ -682,7 +682,7 @@ impl Workspace {
 
     /// The session one pane is showing, the way [`Self::board_of`] answers
     /// for a board.
-    pub fn session_id_of(&self, member: Option<&Member>, cx: &App) -> Option<u64> {
+    pub fn session_id_of(&self, member: Option<&Member>, cx: &App) -> Option<SessionId> {
         let Some(member) = member else {
             return self.active_id();
         };
@@ -722,7 +722,7 @@ impl Workspace {
             return;
         };
         match &showing {
-            Showing::Session(id) => open.active = Some(*id),
+            Showing::Session(id) => open.active = Some(id.id),
             Showing::Board(id) => {
                 if drawable {
                     open.board = open.board_ix(id);

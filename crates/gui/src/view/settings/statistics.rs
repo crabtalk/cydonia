@@ -5,6 +5,7 @@ use crate::{
     model::{
         host::Host,
         prices::{self, Prices},
+        project::Machine,
         statistics::{Activity, RANGES, Summary},
     },
     view::{
@@ -130,7 +131,7 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> impl Future<Output = Option<Usage>> + use<> {
         let days = self.statistics.days;
-        let answer = Host::ask(cx, move |ticket| projects::Request::usage {
+        let answer = Host::ask(cx, Machine::Local, move |ticket| projects::Request::usage {
             days,
             refresh,
             ticket,

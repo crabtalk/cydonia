@@ -13,9 +13,12 @@
 //! files and web pages.
 
 use crate::{
-    model::workspace::{
-        Opening, Showing, Workspace,
-        references::{Part, Passage},
+    model::{
+        session::SessionId,
+        workspace::{
+            Opening, Showing, Workspace,
+            references::{Part, Passage},
+        },
     },
     view::{
         component::{
@@ -789,7 +792,7 @@ impl Cydonia {
 
     /// A session's name, its agent and whether it is working, and the button
     /// that opens it in a pane.
-    fn session_header(&self, id: u64, number: &Number, cx: &mut Context<Self>) -> AnyElement {
+    fn session_header(&self, id: SessionId, number: &Number, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::of(cx).clone();
         let (title, agent, streaming) = self
             .workspace
@@ -823,7 +826,7 @@ impl Cydonia {
     /// [`TRANSCRIPT_HEIGHT`].
     fn session_whole(
         &mut self,
-        id: u64,
+        id: SessionId,
         number: &Number,
         height: Option<u32>,
         window: &mut Window,
@@ -894,7 +897,7 @@ impl Cydonia {
     /// scrolls past [`TRANSCRIPT_HEIGHT`].
     fn session_excerpt(
         &mut self,
-        id: u64,
+        id: SessionId,
         number: &Number,
         turns: Span,
         height: Option<u32>,
@@ -968,7 +971,7 @@ impl Cydonia {
     /// where one is given and fills the box it is put in where none is.
     pub(crate) fn excerpt_body(
         &mut self,
-        id: u64,
+        id: SessionId,
         turns: Span,
         max_height: Option<gpui::Pixels>,
         window: &mut Window,
@@ -1007,7 +1010,7 @@ impl Cydonia {
     /// across frames by where they are drawn.
     pub(crate) fn session_excerpt_view(
         &mut self,
-        id: u64,
+        id: SessionId,
         from: usize,
         to: usize,
         window: &mut Window,
@@ -1040,7 +1043,7 @@ impl Cydonia {
     /// the card is drawn and synced by [`Cydonia::sync_composer`] after.
     fn session_composer(
         &mut self,
-        id: u64,
+        id: SessionId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Entity<Composer> {

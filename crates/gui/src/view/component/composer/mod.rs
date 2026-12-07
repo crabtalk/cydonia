@@ -7,7 +7,7 @@ pub use activity::Activity;
 
 use super::image_preview::{self, disc};
 use crate::{
-    model::{media::Attachment, settings::PanelTabs},
+    model::{media::Attachment, session::SessionId, settings::PanelTabs},
     view::{
         kit::{
             link::mention,
@@ -131,7 +131,7 @@ type Emit = fn() -> ComposerEvent;
 
 #[derive(Clone)]
 pub enum ComposerEvent {
-    Draft(u64, String),
+    Draft(SessionId, String),
     /// The message, and the pictures going with it.
     Submit(String, Vec<Attachment>),
     Cancel,
@@ -253,9 +253,9 @@ fn ruled_off(row: gpui::Div, theme: &Theme, right_inset: f32) -> gpui::Div {
 
 pub struct Composer {
     field: Entity<TextField>,
-    session: Option<u64>,
+    session: Option<SessionId>,
     local_draft: String,
-    saved_attachments: HashMap<Option<u64>, Vec<Attachment>>,
+    saved_attachments: HashMap<Option<SessionId>, Vec<Attachment>>,
     /// Pictures pasted or dropped, sent with the next message.
     attachments: Vec<Attachment>,
     /// Which of them is open in the lightbox.
@@ -377,11 +377,11 @@ impl Composer {
         }
     }
 
-    pub fn session(&self) -> Option<u64> {
+    pub fn session(&self) -> Option<SessionId> {
         self.session
     }
 
-    pub fn set_session(&mut self, id: Option<u64>, draft: &str, cx: &mut Context<Self>) {
+    pub fn set_session(&mut self, id: Option<SessionId>, draft: &str, cx: &mut Context<Self>) {
         if self.session == id {
             return;
         }

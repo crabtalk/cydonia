@@ -3,7 +3,7 @@
 //! panes' find bars until the sidebar's clear button is pressed.
 
 use crate::{
-    model::{host::Host, workspace::Workspace},
+    model::{host::Host, project::Machine, workspace::Workspace},
     view::{kit::entry_search::Hit, sidebar::Row},
 };
 use artifact::{kind::Kind, search::Query};
@@ -127,7 +127,7 @@ impl Search {
 /// them. Nothing where the runtime does not answer.
 pub(crate) fn ask(query: &Query, cx: &mut App) -> impl Future<Output = Vec<Found>> + use<> {
     let text = query.text().to_owned();
-    let answer = Host::ask(cx, |ticket| projects::Request::search {
+    let answer = Host::ask(cx, Machine::Local, |ticket| projects::Request::search {
         query: text,
         ticket,
     });

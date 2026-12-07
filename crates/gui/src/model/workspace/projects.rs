@@ -6,9 +6,10 @@
 //! `use super::*`: these methods work on the same struct and reach the same
 //! names as the rest of it.
 use super::*;
-use crate::model::{host::Host, project::HeldSession, session::SessionId};
 use artifact::kind::Kind;
-use protocol::{project, projects, sessions, terminals};
+use cupola::client::host::HostId;
+use cydonia_server::remote::Snapshot;
+use protocol::{article, board, canvas, design, project, projects, sessions, terminals};
 use runtime::{
     answer::{Answer, Response},
     welcome,
@@ -58,14 +59,24 @@ impl Workspace {
     /// Whatever sessions it has on disk come back with it, and no more than
     /// that: a session is opened where one is asked for.
     pub fn open_project(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let id = self.ids.intern(Machine::Local, &path);
-        if self.project_ix(id).is_none() {
-            self.call(projects::Request::open_project { path }, cx)
-                .detach();
-        }
+        self.open_project_on(Machine::Local, path, cx);
+    }
+
+    /// [`Self::open_project`] on `machine`. A project on a connected machine
+    /// is brought forward once its machine says it opened.
+    pub fn open_project_on(&mut self, machine: Machine, path: PathBuf, cx: &mut Context<Self>) {
+        let id = self.ids.intern(machine, &path);
         if let Some(ix) = self.project_ix(id) {
             self.select_project(ix, cx);
+            return;
         }
+        self.call(machine, projects::Request::open_project { path }, cx)
+            .answered(self, cx, move |this, _, cx| {
+                if let Some(ix) = this.project_ix(id) {
+                    this.select_project(ix, cx);
+                }
+            })
+            .detach();
     }
 
     /// Open the welcome project at `welcome`, where there is one, and the
@@ -77,52 +88,144 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if let Some(path) = welcome {
-            Host::call(cx, projects::Request::open_welcome { path }).detach();
+            Host::call(cx, Machine::Local, projects::Request::open_welcome { path }).detach();
         }
         for path in paths {
-            Host::call(cx, projects::Request::open_project { path }).detach();
+            Host::call(cx, Machine::Local, projects::Request::open_project { path }).detach();
         }
         self.take_events(cx);
     }
 
-    /// Make call `request` on the machine, then apply the events it, and
-    /// every call before it, made.
-    pub(crate) fn call<R: Answer>(
+    /// Make call `request` on `machine`, then apply the events it, and
+    /// every call before it, made: on this machine at once, on a connected
+    /// one as they arrive.
+    pub(crate) fn call<R: Answer + 'static>(
         &mut self,
+        machine: Machine,
         request: R,
         cx: &mut Context<Self>,
     ) -> Task<Response<R>> {
-        let answer = Host::call(cx, request);
+        let answer = Host::call(cx, machine, request);
         self.take_events(cx);
         answer
     }
 
-    /// Apply the projects', tables', articles', boards', canvases' and
-    /// designs' events and the sends the machine made since the last take.
+    /// Apply the connected machines' snapshots, then the projects', tables',
+    /// articles', boards', canvases' and designs' events and the sends every
+    /// machine made since the last take.
     pub(crate) fn take_events(&mut self, cx: &mut Context<Self>) {
         Host::flush(cx);
-        for event in Host::take_projects(cx) {
-            self.apply_project(event, cx);
+        for (id, snapshot) in Host::take_snapshots(cx) {
+            self.apply_snapshot(id, *snapshot, cx);
         }
-        for event in Host::take_tables(cx) {
-            self.apply_table(event, cx);
+        for (machine, event) in Host::take_projects(cx) {
+            self.apply_project(machine, event, cx);
         }
-        for event in Host::take_articles(cx) {
-            self.apply_article(event, cx);
+        for (machine, event) in Host::take_tables(cx) {
+            self.apply_table(machine, event, cx);
         }
-        for event in Host::take_boards(cx) {
-            self.apply_board(event, cx);
+        for (machine, event) in Host::take_articles(cx) {
+            self.apply_article(machine, event, cx);
         }
-        for event in Host::take_canvases(cx) {
-            self.apply_canvas(event, cx);
+        for (machine, event) in Host::take_boards(cx) {
+            self.apply_board(machine, event, cx);
         }
-        for event in Host::take_designs(cx) {
-            self.apply_design(event, cx);
+        for (machine, event) in Host::take_canvases(cx) {
+            self.apply_canvas(machine, event, cx);
+        }
+        for (machine, event) in Host::take_designs(cx) {
+            self.apply_design(machine, event, cx);
         }
         for (id, content) in Host::take_sent(cx) {
             self.sent(id, &content, cx);
         }
+        for id in Host::take_released(cx) {
+            self.drop_session(id, cx);
+        }
+        for id in Host::take_dropped(cx) {
+            let machine = Machine::Saved(id);
+            for ix in (0..self.projects.len()).rev() {
+                if self.projects[ix].machine == machine {
+                    self.drop_project(ix, cx);
+                }
+            }
+        }
+        if Host::take_reach_changed(cx) {
+            cx.notify();
+        }
         self.land_on_welcome(cx);
+    }
+
+    /// Take machine `id` as `snapshot` holds it, in place of all held of it
+    /// before: its projects, and their sessions, articles, boards, canvases,
+    /// designs and tables.
+    fn apply_snapshot(&mut self, id: HostId, snapshot: Snapshot, cx: &mut Context<Self>) {
+        let machine = Machine::Saved(id);
+        let open: Vec<ProjectId> = snapshot
+            .projects
+            .iter()
+            .map(|project| self.ids.intern(machine, &project.path))
+            .collect();
+        let gone: Vec<usize> = (0..self.projects.len())
+            .rev()
+            .filter(|ix| {
+                self.projects[*ix].machine == machine && !open.contains(&self.projects[*ix].id)
+            })
+            .collect();
+        for ix in gone {
+            self.drop_project(ix, cx);
+        }
+        for project in snapshot.projects {
+            self.apply_project(machine, project::Event::Opened(project), cx);
+        }
+        let held = Host::sessions_of(cx, id);
+        for ix in 0..self.projects.len() {
+            if self.projects[ix].machine != machine {
+                continue;
+            }
+            let path = self.projects[ix].path.clone();
+            self.projects[ix]
+                .sessions
+                .retain(|session| held.iter().any(|(id, _)| *id == session.id.id));
+            for (session, _) in held.iter().filter(|(_, cwd)| *cwd == path) {
+                self.hold_session(
+                    ix,
+                    SessionId {
+                        machine,
+                        id: *session,
+                    },
+                    cx,
+                );
+            }
+            let project = self.projects[ix].id;
+            self.reload_tables(project, cx).detach();
+        }
+        for shelf in snapshot.articles {
+            self.apply_article(machine, article::Event::Listed(shelf), cx);
+        }
+        for shelf in snapshot.boards {
+            self.apply_board(machine, board::Event::Listed(shelf), cx);
+        }
+        for shelf in snapshot.canvases {
+            self.apply_canvas(machine, canvas::Event::Listed(shelf), cx);
+        }
+        for shelf in snapshot.designs {
+            self.apply_design(machine, design::Event::Listed(shelf), cx);
+        }
+        cx.notify();
+    }
+
+    /// Let go of `session`, which its machine no longer holds.
+    fn drop_session(&mut self, session: SessionId, cx: &mut Context<Self>) {
+        let Some(ix) = self.project_of(session) else {
+            return;
+        };
+        let project = &mut self.projects[ix];
+        project.sessions.retain(|held| held.id != session);
+        if project.active == Some(session.id) {
+            project.active = None;
+        }
+        cx.notify();
     }
 
     /// Open the welcome project's landing article in a tab of its own, once
@@ -147,40 +250,40 @@ impl Workspace {
         self.select_project(ix, cx);
     }
 
-    fn apply_project(&mut self, event: project::Event, cx: &mut Context<Self>) {
+    fn apply_project(&mut self, machine: Machine, event: project::Event, cx: &mut Context<Self>) {
         match event {
             project::Event::Opened(project) => {
-                let id = self.ids.intern(Machine::Local, &project.path);
+                let id = self.ids.intern(machine, &project.path);
                 if self.project_ix(id).is_some() {
                     return;
                 }
-                self.projects.push(Project::new(id, project));
+                self.projects.push(Project::new(id, machine, project));
                 self.reload_tables(id, cx).detach();
                 cx.notify();
             }
             project::Event::Closed(path) => {
-                let id = self.ids.intern(Machine::Local, &path);
+                let id = self.ids.intern(machine, &path);
                 if let Some(ix) = self.project_ix(id) {
                     self.drop_project(ix, cx);
                 }
             }
-            project::Event::Relabelled(relabel) => self.write_relabel(&relabel, cx),
+            project::Event::Relabelled(relabel) => self.write_relabel(machine, &relabel, cx),
             project::Event::SessionHeld { project, session } => {
-                let project = self.ids.intern(Machine::Local, &project);
-                if self.session_entity(session).is_some() {
-                    return;
-                }
+                let project = self.ids.intern(machine, &project);
                 let Some(ix) = self.project_ix(project) else {
                     return;
                 };
-                let Some(held) = HeldSession::show(SessionId::local(session), cx) else {
-                    return;
-                };
-                self.projects[ix].sessions.push(held);
-                cx.notify();
+                self.hold_session(
+                    ix,
+                    SessionId {
+                        machine,
+                        id: session,
+                    },
+                    cx,
+                );
             }
             project::Event::Changed { project, paths } => {
-                let project = self.ids.intern(Machine::Local, &project);
+                let project = self.ids.intern(machine, &project);
                 self.reload_changed_project(project, Some(&paths), cx);
             }
             project::Event::Found { .. } | project::Event::Usage { .. } => {}
@@ -257,10 +360,14 @@ impl Workspace {
 
     /// Close the project listed at `ix`.
     pub fn close_project(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let Some(path) = self.projects.get(ix).map(|open| open.path.clone()) else {
+        let Some((machine, path)) = self
+            .projects
+            .get(ix)
+            .map(|open| (open.machine, open.path.clone()))
+        else {
             return;
         };
-        self.call(projects::Request::close_project { path }, cx)
+        self.call(machine, projects::Request::close_project { path }, cx)
             .detach();
     }
 
@@ -313,7 +420,7 @@ impl Workspace {
         match kind {
             Kind::Session => {
                 project.active = match showing {
-                    Some(Showing::Session(id)) => Some(id),
+                    Some(Showing::Session(id)) => Some(id.id),
                     _ => None,
                 };
             }
@@ -341,7 +448,12 @@ impl Workspace {
             .projects
             .get(ix)
             .filter(|_| matches!(kind, Kind::Session))
-            .and_then(|open| open.active);
+            .and_then(|open| {
+                Some(SessionId {
+                    machine: open.machine,
+                    id: open.active?,
+                })
+            });
         if let Some(id) = woken {
             self.wake_session(id, cx);
         }
@@ -408,7 +520,7 @@ impl Workspace {
                         session: held.id.id,
                         saving: held.chat.read(cx).draft_save.is_some(),
                     };
-                    Host::call(cx, request).detach();
+                    Host::call(cx, held.id.machine, request).detach();
                 }
             }
             for (at, article) in project.articles.iter_mut().enumerate() {

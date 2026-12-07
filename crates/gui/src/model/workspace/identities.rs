@@ -1,9 +1,8 @@
 //! The agent identities the workspace holds, and the sessions started as one.
 
 use super::*;
-use crate::model::host::Host;
 use artifact::session::mode::Mode;
-use protocol::{session::State, sessions};
+use protocol::{projects, session::State, sessions};
 use runtime::{Runtime, identity::Store as _};
 
 impl Workspace {
@@ -11,6 +10,22 @@ impl Workspace {
     /// orphaned session's.
     pub fn identity(&self, id: &str) -> Option<&Identity> {
         self.identities.iter().find(|identity| identity.id == id)
+    }
+
+    /// The identity with this id `machine` keeps.
+    pub fn identity_on(
+        &self,
+        machine: Machine,
+        id: &str,
+        cx: &App,
+    ) -> Option<protocol::agent::Identity> {
+        match machine {
+            Machine::Local => self.identity(id).map(Into::into),
+            Machine::Saved(host) => Host::identities(cx, host)
+                .iter()
+                .find(|identity| identity.id == id)
+                .cloned(),
+        }
     }
 
     /// Saved identities first, then unranked identities by name.
@@ -82,44 +97,68 @@ impl Workspace {
             .and_then(|entry| self.agent_icon(&entry.name))
     }
 
-    /// Start a session as the identity with this id, in front of its
-    /// workspace's project, opening the project where it is shut. Nothing
-    /// where the identity is gone, its program is not installed, or sessions
-    /// are off.
+    /// Start a session as the identity with this id on `machine`, in front
+    /// of its workspace's project, opening the project where it is shut, once
+    /// its machine says it opened. Nothing where the identity is gone, its
+    /// program is not installed, or sessions are off.
     pub fn new_session_as(
         &mut self,
+        machine: Machine,
         identity: &str,
         seed: Option<String>,
         explicit: Option<Mode>,
         front: bool,
         cx: &mut Context<Self>,
-    ) -> Task<Option<u64>> {
-        let Some(identity) = self.identity(identity).cloned() else {
+    ) -> Task<Option<SessionId>> {
+        if !self.settings.features.sessions {
             return Task::ready(None);
-        };
-        let Some(entry) =
-            Agent::named(&self.settings.agents, Some(&identity.acp), &identity.acp).cloned()
-        else {
-            return Task::ready(None);
-        };
-        let project = self.ids.intern(Machine::Local, &identity.workspace);
-        if front || self.project_ix(project).is_none() {
-            self.open_project(identity.workspace.clone(), cx);
         }
-        let Some(ix) = self.project_ix(project) else {
+        let workspace = match machine {
+            Machine::Local => self
+                .identity(identity)
+                .map(|identity| identity.workspace.clone()),
+            Machine::Saved(id) => Host::identities(cx, id)
+                .iter()
+                .find(|held| held.id == identity)
+                .map(|identity| identity.workspace.clone()),
+        };
+        let Some(workspace) = workspace else {
             return Task::ready(None);
         };
-        let mode = identity.creation.resolve(explicit);
-        let opening = protocol::session::Opening {
-            entry,
-            cwd: identity.workspace.clone(),
-            mode,
-            preferences: identity.choices.clone(),
-            seed,
-            identity: Some(identity.id.clone()),
-            article: None,
+        let project = self.ids.intern(machine, &workspace);
+        let opened = match self.project_ix(project) {
+            Some(ix) => {
+                if front {
+                    self.select_project(ix, cx);
+                }
+                Task::ready(())
+            }
+            None => {
+                let open = projects::Request::open_project { path: workspace };
+                self.call(machine, open, cx)
+                    .answered(self, cx, |_, _, _| ())
+            }
         };
-        self.start_session(ix, front, opening, cx)
+        let identity = identity.to_owned();
+        opened.answered_then(self, cx, move |this, (), cx| {
+            let Some(ix) = this.project_ix(project) else {
+                return Task::ready(None);
+            };
+            if front {
+                this.select_project(ix, cx);
+            }
+            let open = sessions::Request::open_as {
+                identity,
+                seed,
+                mode: explicit,
+            };
+            Host::call(cx, machine, open).answered(this, cx, move |this, opened, cx| {
+                let sessions::Response::open_as(Ok(id)) = opened else {
+                    return None;
+                };
+                this.hold_opened(project, SessionId { machine, id }, front, cx)
+            })
+        })
     }
 
     /// Keep a new identity. Answers its id; nothing where it could not be
@@ -185,7 +224,7 @@ impl Workspace {
 
     /// Make session `session` the identity's with this id: it is filed as it,
     /// and takes its choices where it runs its program.
-    pub fn give_session(&mut self, session: u64, identity: &str, cx: &mut Context<Self>) {
+    pub fn give_session(&mut self, session: SessionId, identity: &str, cx: &mut Context<Self>) {
         let Some(identity) = self.identity(identity).cloned() else {
             return;
         };
@@ -197,12 +236,15 @@ impl Workspace {
             false => chat.preferences.clone(),
         };
         let adopt = sessions::Request::adopt {
-            session,
+            session: session.id,
             identity: identity.id,
             preferences,
         };
-        Host::call(cx, adopt).detach();
-        Host::call(cx, sessions::Request::flush { session }).detach();
+        Host::call(cx, session.machine, adopt).detach();
+        let flush = sessions::Request::flush {
+            session: session.id,
+        };
+        Host::call(cx, session.machine, flush).detach();
         cx.notify();
     }
 
@@ -226,9 +268,13 @@ impl Workspace {
     }
 
     /// The identity's current session — see [`State::current`].
-    pub fn current_session(&self, id: &str, cx: &App) -> Option<u64> {
+    pub fn current_session(&self, id: &str, cx: &App) -> Option<SessionId> {
         let sessions = self.identity_sessions(id, cx);
-        State::current(sessions.into_iter().map(|chat| &**chat), id).map(|state| state.id)
+        let current = State::current(sessions.iter().map(|chat| &***chat), id)?;
+        sessions
+            .into_iter()
+            .find(|chat| std::ptr::eq(&***chat, current))
+            .map(|chat| chat.session)
     }
 
     /// The title of the identity's current session, where it has one with a
@@ -266,7 +312,11 @@ impl Workspace {
         identity::Shelf::save(identity);
         let identity = identity.clone();
         Host::local(cx, Runtime::reload_agents);
-        for project in &self.projects {
+        for project in self
+            .projects
+            .iter()
+            .filter(|open| open.machine == Machine::Local)
+        {
             for held in &project.sessions {
                 let chat = held.chat.read(cx);
                 if chat.identity.as_deref() == Some(identity.id.as_str())
@@ -277,7 +327,7 @@ impl Workspace {
                         identity: identity.id.clone(),
                         preferences: identity.choices.clone(),
                     };
-                    Host::call(cx, adopt).detach();
+                    Host::call(cx, Machine::Local, adopt).detach();
                 }
             }
         }

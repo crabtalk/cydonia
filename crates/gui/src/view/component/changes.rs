@@ -5,6 +5,7 @@
 use crate::model::{
     git::{Kind, Preview},
     host::Host,
+    project::Machine,
 };
 use bezel::{
     gpui::{
@@ -79,7 +80,10 @@ impl Changes {
         let selected = self.selected.clone();
         let previous = self.preview.clone();
         self.loading = true;
-        let status = Host::ask(cx, move |ticket| files::Request::status { cwd, ticket });
+        let status = Host::ask(cx, Machine::Local, move |ticket| files::Request::status {
+            cwd,
+            ticket,
+        });
         self.load = Some(cx.spawn(async move |this, cx| {
             let Ok(Event::Status { repository, .. }) = status.await else {
                 return;
@@ -104,7 +108,7 @@ impl Changes {
                             let (root, change) = (repo.root.clone(), file.clone());
                             let sources = Preview::highlights(&file.path);
                             let diff = cx.update(|cx| {
-                                Host::ask(cx, move |ticket| files::Request::diff {
+                                Host::ask(cx, Machine::Local, move |ticket| files::Request::diff {
                                     root,
                                     change,
                                     sources,

@@ -81,7 +81,7 @@ pub(crate) struct Tab {
     pub(crate) edge: Edge,
     pub(crate) composer: Entity<Composer>,
     pub(crate) queued_galleries: std::collections::HashMap<
-        (u64, usize, String),
+        (crate::model::session::SessionId, usize, String),
         Entity<crate::view::component::transcript::gallery::Gallery>,
     >,
     /// What the pane's drawer holds, while it is up — see

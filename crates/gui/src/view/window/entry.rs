@@ -4,6 +4,7 @@
 use crate::{
     model::{
         host::Answered as _,
+        project::Machine,
         session::SessionId,
         workspace::{Entry, Member, Opening, Showing},
     },
@@ -67,9 +68,9 @@ impl Cydonia {
             menu::row::<Cydonia>(Item::Separator, |_, _, _| {}),
         ];
         rows.extend(sessions.into_iter().map(|chat| {
-            let (from, to) = (entry.clone(), chat.id);
+            let (from, to) = (entry.clone(), chat.session);
             menu::row::<Cydonia>(
-                Item::action(chat.label()).checked(shown == Some(Showing::Session(chat.id))),
+                Item::action(chat.label()).checked(shown == Some(Showing::Session(chat.session))),
                 move |root, window, cx| root.switch_session(&from, to, window, cx),
             )
         }));
@@ -81,7 +82,7 @@ impl Cydonia {
     pub(crate) fn switch_session(
         &mut self,
         from: &Member,
-        to: u64,
+        to: SessionId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -92,10 +93,7 @@ impl Cydonia {
         minted
             .answered_in(self, window, cx, move |this, record, window, cx| {
                 record?;
-                let member = this
-                    .workspace
-                    .read(cx)
-                    .member_of_session(SessionId::local(to), cx)?;
+                let member = this.workspace.read(cx).member_of_session(to, cx)?;
                 if member != from && this.workspace.read(cx).space_holding(&member).is_some() {
                     this.select_session(to, Opening::Preview, window, cx);
                     return Some(());
@@ -119,10 +117,16 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let machine = self
+            .workspace
+            .read(cx)
+            .showing_of(from, cx)
+            .and_then(|(ix, _)| self.workspace.read(cx).projects.get(ix))
+            .map_or(Machine::Local, |project| project.machine);
         let from = from.clone();
         self.workspace
             .update(cx, |workspace, cx| {
-                workspace.new_session_as(identity, None, None, true, cx)
+                workspace.new_session_as(machine, identity, None, None, true, cx)
             })
             .answered_in(self, window, cx, move |this, id, window, cx| {
                 if let Some(id) = id {
@@ -201,7 +205,7 @@ impl Cydonia {
                 }
             }
             Row::App(id) => self.open_app(id, opening, window, cx),
-            Row::Agent(id) => {
+            Row::Agent(_, id) => {
                 if let Some(session) = workspace.current_session(id, cx) {
                     self.select_session(session, opening, window, cx);
                 }
@@ -377,13 +381,14 @@ impl Cydonia {
         }
         // A session no identity owns, made the first of a new one's.
         if let Some(Showing::Session(id)) = entry.showing()
+            && id.machine == Machine::Local
             && self
                 .workspace
                 .read(cx)
                 .session(*id, cx)
                 .is_some_and(|chat| chat.identity.is_none())
         {
-            let from = *id;
+            let from = id.id;
             held.push(menu::row::<Cydonia>(
                 Item::action("Make agent from this…").with_icon(icons::development::Bot),
                 move |this, window, cx| {
@@ -580,7 +585,7 @@ impl Cydonia {
                 (Row::Entry { .. }, None)
                 | (
                     Row::Group(Group::Project(_))
-                    | Row::Agent(_)
+                    | Row::Agent(..)
                     | Row::Heading(_)
                     | Row::Machine(_),
                     _,

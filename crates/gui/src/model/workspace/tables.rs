@@ -46,8 +46,9 @@ impl Workspace {
             }
             name = format!("{UNTITLED} {n}");
         }
-        let (id, create) = (
+        let (id, machine, create) = (
             project.id,
+            project.machine,
             tables::Request::create_table {
                 home: Home::Project(project.path.clone()),
                 name,
@@ -58,7 +59,7 @@ impl Workspace {
                 }],
             },
         );
-        self.call(create, cx)
+        self.call(machine, create, cx)
             .answered(self, cx, move |this, made, _| {
                 let tables::Response::create_table(Ok(table)) = made else {
                     return None;
@@ -76,7 +77,7 @@ impl Workspace {
         let list = tables::Request::list_tables {
             home: Home::Project(open.path.clone()),
         };
-        Host::call(cx, list).answered(self, cx, move |this, listed, cx| {
+        Host::call(cx, open.machine, list).answered(self, cx, move |this, listed, cx| {
             let tables::Response::list_tables(listed) = listed else {
                 return false;
             };
@@ -113,7 +114,7 @@ impl Workspace {
             home: Home::Project(open.path.clone()),
             table: held.key.clone(),
         };
-        self.call(remove, cx)
+        self.call(open.machine, remove, cx)
             .answered(self, cx, move |_, removed, cx| {
                 if let tables::Response::remove_table(Err(error)) = removed {
                     held.table.update(cx, |table, cx| {
@@ -201,11 +202,12 @@ impl Workspace {
             return;
         };
         let table = source.read(cx);
-        let (home, key) = (
+        let (machine, home, key) = (
+            table.machine,
             Home::Project(table.project.clone()),
             table.record.key.clone(),
         );
-        let answer = Host::ask(cx, move |ticket| tables::Request::write_table {
+        let answer = Host::ask(cx, machine, move |ticket| tables::Request::write_table {
             home,
             table: key,
             write,
@@ -238,7 +240,7 @@ impl Workspace {
                     cx.notify();
                 });
                 if let Some(written) = written {
-                    workspace.apply_table(written, cx);
+                    workspace.apply_table(machine, written, cx);
                 }
                 workspace.wrote(&entry, &result, cx);
                 let _ = reply.send(result);
@@ -284,6 +286,12 @@ impl Workspace {
             return;
         };
         let table = source.read(cx);
+        if table.machine != Machine::Local {
+            cx.emit(ExportFailed {
+                error: "the table is on another machine".to_owned(),
+            });
+            return;
+        }
         let (home, key, sort): (Home, String, Option<Sort>) = (
             Home::Project(table.project.clone()),
             table.record.key.clone(),
@@ -295,15 +303,15 @@ impl Workspace {
             sort,
             to,
         };
-        self.call(export, cx).detach();
+        self.call(Machine::Local, export, cx).detach();
     }
 
     /// Apply what a `tables` call made, or what it asked for arriving.
-    pub(super) fn apply_table(&mut self, event: Event, cx: &mut Context<Self>) {
+    pub(super) fn apply_table(&mut self, machine: Machine, event: Event, cx: &mut Context<Self>) {
         match event {
             Event::Written { home, .. } | Event::Removed { home, .. } => {
                 if let Home::Project(project) = home
-                    && let Some(open) = self.open_at(&project)
+                    && let Some(open) = self.open_at(machine, &project)
                 {
                     let project = self.projects[open].id;
                     self.reload_tables(project, cx).detach();
@@ -319,9 +327,9 @@ impl Workspace {
         }
     }
 
-    /// Where the project at `path` is listed.
-    fn open_at(&mut self, path: &Path) -> Option<usize> {
-        let id = self.ids.intern(Machine::Local, path);
+    /// Where the project at `path` on `machine` is listed.
+    fn open_at(&mut self, machine: Machine, path: &Path) -> Option<usize> {
+        let id = self.ids.intern(machine, path);
         self.project_ix(id)
     }
 }

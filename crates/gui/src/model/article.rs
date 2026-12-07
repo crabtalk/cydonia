@@ -10,6 +10,7 @@ use crate::model::{
     host::{Answered as _, Host},
     language,
     language::Grammars as _,
+    project::Machine,
     workspace::Workspace,
 };
 use artifact::article::{
@@ -57,6 +58,8 @@ pub struct Article {
     pub id: String,
     /// Where its document is. What the app tells articles apart by.
     pub path: PathBuf,
+    /// The machine of the project it is in.
+    machine: Machine,
     /// The directory of the project it is in, as the runtime names it.
     project: PathBuf,
     /// The picture above the document, if it has been given one.
@@ -119,8 +122,8 @@ pub struct Article {
 }
 
 impl Article {
-    /// Article `held` of the project at `project`.
-    pub fn new(project: &Path, held: Held) -> Self {
+    /// Article `held` of the project at `project` on `machine`.
+    pub fn new(machine: Machine, project: &Path, held: Held) -> Self {
         let Properties {
             title,
             archived,
@@ -131,6 +134,7 @@ impl Article {
         Self {
             number: held.number,
             path: layout::content(&layout::dir(project).join(&held.id)),
+            machine,
             project: project.to_path_buf(),
             cover: held.cover.as_ref().and_then(file_url::to_path),
             title,
@@ -207,6 +211,7 @@ impl Article {
         let (project, id) = (self.project.clone(), self.id.clone());
         Host::call(
             cx,
+            self.machine,
             articles::Request::close {
                 project,
                 article: id,
@@ -276,7 +281,7 @@ impl Article {
         }
         self.opening = true;
         let fetch = self.fetch(cx);
-        Host::call(cx, fetch).detach();
+        Host::call(cx, self.machine, fetch).detach();
     }
 
     /// The call asking for the markdown, answered once the writes asked for
@@ -341,6 +346,7 @@ impl Article {
         let (project, article) = (self.project.clone(), self.id.clone());
         Host::call(
             cx,
+            self.machine,
             articles::Request::open {
                 project,
                 article,
@@ -371,6 +377,7 @@ impl Article {
         let (project, article, revision) = (self.project.clone(), self.id.clone(), event.revision);
         let edited = Host::call(
             cx,
+            self.machine,
             articles::Request::edit {
                 project: project.clone(),
                 article: article.clone(),
@@ -378,7 +385,7 @@ impl Article {
                 edits,
             },
         );
-        let held = document.clone();
+        let (held, machine) = (document.clone(), self.machine);
         edited
             .answered_in_app(cx, move |kept, cx| {
                 if matches!(kept, articles::Response::edit(true)) {
@@ -395,7 +402,7 @@ impl Article {
                     markdown,
                     fetched: None,
                 };
-                Host::call(cx, open).detach();
+                Host::call(cx, machine, open).detach();
             })
             .detach();
         self.sent = document.read(cx).source();
@@ -476,6 +483,7 @@ impl Article {
             (self.project.clone(), self.id.clone(), self.comments.clone());
         Host::call(
             cx,
+            self.machine,
             articles::Request::save_comments {
                 project,
                 article,
@@ -634,6 +642,7 @@ impl Article {
         let (project, article) = (self.project.clone(), self.id.clone());
         Host::call(
             cx,
+            self.machine,
             articles::Request::rename {
                 project,
                 article,
@@ -658,6 +667,7 @@ impl Article {
         let (project, article) = (self.project.clone(), self.id.clone());
         Host::call(
             cx,
+            self.machine,
             articles::Request::open {
                 project,
                 article,
@@ -705,7 +715,7 @@ impl Article {
             return &self.sent;
         }
         if self.due.get() {
-            Host::call_soon(cx, self.fetch(cx));
+            Host::call_soon(cx, self.machine, self.fetch(cx));
         }
         self.fetched.as_deref().unwrap_or_default()
     }

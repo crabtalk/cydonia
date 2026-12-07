@@ -1,6 +1,6 @@
 //! Project-root file navigation, read by the runtime.
 
-use crate::model::host::Host;
+use crate::model::{host::Host, project::Machine};
 use bezel::{
     gpui::{
         self, Context, Entity, EventEmitter, Focusable, Render, Subscription, Task,
@@ -84,7 +84,7 @@ impl Files {
         let expanded = self.expanded.iter().cloned().collect();
         let query = self.filter.read(cx).content().to_string();
         self.loading = true;
-        let tree = Host::ask(cx, move |ticket| files::Request::tree {
+        let tree = Host::ask(cx, Machine::Local, move |ticket| files::Request::tree {
             root,
             expanded,
             query,

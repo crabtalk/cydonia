@@ -13,7 +13,6 @@ use crate::{
     agent::{acp, serve},
     articles::{Articles, Written},
     identity::{Shelf, Store as _},
-    preferences,
     settings::{self, File, Listed, Mcp},
     windows::{Answer, Windows},
 };
@@ -324,6 +323,7 @@ impl Runtime {
     /// `settings.toml` lists.
     pub fn reload_agents(&mut self) {
         let identities = Shelf::all();
+        self.outbox.identities = Some(identities.iter().map(Into::into).collect());
         self.listed = settings::agents(Listed::read().agents);
         let agents = identities
             .iter()
@@ -533,7 +533,7 @@ impl Runtime {
                 entry,
                 cwd: identity.workspace,
                 mode: identity.creation.resolve(None),
-                preferences: identity.choices,
+                preferences: Some(identity.choices),
                 seed: Some(seed),
                 identity: Some(identity.id),
                 article: None,
@@ -544,7 +544,7 @@ impl Runtime {
             .cloned()
             .ok_or_else(|| format!("no agent named {agent}"))?;
         let opening = Opening {
-            preferences: preferences::load(&cwd, &entry, None),
+            preferences: None,
             entry,
             cwd: cwd.clone(),
             mode: Mode::Gui,

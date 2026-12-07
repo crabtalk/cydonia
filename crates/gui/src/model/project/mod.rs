@@ -121,10 +121,10 @@ pub struct HeldCanvas {
 }
 
 impl HeldCanvas {
-    pub fn new(record: CanvasRecord, project: PathBuf, cx: &mut App) -> Self {
+    pub fn new(record: CanvasRecord, machine: Machine, project: PathBuf, cx: &mut App) -> Self {
         Self {
             id: record.id.clone(),
-            canvas: cx.new(|cx| Canvas::new(record, project, cx)),
+            canvas: cx.new(|cx| Canvas::new(record, machine, project, cx)),
         }
     }
 }
@@ -140,10 +140,10 @@ pub struct HeldTable {
 }
 
 impl HeldTable {
-    pub fn new(record: TableRecord, project: PathBuf, cx: &mut App) -> Self {
+    pub fn new(record: TableRecord, machine: Machine, project: PathBuf, cx: &mut App) -> Self {
         let mut held = Self {
             key: record.key.clone(),
-            table: cx.new(|_| Table::new(record.clone(), project)),
+            table: cx.new(|_| Table::new(record.clone(), machine, project)),
             sheets: Vec::new(),
         };
         held.adopt_sheets(&record, cx);
@@ -159,7 +159,10 @@ impl HeldTable {
     /// Hold an entity for each sheet of `record` stored under a key of its
     /// own, keeping those already held.
     fn adopt_sheets(&mut self, record: &TableRecord, cx: &mut App) {
-        let project = self.table.read(cx).project.clone();
+        let (machine, project) = {
+            let table = self.table.read(cx);
+            (table.machine, table.project.clone())
+        };
         let mut held = std::mem::take(&mut self.sheets);
         self.sheets = record
             .sheets
@@ -184,7 +187,10 @@ impl HeldTable {
                         table.update(cx, |table, cx| table.adopt(own, cx));
                         (id, table)
                     }
-                    None => (sheet.id, cx.new(|_| Table::new(own, project.clone()))),
+                    None => (
+                        sheet.id,
+                        cx.new(|_| Table::new(own, machine, project.clone())),
+                    ),
                 }
             })
             .collect();
@@ -221,6 +227,8 @@ pub(crate) fn tables_touched(paths: &[PathBuf]) -> bool {
 
 pub struct Project {
     pub id: ProjectId,
+    /// The machine it is on, as its id names it.
+    pub machine: Machine,
     pub path: PathBuf,
     /// What the sidebar and the tabs call it — [`protocol::project::Project`].
     pub name: String,
@@ -246,11 +254,13 @@ pub struct Project {
 }
 
 impl Project {
-    /// The window's hold on `project`, its tables not yet listed.
-    pub fn new(id: ProjectId, project: protocol::project::Project) -> Self {
+    /// The window's hold on `project` on `machine`, its tables not yet
+    /// listed.
+    pub fn new(id: ProjectId, machine: Machine, project: protocol::project::Project) -> Self {
         let protocol::project::Project { path, name } = project;
         Self {
             id,
+            machine,
             boards: Vec::new(),
             articles: Vec::new(),
             canvases: Vec::new(),
@@ -298,8 +308,10 @@ impl Project {
             .map(|entry| entry.id.clone())
             .collect();
         let project = self.path.clone();
+        let machine = self.machine;
         Host::call(
             cx,
+            machine,
             articles::Request::reload {
                 project: project.clone(),
             },
@@ -307,6 +319,7 @@ impl Project {
         .detach();
         Host::call(
             cx,
+            machine,
             canvases::Request::reload {
                 project: project.clone(),
             },
@@ -314,6 +327,7 @@ impl Project {
         .detach();
         Host::call(
             cx,
+            machine,
             designs::Request::reload {
                 project: project.clone(),
                 paths: None,
@@ -323,6 +337,7 @@ impl Project {
         .detach();
         Host::call(
             cx,
+            machine,
             boards::Request::reload {
                 project,
                 boards: None,
@@ -363,7 +378,7 @@ impl Project {
                     held.adopt(record, cx);
                     held
                 }
-                None => HeldTable::new(record, self.path.clone(), cx),
+                None => HeldTable::new(record, self.machine, self.path.clone(), cx),
             })
             .collect();
         self.table = open.and_then(|key| self.table_ix(&key));
@@ -408,7 +423,7 @@ impl Project {
     pub fn stored(&self, kind: Kind, id: &str, cx: &App) -> Option<Showing> {
         let ix = self.stored_ix(kind, id, cx)?;
         Some(match kind {
-            Kind::Session => Showing::Session(self.sessions[ix].chat.read(cx).id),
+            Kind::Session => Showing::Session(self.sessions[ix].id),
             Kind::Board => Showing::Board(self.boards[ix].id.clone()),
             Kind::Article => Showing::Article(self.articles[ix].id.clone()),
             Kind::Table => Showing::Table(self.tables[ix].key.clone()),
@@ -459,7 +474,7 @@ impl Project {
             Kind::Session => {
                 let chat = self.sessions[ix].chat.read(cx);
                 Facts {
-                    showing: Showing::Session(chat.id),
+                    showing: Showing::Session(chat.session),
                     title: chat.title.clone(),
                     label: chat.label(),
                     number: chat.number.clone(),
@@ -601,7 +616,7 @@ impl Project {
     /// Where the entry `showing` names is listed among its kind.
     pub fn ix_of(&self, showing: &Showing) -> Option<usize> {
         match showing {
-            Showing::Session(id) => self.sessions.iter().position(|held| held.id.id == *id),
+            Showing::Session(id) => self.sessions.iter().position(|held| held.id == *id),
             Showing::Board(id) => self.board_ix(id),
             Showing::Article(id) => self.article_ix(id),
             Showing::Table(key) => self.table_ix(key),

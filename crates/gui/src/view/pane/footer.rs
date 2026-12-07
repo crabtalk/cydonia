@@ -7,6 +7,7 @@ use super::Tab;
 use crate::{
     model::{
         host::{Answered as _, Host},
+        session::SessionId,
         workspace::Workspace,
     },
     view::{
@@ -41,11 +42,11 @@ pub(crate) type Press = Rc<dyn Fn(&mut Window, &mut App)>;
 /// permission it is asking for, and a composer.
 pub(crate) struct Band {
     workspace: Entity<Workspace>,
-    session: Option<u64>,
+    session: Option<SessionId>,
 }
 
 impl Band {
-    pub(crate) fn new(workspace: Entity<Workspace>, session: Option<u64>) -> Self {
+    pub(crate) fn new(workspace: Entity<Workspace>, session: Option<SessionId>) -> Self {
         Self { workspace, session }
     }
 
@@ -124,9 +125,11 @@ impl Band {
         let prompt = chat.permission.as_ref()?;
         let (title, options, always_allowed) =
             (prompt.title.clone(), prompt.options.clone(), chat.always);
-        let id = chat.id;
+        let session = chat.session;
+        let id = session.id;
         let painter = Painter::of(cx);
         let workspace = self.workspace.clone();
+        let responding = self.workspace.clone();
         Some(surface::of(
             ("agent-permission", id),
             composer::SURFACE,
@@ -136,19 +139,15 @@ impl Band {
                 // so the session is in it too.
                 let answer = |key: &str, option_id: String, label: &str, style| {
                     let fade = Fade::new(painter, format!("permission-{id}-{key}"));
+                    let responding = responding.clone();
                     theme
                         .button(label.to_owned(), style, Some(fade))
                         .id(SharedString::from(key.to_owned()))
                         .on_click(move |_, _, cx| {
                             let option = option_id.clone();
-                            Host::call(
-                                cx,
-                                sessions::Request::respond_permission {
-                                    session: id,
-                                    option,
-                                },
-                            )
-                            .detach();
+                            responding.update(cx, |workspace, cx| {
+                                workspace.respond_permission(session, option, cx)
+                            });
                         })
                 };
                 let always = workspace.clone();
@@ -179,7 +178,7 @@ impl Band {
                                 )
                                 .on_click(move |_, _, cx| {
                                     always.update(cx, |workspace, cx| {
-                                        workspace.with_session(id, cx, |chat| {
+                                        workspace.with_session(session, cx, |chat| {
                                             chat.toggle_permission_always()
                                         });
                                     });
@@ -282,7 +281,11 @@ impl Tab {
 
     /// The band under session `session`'s transcript, over the pane's own
     /// composer.
-    pub(crate) fn session_footer(&self, session: Option<u64>, cx: &Context<Self>) -> AnyElement {
+    pub(crate) fn session_footer(
+        &self,
+        session: Option<SessionId>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         if session
             .and_then(|id| self.workspace.read(cx).session(id, cx))
             .is_some_and(|chat| chat.mode == Mode::Terminal)
@@ -374,7 +377,7 @@ impl Tab {
 
     /// Session `id`'s transcript, or what stands in for it where there is
     /// nothing to show yet or nowhere to send.
-    pub(crate) fn conversation(&self, id: Option<u64>, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn conversation(&self, id: Option<SessionId>, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::of(cx).clone();
         let workspace = self.workspace.read(cx);
         let Some(chat) = id.and_then(|id| workspace.session(id, cx)) else {
@@ -542,7 +545,7 @@ impl Tab {
 
     fn take_queued(
         &mut self,
-        id: u64,
+        id: SessionId,
         ix: usize,
         expected: &str,
         cx: &mut Context<Self>,
@@ -555,20 +558,17 @@ impl Tab {
         if !queued {
             return Task::ready(None);
         }
-        Host::call(cx, sessions::Request::unqueue { session: id, ix }).answered(
-            self,
-            cx,
-            |_, answer, _| match answer {
-                sessions::Response::unqueue(text) => text,
-                _ => None,
-            },
-        )
+        let unqueue = sessions::Request::unqueue { session: id.id, ix };
+        Host::call(cx, id.machine, unqueue).answered(self, cx, |_, answer, _| match answer {
+            sessions::Response::unqueue(text) => text,
+            _ => None,
+        })
     }
 
     /// Prompts waiting for the current turn, with edit and cancel actions.
     pub(crate) fn queue(
         &mut self,
-        id: u64,
+        id: SessionId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
@@ -641,17 +641,25 @@ impl Tab {
                                         Tooltip::text("Edit queued message", window, cx)
                                     })
                                     .on_click(cx.listener(move |this, _, window, cx| {
-                                        // Back into the composer it was typed
-                                        // in, which is the one under this pane.
-                                        window.focus(&this.composer.focus_handle(cx), cx);
                                         this.take_queued(id, ix, &edit_text, cx)
-                                            .answered(this, cx, |this, text, cx| {
-                                                if let Some(text) = text {
+                                            .answered_in(
+                                                this,
+                                                window,
+                                                cx,
+                                                |this, text, window, cx| {
+                                                    let Some(text) = text else {
+                                                        return;
+                                                    };
                                                     this.composer.update(cx, |composer, cx| {
                                                         composer.restore(text, cx)
                                                     });
-                                                }
-                                            })
+                                                    // Back into the composer it
+                                                    // was typed in, which is the
+                                                    // one under this pane.
+                                                    let focus = this.composer.focus_handle(cx);
+                                                    window.focus(&focus, cx);
+                                                },
+                                            )
                                             .detach();
                                     })),
                             )

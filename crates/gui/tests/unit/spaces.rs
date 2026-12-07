@@ -54,17 +54,21 @@ fn terminal_run_tabs_are_filed_and_go_when_their_process_exits(cx: &mut gpui::Te
         )
         .unwrap();
         workspace.settings.features.sessions = true;
-        workspace.settings.agents.push(protocol::agent::Agent {
-            name: "custom".into(),
-            id: None,
-            command: "".into(),
-            args: Vec::new(),
-            env: Default::default(),
-        });
+        workspace.install_agents(
+            vec![protocol::agent::Agent {
+                name: "custom".into(),
+                id: None,
+                command: "".into(),
+                args: Vec::new(),
+                env: Default::default(),
+            }],
+            cx,
+        );
         let identity_id = identity.id.clone();
         workspace.identities.push(identity);
         let id = workspace
             .new_session_as(
+                crate::model::project::Machine::Local,
                 &identity_id,
                 None,
                 Some(artifact::session::mode::Mode::Terminal),
@@ -80,9 +84,7 @@ fn terminal_run_tabs_are_filed_and_go_when_their_process_exits(cx: &mut gpui::Te
             .now_or_never()
             .flatten()
             .expect("filed when it opens");
-        let member = workspace
-            .member_of_session(SessionId::local(id), cx)
-            .unwrap();
+        let member = workspace.member_of_session(id, cx).unwrap();
         assert_eq!(
             workspace.showing_of(&member, cx),
             Some((0, Showing::Session(id)))
@@ -221,7 +223,11 @@ fn a_path_and_a_session_id_on_two_machines_are_two(cx: &mut gpui::TestAppContext
         let mut remote = resting_session(&path, cx);
         remote.id = SessionId { machine: saved, id };
         workspace.projects[0].sessions.push(local);
-        let mut project = Project::new(there, protocol::project::Project::new(path.clone()));
+        let mut project = Project::new(
+            there,
+            crate::model::project::Machine::Local,
+            protocol::project::Project::new(path.clone()),
+        );
         project.sessions.push(remote);
         workspace.projects.push(project);
 
@@ -561,13 +567,13 @@ fn sending_into_a_pane_stays_in_the_space(cx: &mut gpui::TestAppContext) {
         workspace.projects[0].sessions.push(held);
         workspace.projects[0].active = Some(id);
         let chat = workspace
-            .member_of(0, Showing::Session(id), cx)
+            .member_of(0, Showing::Session(SessionId::local(id)), cx)
             .expect("a member");
 
         workspace.arrange(&board, &chat, Side::Right, cx);
         assert!(workspace.active_space().is_some(), "arranged to start");
 
-        workspace.send(id, "ship it".into(), cx);
+        workspace.send(SessionId::local(id), "ship it".into(), cx);
 
         assert!(
             workspace.active_space().is_some(),

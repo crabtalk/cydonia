@@ -9,7 +9,9 @@ use super::{
 };
 use crate::{
     model::{
-        project::ProjectId,
+        host::Host,
+        machines,
+        project::{Machine, ProjectId},
         session::{SessionId, Status},
         state,
         workspace::{Opening, Showing},
@@ -50,6 +52,7 @@ use bezel::{
         widgets::{ButtonStyle, Buttons, Content, Layout},
     },
 };
+use cupola::client::host::HostId;
 use runtime::identity::launch::Creation;
 use std::{rc::Rc, time::Duration};
 
@@ -86,7 +89,7 @@ impl Sidebar {
             Row::Group(group) => self.group_head(group.clone(), false, lifted, window, cx),
             Row::Entry { .. } => self.entry_row(row, shape, lifted, window, cx),
             Row::App(id) => self.app_row(row, id, lifted, cx),
-            Row::Agent(id) => self.agent_row(row, id, shape, lifted, window, cx),
+            Row::Agent(machine, id) => self.agent_row(row, *machine, id, shape, lifted, window, cx),
             #[cfg(unix)]
             Row::Machine(id) => self.machine_row(row, *id, window, cx),
             #[cfg(not(unix))]
@@ -95,7 +98,7 @@ impl Sidebar {
         };
         let entry = !matches!(
             row,
-            Row::Group(Group::Project(_)) | Row::Agent(_) | Row::Heading(_) | Row::Machine(_)
+            Row::Group(Group::Project(_)) | Row::Agent(..) | Row::Heading(_) | Row::Machine(_)
         );
         let pinned = row.pinned(self.workspace.read(cx), cx);
         let pitch = shape.pitch();
@@ -435,9 +438,14 @@ impl Sidebar {
     /// current session, or starts one. Lit while one of its sessions is the
     /// focused tab. The blob is busy while one of its sessions has a turn in
     /// flight or a prompt open.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a row, its agent and how it is drawn"
+    )]
     fn agent_row(
         &self,
         entry: &Row,
+        machine: Machine,
         id: &str,
         shape: Shape,
         lifted: bool,
@@ -450,7 +458,7 @@ impl Sidebar {
         let title = matches!(shape, Shape::Extended { detail: true })
             .then(|| workspace.current_title(id, cx))
             .flatten();
-        let Some(identity) = workspace.identity(id) else {
+        let Some(identity) = workspace.identity_on(machine, id, cx) else {
             return Empty.into_any_element();
         };
         let sessions = workspace.identity_sessions(id, cx);
@@ -459,7 +467,7 @@ impl Sidebar {
             .filter(|chat| matches!(chat.status(), Status::Working | Status::Asking))
             .map(|chat| chat.elapsed().unwrap_or_default())
             .max();
-        let face = Face::from(identity.avatar.0).motion(match busy {
+        let face = Face::from(identity.avatar).motion(match busy {
             Some(_) => Motion::BUSY,
             None => Motion::ALIVE,
         });
@@ -539,7 +547,13 @@ impl Sidebar {
                                     menu::row(
                                         Item::action(label),
                                         move |root: &mut Cydonia, window, cx| {
-                                            root.new_session_as(&id, Some(mode), window, cx)
+                                            root.new_session_as(
+                                                machine,
+                                                &id,
+                                                Some(mode),
+                                                window,
+                                                cx,
+                                            )
                                         },
                                     )
                                 })
@@ -565,7 +579,7 @@ impl Sidebar {
                         cx.stop_propagation();
                         let id = id.clone();
                         this.defer_window(window, cx, move |root, window, cx| {
-                            root.new_session_as(&id, None, window, cx)
+                            root.new_session_as(machine, &id, None, window, cx)
                         });
                     }
                 }))
@@ -696,7 +710,7 @@ impl Sidebar {
         };
         let (id, group, mark): (ElementId, &'static str, AnyElement) = match showing {
             Showing::Session(id) => {
-                let Some(session) = self.session_of(project, *id, cx) else {
+                let Some(session) = self.session_of(project, id.id, cx) else {
                     return Empty.into_any_element();
                 };
                 // The agent's own mark, in the label's colour rather than any
@@ -1077,6 +1091,25 @@ impl Sidebar {
                 .group_hover(group, |el| el.visible())
         };
         let open = match heading {
+            #[cfg(unix)]
+            Heading::Projects if !self.reached_machines(cx).is_empty() => Some(
+                self.menu_button(
+                    "open-project",
+                    Some(group),
+                    icons::math::Plus,
+                    SidebarMenu::Open,
+                    MenuPlace::Below,
+                    Rc::new(|this, cx| this.open_rows(cx)),
+                    cx,
+                )
+                .with_tooltip(|window, cx| Tooltip::text("Open project", window, cx))
+                .children(self.menu_here(
+                    &SidebarMenu::Open,
+                    "open-project-menu",
+                    window,
+                    cx,
+                )),
+            ),
             Heading::Projects => {
                 let chord = keymap::label(Command::OpenProject, &workspace.settings.shortcuts, cx);
                 Some(
@@ -1172,14 +1205,17 @@ impl Sidebar {
         let Some(ix) = workspace.project_ix(project) else {
             return Vec::new();
         };
-        let home = workspace.projects[ix].path.clone();
-        let mut offered = new::offered(workspace, Some(&home));
+        let (home, machine) = (
+            workspace.projects[ix].path.clone(),
+            workspace.projects[ix].machine,
+        );
+        let mut offered = new::offered(workspace, machine, Some(&home), cx);
         offered.agents.retain(|(id, ..)| {
             workspace
-                .identity(id)
+                .identity_on(machine, id, cx)
                 .is_some_and(|identity| identity.workspace == home)
         });
-        let agentless = offered.sessions && offered.agents.is_empty();
+        let agentless = offered.sessions && offered.agents.is_empty() && machine == Machine::Local;
         offered.sessions &= !agentless;
         // A lone agent is a plain "New session" row, which names none.
         let lone = match offered.agents.as_slice() {
@@ -1191,7 +1227,7 @@ impl Sidebar {
             Box::new(move |this: &mut Cydonia, window, cx| match &kind {
                 New::Session(id) => {
                     if let Some(id) = id.as_ref().or(lone.as_ref()) {
-                        this.new_session_as(id, None, window, cx)
+                        this.new_session_as(machine, id, None, window, cx)
                     }
                 }
                 New::Board => this.ask_new_board(ix, window, cx),
@@ -1464,6 +1500,38 @@ impl Sidebar {
             },
         )];
         menu::sections([vec![sessions], held, remove])
+    }
+
+    /// The connected machines, by id and name.
+    #[cfg(unix)]
+    fn reached_machines(&self, cx: &App) -> Vec<(HostId, String)> {
+        let Some(machines) = machines::of(cx) else {
+            return Vec::new();
+        };
+        machines
+            .read(cx)
+            .listed()
+            .into_iter()
+            .filter(|machine| Host::connected(cx, Machine::Saved(machine.id)))
+            .map(|machine| (machine.id, machine.name))
+            .collect()
+    }
+
+    /// Where a project can be opened: a folder on this machine, or one on
+    /// each connected machine.
+    #[cfg(unix)]
+    fn open_rows(&self, cx: &App) -> Vec<(Item, Act)> {
+        let mut rows = vec![menu::row::<Cydonia>(
+            Item::action("Folder on this machine…").with_icon(icons::files::Folder),
+            |root, window, cx| root.open_project_action(&OpenProject, window, cx),
+        )];
+        rows.extend(self.reached_machines(cx).into_iter().map(|(id, name)| {
+            menu::row::<Cydonia>(
+                Item::action(format!("Folder on {name}…")).with_icon(icons::files::Folder),
+                move |root, window, cx| root.ask_remote_folder(id, window, cx),
+            )
+        }));
+        rows
     }
 
     /// The heading's menu, while it is up: at the pointer from a right press,

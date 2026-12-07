@@ -1,6 +1,7 @@
 //! What a project's directory holds beyond `.cydonia/` as the `files` service
-//! carries it: a repository's changes and their patches, a file tree, and the
-//! events that answer each read and say what changed.
+//! carries it: a repository's changes and their patches, a file tree, a
+//! directory's directories, and the events that answer each read and say what
+//! changed.
 
 use serde::{Deserialize, Serialize};
 use skills::Skill;
@@ -73,6 +74,17 @@ pub struct Tree {
     pub truncated: bool,
 }
 
+/// The directories in one directory, by name.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Directories {
+    /// The directory listed, absolute.
+    pub path: PathBuf,
+    /// The directory it is in; `None` at the root.
+    pub parent: Option<PathBuf>,
+    /// Hidden directories left out.
+    pub names: Vec<String>,
+}
+
 /// What a `files` call asked for arriving, or a change under a watched
 /// directory.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -91,6 +103,11 @@ pub enum Event {
     Tree {
         ticket: u64,
         tree: Result<Tree, String>,
+    },
+    /// The answer to `directories`.
+    Directories {
+        ticket: u64,
+        directories: Result<Directories, String>,
     },
     /// The answer to `skills`.
     Skills { ticket: u64, skills: Vec<Skill> },
@@ -111,6 +128,7 @@ impl Event {
             Self::Status { ticket, .. }
             | Self::Diff { ticket, .. }
             | Self::Tree { ticket, .. }
+            | Self::Directories { ticket, .. }
             | Self::Skills { ticket, .. }
             | Self::Switched { ticket, .. } => Some(*ticket),
             Self::Changed { .. } => None,

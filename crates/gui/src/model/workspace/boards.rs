@@ -21,6 +21,7 @@ impl Workspace {
     /// where it names one.
     fn call_boards(
         &mut self,
+        machine: Machine,
         id: Option<&str>,
         request: boards::Request,
         cx: &mut Context<Self>,
@@ -28,11 +29,11 @@ impl Workspace {
         if let Some(id) = id {
             self.keep_edited(Kind::Board, id);
         }
-        self.call(request, cx)
+        self.call(machine, request, cx)
     }
 
     /// Apply a `boards` event to the project it is about.
-    pub(super) fn apply_board(&mut self, event: Event, cx: &mut Context<Self>) {
+    pub(super) fn apply_board(&mut self, machine: Machine, event: Event, cx: &mut Context<Self>) {
         let path = match &event {
             Event::Listed(shelf) => &shelf.project,
             Event::Changed { project, .. }
@@ -40,7 +41,7 @@ impl Workspace {
             | Event::Refused { project, .. }
             | Event::Removed { project, .. } => project,
         };
-        let id = self.ids.intern(Machine::Local, path);
+        let id = self.ids.intern(machine, path);
         let Some(ix) = self.project_ix(id) else {
             return;
         };
@@ -138,12 +139,12 @@ impl Workspace {
         }
     }
 
-    /// The directory of the open project holding board `id`.
-    fn board_home(&self, id: &str) -> Option<PathBuf> {
+    /// The machine and directory of the open project holding board `id`.
+    fn board_home(&self, id: &str) -> Option<(Machine, PathBuf)> {
         self.projects
             .iter()
             .find(|open| open.board_ix(id).is_some())
-            .map(|open| open.path.clone())
+            .map(|open| (open.machine, open.path.clone()))
     }
 
     /// Save a draft of `page`, where what it says now is `base` or the draft.
@@ -155,7 +156,10 @@ impl Workspace {
         text: &str,
         cx: &mut Context<Self>,
     ) -> Task<Result<(), String>> {
-        let Some(project) = self.project(member.project).map(|open| open.path.clone()) else {
+        let Some((machine, project)) = self
+            .project(member.project)
+            .map(|open| (open.machine, open.path.clone()))
+        else {
             return Task::ready(Err("The project is no longer open.".to_owned()));
         };
         let rewrite = boards::Request::rewrite_page {
@@ -165,7 +169,7 @@ impl Workspace {
             base: base.to_owned(),
             text: text.to_owned(),
         };
-        self.call_boards(Some(&member.id), rewrite, cx)
+        self.call_boards(machine, Some(&member.id), rewrite, cx)
             .answered(self, cx, |_, answer, _| match answer {
                 boards::Response::rewrite_page(written) => written,
                 _ => Err("the page was not written".to_owned()),
@@ -208,8 +212,9 @@ impl Workspace {
         let Some(open) = self.projects.get(project) else {
             return Task::ready(Err("That project is not open.".to_owned()));
         };
-        let (id, create) = (
+        let (id, machine, create) = (
             open.id,
+            open.machine,
             boards::Request::create {
                 project: open.path.clone(),
                 name,
@@ -217,7 +222,7 @@ impl Workspace {
                 view: self.board_view,
             },
         );
-        self.call_boards(None, create, cx)
+        self.call_boards(machine, None, create, cx)
             .answered(self, cx, move |this, made, cx| {
                 let made = match made {
                     boards::Response::create(made) => made?,
@@ -252,18 +257,20 @@ impl Workspace {
 
     /// Delete the board listed at `ix` in `project`, and its cards.
     pub fn delete_board(&mut self, project: usize, ix: usize, cx: &mut Context<Self>) {
-        let Some((path, id)) = self
-            .projects
-            .get(project)
-            .and_then(|open| Some((open.path.clone(), open.boards.get(ix)?.id.clone())))
-        else {
+        let Some((machine, path, id)) = self.projects.get(project).and_then(|open| {
+            Some((
+                open.machine,
+                open.path.clone(),
+                open.boards.get(ix)?.id.clone(),
+            ))
+        }) else {
             return;
         };
         let remove = boards::Request::remove {
             project: path,
             board: id.clone(),
         };
-        self.call_boards(Some(&id), remove, cx).detach();
+        self.call_boards(machine, Some(&id), remove, cx).detach();
         cx.notify();
     }
 
@@ -276,7 +283,7 @@ impl Workspace {
         key: &str,
         cx: &mut Context<Self>,
     ) -> Task<Result<(), String>> {
-        let Some(project) = self.board_home(id) else {
+        let Some((machine, project)) = self.board_home(id) else {
             return Task::ready(Ok(()));
         };
         let rename = boards::Request::rename {
@@ -285,7 +292,7 @@ impl Workspace {
             name,
             key: Some(key.to_owned()),
         };
-        self.call_boards(Some(id), rename, cx)
+        self.call_boards(machine, Some(id), rename, cx)
             .answered(self, cx, |this, renamed, cx| {
                 match renamed {
                     boards::Response::rename(renamed) => renamed?,
@@ -304,24 +311,24 @@ impl Workspace {
         view: artifact::board::View,
         cx: &mut Context<Self>,
     ) {
-        if let Some(project) = self.board_home(id) {
+        if let Some((machine, project)) = self.board_home(id) {
             let set = boards::Request::set_view {
                 project,
                 board: id.to_owned(),
                 view,
             };
-            self.call_boards(Some(id), set, cx).detach();
+            self.call_boards(machine, Some(id), set, cx).detach();
         }
     }
 
     pub fn archive_board(&mut self, id: &str, archived: bool, cx: &mut Context<Self>) {
-        if let Some(project) = self.board_home(id) {
+        if let Some((machine, project)) = self.board_home(id) {
             let archive = boards::Request::archive {
                 project,
                 board: id.to_owned(),
                 archived,
             };
-            self.call_boards(Some(id), archive, cx).detach();
+            self.call_boards(machine, Some(id), archive, cx).detach();
         }
         self.prune_archived(cx);
         cx.notify();
@@ -375,7 +382,7 @@ impl Workspace {
         after: bool,
         cx: &mut Context<Self>,
     ) -> Task<Option<String>> {
-        let Some(project) = self.board_home(board) else {
+        let Some((machine, project)) = self.board_home(board) else {
             return Task::ready(None);
         };
         let add = boards::Request::add_column {
@@ -385,22 +392,25 @@ impl Workspace {
             beside,
             after,
         };
-        self.call_boards(Some(board), add, cx)
-            .answered(self, cx, |_, added, _| match added {
+        self.call_boards(machine, Some(board), add, cx).answered(
+            self,
+            cx,
+            |_, added, _| match added {
                 boards::Response::add_column(column) => column,
                 _ => None,
-            })
+            },
+        )
     }
 
     pub fn rename_column(&mut self, board: &str, id: &str, name: String, cx: &mut Context<Self>) {
-        if let Some(project) = self.board_home(board) {
+        if let Some((machine, project)) = self.board_home(board) {
             let rename = boards::Request::rename_column {
                 project,
                 board: board.to_owned(),
                 column: id.to_owned(),
                 name: name.trim().to_owned(),
             };
-            self.call_boards(Some(board), rename, cx).detach();
+            self.call_boards(machine, Some(board), rename, cx).detach();
         }
     }
 
@@ -434,14 +444,15 @@ impl Workspace {
         before: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(project) = self.board_home(board) {
+        if let Some((machine, project)) = self.board_home(board) {
             let move_column = boards::Request::move_column {
                 project,
                 board: board.to_owned(),
                 column: id.to_owned(),
                 before: before.map(str::to_owned),
             };
-            self.call_boards(Some(board), move_column, cx).detach();
+            self.call_boards(machine, Some(board), move_column, cx)
+                .detach();
         }
     }
 
@@ -454,26 +465,26 @@ impl Workspace {
         else {
             return;
         };
-        if let Some(project) = self.board_home(board) {
+        if let Some((machine, project)) = self.board_home(board) {
             let fold = boards::Request::fold_column {
                 project,
                 board: board.to_owned(),
                 column: id.to_owned(),
                 collapsed,
             };
-            self.call_boards(Some(board), fold, cx).detach();
+            self.call_boards(machine, Some(board), fold, cx).detach();
         }
     }
 
     /// Drop a lane, which a board refuses while it still holds cards.
     pub fn remove_column(&mut self, board: &str, id: &str, cx: &mut Context<Self>) {
-        if let Some(project) = self.board_home(board) {
+        if let Some((machine, project)) = self.board_home(board) {
             let remove = boards::Request::remove_column {
                 project,
                 board: board.to_owned(),
                 column: id.to_owned(),
             };
-            self.call_boards(Some(board), remove, cx).detach();
+            self.call_boards(machine, Some(board), remove, cx).detach();
         }
     }
 
@@ -486,7 +497,7 @@ impl Workspace {
         head: bool,
         cx: &mut Context<Self>,
     ) -> Task<Option<String>> {
-        let Some(project) = self.board_home(board) else {
+        let Some((machine, project)) = self.board_home(board) else {
             return Task::ready(None);
         };
         let add = boards::Request::add_card {
@@ -497,22 +508,25 @@ impl Workspace {
             head,
             session: None,
         };
-        self.call_boards(Some(board), add, cx)
-            .answered(self, cx, |_, added, _| match added {
+        self.call_boards(machine, Some(board), add, cx).answered(
+            self,
+            cx,
+            |_, added, _| match added {
                 boards::Response::add_card(card) => card,
                 _ => None,
-            })
+            },
+        )
     }
 
     pub fn rewrite_card(&mut self, board: &str, card: &str, text: String, cx: &mut Context<Self>) {
-        if let Some(project) = self.board_home(board) {
+        if let Some((machine, project)) = self.board_home(board) {
             let rewrite = boards::Request::rewrite_card {
                 project,
                 board: board.to_owned(),
                 card: card.to_owned(),
                 text,
             };
-            self.call_boards(Some(board), rewrite, cx).detach();
+            self.call_boards(machine, Some(board), rewrite, cx).detach();
         }
     }
 
@@ -525,7 +539,7 @@ impl Workspace {
         record: &str,
         cx: &mut Context<Self>,
     ) {
-        let Some(path) = self.board_home(board) else {
+        let Some((machine, path)) = self.board_home(board) else {
             return;
         };
         for card in cards {
@@ -535,7 +549,7 @@ impl Workspace {
                 card: card.clone(),
                 session: record.to_owned(),
             };
-            self.call_boards(Some(board), hold, cx).detach();
+            self.call_boards(machine, Some(board), hold, cx).detach();
         }
     }
 
@@ -549,11 +563,13 @@ impl Workspace {
         before: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        let Some((path, id)) = self
-            .projects
-            .get(project)
-            .and_then(|open| Some((open.path.clone(), open.boards.get(ix)?.id.clone())))
-        else {
+        let Some((machine, path, id)) = self.projects.get(project).and_then(|open| {
+            Some((
+                open.machine,
+                open.path.clone(),
+                open.boards.get(ix)?.id.clone(),
+            ))
+        }) else {
             return;
         };
         let move_card = boards::Request::move_card {
@@ -563,7 +579,7 @@ impl Workspace {
             column: column.to_owned(),
             before: before.map(str::to_owned),
         };
-        self.call_boards(Some(&id), move_card, cx).detach();
+        self.call_boards(machine, Some(&id), move_card, cx).detach();
     }
 
     /// Carry a card to another board, which may be in another project.
@@ -580,11 +596,20 @@ impl Workspace {
         }
         let at = |(project, ix): (usize, usize)| {
             let open = self.projects.get(project)?;
-            Some((open.path.clone(), open.boards.get(ix)?.id.clone()))
+            Some((
+                open.machine,
+                open.path.clone(),
+                open.boards.get(ix)?.id.clone(),
+            ))
         };
-        let (Some((path, board)), Some((to_project, to_board))) = (at(from), at(to)) else {
+        let (Some((machine, path, board)), Some((to_machine, to_project, to_board))) =
+            (at(from), at(to))
+        else {
             return;
         };
+        if machine != to_machine {
+            return;
+        }
         let carry = boards::Request::carry_card {
             project: path,
             board: board.clone(),
@@ -593,7 +618,7 @@ impl Workspace {
             to_board,
             column: column.map(str::to_owned),
         };
-        self.call_boards(Some(&board), carry, cx).detach();
+        self.call_boards(machine, Some(&board), carry, cx).detach();
     }
 
     /// Give card `card` of board `board` exactly `wanted` to wait on, each as
@@ -605,7 +630,7 @@ impl Workspace {
         wanted: &[String],
         cx: &mut Context<Self>,
     ) {
-        let Some(project) = self.board_home(board) else {
+        let Some((machine, project)) = self.board_home(board) else {
             return;
         };
         let set = boards::Request::set_blockers {
@@ -614,13 +639,13 @@ impl Workspace {
             card: card.to_owned(),
             blockers: wanted.to_vec(),
         };
-        self.call_boards(Some(board), set, cx).detach();
+        self.call_boards(machine, Some(board), set, cx).detach();
     }
 
     /// Take card `card` off board `board`, and off the lists of every card
     /// naming it.
     pub fn remove_card(&mut self, board: &str, card: &str, cx: &mut Context<Self>) {
-        let Some(project) = self.board_home(board) else {
+        let Some((machine, project)) = self.board_home(board) else {
             return;
         };
         let remove = boards::Request::remove_card {
@@ -628,6 +653,6 @@ impl Workspace {
             board: board.to_owned(),
             card: card.to_owned(),
         };
-        self.call_boards(Some(board), remove, cx).detach();
+        self.call_boards(machine, Some(board), remove, cx).detach();
     }
 }

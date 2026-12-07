@@ -3,7 +3,9 @@
 #[cfg(not(target_os = "linux"))]
 use crate::view::component::browser::Browser;
 use crate::{
-    model::{settings::PanelTabs, watch::directory::Directory, workspace::Workspace},
+    model::{
+        project::Machine, settings::PanelTabs, watch::directory::Directory, workspace::Workspace,
+    },
     view::{
         component::{
             changes::Changes,
@@ -238,7 +240,12 @@ impl Panel {
         {
             return;
         }
-        let directory = Directory::open(self.project_root.clone(), self.workspace.clone(), cx);
+        let directory = Directory::open(
+            Machine::Local,
+            self.project_root.clone(),
+            self.workspace.clone(),
+            cx,
+        );
         let changed = cx.observe(&directory, |this, _, cx| this.refresh_shown(cx));
         self.directory = Some((directory, changed));
     }

@@ -17,7 +17,7 @@ use crate::{
     model::{
         host::Answered as _,
         project::{Machine, ProjectId},
-        session::{ChatSession, SessionId, Status},
+        session::{ChatSession, Status},
         settings::Features,
         workspace::{Member, Showing, Workspace},
     },
@@ -148,8 +148,9 @@ pub(crate) enum Row {
     },
     /// An app, by its id.
     App(String),
-    /// An agent identity, by its id: a press shows its current session.
-    Agent(String),
+    /// An agent identity, by its machine and its id: a press shows its
+    /// current session.
+    Agent(Machine, String),
     /// A saved machine, by its id.
     Machine(HostId),
 }
@@ -208,7 +209,7 @@ impl Row {
             Row::Group(Group::Space(_) | Group::Team(_))
             | Row::Heading(_)
             | Row::App(_)
-            | Row::Agent(_)
+            | Row::Agent(..)
             | Row::Machine(_) => None,
         }
     }
@@ -227,7 +228,9 @@ impl Row {
     pub(crate) fn showing(&self) -> Option<&Showing> {
         match self {
             Row::Entry { showing, .. } => Some(showing),
-            Row::Group(_) | Row::Heading(_) | Row::App(_) | Row::Agent(_) | Row::Machine(_) => None,
+            Row::Group(_) | Row::Heading(_) | Row::App(_) | Row::Agent(..) | Row::Machine(_) => {
+                None
+            }
         }
     }
 
@@ -257,7 +260,7 @@ impl Row {
                 workspace.member_of(workspace.project_ix(*project)?, showing.clone(), cx)
             }
             Row::App(id) => Some(Member::app(id.clone())),
-            Row::Group(_) | Row::Heading(_) | Row::Agent(_) | Row::Machine(_) => None,
+            Row::Group(_) | Row::Heading(_) | Row::Agent(..) | Row::Machine(_) => None,
         }
     }
 
@@ -300,9 +303,9 @@ impl Row {
                     showing: Showing::Session(id),
                     ..
                 } => Task::ready(Some(*id)),
-                Row::Agent(identity) => match workspace.current_session(identity, cx) {
+                Row::Agent(machine, identity) => match workspace.current_session(identity, cx) {
                     Some(id) => Task::ready(Some(id)),
-                    None => workspace.new_session_as(identity, None, None, true, cx),
+                    None => workspace.new_session_as(*machine, identity, None, None, true, cx),
                 },
                 _ => return Task::ready(None),
             };
@@ -315,7 +318,7 @@ impl Row {
                     cx,
                     move |workspace, record, cx| {
                         record?;
-                        workspace.member_of_session(SessionId::local(id), cx)
+                        workspace.member_of_session(id, cx)
                     },
                 )
             })
@@ -331,7 +334,7 @@ impl Row {
                 Row::App(id) => workspace.program(id, cx)?.read(cx).label(),
                 Row::Group(Group::Space(id)) => workspace.space_by_id(id)?.label().to_owned(),
                 Row::Group(Group::Team(id)) => workspace.team(id)?.name.clone(),
-                Row::Agent(id) => workspace.identity(id)?.name.clone(),
+                Row::Agent(machine, id) => workspace.identity_on(*machine, id, cx)?.name,
                 Row::Entry { showing, .. } => {
                     let (project, ix) = self.located(workspace)?;
                     workspace.projects[project]
@@ -393,7 +396,7 @@ impl Row {
             Showing::Board(id) => (Kind::Board, id.clone()),
             Showing::Canvas(id) => (Kind::Canvas, id.clone()),
             Showing::Design(id) => (Kind::Design, id.clone()),
-            Showing::Session(id) => (Kind::Session, open.session(*id, cx)?.filed()?.to_owned()),
+            Showing::Session(id) => (Kind::Session, open.session(id.id, cx)?.filed()?.to_owned()),
             Showing::Table(_) => return None,
         };
         open.root().place(kind, &id).filter(|path| path.exists())
@@ -550,9 +553,9 @@ fn lands(
         return false;
     };
     match item {
-        Row::Group(_) | Row::Agent(_) => {
+        Row::Group(_) | Row::Agent(..) => {
             place(before).is_some_and(|place| place.kind == own.kind)
-                || matches!(item, Row::Agent(_))
+                || matches!(item, Row::Agent(..))
                     && matches!(before, Some(Row::Group(Group::Team(_))))
                 || match before {
                     Some(Row::Heading(_)) => {
@@ -593,7 +596,7 @@ pub(crate) fn key_of(entry: &Row) -> String {
         Row::Group(Group::Project(project)) => format!("project-{project}"),
         Row::Group(Group::Space(id)) => format!("space-{id}"),
         Row::Group(Group::Team(id)) => format!("team-{id}"),
-        Row::Agent(id) => format!("agent-{id}"),
+        Row::Agent(_, id) => format!("agent-{id}"),
         Row::Heading(Heading::Projects) => "projects".to_owned(),
         Row::Heading(Heading::Agents) => "agents".to_owned(),
         Row::Heading(Heading::Spaces) => "spaces".to_owned(),
@@ -701,6 +704,9 @@ pub(crate) enum SidebarMenu {
     Launch(String),
     /// A machine's row, by its id.
     Machine(HostId),
+    /// The `+` on the projects' heading, while a machine is connected: where
+    /// to open one.
+    Open,
 }
 
 /// The column under the window's band: the search and library rows, the list
@@ -898,7 +904,7 @@ impl Sidebar {
         }
         let workspace = self.workspace.read(cx);
         // An agent's second line is its current session's title.
-        if let Row::Agent(id) = row {
+        if let Row::Agent(_, id) = row {
             return Shape::Extended {
                 detail: workspace.current_title(id, cx).is_some(),
             };
@@ -1280,10 +1286,21 @@ impl Sidebar {
         let above = rows[..gap].iter().filter(|row| *row != carried);
         match carried {
             // Among the groups of its kind, by how many of them are above it.
+            // Among its machine's, each listed under its own heading.
             Row::Group(Group::Project(project)) => {
+                let workspace = self.workspace.read(cx);
+                let machine = workspace.project(*project).map(|open| open.machine);
+                let same =
+                    |id: &ProjectId| workspace.project(*id).map(|open| open.machine) == machine;
                 let to = above
-                    .filter(|row| matches!(row, Row::Group(Group::Project(_))))
+                    .filter(|row| matches!(row, Row::Group(Group::Project(id)) if same(id)))
                     .count();
+                let ixs: Vec<usize> = (0..workspace.projects.len())
+                    .filter(|ix| Some(workspace.projects[*ix].machine) == machine)
+                    .collect();
+                let Some(to) = ixs.get(to).or(ixs.last()).copied() else {
+                    return;
+                };
                 self.workspace
                     .update(cx, |workspace, cx| workspace.move_project(*project, to, cx));
             }
@@ -1303,13 +1320,13 @@ impl Sidebar {
             }
             // Into the team whose row is the nearest above it, or among the
             // identities in no team where none is.
-            Row::Agent(id) => {
+            Row::Agent(Machine::Local, id) => {
                 let (mut team, mut to) = (None, 0);
                 for row in above {
                     match row {
                         Row::Heading(_) => (team, to) = (None, 0),
                         Row::Group(Group::Team(at)) => (team, to) = (Some(at.clone()), 0),
-                        Row::Agent(_) => to += 1,
+                        Row::Agent(Machine::Local, _) => to += 1,
                         _ => {}
                     }
                 }
@@ -1332,11 +1349,11 @@ impl Sidebar {
                 let under = rows[..at]
                     .iter()
                     .rev()
-                    .find(|row| matches!(row, Row::Group(_) | Row::Agent(_)));
+                    .find(|row| matches!(row, Row::Group(_) | Row::Agent(..)));
                 match under {
                     // An identity's sessions, listed under it in a search, run
                     // by when they were touched.
-                    Some(Row::Agent(_)) => {}
+                    Some(Row::Agent(..)) => {}
                     // The sidebar's order alone: the space's panes stay put.
                     Some(Row::Group(Group::Space(id))) => {
                         let workspace = self.workspace.read(cx);

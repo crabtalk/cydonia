@@ -1,69 +1,137 @@
-//! A machine as a controller holds it over Cupola: its sessions followed from
-//! a snapshot, and the controller attached again on every connection.
+//! A machine as a controller holds it over Cupola: its services followed from
+//! a snapshot, calls on them answered as they arrive, and the controller
+//! attached again on every connection.
 
-use cupola::{Client, Error, Events, client::session::Status};
+use cupola::{Client, Error, Events, Service, client::session::Status};
 use futures::{
     Stream, StreamExt as _,
     stream::{self, BoxStream},
 };
 use protocol::{
-    session::{Change, State},
-    sessions,
-    window::Served,
-    windows,
+    agent::Identity, article, articles, board, boards, canvas, canvases, design, designs, file,
+    files, project, projects, session, sessions, table, tables, window::Served, windows,
 };
-use std::{pin::pin, sync::Mutex};
+use std::{future::Future, pin::pin, sync::Mutex};
 
 /// One machine, reached through a [`Client`].
 pub struct Remote {
+    client: Client,
     pub sessions: sessions::Client,
+    pub projects: projects::Client,
+    pub tables: tables::Client,
+    pub articles: articles::Client,
+    pub boards: boards::Client,
+    pub canvases: canvases::Client,
+    pub designs: designs::Client,
+    pub files: files::Client,
     pub windows: windows::Client,
     /// The controller the client is attached as, while it is.
     controller: Mutex<Option<u64>>,
 }
 
-/// What following a machine's sessions yields.
+/// What following a machine yields.
 pub enum Followed {
-    /// Every session the machine holds, in place of all held of it before.
-    Snapshot(Vec<State>),
-    Change(Change),
+    /// Every service's snapshot, each in place of all held of it before.
+    Snapshot(Box<Snapshot>),
+    Event(Box<Event>),
+}
+
+/// What a machine's services held when it was followed, the projects' taken
+/// first.
+pub struct Snapshot {
+    pub projects: projects::Snapshot,
+    pub sessions: sessions::Snapshot,
+    pub tables: tables::Snapshot,
+    pub articles: articles::Snapshot,
+    pub boards: boards::Snapshot,
+    pub canvases: canvases::Snapshot,
+    pub designs: designs::Snapshot,
+    pub files: files::Snapshot,
+}
+
+/// One event a machine's service pushed.
+pub enum Event {
+    Session(session::Change),
+    /// The agent identities the machine keeps, whole.
+    Identities(Vec<Identity>),
+    Project(project::Event),
+    Table(table::Event),
+    Article(article::Event),
+    Board(board::Event),
+    Canvas(canvas::Event),
+    Design(design::Event),
+    File(file::Event),
 }
 
 impl Remote {
     pub fn new(client: &Client) -> Self {
         Self {
+            client: client.clone(),
             sessions: client.service::<sessions::Service>().into(),
+            projects: client.service::<projects::Service>().into(),
+            tables: client.service::<tables::Service>().into(),
+            articles: client.service::<articles::Service>().into(),
+            boards: client.service::<boards::Service>().into(),
+            canvases: client.service::<canvases::Service>().into(),
+            designs: client.service::<designs::Service>().into(),
+            files: client.service::<files::Service>().into(),
             windows: client.service::<windows::Service>().into(),
             controller: Mutex::new(None),
         }
     }
 
-    /// The machine's sessions: a snapshot, then every change after it. A
-    /// server started afresh, or a change that does not decode, is followed
-    /// from a new snapshot. Ends when the client is closed.
+    /// Make call `request` on service `S`, sent now and answered once the
+    /// answer arrives, across reconnections.
+    pub fn call<S: Service>(
+        &self,
+        request: &S::Request,
+    ) -> impl Future<Output = Result<S::Response, Error>> + Send + use<S> {
+        self.client.service::<S>().send(request)
+    }
+
+    /// The machine's services: a snapshot of them all, then every event
+    /// after it. A server started afresh, or an event that does not decode,
+    /// is followed from a new snapshot. Ends when the client is closed.
     pub fn follow(&self) -> BoxStream<'static, Followed> {
-        let sessions = self.sessions.clone();
-        stream::unfold(None::<Events<sessions::Service>>, move |mut events| {
-            let sessions = sessions.clone();
-            async move {
-                loop {
-                    let Some(following) = events.as_mut() else {
-                        match sessions.follow().await {
-                            Ok((snapshot, followed)) => {
-                                return Some((Followed::Snapshot(snapshot), Some(followed)));
+        let clients = Clients {
+            sessions: self.sessions.clone(),
+            projects: self.projects.clone(),
+            tables: self.tables.clone(),
+            articles: self.articles.clone(),
+            boards: self.boards.clone(),
+            canvases: self.canvases.clone(),
+            designs: self.designs.clone(),
+            files: self.files.clone(),
+        };
+        stream::unfold(
+            None::<BoxStream<'static, Result<Event, Error>>>,
+            move |mut events| {
+                let clients = clients.clone();
+                async move {
+                    loop {
+                        let Some(following) = events.as_mut() else {
+                            match clients.follow().await {
+                                Ok((snapshot, followed)) => {
+                                    return Some((
+                                        Followed::Snapshot(Box::new(snapshot)),
+                                        Some(followed),
+                                    ));
+                                }
+                                Err(Error::Restarted) => continue,
+                                Err(_) => return None,
                             }
-                            Err(Error::Restarted) => continue,
-                            Err(_) => return None,
+                        };
+                        match following.next().await {
+                            Some(Ok(event)) => {
+                                return Some((Followed::Event(Box::new(event)), events));
+                            }
+                            Some(Err(_)) => events = None,
+                            None => return None,
                         }
-                    };
-                    match following.next().await {
-                        Some(Ok(change)) => return Some((Followed::Change(change), events)),
-                        Some(Err(_)) => events = None,
-                        None => return None,
                     }
                 }
-            }
-        })
+            },
+        )
         .boxed()
     }
 
@@ -93,4 +161,65 @@ impl Remote {
             None => Ok(()),
         }
     }
+}
+
+/// The clients of the services a machine is followed through.
+#[derive(Clone)]
+struct Clients {
+    sessions: sessions::Client,
+    projects: projects::Client,
+    tables: tables::Client,
+    articles: articles::Client,
+    boards: boards::Client,
+    canvases: canvases::Client,
+    designs: designs::Client,
+    files: files::Client,
+}
+
+impl Clients {
+    /// Every service's snapshot, the projects' first, and the events of all
+    /// of them pushed after each one's.
+    async fn follow(&self) -> Result<(Snapshot, BoxStream<'static, Result<Event, Error>>), Error> {
+        let (projects, project_events) = self.projects.follow().await?;
+        let (sessions, session_events) = self.sessions.follow().await?;
+        let (tables, table_events) = self.tables.follow().await?;
+        let (articles, article_events) = self.articles.follow().await?;
+        let (boards, board_events) = self.boards.follow().await?;
+        let (canvases, canvas_events) = self.canvases.follow().await?;
+        let (designs, design_events) = self.designs.follow().await?;
+        let (files, file_events) = self.files.follow().await?;
+        let events = stream::select_all([
+            each(project_events, Event::Project),
+            each(session_events, |pushed| match pushed {
+                session::Pushed::Change(change) => Event::Session(change),
+                session::Pushed::Identities(identities) => Event::Identities(identities),
+            }),
+            each(table_events, Event::Table),
+            each(article_events, Event::Article),
+            each(board_events, Event::Board),
+            each(canvas_events, Event::Canvas),
+            each(design_events, Event::Design),
+            each(file_events, Event::File),
+        ])
+        .boxed();
+        let snapshot = Snapshot {
+            projects,
+            sessions,
+            tables,
+            articles,
+            boards,
+            canvases,
+            designs,
+            files,
+        };
+        Ok((snapshot, events))
+    }
+}
+
+/// `events`, each made an [`Event`] by `event`.
+fn each<S: Service>(
+    events: Events<S>,
+    event: fn(S::Event) -> Event,
+) -> BoxStream<'static, Result<Event, Error>> {
+    events.map(move |pushed| pushed.map(event)).boxed()
 }

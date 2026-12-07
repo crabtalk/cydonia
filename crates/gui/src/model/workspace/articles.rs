@@ -31,15 +31,16 @@ impl Workspace {
         let Some(project) = self.active.and_then(|ix| self.projects.get(ix)) else {
             return Task::ready(None);
         };
-        let (id, create) = (
+        let (id, machine, create) = (
             project.id,
+            project.machine,
             articles::Request::create {
                 project: project.path.clone(),
                 title: String::new(),
                 markdown: String::new(),
             },
         );
-        self.call(create, cx)
+        self.call(machine, create, cx)
             .answered(self, cx, move |this, made, _| {
                 let articles::Response::create(Ok(made)) = made else {
                     return None;
@@ -94,8 +95,8 @@ impl Workspace {
     }
 
     /// Apply an `articles` event to the project it is about.
-    pub(super) fn apply_article(&mut self, event: Event, cx: &mut Context<Self>) {
-        let id = self.ids.intern(Machine::Local, event.project());
+    pub(super) fn apply_article(&mut self, machine: Machine, event: Event, cx: &mut Context<Self>) {
+        let id = self.ids.intern(machine, event.project());
         let Some(ix) = self.project_ix(id) else {
             return;
         };
@@ -129,7 +130,7 @@ impl Workspace {
                             kept.adopt(fresh, cx);
                             kept
                         }
-                        None => Article::new(&shelf.project, fresh),
+                        None => Article::new(machine, &shelf.project, fresh),
                     })
                     .collect();
                 // One whose move has not been answered stays until it is.
@@ -140,7 +141,8 @@ impl Workspace {
             Event::Changed { project, article } => match open.article_ix(&article.id) {
                 Some(at) => open.articles[at].adopt(article, cx),
                 None => {
-                    open.articles.insert(0, Article::new(&project, article));
+                    open.articles
+                        .insert(0, Article::new(machine, &project, article));
                     open.article = open.article.map(|at| at + 1);
                 }
             },
@@ -231,7 +233,7 @@ impl Workspace {
             .map(|open| if open > at { open - 1 } else { open });
         // Its sessions went with it, and are held where it landed.
         self.drop_article_sessions(from, &id, cx);
-        let target = self.ids.intern(Machine::Local, to);
+        let target = self.ids.intern(self.projects[from].machine, to);
         if let Some(there) = self.project_ix(target)
             && let Some(ix) = self.projects[there].article_ix(&landed)
         {
@@ -249,13 +251,14 @@ impl Workspace {
     }
 
     /// The directory of the project the article at `path` is in, and its id.
-    fn article_key(&self, path: &Path) -> Option<(PathBuf, String)> {
+    fn article_key(&self, path: &Path) -> Option<(Machine, PathBuf, String)> {
         let (ix, article) = self.article_at(path)?;
-        Some((self.projects[ix].path.clone(), article.id.clone()))
+        let open = &self.projects[ix];
+        Some((open.machine, open.path.clone(), article.id.clone()))
     }
 
     pub fn archive_article(&mut self, path: &Path, archived: bool, cx: &mut Context<Self>) {
-        let Some((project, id)) = self.article_key(path) else {
+        let Some((machine, project, id)) = self.article_key(path) else {
             return;
         };
         let archive = articles::Request::archive {
@@ -263,7 +266,7 @@ impl Workspace {
             article: id,
             archived,
         };
-        self.call(archive, cx).detach();
+        self.call(machine, archive, cx).detach();
         self.prune_archived(cx);
         cx.notify();
     }
@@ -321,7 +324,10 @@ impl Workspace {
     /// open project, once its edits are written. It stays where it is until
     /// the runtime's [`Event::Moved`] lands.
     pub fn move_article(&mut self, from: usize, ix: usize, to: usize, cx: &mut Context<Self>) {
-        if from == to {
+        if from == to
+            || self.projects.get(from).map(|open| open.machine)
+                != self.projects.get(to).map(|open| open.machine)
+        {
             return;
         }
         let (Some(source), Some(target)) = (
@@ -346,7 +352,8 @@ impl Workspace {
             article: id.clone(),
             to: target,
         };
-        self.call(move_to, cx)
+        let machine = self.projects[from].machine;
+        self.call(machine, move_to, cx)
             .answered(self, cx, move |this, asked, _| {
                 if !matches!(asked, articles::Response::move_to(true))
                     && let Some(article) = this
@@ -372,15 +379,18 @@ impl Workspace {
 
     /// Drop the article: its files go with it.
     pub fn delete_article(&mut self, project: usize, ix: usize, cx: &mut Context<Self>) {
-        let Some((path, id)) = self
-            .projects
-            .get(project)
-            .and_then(|open| Some((open.path.clone(), open.articles.get(ix)?.id.clone())))
-        else {
+        let Some((machine, path, id)) = self.projects.get(project).and_then(|open| {
+            Some((
+                open.machine,
+                open.path.clone(),
+                open.articles.get(ix)?.id.clone(),
+            ))
+        }) else {
             return;
         };
         self.drop_article_sessions(project, &id, cx);
         self.call(
+            machine,
             articles::Request::remove {
                 project: path,
                 article: id,
@@ -433,7 +443,7 @@ impl Workspace {
 
     /// Put `cover` over the article at `on`, or take its cover off for `None`.
     fn cover(&mut self, on: &Path, cover: Option<Cover>, cx: &mut Context<Self>) {
-        let Some((project, id)) = self.article_key(on) else {
+        let Some((machine, project, id)) = self.article_key(on) else {
             return;
         };
         let set = articles::Request::set_cover {
@@ -441,19 +451,19 @@ impl Workspace {
             article: id,
             cover,
         };
-        self.call(set, cx).detach();
+        self.call(machine, set, cx).detach();
     }
 
     /// Set one page across the pane, or back in the column; `None` hands it
     /// back to the reader's default.
     pub fn set_full_width(&mut self, on: &Path, wide: Option<bool>, cx: &mut Context<Self>) {
-        if let Some((project, id)) = self.article_key(on) {
+        if let Some((machine, project, id)) = self.article_key(on) {
             let set = articles::Request::set_full_width {
                 project,
                 article: id,
                 wide,
             };
-            self.call(set, cx).detach();
+            self.call(machine, set, cx).detach();
         }
     }
 
@@ -465,13 +475,13 @@ impl Workspace {
         display: Option<CommentDisplay>,
         cx: &mut Context<Self>,
     ) {
-        if let Some((project, id)) = self.article_key(on) {
+        if let Some((machine, project, id)) = self.article_key(on) {
             let set = articles::Request::set_comment_display {
                 project,
                 article: id,
                 display,
             };
-            self.call(set, cx).detach();
+            self.call(machine, set, cx).detach();
         }
     }
 

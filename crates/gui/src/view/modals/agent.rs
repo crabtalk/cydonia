@@ -3,7 +3,7 @@
 //! written until Save.
 
 use crate::{
-    model::{host::Host, workspace::Workspace},
+    model::{host::Host, project::Machine, session::SessionId, workspace::Workspace},
     view::{
         kit::{
             dialog::{Dialog, answers},
@@ -132,11 +132,12 @@ impl AgentModal {
         let mut workspaces: Vec<PathBuf> = workspace
             .projects
             .iter()
+            .filter(|project| project.machine == Machine::Local)
             .map(|project| project.path.clone())
             .collect();
         let seed = from
             .filter(|_| !kept)
-            .and_then(|session| workspace.session(session, cx))
+            .and_then(|session| workspace.session(SessionId::local(session), cx))
             .map(|chat| {
                 let choices =
                     session_preferences::load(&chat.cwd, &chat.entry, chat.record.as_deref());
@@ -302,7 +303,8 @@ impl AgentModal {
             cx.notify();
             return;
         };
-        let offers = Host::offers(cx, &self.draft.workspace, agent).with(&self.draft.choices);
+        let offers = Host::offers(cx, Machine::Local, &self.draft.workspace, agent)
+            .with(&self.draft.choices);
         let mut events = Vec::new();
         self.switches = Switch::of(&offers)
             .into_iter()
@@ -439,7 +441,7 @@ impl AgentModal {
                     return false;
                 };
                 if let Some(session) = from {
-                    workspace.give_session(session, &made, cx);
+                    workspace.give_session(SessionId::local(session), &made, cx);
                 }
                 if let Some(team) = team {
                     workspace.place_agent(&made, Some(&team), usize::MAX, cx);

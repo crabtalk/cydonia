@@ -9,12 +9,19 @@ use cupola::{
 };
 use cydonia_server::{
     machine::Machine,
-    remote::{Followed, Remote},
+    remote::{Event, Followed, Remote, Snapshot},
 };
-use futures::{FutureExt as _, StreamExt as _, future::BoxFuture};
-use protocol::{agent::Agent, choices::Choices, focus, session::Opening, window::Served};
+use futures::{FutureExt as _, StreamExt as _, future::BoxFuture, stream::BoxStream};
+use protocol::{
+    agent::Agent, board, choices::Choices, focus, project, projects, session::Opening,
+    window::Served,
+};
 use std::{
-    sync::{Arc, Mutex},
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -67,6 +74,54 @@ fn connect(register: impl FnOnce(&Client)) -> (Machine, Arc<Session<Wires>>) {
     (machine, session)
 }
 
+/// An empty directory of its own, gone when dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "cydonia-remote-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The snapshot `followed` starts with.
+async fn snapshot(followed: &mut BoxStream<'static, Followed>) -> Box<Snapshot> {
+    match tokio::time::timeout(WAIT, followed.next()).await.unwrap() {
+        Some(Followed::Snapshot(snapshot)) => snapshot,
+        _ => panic!("no snapshot first"),
+    }
+}
+
+/// Read `followed` up to the first event `wanted` keeps.
+async fn until_event<T>(
+    followed: &mut BoxStream<'static, Followed>,
+    wanted: impl Fn(Event) -> Option<T>,
+) -> T {
+    loop {
+        match tokio::time::timeout(WAIT, followed.next()).await.unwrap() {
+            Some(Followed::Event(event)) => {
+                if let Some(kept) = wanted(*event) {
+                    return kept;
+                }
+            }
+            Some(Followed::Snapshot(_)) => {}
+            None => panic!("the machine stopped being followed"),
+        }
+    }
+}
+
 /// Read `statuses` up to `wanted`.
 async fn until(statuses: &mut Statuses, wanted: Status) {
     while let Some(status) = statuses.next().await {
@@ -82,10 +137,12 @@ async fn a_client_takes_the_snapshot_then_follows_the_changes() {
     let remote = Remote::new(session.client());
     let mut followed = remote.follow();
 
-    let Some(Followed::Snapshot(held)) = tokio::time::timeout(WAIT, followed.next()).await.unwrap()
+    let Some(Followed::Snapshot(snapshot)) =
+        tokio::time::timeout(WAIT, followed.next()).await.unwrap()
     else {
         panic!("no snapshot first");
     };
+    let held = snapshot.sessions;
     let cwd = std::env::temp_dir();
     let id = remote
         .sessions
@@ -99,7 +156,7 @@ async fn a_client_takes_the_snapshot_then_follows_the_changes() {
             },
             cwd,
             mode: SessionMode::Gui,
-            preferences: Choices::default(),
+            preferences: Some(Choices::default()),
             seed: None,
             identity: None,
             article: None,
@@ -107,10 +164,11 @@ async fn a_client_takes_the_snapshot_then_follows_the_changes() {
         .await
         .unwrap();
     assert!(held.iter().all(|state| state.id != id));
-    let Some(Followed::Change(change)) = tokio::time::timeout(WAIT, followed.next()).await.unwrap()
-    else {
-        panic!("no change after the snapshot");
-    };
+    let change = until_event(&mut followed, |event| match event {
+        Event::Session(change) => Some(change),
+        _ => None,
+    })
+    .await;
     assert_eq!(change.session, id);
 }
 
@@ -155,4 +213,136 @@ async fn the_controller_attaches_again_on_every_reconnect() {
         .unwrap();
     tokio::time::timeout(WAIT, served()).await.unwrap();
     remote.activate().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_project_opened_on_the_machine_is_listed() {
+    let (_machine, session) = connect(|_| {});
+    let remote = Remote::new(session.client());
+    let mut followed = remote.follow();
+    let scratch = Scratch::new();
+    assert!(
+        snapshot(&mut followed)
+            .await
+            .projects
+            .iter()
+            .all(|open| open.path != scratch.0)
+    );
+
+    let opened = remote
+        .projects
+        .open_project(scratch.0.clone())
+        .await
+        .unwrap();
+    let event = until_event(&mut followed, |event| match event {
+        Event::Project(project::Event::Opened(project)) => Some(project),
+        _ => None,
+    })
+    .await;
+    assert_eq!(event, opened);
+
+    let mut again = remote.follow();
+    let listed = snapshot(&mut again).await;
+    assert!(listed.projects.contains(&opened));
+}
+
+#[tokio::test]
+async fn a_card_added_on_the_machine_arrives() {
+    let (_machine, session) = connect(|_| {});
+    let remote = Remote::new(session.client());
+    let mut followed = remote.follow();
+    snapshot(&mut followed).await;
+    let scratch = Scratch::new();
+    remote
+        .projects
+        .open_project(scratch.0.clone())
+        .await
+        .unwrap();
+    let held = remote
+        .boards
+        .create(
+            scratch.0.clone(),
+            "Work".into(),
+            "WORK".into(),
+            Default::default(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let column = remote
+        .boards
+        .add_column(
+            scratch.0.clone(),
+            held.board.id.clone(),
+            "Todo".into(),
+            None,
+            false,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+
+    let card = remote
+        .boards
+        .add_card(
+            scratch.0.clone(),
+            held.board.id.clone(),
+            column,
+            "Ship it".into(),
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(card.is_some());
+    let board = until_event(&mut followed, |event| match event {
+        Event::Board(board::Event::Changed { board, .. })
+            if board
+                .board
+                .columns
+                .iter()
+                .flat_map(|column| &column.cards)
+                .any(|card| card.text == "Ship it") =>
+        {
+            Some(board)
+        }
+        _ => None,
+    })
+    .await;
+    assert_eq!(board.board.id, held.board.id);
+}
+
+#[tokio::test]
+async fn a_call_made_while_disconnected_lands_after_reconnect_before_the_next_snapshot() {
+    let (_machine, session) = connect(|_| {});
+    let remote = Remote::new(session.client());
+    let mut statuses = session.statuses();
+    tokio::time::timeout(WAIT, until(&mut statuses, Status::Connected))
+        .await
+        .unwrap();
+    session
+        .transport()
+        .wires
+        .lock()
+        .unwrap()
+        .last()
+        .unwrap()
+        .sever();
+    tokio::time::timeout(WAIT, until(&mut statuses, Status::Reconnecting))
+        .await
+        .unwrap();
+    let scratch = Scratch::new();
+
+    let open = projects::Request::open_project {
+        path: scratch.0.clone(),
+    };
+    let answered = tokio::time::timeout(WAIT, remote.call::<projects::Service>(&open))
+        .await
+        .unwrap()
+        .unwrap();
+    let projects::Response::open_project(opened) = answered else {
+        panic!("not the answer to open_project");
+    };
+    let mut followed = remote.follow();
+    assert!(snapshot(&mut followed).await.projects.contains(&opened));
 }

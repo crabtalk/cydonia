@@ -1,8 +1,8 @@
 //! What the runtime reads of its projects' directories beyond `.cydonia/`:
-//! git, file trees and the skills the agents read, on the files thread, and
-//! the watches on those directories. Each answer, and each change a watch
-//! sees, waits for [`Runtime::poll`], and [`Runtime::waker`] is notified when
-//! it arrives.
+//! git, file trees, directories and the skills the agents read, on the files
+//! thread, and the watches on those directories. Each answer, and each change
+//! a watch sees, waits for [`Runtime::poll`], and [`Runtime::waker`] is
+//! notified when it arrives.
 
 use crate::{
     Runtime, git,
@@ -10,7 +10,7 @@ use crate::{
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher as _};
 use protocol::{
-    file::{Change, Entry, Event, Tree},
+    file::{Change, Directories, Entry, Event, Tree},
     files::Handler,
 };
 use skills::{Harness, Skill};
@@ -160,6 +160,29 @@ fn read_tree(root: &Path, expanded: &HashSet<PathBuf>, query: &str) -> std::io::
     })
 }
 
+/// Blocking: the directories in `path`, or in the home directory, as
+/// [`Handler::directories`] has them, by name.
+fn read_directories(path: Option<PathBuf>) -> std::io::Result<Directories> {
+    let path = match path {
+        Some(path) => path,
+        None => dirs::home_dir().ok_or_else(|| std::io::Error::other("no home directory"))?,
+    };
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(&path)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with('.') && entry.path().is_dir() {
+            names.push(name);
+        }
+    }
+    names.sort_by_key(|name| name.to_lowercase());
+    Ok(Directories {
+        parent: path.parent().map(Path::to_path_buf),
+        path,
+        names,
+    })
+}
+
 impl Handler for Runtime {
     fn status(&mut self, cwd: PathBuf, ticket: u64) {
         self.files
@@ -187,6 +210,15 @@ impl Handler for Runtime {
                 tree: read_tree(&root, &expanded, &query).map_err(|error| error.to_string()),
             }
         });
+    }
+
+    fn directories(&mut self, path: Option<PathBuf>, ticket: u64) {
+        self.files
+            .answers
+            .answer_on(&self.files.thread, move || Event::Directories {
+                ticket,
+                directories: read_directories(path).map_err(|error| error.to_string()),
+            });
     }
 
     fn watch(&mut self, root: PathBuf) {

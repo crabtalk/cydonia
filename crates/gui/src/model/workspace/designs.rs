@@ -31,14 +31,15 @@ impl Workspace {
         let Some(open) = self.projects.get(project) else {
             return Task::ready(Err("project is no longer open".into()));
         };
-        let (id, create) = (
+        let (id, machine, create) = (
             open.id,
+            open.machine,
             designs::Request::create {
                 project: open.path.clone(),
                 title: String::new(),
             },
         );
-        self.call(create, cx)
+        self.call(machine, create, cx)
             .answered(self, cx, move |_, made, _| match made {
                 designs::Response::create(made) => Ok(Member::new(id, Kind::Design, made?.id)),
                 _ => Err("the design was not made".into()),
@@ -73,14 +74,14 @@ impl Workspace {
     }
 
     /// Apply a `designs` event to the project it is about.
-    pub(super) fn apply_design(&mut self, event: Event, cx: &mut Context<Self>) {
+    pub(super) fn apply_design(&mut self, machine: Machine, event: Event, cx: &mut Context<Self>) {
         let path = match &event {
             Event::Listed(shelf) => &shelf.project,
             Event::Changed { project, .. }
             | Event::Read { project, .. }
             | Event::Removed { project, .. } => project,
         };
-        let id = self.ids.intern(Machine::Local, path);
+        let id = self.ids.intern(machine, path);
         let Some(ix) = self.project_ix(id) else {
             return;
         };
@@ -168,8 +169,9 @@ impl Workspace {
         cx: &mut Context<Self>,
         request: impl FnOnce(PathBuf, String) -> designs::Request,
     ) -> Option<Task<designs::Response>> {
-        let path = self.project(entry.project)?.path.clone();
-        Some(self.call(request(path, entry.id.clone()), cx))
+        let open = self.project(entry.project)?;
+        let (machine, path) = (open.machine, open.path.clone());
+        Some(self.call(machine, request(path, entry.id.clone()), cx))
     }
 
     /// Read the revisions of the design's artboards, where they are not yet.
@@ -324,17 +326,19 @@ impl Workspace {
     }
 
     pub fn delete_design(&mut self, project: usize, ix: usize, cx: &mut Context<Self>) {
-        let Some((path, id)) = self
-            .projects
-            .get(project)
-            .and_then(|open| Some((open.path.clone(), open.designs.get(ix)?.id.clone())))
-        else {
+        let Some((machine, path, id)) = self.projects.get(project).and_then(|open| {
+            Some((
+                open.machine,
+                open.path.clone(),
+                open.designs.get(ix)?.id.clone(),
+            ))
+        }) else {
             return;
         };
         let remove = designs::Request::remove {
             project: path,
             design: id,
         };
-        self.call(remove, cx).detach();
+        self.call(machine, remove, cx).detach();
     }
 }

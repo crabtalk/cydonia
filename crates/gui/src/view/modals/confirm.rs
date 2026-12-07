@@ -39,7 +39,7 @@ pub(crate) enum Doomed {
     /// One column, by the board it is on and its own id.
     Column(String, String),
     /// A session's last turn, by the session and the item its message is.
-    Turn(u64, usize),
+    Turn(SessionId, usize),
     /// Several at once — what the library's selection deletes.
     Many(Vec<Doomed>),
     /// A label, off every entry in every open project carrying it.
@@ -201,10 +201,8 @@ impl Cydonia {
                     .iter()
                     .filter_map(|chat| {
                         Some(Row::Entry {
-                            project: workspace.projects
-                                [workspace.project_of(SessionId::local(chat.id))?]
-                            .id,
-                            showing: Showing::Session(chat.id),
+                            project: workspace.projects[workspace.project_of(chat.session)?].id,
+                            showing: Showing::Session(chat.session),
                         })
                     })
                     .collect();
@@ -383,7 +381,7 @@ impl Cydonia {
     /// a reply goes with it.
     pub(crate) fn ask_rewind(
         &mut self,
-        id: u64,
+        id: SessionId,
         at: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -408,7 +406,7 @@ impl Cydonia {
         }, window, cx);
     }
 
-    fn rewind(&mut self, id: u64, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn rewind(&mut self, id: SessionId, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.workspace
             .update(cx, |workspace, cx| workspace.rewind_session(id, at, cx))
             .answered_in(self, window, cx, move |this, text, window, cx| {
@@ -423,7 +421,7 @@ impl Cydonia {
     /// composers on it, or in its draft where none is.
     fn restore_rewound(
         &mut self,
-        id: u64,
+        id: SessionId,
         text: String,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -473,7 +471,7 @@ impl Cydonia {
                 showing: Showing::Session(id),
                 ..
             } => open
-                .and_then(|open| open.session(*id, cx))
+                .and_then(|open| open.session(id.id, cx))
                 .and_then(|chat| chat.filed())
                 .map(|record| at(Some(format!(".cydonia/sessions/{record}.json"))))
                 // A session is filed from its first turn — `flush` leaves
@@ -532,7 +530,7 @@ impl Cydonia {
                 ),
             ),
             Row::Group(Group::Project(_) | Group::Team(_))
-            | Row::Agent(_)
+            | Row::Agent(..)
             | Row::Heading(_)
             | Row::Machine(_) => (None, UNDONE.to_owned()),
         }

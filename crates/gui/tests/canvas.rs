@@ -28,7 +28,14 @@ fn open(cx: &mut TestAppContext) -> (Store, Scratch, Entity<HeldCanvas>) {
                 .unwrap()
         });
         let root = root.clone();
-        cx.new(|cx| HeldCanvas::new(made.into(), root, cx))
+        cx.new(|cx| {
+            HeldCanvas::new(
+                made.into(),
+                cydonia_gui::model::project::Machine::Local,
+                root,
+                cx,
+            )
+        })
     });
     (store, scratch, held)
 }
@@ -39,6 +46,9 @@ fn settle(cx: &mut TestAppContext) -> Vec<Event> {
     cx.update(|cx| {
         Host::settle(cx);
         Host::take_canvases(cx)
+            .into_iter()
+            .map(|(_, event)| event)
+            .collect()
     })
 }
 

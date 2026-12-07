@@ -1,7 +1,8 @@
 //! The machines the window connects to, where `cydonia-server` runs: saved in
 //! `machines.toml` in the config directory, each connected one's runtime
-//! holding the window as one of its controllers.
+//! holding the window as one of its controllers and followed by [`Host`].
 
+use crate::model::host::Host;
 use anyhow::Context as _;
 use bezel::gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task};
 use cupola::client::{
@@ -105,9 +106,12 @@ impl Machines {
                 while let Some((id, status)) = changes.next().await {
                     let held = this.update(cx, |this, cx| {
                         if status.status() == Status::Disconnected {
-                            this.connected.remove(&id);
+                            if this.connected.remove(&id).is_some() {
+                                Host::release(cx, id);
+                            }
                         } else if let Some(connected) = this.connected.get(&id) {
                             let _ = connected.statuses.unbounded_send(status.status());
+                            Host::set_connected(cx, id, status.status() == Status::Connected);
                         }
                         cx.notify();
                     });
@@ -143,6 +147,15 @@ impl Machines {
             .collect()
     }
 
+    /// The name saved machine `id` is listed under.
+    pub fn name(&self, id: HostId) -> Option<String> {
+        self.controller
+            .hosts()
+            .into_iter()
+            .find(|saved| saved.id() == id)
+            .map(|saved| saved.name().to_owned())
+    }
+
     /// Save a machine named `name`, reached over ssh at `destination`, or on
     /// this machine where there is none.
     pub fn add(
@@ -160,23 +173,28 @@ impl Machines {
         Ok(id)
     }
 
-    /// Disconnect the machine and forget it.
+    /// Disconnect the machine and forget it, and the window its projects.
     pub fn remove(&mut self, id: HostId, cx: &mut Context<Self>) -> anyhow::Result<()> {
         self.connected.remove(&id);
+        Host::drop_machine(cx, id);
         self.controller.remove(id)?;
         cx.notify();
         Ok(())
     }
 
-    /// Connect to the machine, as a controller serving no window service.
+    /// Connect to the machine, as a controller serving no window service,
+    /// and follow it from a fresh snapshot.
     pub fn connect(&mut self, id: HostId, cx: &mut Context<Self>) -> anyhow::Result<()> {
         if self.connected.contains_key(&id) {
             return Ok(());
         }
         let client = self.controller.client(id)?;
         let remote = Arc::new(Remote::new(&client));
+        let status = self.controller.status(id).status();
+        Host::reach(cx, id, remote.clone());
+        Host::set_connected(cx, id, status == Status::Connected);
         let (statuses, watched) = mpsc::unbounded();
-        let _ = statuses.unbounded_send(self.controller.status(id).status());
+        let _ = statuses.unbounded_send(status);
         let attaching = remote.clone();
         let attach =
             cx.background_spawn(async move { attaching.attach_on(watched, Vec::new()).await });
@@ -193,7 +211,9 @@ impl Machines {
     }
 
     pub fn disconnect(&mut self, id: HostId, cx: &mut Context<Self>) {
-        self.connected.remove(&id);
+        if self.connected.remove(&id).is_some() {
+            Host::release(cx, id);
+        }
         self.controller.disconnect(id);
         cx.notify();
     }
