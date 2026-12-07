@@ -11,7 +11,10 @@ use std::collections::HashSet;
 #[cfg(feature = "install")]
 use {
     anyhow::bail,
-    std::path::{Path, PathBuf},
+    std::{
+        path::{Path, PathBuf},
+        time::Duration,
+    },
 };
 
 pub const SEARCH_URL: &str = "https://registry.modelcontextprotocol.io/v0/servers";
@@ -19,6 +22,9 @@ pub const SEARCH_URL: &str = "https://registry.modelcontextprotocol.io/v0/server
 /// How many results one search returns.
 #[cfg(feature = "install")]
 const SEARCH_LIMIT: usize = 30;
+/// How long one search may take, connecting to reading the body.
+#[cfg(feature = "install")]
+const SEARCH_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// One MCP server from the registry.
 #[derive(Debug, Clone)]
@@ -175,7 +181,12 @@ pub fn parse(body: &str) -> Result<Vec<Server>> {
 /// published version of every server, so one name appears many times.
 #[cfg(feature = "install")]
 pub fn search(query: &str) -> Result<Vec<Server>> {
-    let mut request = ureq::get(SEARCH_URL)
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(SEARCH_TIMEOUT))
+        .build()
+        .new_agent();
+    let mut request = agent
+        .get(SEARCH_URL)
         .query("limit", SEARCH_LIMIT.to_string())
         .query("version", "latest");
     if !query.trim().is_empty() {
