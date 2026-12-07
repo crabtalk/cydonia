@@ -8,6 +8,10 @@ use bezel::{
     gpui::{App, TaskExt as _},
     gpui_platform,
 };
+#[cfg(unix)]
+use cupola::client::askpass::Helper;
+#[cfg(unix)]
+use gui::model::machines;
 use gui::{
     agent, boot,
     model::{http, media, migrate, settings, state, update},
@@ -16,18 +20,24 @@ use gui::{
         window::{menubar, root},
     },
 };
-use std::sync::Arc;
+use std::{process::ExitCode, sync::Arc};
 
 /// What the system knows this app as, matching `CFBundleIdentifier` in
 /// `bundle/Info.plist`. A notification is posted under it, and a build whose
 /// identity says nothing posts under nothing.
 const BUNDLE_ID: &str = "sh.cydonia";
 
-fn main() -> Result<()> {
+fn main() -> Result<ExitCode> {
+    // ssh running this binary to ask for a password or a code, which a
+    // window answers — see `cupola::client::askpass`. Nothing else starts.
+    #[cfg(unix)]
+    if let Some(helper) = Helper::from_env() {
+        return Ok(helper.main());
+    }
     // A rollback's last step, run by the swap once the app has quit — see
     // `update::restore_mode`. Nothing else starts.
     if let Some(restored) = update::restore_mode() {
-        return restored;
+        return restored.map(|()| ExitCode::SUCCESS);
     }
     // First of all, and while this is still the only thread: it writes the
     // process environment, and everything downstream of it — an agent spawned
@@ -76,6 +86,8 @@ fn main() -> Result<()> {
         // Ahead of the menu bar, which asks whether this build has an updater
         // at all before it puts an item there for one.
         update::init(settings.auto_update, cx);
+        #[cfg(unix)]
+        machines::init(cx);
         // Before the window, whose workspace loads the agents' icons on open.
         agent::init(cx);
         // Last: it reads every binding above off the keymap to put the
@@ -85,5 +97,5 @@ fn main() -> Result<()> {
         root::open(settings, state, cx).detach_and_log_err(cx);
         cx.activate(true);
     });
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }

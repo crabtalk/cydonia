@@ -84,6 +84,36 @@ impl Peer {
         Ok(state.sent)
     }
 
+    /// Writes an envelope over the connection `attachment` is of and returns
+    /// its id, never keeping it to resend. Refused with [`Error::Detached`]
+    /// unless that connection is the one attached.
+    pub(crate) fn send_over(
+        &self,
+        service: &str,
+        kind: Kind,
+        payload: Vec<u8>,
+        attachment: &Attachment,
+    ) -> Result<u64, Error> {
+        Envelope::fits(service, &payload)?;
+        let mut state = self.state();
+        let live = state
+            .live
+            .as_ref()
+            .filter(|live| live.generation == attachment.generation)
+            .map(|live| live.outgoing.clone())
+            .ok_or(Error::Detached)?;
+        state.sent += 1;
+        let envelope = Envelope {
+            id: state.sent,
+            ack_id: 0,
+            service: service.to_owned(),
+            kind,
+            payload,
+        };
+        let _ = live.unbounded_send(Outgoing::Envelope(envelope));
+        Ok(state.sent)
+    }
+
     /// Forgets what was received and drops what was not acknowledged, for a
     /// peer that starts afresh. Ids sent go on increasing. Called while no
     /// connection is attached.
@@ -118,7 +148,6 @@ impl Peer {
                 theirs,
             });
         }
-        let (_live, attachment) = Attachment::start();
         let (outgoing, mut queue) = mpsc::unbounded();
         let generation = {
             let mut state = self.state();
@@ -133,6 +162,7 @@ impl Peer {
             });
             state.generation
         };
+        let (_live, attachment) = Attachment::start(generation);
 
         let write = async {
             let mut acked = 0;

@@ -516,6 +516,10 @@ pub fn bind_all(shortcuts: &Shortcuts, cx: &mut App) {
     cx.bind_keys(entry_picker::bindings());
     cx.bind_keys(composer::bindings());
     cx.bind_keys(super::modals::new_board::bindings());
+    #[cfg(unix)]
+    cx.bind_keys(super::modals::new_machine::bindings());
+    #[cfg(unix)]
+    cx.bind_keys(super::modals::askpass::bindings());
     cx.bind_keys(super::modals::install_app::bindings());
     cx.bind_keys(super::modals::agent::bindings());
     cx.bind_keys(super::modals::team::bindings());

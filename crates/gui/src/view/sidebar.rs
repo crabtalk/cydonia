@@ -3,6 +3,8 @@
 //! the window draws at the top of the column.
 
 mod list;
+#[cfg(unix)]
+mod machines;
 mod rows;
 
 #[cfg(test)]
@@ -52,6 +54,7 @@ use bezel::{
         surface::{self, Control},
     },
 };
+use cupola::client::host::HostId;
 use std::{collections::HashMap, path::PathBuf, rc::Rc, time::Duration};
 
 /// The wash a row paints. With 1px either side it is [`ROW_HEIGHT`], the
@@ -146,6 +149,8 @@ pub(crate) enum Row {
     App(String),
     /// An agent identity, by its id: a press shows its current session.
     Agent(String),
+    /// A saved machine, by its id.
+    Machine(HostId),
 }
 
 /// The rows the sidebar lists and what is read off them, index for index.
@@ -202,7 +207,8 @@ impl Row {
             Row::Group(Group::Space(_) | Group::Team(_))
             | Row::Heading(_)
             | Row::App(_)
-            | Row::Agent(_) => None,
+            | Row::Agent(_)
+            | Row::Machine(_) => None,
         }
     }
 
@@ -220,7 +226,7 @@ impl Row {
     pub(crate) fn showing(&self) -> Option<&Showing> {
         match self {
             Row::Entry { showing, .. } => Some(showing),
-            Row::Group(_) | Row::Heading(_) | Row::App(_) | Row::Agent(_) => None,
+            Row::Group(_) | Row::Heading(_) | Row::App(_) | Row::Agent(_) | Row::Machine(_) => None,
         }
     }
 
@@ -250,7 +256,7 @@ impl Row {
                 workspace.member_of(workspace.project_ix(*project)?, showing.clone(), cx)
             }
             Row::App(id) => Some(Member::app(id.clone())),
-            Row::Group(_) | Row::Heading(_) | Row::Agent(_) => None,
+            Row::Group(_) | Row::Heading(_) | Row::Agent(_) | Row::Machine(_) => None,
         }
     }
 
@@ -306,7 +312,7 @@ impl Row {
         let named = || -> Option<String> {
             Some(match self {
                 Row::Group(Group::Project(project)) => workspace.project(*project)?.name.clone(),
-                Row::Heading(_) => return None,
+                Row::Heading(_) | Row::Machine(_) => return None,
                 Row::App(id) => workspace.program(id, cx)?.read(cx).label(),
                 Row::Group(Group::Space(id)) => workspace.space_by_id(id)?.label().to_owned(),
                 Row::Group(Group::Team(id)) => workspace.team(id)?.name.clone(),
@@ -385,6 +391,8 @@ pub(crate) enum Heading {
     Spaces,
     /// The apps listed. Drawn only while there is one.
     Apps,
+    /// The saved machines.
+    Machines,
 }
 
 impl Heading {
@@ -395,6 +403,7 @@ impl Heading {
             Self::Agents => "Agents",
             Self::Spaces => "Spaces",
             Self::Apps => "Apps",
+            Self::Machines => "Machines",
         }
     }
 
@@ -404,6 +413,7 @@ impl Heading {
             Self::Agents => "agents",
             Self::Spaces => "spaces",
             Self::Apps => "apps",
+            Self::Machines => "machines",
         }
     }
 }
@@ -578,6 +588,8 @@ pub(crate) fn key_of(entry: &Row) -> String {
             Showing::Design(id) => format!("design-{project}-{id}"),
         },
         Row::App(id) => format!("app-{id}"),
+        Row::Machine(id) => format!("machine-{id}"),
+        Row::Heading(Heading::Machines) => "machines".to_owned(),
     }
 }
 
@@ -668,6 +680,8 @@ pub(crate) enum SidebarMenu {
     /// The `+` on the Agents heading: a new agent or a new team.
     NewAgent,
     Launch(String),
+    /// A machine's row, by its id.
+    Machine(HostId),
 }
 
 /// The column under the window's band: the search and library rows, the list
@@ -732,6 +746,10 @@ impl Sidebar {
         // that previews it lives.
         if let Some(updater) = crate::model::update::of(cx) {
             subscriptions.push(cx.observe(&updater, |_, _, cx| cx.notify()));
+        }
+        #[cfg(unix)]
+        if let Some(machines) = crate::model::machines::of(cx) {
+            subscriptions.push(cx.observe(&machines, |this, _, cx| this.relisted(cx)));
         }
         let sort = drag::Domain::with_ghost({
             let this = cx.entity().downgrade();

@@ -59,3 +59,31 @@ async fn every_event_a_call_emits_arrives_before_its_response() {
         assert_eq!(event, Said("hi".into()));
     }
 }
+
+#[tokio::test]
+async fn a_follower_gets_the_events_after_its_snapshot_and_none_it_holds() {
+    let (server, runner) = Server::new(1);
+    tokio::spawn(runner);
+    let echo = Echo {
+        said: Vec::new(),
+        emitter: server.emitter::<echo::Service>(),
+    };
+    server.register::<echo::Service, _, _>(echo::answer(echo));
+    let (client, runner) = Client::new(1);
+    tokio::spawn(runner);
+    let _link = attach(&client, &server);
+
+    let echo = echo::Client::from(client.service::<echo::Service>());
+    let before = echo.send(&echo::Request::say {
+        text: "before".into(),
+        times: 1,
+    });
+    let (snapshot, mut events) = echo.follow().await.unwrap();
+    assert_eq!(snapshot, vec!["before".to_owned()]);
+    before.await.unwrap();
+    echo.say("after".into(), 1).await.unwrap();
+
+    let event = events.next().now_or_never().flatten().unwrap().unwrap();
+    assert_eq!(event, Said("after".into()));
+    assert!(events.next().now_or_never().is_none());
+}

@@ -32,6 +32,16 @@ pub(crate) fn field(
     field
 }
 
+/// An empty field claiming `context` whose content is drawn hidden: a
+/// password or a one-time code.
+pub(crate) fn secret(context: &'static str, cx: &mut App) -> Entity<TextField> {
+    cx.new(|cx| {
+        TextField::new(cx)
+            .with_key_context(context)
+            .with_secure(true)
+    })
+}
+
 /// `field` with `label` before it.
 pub(crate) fn row(theme: &Theme, label: &str, field: Entity<TextField>) -> AnyElement {
     labelled(theme, LABEL_WIDTH, label, field)

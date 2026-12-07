@@ -483,6 +483,21 @@ impl<'a> List<'a> {
                 rows.extend(apps);
             }
         }
+        // The machines' heading whether or not one is saved: it holds the way
+        // to add one.
+        #[cfg(unix)]
+        if let Some(machines) = crate::model::machines::of(self.cx) {
+            rows.push(Row::Heading(Heading::Machines));
+            if !workspace.section_folded(Heading::Machines.key()) {
+                rows.extend(
+                    machines
+                        .read(self.cx)
+                        .listed()
+                        .into_iter()
+                        .map(|machine| Row::Machine(machine.id)),
+                );
+            }
+        }
         rows
     }
 
@@ -519,6 +534,7 @@ impl<'a> List<'a> {
                     Row::Group(Group::Team(_)) => "teams".into(),
                     Row::Agent(_) => "agents".into(),
                     Row::App(_) => "apps".into(),
+                    Row::Machine(_) => "machines".into(),
                     Row::Entry { project, .. } => match under {
                         Some(Row::Group(Group::Space(id))) => format!("space-{id}").into(),
                         Some(Row::Agent(id)) => format!("agent-{id}").into(),

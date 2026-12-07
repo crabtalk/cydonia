@@ -16,6 +16,8 @@ pub struct Connection {
 #[derive(Clone)]
 pub struct Attachment {
     ended: Shared<oneshot::Receiver<Infallible>>,
+    /// The peer's count of attachments when this one began.
+    pub(crate) generation: u64,
 }
 
 impl Connection {
@@ -32,12 +34,13 @@ impl Connection {
 
 impl Attachment {
     /// An attachment that lasts while the sender is held.
-    pub(crate) fn start() -> (oneshot::Sender<Infallible>, Self) {
+    pub(crate) fn start(generation: u64) -> (oneshot::Sender<Infallible>, Self) {
         let (live, ended) = oneshot::channel();
         (
             live,
             Self {
                 ended: ended.shared(),
+                generation,
             },
         )
     }
@@ -45,7 +48,7 @@ impl Attachment {
     /// Resolves once the attachment has ended, at once where it already has.
     /// A later attachment of another connection, to the same side, is
     /// another [`Attachment`].
-    pub fn ended(&self) -> impl Future<Output = ()> + Send + 'static {
+    pub fn ended(&self) -> impl Future<Output = ()> + Send + use<> {
         self.ended.clone().map(drop)
     }
 }

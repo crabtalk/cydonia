@@ -1,6 +1,6 @@
 //! The mark a session's status stands in an icon slot as, wherever the window
 //! shows the session without opening it: its sidebar row, its tab, the space
-//! holding it.
+//! holding it. A machine's connection stands in its row's slot the same way.
 
 use crate::{
     model::session::{ChatSession, Status},
@@ -22,6 +22,10 @@ pub(crate) enum Mark {
     Orb(orb::Working),
     Failed,
     Review,
+    /// Settled and well: a machine attached.
+    Settled,
+    /// Stopped: a machine gone.
+    Stopped,
 }
 
 impl Mark {
@@ -60,6 +64,14 @@ impl Mark {
             Self::Review => icons::solid(glyph::Circle)
                 .size(px(STILL))
                 .text_color(theme.accent)
+                .into_any_element(),
+            Self::Settled => icons::icon(glyph::CircleCheck)
+                .size(px(STILL))
+                .text_color(theme.text_muted)
+                .into_any_element(),
+            Self::Stopped => icons::icon(glyph::CircleOff)
+                .size(px(STILL))
+                .text_color(theme.text_muted)
                 .into_any_element(),
         }
     }

@@ -5,7 +5,8 @@
 //! The binary is run as one [`cmd::Command`]: ssh, or the desktop on its own
 //! machine, runs a proxy; the proxy starts or reaches the daemon; the daemon
 //! holds the [`machine::Machine`]. [`delegate::Delegate`] is what a client
-//! hands Cupola to install and reach it.
+//! hands Cupola to install and reach it, and [`remote::Remote`] what it holds
+//! of the machine once it does.
 
 /// The binary's file name.
 pub const NAME: &str = "cydonia-server";
@@ -23,5 +24,6 @@ pub mod delegate;
 pub mod machine;
 #[cfg(unix)]
 pub mod release;
+pub mod remote;
 mod tools;
 mod windows;

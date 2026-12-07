@@ -2,7 +2,7 @@
 //! the state and events they carry. Builds without the runtime, a store or an
 //! async runtime, so any client of a machine can link it.
 
-use agent::{Agent, Interactive};
+use agent::{Agent, Identity, Interactive};
 use article::Cover;
 use artifact::{
     article::{comments::Comments, properties::CommentDisplay},
@@ -32,7 +32,7 @@ use window::{Act, Artboard, Page, Served, Shown};
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 23;
+pub const VERSION: u32 = 24;
 
 pub mod agent;
 pub mod article;
@@ -136,6 +136,8 @@ cupola::service! {
         fn set_entry(session: u64, entry: Agent);
         /// Whether a terminal run's process failed.
         fn terminal(session: u64, failed: bool);
+        /// The agent identities the machine keeps, in no order.
+        fn identities() -> Vec<Identity>;
     }
 }
 

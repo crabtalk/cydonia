@@ -2451,6 +2451,7 @@ version = "0.2.20"
 dependencies = [
  "anyhow",
  "bezel",
+ "cupola",
  "cydonia-gui",
  "cydonia-runtime",
  "embed-resource",
@@ -2587,6 +2588,7 @@ dependencies = [
  "cydonia-prompts",
  "cydonia-protocol",
  "cydonia-runtime",
+ "cydonia-server",
  "cydonia-skills",
  "dirs 6.0.0",
  "futures",

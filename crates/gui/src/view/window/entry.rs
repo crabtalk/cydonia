@@ -191,8 +191,7 @@ impl Cydonia {
                 }
             }
             // A heading over a section, and nothing to open.
-            Row::Group(Group::Team(_)) => {}
-            Row::Heading(_) => {}
+            Row::Group(Group::Team(_)) | Row::Heading(_) | Row::Machine(_) => {}
         }
     }
 
@@ -563,7 +562,13 @@ impl Cydonia {
                     let _ = workspace.delete_app(id, cx);
                 }
                 (Row::Entry { .. }, None)
-                | (Row::Group(Group::Project(_)) | Row::Agent(_) | Row::Heading(_), _) => {}
+                | (
+                    Row::Group(Group::Project(_))
+                    | Row::Agent(_)
+                    | Row::Heading(_)
+                    | Row::Machine(_),
+                    _,
+                ) => {}
                 (Row::Group(Group::Team(id)), _) => workspace.delete_team(id, cx),
             }
         });

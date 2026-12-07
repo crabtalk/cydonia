@@ -128,6 +128,18 @@ impl Identity {
     }
 }
 
+impl From<&Identity> for protocol::agent::Identity {
+    fn from(identity: &Identity) -> Self {
+        Self {
+            id: identity.id.clone(),
+            name: identity.name.clone(),
+            workspace: identity.workspace.clone(),
+            acp: identity.acp.clone(),
+            avatar: identity.avatar.0,
+        }
+    }
+}
+
 /// The identity as the tools offer it for a new session.
 impl From<&Identity> for rail::Agent {
     fn from(identity: &Identity) -> Self {

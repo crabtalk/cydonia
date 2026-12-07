@@ -10,6 +10,20 @@ use std::{
 /// The launchers that resolve a package name on every run.
 const RUNNERS: [&str; 3] = ["npx", "bunx", "pnpx"];
 
+/// An agent identity a machine keeps, as its controllers are told of it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Identity {
+    pub id: String,
+    pub name: String,
+    /// The project directory its sessions run in, on its machine.
+    pub workspace: PathBuf,
+    /// The program it runs on, by its registry id in its machine's
+    /// `settings.toml`.
+    pub acp: String,
+    /// The seed its avatar is drawn from.
+    pub avatar: u64,
+}
+
 /// One launchable ACP agent: `command args...` spawned over stdio.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Agent {

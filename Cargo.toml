@@ -19,6 +19,7 @@ artifact = { version = "0.2.0", path = "crates/artifact", package = "cydonia-art
 runtime = { version = "0.2.0", path = "crates/runtime", package = "cydonia-runtime" }
 protocol = { version = "0.2.0", path = "crates/protocol", package = "cydonia-protocol" }
 cupola = { version = "0.2.0", path = "cupola/cupola" }
+cydonia-server = { version = "0.2.0", path = "crates/server" }
 anyhow = "1"
 async-io = "2"
 async-net = "2"

@@ -1231,6 +1231,10 @@ impl Cydonia {
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 Host::activate(cx);
+                #[cfg(unix)]
+                if let Some(machines) = crate::model::machines::of(cx) {
+                    machines.read(cx).activate(cx);
+                }
                 this.workspace
                     .update(cx, |workspace, cx| workspace.reload_projects(cx));
             }
@@ -1250,6 +1254,8 @@ impl Cydonia {
         this.sync_composer(cx);
         #[cfg(not(target_os = "linux"))]
         this.take_browser(window, cx);
+        #[cfg(unix)]
+        this.take_prompts(window, cx);
         this.take_focus(cx);
         // Where the caret starts. The composer is drawn only over a chat it can
         // send to, and focus on an element no frame draws is focus nowhere.

@@ -1,0 +1,231 @@
+//! The machines the window connects to, where `cydonia-server` runs: saved in
+//! `machines.toml` in the config directory, each connected one's runtime
+//! holding the window as one of its controllers.
+
+use anyhow::Context as _;
+use bezel::gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task};
+use cupola::client::{
+    controller::{Controller, Delegated, Reach},
+    host::HostId,
+    session::{Heartbeat, Status},
+};
+use cydonia_server::{
+    delegate::{Delegate, Prompt},
+    remote::Remote,
+};
+use futures::{
+    StreamExt as _,
+    channel::mpsc::{self, UnboundedSender},
+};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Arc,
+};
+
+/// The file the saved machines are kept in, in the config directory.
+const FILE: &str = "machines.toml";
+
+/// Every saved machine, and the side of each connected one the window holds.
+pub struct Machines {
+    controller: Controller<Delegated<Delegate>>,
+    connected: HashMap<HostId, Connected>,
+    /// ssh's prompts not yet taken by a window, oldest first.
+    prompts: VecDeque<Prompt>,
+    _tasks: [Task<()>; 2],
+}
+
+/// One saved machine, as the window lists it.
+pub struct Machine {
+    pub id: HostId,
+    pub name: String,
+    /// Where it is reached: an ssh destination, or `local`.
+    pub place: String,
+    pub status: Status,
+    /// Why its connection ended, where it ended on its own.
+    pub failure: Option<String>,
+}
+
+/// An ssh prompt waits for a window to answer it: see
+/// [`Machines::take_prompt`].
+pub struct Prompted;
+
+/// A connected machine: what the window holds of it, and the task attaching
+/// the window to it on every connection.
+struct Connected {
+    remote: Arc<Remote>,
+    statuses: UnboundedSender<Status>,
+    _attach: Task<()>,
+}
+
+struct Handle(Entity<Machines>);
+
+impl Global for Handle {}
+
+/// Install the machines, beside the other `init`s. Nothing is installed where
+/// the saved machines do not read.
+pub fn init(cx: &mut App) {
+    match Machines::open(cx) {
+        Ok(machines) => cx.set_global(Handle(machines)),
+        Err(error) => eprintln!("machines: {error:#}"),
+    }
+}
+
+/// The app's machines, where [`init`] installed them.
+pub fn of(cx: &App) -> Option<Entity<Machines>> {
+    Some(cx.try_global::<Handle>()?.0.clone())
+}
+
+impl Machines {
+    fn open(cx: &mut App) -> anyhow::Result<Entity<Self>> {
+        let path = runtime::config::dir()
+            .context("no config directory")?
+            .join(FILE);
+        let (delegate, mut prompts) = Delegate::new();
+        let (controller, runner) = Controller::open(
+            path,
+            Delegated::new(delegate),
+            Heartbeat::default(),
+            protocol::VERSION,
+        )?;
+        cx.background_spawn(runner).detach();
+        let (_, mut changes) = controller.statuses();
+        Ok(cx.new(|cx: &mut Context<Self>| {
+            let prompted = cx.spawn(async move |this, cx| {
+                while let Some(prompt) = prompts.next().await {
+                    let held = this.update(cx, |this, cx| {
+                        this.prompts.push_back(prompt);
+                        cx.emit(Prompted);
+                    });
+                    if held.is_err() {
+                        return;
+                    }
+                }
+            });
+            let changed = cx.spawn(async move |this, cx| {
+                while let Some((id, status)) = changes.next().await {
+                    let held = this.update(cx, |this, cx| {
+                        if status.status() == Status::Disconnected {
+                            this.connected.remove(&id);
+                        } else if let Some(connected) = this.connected.get(&id) {
+                            let _ = connected.statuses.unbounded_send(status.status());
+                        }
+                        cx.notify();
+                    });
+                    if held.is_err() {
+                        return;
+                    }
+                }
+            });
+            Self {
+                controller,
+                connected: HashMap::new(),
+                prompts: VecDeque::new(),
+                _tasks: [prompted, changed],
+            }
+        }))
+    }
+
+    /// Every saved machine, in the order they were added.
+    pub fn listed(&self) -> Vec<Machine> {
+        self.controller
+            .hosts()
+            .into_iter()
+            .map(|saved| {
+                let status = self.controller.status(saved.id());
+                Machine {
+                    id: saved.id(),
+                    name: saved.name().to_owned(),
+                    place: saved.reach().to_string(),
+                    status: status.status(),
+                    failure: status.failure().map(str::to_owned),
+                }
+            })
+            .collect()
+    }
+
+    /// Save a machine named `name`, reached over ssh at `destination`, or on
+    /// this machine where there is none.
+    pub fn add(
+        &mut self,
+        name: &str,
+        destination: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<HostId> {
+        let reach = match destination {
+            Some(destination) => Reach::Ssh(cupola::client::ssh::Host::new(destination)?),
+            None => Reach::Local,
+        };
+        let id = self.controller.add(name, reach)?;
+        cx.notify();
+        Ok(id)
+    }
+
+    /// Disconnect the machine and forget it.
+    pub fn remove(&mut self, id: HostId, cx: &mut Context<Self>) -> anyhow::Result<()> {
+        self.connected.remove(&id);
+        self.controller.remove(id)?;
+        cx.notify();
+        Ok(())
+    }
+
+    /// Connect to the machine, as a controller serving no window service.
+    pub fn connect(&mut self, id: HostId, cx: &mut Context<Self>) -> anyhow::Result<()> {
+        if self.connected.contains_key(&id) {
+            return Ok(());
+        }
+        let client = self.controller.client(id)?;
+        let remote = Arc::new(Remote::new(&client));
+        let (statuses, watched) = mpsc::unbounded();
+        let _ = statuses.unbounded_send(self.controller.status(id).status());
+        let attaching = remote.clone();
+        let attach =
+            cx.background_spawn(async move { attaching.attach_on(watched, Vec::new()).await });
+        self.connected.insert(
+            id,
+            Connected {
+                remote,
+                statuses,
+                _attach: attach,
+            },
+        );
+        cx.notify();
+        Ok(())
+    }
+
+    pub fn disconnect(&mut self, id: HostId, cx: &mut Context<Self>) {
+        self.connected.remove(&id);
+        self.controller.disconnect(id);
+        cx.notify();
+    }
+
+    /// Make the window every connected machine's most recently active
+    /// controller: it is the one in front.
+    pub fn activate(&self, cx: &App) {
+        for connected in self.connected.values() {
+            let remote = connected.remote.clone();
+            cx.background_spawn(async move {
+                let _ = remote.activate().await;
+            })
+            .detach();
+        }
+    }
+
+    /// The oldest ssh prompt no window has taken.
+    pub fn take_prompt(&mut self) -> Option<Prompt> {
+        self.prompts.pop_front()
+    }
+}
+
+impl EventEmitter<Prompted> for Machines {}
+
+impl Machine {
+    /// Its status as the sidebar names it.
+    pub fn label(&self) -> &'static str {
+        match self.status {
+            Status::Connecting => "Connecting",
+            Status::Connected => "Attached",
+            Status::Reconnecting => "Reconnecting",
+            Status::Disconnected => "Gone",
+        }
+    }
+}

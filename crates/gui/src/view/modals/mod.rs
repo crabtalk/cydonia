@@ -3,10 +3,14 @@
 //! than one screen.
 
 pub mod agent;
+#[cfg(unix)]
+pub mod askpass;
 pub mod confirm;
 pub mod error;
 pub mod install_app;
 pub mod new_board;
+#[cfg(unix)]
+pub mod new_machine;
 pub mod no_agent;
 pub mod palette;
 pub mod team;

@@ -1223,6 +1223,10 @@ impl Handler for Runtime {
         }
     }
 
+    fn identities(&mut self) -> Vec<protocol::agent::Identity> {
+        Shelf::all().iter().map(Into::into).collect()
+    }
+
     fn snapshot(&mut self) -> Vec<State> {
         self.sessions
             .values()

@@ -28,6 +28,7 @@ cydonia-acp-events.workspace = true
 chrono.workspace = true
 csv.workspace = true
 cupola.workspace = true
+cydonia-server.workspace = true
 dirs.workspace = true
 editor.workspace = true
 futures.workspace = true

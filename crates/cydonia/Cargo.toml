@@ -18,6 +18,7 @@ path = "bin/main.rs"
 [dependencies]
 anyhow.workspace = true
 bezel = { workspace = true, features = ["platform"] }
+cupola.workspace = true
 gui.workspace = true
 runtime.workspace = true
 

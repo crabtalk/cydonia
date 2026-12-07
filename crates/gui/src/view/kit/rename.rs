@@ -103,6 +103,7 @@ impl Renaming {
                 ..
             }
             | Row::App(_)
+            | Row::Machine(_)
             | Row::Group(Group::Project(_) | Group::Team(_))
             | Row::Heading(_) => None,
         }

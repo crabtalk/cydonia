@@ -87,11 +87,15 @@ impl Sidebar {
             Row::Entry { .. } => self.entry_row(row, shape, lifted, window, cx),
             Row::App(id) => self.app_row(row, id, lifted, cx),
             Row::Agent(id) => self.agent_row(row, id, shape, lifted, window, cx),
+            #[cfg(unix)]
+            Row::Machine(id) => self.machine_row(row, *id, window, cx),
+            #[cfg(not(unix))]
+            Row::Machine(_) => Empty.into_any_element(),
             Row::Heading(heading) => self.heading_row(*heading, window, cx),
         };
         let entry = !matches!(
             row,
-            Row::Group(Group::Project(_)) | Row::Agent(_) | Row::Heading(_)
+            Row::Group(Group::Project(_)) | Row::Agent(_) | Row::Heading(_) | Row::Machine(_)
         );
         let pinned = row.pinned(self.workspace.read(cx), cx);
         let pitch = shape.pitch();
@@ -1057,6 +1061,7 @@ impl Sidebar {
             Heading::Agents => "agents-heading",
             Heading::Spaces => "spaces-heading",
             Heading::Apps => "apps-heading",
+            Heading::Machines => "machines-heading",
         };
         // The square every `···` and `+` in this column is, in the heading's
         // ink.
@@ -1113,6 +1118,19 @@ impl Sidebar {
                         .children(self.menu_here(&menu, "new-agent-menu", window, cx)),
                 )
             }
+            #[cfg(unix)]
+            Heading::Machines => Some(
+                plus("add-machine")
+                    .with_tooltip(|window, cx| Tooltip::text("Add machine", window, cx))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.defer_window(window, cx, |root, window, cx| {
+                            root.ask_new_machine(window, cx)
+                        });
+                    })),
+            ),
+            #[cfg(not(unix))]
+            Heading::Machines => None,
             Heading::Spaces | Heading::Apps => None,
         };
         // A row's frame without its washes, the label ahead of its chevron.

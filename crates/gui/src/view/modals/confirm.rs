@@ -513,9 +513,10 @@ impl Cydonia {
                     "Its builds and its own tables go with it; a loaded crate's folder stays. {UNDONE}"
                 ),
             ),
-            Row::Group(Group::Project(_) | Group::Team(_)) | Row::Agent(_) | Row::Heading(_) => {
-                (None, UNDONE.to_owned())
-            }
+            Row::Group(Group::Project(_) | Group::Team(_))
+            | Row::Agent(_)
+            | Row::Heading(_)
+            | Row::Machine(_) => (None, UNDONE.to_owned()),
         }
     }
 }
