@@ -1,9 +1,10 @@
-//! The projects a machine holds open, and the events that say one opened,
-//! closed, or had an entry's labels changed.
+//! The projects a machine holds open, the events that say one opened,
+//! closed, or had an entry's labels changed, and what a search across them
+//! found.
 
-use artifact::label;
+use artifact::{kind::Kind, label};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::{ops::Range, path::PathBuf};
 
 /// An open project, as a window lists it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +48,40 @@ pub enum Event {
         project: PathBuf,
         paths: Vec<PathBuf>,
     },
+    /// The answer to `search`.
+    Found {
+        ticket: u64,
+        found: Vec<Found>,
+    },
+}
+
+impl Event {
+    /// The ticket of the call it answers; `None` for every event but
+    /// [`Event::Found`].
+    pub fn ticket(&self) -> Option<u64> {
+        match self {
+            Self::Found { ticket, .. } => Some(*ticket),
+            Self::Opened(_)
+            | Self::Closed(_)
+            | Self::Relabelled(_)
+            | Self::SessionHeld { .. }
+            | Self::Changed { .. } => None,
+        }
+    }
+}
+
+/// An entry a search found, with its best match: the title where it matched
+/// there, else its earliest block.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Found {
+    /// The project as it was opened.
+    pub root: PathBuf,
+    pub kind: Kind,
+    pub id: String,
+    pub in_title: bool,
+    /// Where it matched outside the title: the line holding the match, and
+    /// the match's bytes in it.
+    pub snippet: Option<(String, Range<usize>)>,
 }
 
 /// A label taken off every entry carrying it, and `to` put on in its place.

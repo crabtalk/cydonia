@@ -10,12 +10,17 @@
 //! writer but [`Shelves::settle`].
 
 use crate::shelves::disk::{Disk, Landed};
-use artifact::{error::Error, project::fs, stamp};
+use artifact::{
+    error::Error,
+    project::fs,
+    search::{self, Match, Query, Searchable},
+    stamp,
+};
 use protocol::project::Relabel;
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, mpsc::Sender},
 };
 
 pub(crate) mod disk;
@@ -360,6 +365,19 @@ impl<T: Kept> Shelves<T> {
             shelf.path.as_path(),
             shelf.held.iter().map(|live| &live.record),
         ))
+    }
+
+    /// Send every match of `query` in the entries held for the project at
+    /// `path` to `found`. `false` where no shelf is held for it.
+    pub(crate) fn search(&self, path: &Path, query: &Query, found: &Sender<Match>) -> bool
+    where
+        T: Searchable,
+    {
+        let Some((_, mut held)) = self.held(path) else {
+            return false;
+        };
+        held.all(|record| search::one(record, query, found));
+        true
     }
 
     /// The store of the project at `path`.

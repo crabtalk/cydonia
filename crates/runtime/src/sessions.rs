@@ -217,6 +217,7 @@ impl Runtime {
         self.articles().write_paused();
         self.take_paged();
         self.take_files();
+        self.take_found();
         self.take_watches();
         while let Ok(input) = self.inbox.try_recv() {
             let id = input.session;

@@ -124,7 +124,7 @@ fn canvas_search_finds_titles_and_decoded_card_text() {
     for text in ["Research", "\"words\"", "你好"] {
         let (tx, rx) = std::sync::mpsc::channel();
         let query = cydonia_artifact::search::Query::literal(text).unwrap();
-        cydonia_artifact::search::disk(&store, &[Kind::Canvas], &query, &tx);
+        cydonia_artifact::search::disk(&store, &[Kind::Canvas], &Default::default(), &query, &tx);
         drop(tx);
         let found: Vec<_> = rx.into_iter().collect();
         assert_eq!(found.len(), 1);

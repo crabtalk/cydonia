@@ -10,6 +10,7 @@ use artifact::{
     kind::Kind,
     label,
     project::{Project as _, fs},
+    search::Query,
 };
 use protocol::{
     articles, boards, canvases, designs,
@@ -196,6 +197,23 @@ impl Handler for Runtime {
             .filter(|summary| summary.article.as_deref() == Some(article.as_str()))
             .collect();
         self.restore_filed(open.project.path.clone(), filed);
+    }
+
+    fn search(&mut self, query: String, ticket: u64) {
+        let roots: Vec<PathBuf> = self
+            .projects()
+            .map(|project| project.path.clone())
+            .collect();
+        let searcher = self.searcher();
+        self.searches.answer_on(&self.files.thread, move || {
+            let found = Query::literal(&query).map_or_else(Vec::new, |query| {
+                roots
+                    .iter()
+                    .flat_map(|root| searcher.found(root, &query))
+                    .collect()
+            });
+            Event::Found { ticket, found }
+        });
     }
 
     fn snapshot(&mut self) -> Vec<Project> {

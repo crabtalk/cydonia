@@ -5,8 +5,8 @@
 //! on the calling thread from what the runtime last left it. What only a
 //! window can do it asks of [`Windows`] off that thread. An agent's change to
 //! an article's markdown is made on the calling thread, or asked of the
-//! window holding the article open. A change to the runtime waits in the
-//! runtime's inbox for [`Runtime::poll`].
+//! window holding the article open. A search runs on the calling thread. A
+//! change to the runtime waits in the runtime's inbox for [`Runtime::poll`].
 
 use crate::{
     Runtime,
@@ -291,6 +291,10 @@ impl Runtime {
             if designs.changed() {
                 wake.notify_one();
             }
+        });
+        let searcher = self.searcher();
+        rail::serve_search(move |project, kinds, query, found| {
+            searcher.search(project, kinds, query, found);
         });
         self.reload_agents();
         self.reload_mcp();

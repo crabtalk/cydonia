@@ -196,9 +196,7 @@ impl Runtime {
 
     /// Put what the tables thread answered in the outbox.
     pub(crate) fn take_paged(&mut self) {
-        while let Ok(event) = self.paged.try_recv() {
-            self.outbox.tables.push(event);
-        }
+        self.outbox.tables.extend(self.paged.take());
     }
 
     /// Run `edit` on table `table` by its key, mark the table written and
@@ -280,16 +278,6 @@ impl Runtime {
             let _ = reply.send(read());
         });
     }
-
-    /// Run `job` on the tables thread, and hand the event it answers to the
-    /// next poll.
-    fn on_tables_thread(&self, job: impl FnOnce() -> Event + Send + 'static) {
-        let (paged, wake) = (self.pager.clone(), self.wake.clone());
-        self.tables_thread.queue(move || {
-            let _ = paged.send(job());
-            wake.notify_one();
-        });
-    }
 }
 
 impl Handler for Runtime {
@@ -334,7 +322,7 @@ impl Handler for Runtime {
     ) {
         let home = self.table_home(home);
         let store = self.existing_store(&home);
-        self.on_tables_thread(move || {
+        self.paged.answer_on(&self.tables_thread, move || {
             let page = store.and_then(|store| store.page(&table, sort.as_ref(), offset, limit));
             Event::Paged {
                 home,
@@ -530,8 +518,8 @@ impl Handler for Runtime {
     fn write_table(&mut self, home: Home, table: String, write: Write, ticket: u64) {
         let home = self.table_home(home);
         let store = self.existing_store(&home);
-        self.on_tables_thread(
-            move || match store.and_then(|store| store.write(&table, write)) {
+        self.paged.answer_on(&self.tables_thread, move || {
+            match store.and_then(|store| store.write(&table, write)) {
                 Ok(made) => Event::Written {
                     home,
                     table: made.table,
@@ -548,14 +536,14 @@ impl Handler for Runtime {
                     ticket,
                     error,
                 },
-            },
-        );
+            }
+        });
     }
 
     fn export_table(&mut self, home: Home, table: String, sort: Option<Sort>, to: PathBuf) {
         let home = self.table_home(home);
         let store = self.existing_store(&home);
-        self.on_tables_thread(move || {
+        self.paged.answer_on(&self.tables_thread, move || {
             let result = store.and_then(|store| {
                 store
                     .lock()

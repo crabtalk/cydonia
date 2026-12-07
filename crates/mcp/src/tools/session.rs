@@ -586,24 +586,25 @@ fn range(text: &str) -> Result<Span, Trouble> {
 fn search(args: Args<'_>) -> Outcome {
     let query = Query::literal(args.text(QUERY)?)
         .ok_or_else(|| Trouble::Refused("query is empty".to_owned()))?;
-    let (tx, rx) = mpsc::channel();
-    let store = match args.maybe(SEARCHED) {
+    let (hits, store) = match args.maybe(SEARCHED) {
         Some(named) => {
             let found = found(&args, named)?;
+            let (tx, rx) = mpsc::channel();
             search::one(&found.record, &query, &tx);
             drop(tx);
-            Searched::One(Box::new(found))
+            (rx.into_iter().collect(), Searched::One(Box::new(found)))
         }
         None => {
-            let store = fs::Project::new(root(&args)?);
-            search::disk(&store, &[Kind::Session], &query, &tx);
-            drop(tx);
-            Searched::All(store)
+            let root = root(&args)?;
+            (
+                rail::search(root, &[Kind::Session], &query)?,
+                Searched::All(fs::Project::new(root)),
+            )
         }
     };
     // The first line matched in each turn, per session.
     let mut lines: BTreeMap<String, BTreeMap<usize, String>> = BTreeMap::new();
-    for hit in rx {
+    for hit in hits {
         let Block::Chat(at) = hit.block else {
             continue;
         };

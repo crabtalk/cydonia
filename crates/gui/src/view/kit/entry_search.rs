@@ -9,7 +9,6 @@ use crate::{
             link::mention::{self, Linkables},
             text::CardTitle,
         },
-        search::Found,
         sidebar::Row,
     },
 };
@@ -19,6 +18,7 @@ use bezel::{
     theme::{TextStyle, Theme, Typeset as _},
     ui::icons,
 };
+use protocol::project::Found;
 use std::ops::Range;
 
 const LEAD: usize = 32;

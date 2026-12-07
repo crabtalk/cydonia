@@ -19,7 +19,7 @@ const STALE: &str = "canvas changed; read it again before editing";
 
 /// The canvases of every project the runtime holds, and what their calls
 /// changed since the last take.
-pub struct Canvases(Shelves<Canvas>);
+pub struct Canvases(pub(crate) Shelves<Canvas>);
 
 impl Kept for Canvas {
     fn id(&self) -> &str {

@@ -20,14 +20,13 @@ use artifact::{
     kind::Kind,
     project::{Project as _, fs},
     reference::{Span, Within},
-    search::{self, Block, Query},
+    search::{Block, Query},
 };
 use protocol::article::Cover;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::mpsc,
 };
 
 const ARTICLE: Arg = Arg {
@@ -279,15 +278,13 @@ fn search(args: Args<'_>) -> Outcome {
     let project = root(&args)?;
     let query = Query::literal(args.text(QUERY)?)
         .ok_or_else(|| Trouble::Refused("query is empty".to_owned()))?;
-    let (tx, rx) = mpsc::channel();
-    search::disk(&fs::Project::new(project), &[Kind::Article], &query, &tx);
-    drop(tx);
+    let hits = rail::search(project, &[Kind::Article], &query)?;
     let held: HashMap<String, Held> = articles(project)?
         .into_iter()
         .map(|article| (article.id.clone(), article))
         .collect();
     // The title first, then the lines in order: one hit per line.
-    let mut found: Vec<(u64, usize, &Held, String)> = rx
+    let mut found: Vec<(u64, usize, &Held, String)> = hits
         .into_iter()
         .filter_map(|hit| {
             let article = held.get(&hit.item.id)?;

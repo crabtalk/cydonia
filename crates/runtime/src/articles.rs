@@ -18,6 +18,7 @@ use artifact::{
     kind::Kind,
     label,
     project::{Project as _, fs},
+    search::{self, Document, Match, Query},
     stamp,
 };
 use protocol::{
@@ -456,6 +457,37 @@ impl Articles {
             let _ = store.save_comments(&owned, &comments);
         });
         Ok(out)
+    }
+
+    /// Send every match of `query` in the articles of the project at
+    /// `project` a window holds open, as the runtime's copies have them, to
+    /// `found`. Answers the ids of those articles.
+    pub(crate) fn search(
+        &self,
+        project: &Path,
+        query: &Query,
+        found: &Sender<Match>,
+    ) -> Vec<String> {
+        let Some((named, held)) = self.shelves.held(project) else {
+            return Vec::new();
+        };
+        let held: Vec<&Held> = held.collect();
+        let mut searched = Vec::new();
+        for open in self.open.iter().filter(|open| open.project == named) {
+            let Some(article) = held.iter().find(|article| article.id == open.id) else {
+                continue;
+            };
+            searched.push(open.id.clone());
+            let document = Document {
+                id: &open.id,
+                title: &article.properties.title,
+                markdown: &open.markdown,
+            };
+            if !search::one(&document, query, found) {
+                break;
+            }
+        }
+        searched
     }
 
     /// Read again off disk, once the writes asked for before have landed,

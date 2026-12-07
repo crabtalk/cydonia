@@ -4,7 +4,10 @@
 //! sees, waits for [`Runtime::poll`], and [`Runtime::waker`] is notified when
 //! it arrives.
 
-use crate::{Runtime, git, worker::Worker};
+use crate::{
+    Runtime, git,
+    worker::{Answers, Worker},
+};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher as _};
 use protocol::{
     file::{Change, Entry, Event, Tree},
@@ -16,10 +19,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use tokio::sync::{
-    Notify,
-    mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
-};
+use tokio::sync::Notify;
 
 /// The directory of a project's own files, which a watch leaves out.
 const CYDONIA_DIR: &str = ".cydonia";
@@ -30,10 +30,8 @@ const TREE_DEPTH: usize = 64;
 
 /// The files thread, what it and the watches answered, and the watches.
 pub(crate) struct Files {
-    thread: Worker,
-    sender: UnboundedSender<Event>,
-    inbox: UnboundedReceiver<Event>,
-    wake: Arc<Notify>,
+    pub(crate) thread: Worker,
+    answers: Answers<Event>,
     /// Each directory watched, as `watch` was given it, with how many
     /// watches are on it.
     watches: HashMap<PathBuf, (usize, RecommendedWatcher)>,
@@ -41,30 +39,17 @@ pub(crate) struct Files {
 
 impl Files {
     pub(crate) fn start(wake: Arc<Notify>) -> Self {
-        let (sender, inbox) = unbounded_channel();
         Self {
             thread: Worker::start("cydonia-files"),
-            sender,
-            inbox,
-            wake,
+            answers: Answers::new(wake),
             watches: HashMap::new(),
         }
-    }
-
-    /// Run `job` on `worker`, and hand the event it answers to the next
-    /// poll.
-    fn answer_on(&self, worker: &Worker, job: impl FnOnce() -> Event + Send + 'static) {
-        let (sender, wake) = (self.sender.clone(), self.wake.clone());
-        worker.queue(move || {
-            let _ = sender.send(job());
-            wake.notify_one();
-        });
     }
 
     /// A recursive watch on `root`, sending what changes outside its
     /// `.cydonia/`.
     fn watcher(&self, root: &Path) -> Option<RecommendedWatcher> {
-        let (sender, wake) = (self.sender.clone(), self.wake.clone());
+        let (sender, wake) = (self.answers.sender.clone(), self.answers.wake.clone());
         let reported = root.to_path_buf();
         // FSEvents reports real paths.
         let own = std::fs::canonicalize(root)
@@ -106,9 +91,7 @@ impl Runtime {
 
     /// Put what the files thread and the watches answered in the outbox.
     pub(crate) fn take_files(&mut self) {
-        while let Ok(event) = self.files.inbox.try_recv() {
-            self.outbox.files.push(event);
-        }
+        self.outbox.files.extend(self.files.answers.take());
     }
 }
 
@@ -180,6 +163,7 @@ fn read_tree(root: &Path, expanded: &HashSet<PathBuf>, query: &str) -> std::io::
 impl Handler for Runtime {
     fn status(&mut self, cwd: PathBuf, ticket: u64) {
         self.files
+            .answers
             .answer_on(&self.files.thread, move || Event::Status {
                 ticket,
                 repository: git::status(&cwd).map_err(|error| error.to_string()),
@@ -188,6 +172,7 @@ impl Handler for Runtime {
 
     fn diff(&mut self, root: PathBuf, change: Change, sources: bool, ticket: u64) {
         self.files
+            .answers
             .answer_on(&self.files.thread, move || Event::Diff {
                 ticket,
                 diff: git::diff(&root, &change, sources).map_err(|error| error.to_string()),
@@ -195,7 +180,7 @@ impl Handler for Runtime {
     }
 
     fn tree(&mut self, root: PathBuf, expanded: Vec<PathBuf>, query: String, ticket: u64) {
-        self.files.answer_on(&self.files.thread, move || {
+        self.files.answers.answer_on(&self.files.thread, move || {
             let expanded = expanded.into_iter().collect();
             Event::Tree {
                 ticket,
@@ -225,6 +210,7 @@ impl Handler for Runtime {
 
     fn skills(&mut self, harnesses: Vec<Harness>, projects: Vec<PathBuf>, ticket: u64) {
         self.files
+            .answers
             .answer_on(&self.files.thread, move || Event::Skills {
                 ticket,
                 skills: harnesses
@@ -235,12 +221,14 @@ impl Handler for Runtime {
     }
 
     fn switch_skill(&mut self, skill: Skill, on: bool, ticket: u64) {
-        self.files.answer_on(&self.writer, move || Event::Switched {
-            ticket,
-            result: skill
-                .set_enabled(on)
-                .map_err(|error| format!("{}: {error:#}", skill.name)),
-        });
+        self.files
+            .answers
+            .answer_on(&self.writer, move || Event::Switched {
+                ticket,
+                result: skill
+                    .set_enabled(on)
+                    .map_err(|error| format!("{}: {error:#}", skill.name)),
+            });
     }
 
     fn snapshot(&mut self) -> Vec<PathBuf> {

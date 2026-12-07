@@ -15,9 +15,16 @@
 //! runs a tool's work on the calling thread with the runtime's entries of that
 //! kind held. An agent's change to an article's markdown is a request of its
 //! own ([`Request::Article`]): the window holding the article open makes it.
+//! A search across a project's entries runs on the calling thread too, through
+//! [`search`].
 
 use crate::tool::{Answer, Trouble};
-use artifact::{board::View, session::mode::Mode};
+use artifact::{
+    board::View,
+    kind::Kind,
+    search::{Match, Query},
+    session::mode::Mode,
+};
 use protocol::{
     articles, boards, canvases, designs,
     session::{Settled, Started},
@@ -44,6 +51,9 @@ static CANVASES: RwLock<Option<Shelf<dyn canvases::Handler>>> = RwLock::new(None
 
 /// What runs a tool's work on the runtime's designs.
 static DESIGNS: RwLock<Option<Shelf<dyn designs::Handler>>> = RwLock::new(None);
+
+/// What runs a tool's search on the runtime's entries.
+static SEARCH: RwLock<Option<Search>> = RwLock::new(None);
 
 /// How long a browser call waits for the window's answer.
 const BROWSE_TIMEOUT: Duration = Duration::from_secs(45);
@@ -200,6 +210,8 @@ type Hand = Box<dyn Fn(Request) -> Result<(), String> + Send + Sync>;
 
 type Shelf<H> = Box<dyn Fn(&mut dyn FnMut(&mut H)) + Send + Sync>;
 
+type Search = Box<dyn Fn(&Path, &[Kind], &Query, &mpsc::Sender<Match>) + Send + Sync>;
+
 /// Hand the rail over, replacing the hand installed before. A request the
 /// hand answers `Err` is refused with its text, and its reply is dropped.
 pub fn install(hand: impl Fn(Request) -> Result<(), String> + Send + Sync + 'static) {
@@ -235,6 +247,30 @@ pub fn serve_designs(
     hand: impl Fn(&mut dyn FnMut(&mut (dyn designs::Handler + 'static))) + Send + Sync + 'static,
 ) {
     serve(&DESIGNS, Box::new(hand));
+}
+
+/// Hand the search over, replacing the hand installed before: `hand` sends
+/// every match of a query in the entries of the given kinds of the project at
+/// a path, on the thread calling it.
+pub fn serve_search(
+    hand: impl Fn(&Path, &[Kind], &Query, &mpsc::Sender<Match>) + Send + Sync + 'static,
+) {
+    if let Ok(mut held) = SEARCH.write() {
+        *held = Some(Box::new(hand));
+    }
+}
+
+/// Every match of `query` in the entries of `kinds` of the project at
+/// `project`, as the runtime searches them, on this thread.
+pub(crate) fn search(project: &Path, kinds: &[Kind], query: &Query) -> Result<Vec<Match>, Trouble> {
+    let held = SEARCH.read().map_err(|_| nobody())?;
+    let Some(hand) = held.as_ref() else {
+        return Err(nobody());
+    };
+    let (found, matches) = mpsc::channel();
+    hand(project, kinds, query, &found);
+    drop(found);
+    Ok(matches.into_iter().collect())
 }
 
 /// Run `work` on the runtime's boards, on this thread, with nothing else

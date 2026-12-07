@@ -111,6 +111,7 @@ fn disk_finds_articles_boards_and_sessions_without_writing() {
         search::disk(
             &store,
             &[Kind::Article, Kind::Board, Kind::Session],
+            &Default::default(),
             &query,
             tx,
         )

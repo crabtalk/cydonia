@@ -129,6 +129,7 @@ impl Workspace {
                 let project = self.ids.intern(&project);
                 self.reload_changed_project(project, Some(&paths), cx);
             }
+            project::Event::Found { .. } => {}
         }
     }
 

@@ -229,6 +229,13 @@ Rules:
   canvases and designs a change there names again on its writer. Each run of
   changes is announced as `project::Event::Changed`, on which the window reads
   its tables again.
+- Search across the open projects' entries is the runtime's
+  (`runtime::search`): the window asks `projects::Handler::search` with
+  `Host::ask` and it answers from the files thread with the
+  `project::Event::Found` carrying its ticket; the MCP tools search on the
+  calling thread through `rail::search`. Boards, canvases, designs and the
+  articles a window holds open are searched as the runtime holds them,
+  everything else, sessions included, off disk.
 - Tables are the runtime's, behind `protocol::tables::Handler`: their SQLite
   stores, one per `artifact::table::Home` (a project, or an app's own
   directory), every edit and their exports. A `model::table::Table`

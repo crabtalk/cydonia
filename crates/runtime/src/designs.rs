@@ -21,7 +21,7 @@ use std::{
 
 /// The designs of every project the runtime holds, and what their calls
 /// changed since the last take.
-pub struct Designs(Shelves<Design>);
+pub struct Designs(pub(crate) Shelves<Design>);
 
 impl Kept for Design {
     fn id(&self) -> &str {

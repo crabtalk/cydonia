@@ -26,7 +26,7 @@ use std::{
 
 /// The boards of every project the runtime holds, and what their calls
 /// changed since the last take.
-pub struct Boards(Shelves<Board>);
+pub struct Boards(pub(crate) Shelves<Board>);
 
 impl Kept for Board {
     fn id(&self) -> &str {

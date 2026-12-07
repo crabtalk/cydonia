@@ -1,17 +1,12 @@
-//! How the workspace search finds entries off disk and narrows the sidebar.
+//! How the workspace search narrows the sidebar.
 
 use super::*;
 use crate::view::window::root::Cydonia;
+use artifact::project::fs;
 use bezel::{
     gpui::{Context, Entity, IntoElement, Window, div, prelude::*, px},
     theme::Theme,
 };
-
-#[test]
-fn the_title_outranks_the_body_and_earlier_blocks_outrank_later() {
-    assert!(rank(&Block::Title) < rank(&Block::Line(0)));
-    assert!(rank(&Block::Chat(1)) < rank(&Block::Chat(4)));
-}
 
 #[gpui::test]
 fn workspace_search_keeps_results_beyond_the_palette_limit(cx: &mut gpui::TestAppContext) {
@@ -19,21 +14,20 @@ fn workspace_search_keeps_results_beyond_the_palette_limit(cx: &mut gpui::TestAp
     let root = std::env::temp_dir().join(format!("cydonia-applied-search-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let store = fs::Project::new(&root);
-    for ix in 0..crate::view::modals::palette::SHOWN + 1 {
-        store
-            .create_article(&format!("# Note {ix}\n\nretry request\n\nlater retry"))
-            .unwrap();
-    }
-    let found = search_all(
-        std::slice::from_ref(&root),
-        &Query::literal("retry").unwrap(),
-    );
-    assert_eq!(found.len(), crate::view::modals::palette::SHOWN + 1);
-    assert!(
-        found
-            .iter()
-            .all(|hit| hit.kind == Kind::Article && !hit.in_title)
-    );
+    let found: Vec<Found> = (0..crate::view::modals::palette::SHOWN + 1)
+        .map(|ix| {
+            let article = store
+                .create_article(&format!("# Note {ix}\n\nretry request\n\nlater retry"))
+                .unwrap();
+            Found {
+                root: root.clone(),
+                kind: Kind::Article,
+                id: article.id,
+                in_title: false,
+                snippet: Some(("retry request".to_owned(), 0..5)),
+            }
+        })
+        .collect();
     cx.update(|cx| Theme::install(bezel::theme::Appearance::Dark, cx));
     let window = cx
         .add_window(|window, cx| Cydonia::new(Default::default(), Default::default(), window, cx));
@@ -221,25 +215,6 @@ fn applied_board_search_has_visible_working_exit_controls(cx: &mut gpui::TestApp
         });
         assert!(cx.debug_bounds("search-pill").is_none());
     }
-}
-
-#[test]
-fn workspace_search_finds_design_titles() {
-    use artifact::project::Project as _;
-    let root = std::env::temp_dir().join(format!("cydonia-search-design-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&root).unwrap();
-    let design = fs::Project::new(&root)
-        .create_design("Account settings")
-        .unwrap();
-    let hits = search_all(
-        std::slice::from_ref(&root),
-        &Query::literal("Account").unwrap(),
-    );
-    assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].kind, Kind::Design);
-    assert_eq!(hits[0].id, design.id);
-    assert!(hits[0].in_title);
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

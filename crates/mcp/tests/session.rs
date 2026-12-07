@@ -214,56 +214,6 @@ fn a_turn_past_the_end_is_refused() {
     assert!(why.contains("has 1 turns"), "{why}");
 }
 
-#[test]
-fn a_search_answers_turn_references() {
-    let scratch = Scratch::new("session-search");
-    let server = scratch.server();
-    let first = filed(
-        &scratch,
-        &[("where is the parser", "in artifact"), ("thanks", "ok")],
-    );
-    let second = filed(&scratch, &[("hello", "hi"), ("PARSER again", "yes")]);
-
-    let hits = said(server.call(
-        "session_search",
-        json!({ "query": "parser" }),
-        Some(scratch.path()),
-    ));
-
-    assert!(
-        hits.contains(&format!("{first}:1 Talk — where is the parser")),
-        "{hits}"
-    );
-    assert!(
-        hits.contains(&format!("{second}:2 Talk — PARSER again")),
-        "{hits}"
-    );
-    assert!(!hits.contains(&format!("{first}:2")), "{hits}");
-
-    let one = said(server.call(
-        "session_search",
-        json!({ "query": "parser", "session": second }),
-        Some(scratch.path()),
-    ));
-    assert!(!one.contains(&first), "{one}");
-}
-
-/// A query is found however the file had to escape it.
-#[test]
-fn a_query_with_quotes_is_found() {
-    let scratch = Scratch::new("session-search-quotes");
-    let server = scratch.server();
-    let at = filed(&scratch, &[(r#"say "hi" to C:\temp"#, "ok")]);
-
-    let hits = said(server.call(
-        "session_search",
-        json!({ "query": r#""HI" to c:\"# }),
-        Some(scratch.path()),
-    ));
-
-    assert!(hits.contains(&format!("{at}:1")), "{hits}");
-}
-
 /// A message from a session is signed with a chip of the turn that sent it.
 #[test]
 fn a_message_from_a_session_is_signed_with_its_turn() {

@@ -32,7 +32,7 @@ use window::{Act, Artboard, Page, Served, Shown};
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 18;
+pub const VERSION: u32 = 19;
 
 pub mod agent;
 pub mod article;
@@ -136,7 +136,8 @@ cupola::service! {
 
 cupola::service! {
     /// The projects a machine holds open: their stores, the numbers their
-    /// entries are referred to by, and the labels those entries carry.
+    /// entries are referred to by, the labels those entries carry, and
+    /// searches across them.
     pub service projects {
         const NAME = "projects";
         type Event = project::Event;
@@ -163,6 +164,12 @@ cupola::service! {
         /// Hold the sessions filed in the open project at `project` under
         /// article `article`, idle, and announce each.
         fn restore_article_sessions(project: PathBuf, article: String);
+        /// Every article, board, session, canvas and design of the open
+        /// projects holding `query`, a literal matched ignoring case, each
+        /// once: answered from the runtime's files thread with
+        /// [`project::Event::Found`] carrying `ticket`. What the runtime
+        /// holds of an entry is searched as it holds it, the rest off disk.
+        fn search(query: String, ticket: u64);
     }
 }
 

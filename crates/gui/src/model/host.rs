@@ -38,6 +38,7 @@ pub enum Reply {
     File(oneshot::Sender<file::Event>),
     Canvas(oneshot::Sender<canvas::Event>),
     Table(oneshot::Sender<table::Event>),
+    Project(oneshot::Sender<project::Event>),
 }
 
 impl Reply {
@@ -46,6 +47,7 @@ impl Reply {
             Self::File(reply) => reply.is_canceled(),
             Self::Canvas(reply) => reply.is_canceled(),
             Self::Table(reply) => reply.is_canceled(),
+            Self::Project(reply) => reply.is_canceled(),
         }
     }
 }
@@ -65,6 +67,12 @@ impl From<oneshot::Sender<canvas::Event>> for Reply {
 impl From<oneshot::Sender<table::Event>> for Reply {
     fn from(reply: oneshot::Sender<table::Event>) -> Self {
         Self::Table(reply)
+    }
+}
+
+impl From<oneshot::Sender<project::Event>> for Reply {
+    fn from(reply: oneshot::Sender<project::Event>) -> Self {
+        Self::Project(reply)
     }
 }
 
@@ -172,7 +180,16 @@ impl Host {
         let (value, changes, changed) = cx.update_global(|host: &mut Self, _| {
             let value = f(&mut host.runtime);
             let outbox = host.runtime.take();
-            host.projects.extend(outbox.projects);
+            for event in outbox.projects {
+                match event.ticket() {
+                    Some(ticket) => {
+                        if let Some(Reply::Project(reply)) = host.asked.remove(&ticket) {
+                            let _ = reply.send(event);
+                        }
+                    }
+                    None => host.projects.push(event),
+                }
+            }
             for event in outbox.tables {
                 match event.ticket() {
                     Some(ticket) => {
@@ -234,8 +251,8 @@ impl Host {
         value
     }
 
-    /// Make a call answered later, a `files` read, a canvas import or a
-    /// table's page, with `f`, which gets the ticket to give it; its answer
+    /// Make a call answered later, a `files` read, a canvas import, a
+    /// table's page or a search, with `f`, which gets the ticket to give it; its answer
     /// arrives on the receiver once a poll takes it, and is dropped where the
     /// receiver is gone.
     pub fn ask<E>(cx: &mut App, f: impl FnOnce(&mut Runtime, u64)) -> oneshot::Receiver<E>

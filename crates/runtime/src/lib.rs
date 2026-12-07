@@ -32,7 +32,7 @@ use tokio::sync::{
 use tools::Offered;
 use watch::Watches;
 use windows::Windows;
-use worker::Worker;
+use worker::{Answers, Worker};
 
 pub mod agent;
 pub mod articles;
@@ -46,6 +46,7 @@ pub mod git;
 pub mod identity;
 pub mod preferences;
 pub mod projects;
+mod search;
 pub mod sessions;
 pub mod settings;
 mod shelves;
@@ -97,8 +98,9 @@ pub struct Runtime {
     tables: Stores,
     tables_thread: Worker,
     /// What the tables thread answered.
-    paged: UnboundedReceiver<table::Event>,
-    pager: UnboundedSender<table::Event>,
+    paged: Answers<table::Event>,
+    /// What the searches a window asked for found.
+    searches: Answers<project::Event>,
     /// The files thread and the directories watched.
     files: Files,
     /// The watches on the open projects' `.cydonia/`.
@@ -123,12 +125,12 @@ impl Runtime {
     pub fn load() -> Self {
         let (sender, inbox) = unbounded_channel();
         let (asked, asks) = unbounded_channel();
-        let (pager, paged) = unbounded_channel();
         let file = settings::File::read();
         let wake = Arc::new(Notify::new());
         let writer = Worker::start("cydonia-writer");
         let files = Files::start(wake.clone());
         let watches = Watches::start(file.watch_bounce(), wake.clone());
+        let (paged, searches) = (Answers::new(wake.clone()), Answers::new(wake.clone()));
         Self {
             offers: OfferCache::load(),
             projects: Vec::new(),
@@ -158,7 +160,7 @@ impl Runtime {
             tables: Stores::default(),
             tables_thread: Worker::start("cydonia-tables"),
             paged,
-            pager,
+            searches,
             files,
             watches,
             windows: Windows::default(),
