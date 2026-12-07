@@ -228,13 +228,13 @@ Rules:
   thread.
 - Boards and their cards are the runtime's, behind
   `protocol::boards::Handler`, answered by `runtime::boards::Boards`
-  (`Runtime::boards`). Every write to a board or a card, its labels included,
-  is such a call, which the `Workspace` makes through `Workspace::run_projects`;
-  a `HeldBoard` changes only on the `protocol::board::Event`s they make, and on
-  those a poll leaves. The runtime saves boards on its writer, and a save over
-  another writer's makes its edit again on the board as disk holds it, arriving
-  as an event. A card's pictures and the project's shared assets are files the
-  window reads.
+  (`Runtime::boards`) over a `runtime::shelves::Shelves`. Every write to a
+  board or a card, its labels included, is such a call, which the `Workspace`
+  makes through `Workspace::run_projects`; a `HeldBoard` changes only on the
+  `protocol::board::Event`s they make, and on those a poll leaves. The runtime
+  saves boards on its writer, and a save over another writer's makes its edit
+  again on the board as disk holds it, arriving as an event. A card's pictures
+  and the project's shared assets are files the window reads.
 - What a project's directory holds beyond `.cydonia/` is the runtime's to
   read, behind `protocol::files::Handler`: a repository's status and a
   change's patch (`runtime::git`), a file tree, the skills the agents read and
@@ -251,7 +251,9 @@ Rules:
   over one `runtime::shelves::Shelves` each. Every write, labels included, is
   such a call; a `model::canvas::Canvas` and a `HeldDesign` change on the
   `protocol::canvas::Event`s and `protocol::design::Event`s they make. The
-  runtime saves them on its writer. Over another writer's save, a canvas
+  runtime saves them on its writer, and imports a canvas there, answering
+  with the `canvas::Event::Imported` carrying the call's ticket, which the
+  window awaits through `Host::ask`. Over another writer's save, a canvas
   document saved whole is refused (`canvas::Event::Refused`) and waits for the
   window's reload or keep; every other write is made again on the entry as
   disk holds it. An artboard's revisions are read for the designs the window

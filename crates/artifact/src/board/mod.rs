@@ -515,14 +515,27 @@ impl Board {
     }
 
     /// Take the versions `from` holds for this board, its description and
-    /// each card it shares by id. A card `from` lacks keeps its own.
+    /// each card it shares by id. A card `from` lacks has none.
     pub fn take_versions(&mut self, from: &Self) {
         self.version = from.version.clone();
         self.description_version = from.description_version.clone();
         for card in self.columns.iter_mut().flat_map(|column| &mut column.cards) {
-            if let Some(held) = from.card(&card.id) {
-                card.version = held.version.clone();
-            }
+            card.version = from.card(&card.id).and_then(|held| held.version.clone());
+        }
+    }
+
+    /// Set the versions its files will have, and each card's properties,
+    /// when saved as it is over the files it was read from.
+    #[cfg(feature = "store")]
+    pub fn seal(&mut self) {
+        use crate::project::{self, layout};
+        self.version = layout::board_toml(self)
+            .ok()
+            .map(|body| project::version(body.as_bytes()));
+        self.description_version = Some(project::version(self.description.as_bytes()));
+        for card in self.columns.iter_mut().flat_map(|column| &mut column.cards) {
+            card.properties = layout::card_properties(card, &card.properties).unwrap_or_default();
+            card.version = Some(layout::card_version(&card.text, &card.properties));
         }
     }
 }

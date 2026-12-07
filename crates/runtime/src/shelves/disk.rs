@@ -8,15 +8,14 @@
 //! [`Landed::Refused`] with the entry as disk holds it.
 
 use crate::{
-    boards::disk::lock,
-    shelves::{Edit, Kept, Reader},
+    shelves::{Edit, Kept, Maker, Reader},
     worker::Worker,
 };
 use artifact::{error::Error, project::fs};
 use std::{
     collections::BTreeSet,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 use tokio::sync::Notify;
 
@@ -46,6 +45,12 @@ pub(crate) enum Landed<T> {
         ids: Option<BTreeSet<String>>,
         records: Vec<T>,
         seq: u64,
+    },
+    /// What a maker made, or why it did not, for the call carrying `ticket`.
+    Made {
+        root: PathBuf,
+        ticket: u64,
+        made: Result<T, String>,
     },
 }
 
@@ -128,18 +133,20 @@ impl<T: Kept> Disk<T> {
         self.writer.queue(job);
     }
 
-    /// Read entries with `reader`, as [`Landed::Read`] under `root`.
-    pub(crate) fn read(
-        &self,
-        store: fs::Project,
-        root: PathBuf,
-        ids: Option<BTreeSet<String>>,
-        seq: u64,
-        reader: Reader<T>,
-    ) {
+    /// Make an entry with `maker`, as [`Landed::Made`] under `root`.
+    pub(crate) fn make(&self, store: fs::Project, root: PathBuf, ticket: u64, maker: Maker<T>) {
         let this = self.clone();
         self.writer.queue(move || {
-            let records = reader(&store);
+            let made = maker(&store);
+            this.land(Landed::Made { root, ticket, made });
+        });
+    }
+
+    /// Read entries with `reader`, as [`Landed::Read`] under `root`.
+    pub(crate) fn read(&self, store: fs::Project, root: PathBuf, seq: u64, reader: Reader<T>) {
+        let this = self.clone();
+        self.writer.queue(move || {
+            let (ids, records) = reader(&store);
             this.land(Landed::Read {
                 root,
                 ids,
@@ -153,4 +160,9 @@ impl<T: Kept> Disk<T> {
         lock(&self.landed).push(landed);
         self.wake.notify_one();
     }
+}
+
+/// `mutex`, held, whether or not a holder panicked.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

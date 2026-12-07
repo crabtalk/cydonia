@@ -11,7 +11,7 @@
 
 use crate::{
     board::{Board, Card, Column, View, card::BUSY},
-    document,
+    document, project,
 };
 use serde::{Deserialize, Serialize};
 
@@ -112,6 +112,11 @@ pub fn card_properties(card: &Card, held: &str) -> Option<String> {
     )
 }
 
+/// What a card's two files hold, as one version.
+pub fn card_version(text: &str, properties: &str) -> String {
+    project::version(format!("{text}\0{properties}").as_bytes())
+}
+
 /// A card from its directory's name, its `content.md` and its
 /// `properties.toml`.
 pub fn parse_card(id: &str, content: &str, properties: &str) -> Card {
@@ -133,7 +138,8 @@ pub fn parse_card(id: &str, content: &str, properties: &str) -> Card {
             .is_some_and(|status| status == BUSY),
         blocked_by: read_references(&doc, BLOCKED_BY),
         blocks: read_references(&doc, BLOCKS),
-        version: None,
+        version: Some(card_version(content, properties)),
+        properties: properties.to_owned(),
     }
 }
 

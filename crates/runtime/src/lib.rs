@@ -6,7 +6,7 @@
 //! controllers attached to it through [`windows::Windows`], and answers the
 //! MCP tools ([`tools`]); what else is public is for the host that embeds it.
 
-use boards::{Boards, disk::Disk};
+use boards::Boards;
 use canvases::Canvases;
 use designs::Designs;
 use files::Files;
@@ -16,7 +16,7 @@ use projects::Open;
 use protocol::{agent::Agent, board, canvas, design, file, project, session::Change, table};
 use sessions::{Held, Input};
 use settings::Mcp;
-use shelves::disk::Disk as Shelf;
+use shelves::disk::Disk;
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -124,11 +124,11 @@ impl Runtime {
                 writer.clone(),
                 wake.clone(),
             )))),
-            canvases: Arc::new(Mutex::new(Canvases::new(Shelf::new(
+            canvases: Arc::new(Mutex::new(Canvases::new(Disk::new(
                 writer.clone(),
                 wake.clone(),
             )))),
-            designs: Arc::new(Mutex::new(Designs::new(Shelf::new(
+            designs: Arc::new(Mutex::new(Designs::new(Disk::new(
                 writer.clone(),
                 wake.clone(),
             )))),

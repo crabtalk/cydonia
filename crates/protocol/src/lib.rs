@@ -30,7 +30,7 @@ use window::{Act, Artboard, Page, Shown};
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 9;
+pub const VERSION: u32 = 10;
 
 pub mod agent;
 pub mod board;
@@ -403,8 +403,9 @@ cupola::service! {
         /// Make a canvas holding `document`.
         fn create(project: PathBuf, title: String, document: Document) -> Result<canvas::Held, String>;
         /// Make a canvas of the `.canvas` file at `source`, with the files
-        /// its nodes name.
-        fn import(project: PathBuf, source: PathBuf) -> Result<canvas::Held, String>;
+        /// its nodes name, on the runtime's writer; answers later with the
+        /// [`canvas::Event::Imported`] carrying `ticket`.
+        fn import(project: PathBuf, source: PathBuf, ticket: u64);
         /// Give the canvas `document`, where `version` is the canvas's
         /// version. A save another writer's change on disk refuses arrives as
         /// [`canvas::Event::Refused`].

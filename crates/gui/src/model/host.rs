@@ -1,10 +1,10 @@
 //! The window's hold on this machine's [`Runtime`]: it calls the runtime,
 //! hands each session's change to the session showing it, keeps the projects',
 //! tables', boards', canvases' and designs' events and what was sent to each
-//! session for the workspace, hands each files read's answer to whoever asked
-//! and each watched directory's change to its [`Directory`], polls the
-//! runtime when it says something waits, and is the controller whose window
-//! services the runtime calls.
+//! session for the workspace, hands each answer to a call made with a ticket
+//! to whoever asked and each watched directory's change to its [`Directory`],
+//! polls the runtime when it says something waits, and is the controller whose
+//! window services the runtime calls.
 
 use crate::model::{session::ChatSession, watch::directory::Directory};
 use bezel::gpui::{
@@ -32,6 +32,33 @@ const STREAM_FRAME: Duration = Duration::from_millis(120);
 
 /// What a poll that leaves the workspace's events waiting calls.
 type OnProjects = Box<dyn Fn(&mut App)>;
+
+/// Where the answer to a call made with a ticket goes.
+pub enum Reply {
+    File(oneshot::Sender<file::Event>),
+    Canvas(oneshot::Sender<canvas::Event>),
+}
+
+impl Reply {
+    fn is_canceled(&self) -> bool {
+        match self {
+            Self::File(reply) => reply.is_canceled(),
+            Self::Canvas(reply) => reply.is_canceled(),
+        }
+    }
+}
+
+impl From<oneshot::Sender<file::Event>> for Reply {
+    fn from(reply: oneshot::Sender<file::Event>) -> Self {
+        Self::File(reply)
+    }
+}
+
+impl From<oneshot::Sender<canvas::Event>> for Reply {
+    fn from(reply: oneshot::Sender<canvas::Event>) -> Self {
+        Self::Canvas(reply)
+    }
+}
 
 /// One call of a window service `S`, and where its answer goes.
 pub type Asked<S> = (
@@ -61,9 +88,9 @@ pub struct Host {
     sent: Vec<(u64, String)>,
     /// Called after a poll leaves the workspace's events waiting.
     on_projects: Option<OnProjects>,
-    /// Where the answer to each files read still to come goes, by ticket.
-    asked: HashMap<u64, oneshot::Sender<file::Event>>,
-    /// The ticket the next files read is given.
+    /// Where the answer to each call still to come goes, by ticket.
+    asked: HashMap<u64, Reply>,
+    /// The ticket the next call is given.
     ticket: u64,
     /// The directories watched, by the root each watch was given.
     pub(crate) directories: HashMap<PathBuf, WeakEntity<Directory>>,
@@ -137,14 +164,23 @@ impl Host {
             for event in outbox.files {
                 match event.ticket() {
                     Some(ticket) => {
-                        if let Some(reply) = host.asked.remove(&ticket) {
+                        if let Some(Reply::File(reply)) = host.asked.remove(&ticket) {
                             let _ = reply.send(event);
                         }
                     }
                     None => changed.push(event),
                 }
             }
-            host.canvases.extend(outbox.canvases);
+            for event in outbox.canvases {
+                match event.ticket() {
+                    Some(ticket) => {
+                        if let Some(Reply::Canvas(reply)) = host.asked.remove(&ticket) {
+                            let _ = reply.send(event);
+                        }
+                    }
+                    None => host.canvases.push(event),
+                }
+            }
             host.designs.extend(outbox.designs);
             host.sent.extend(
                 outbox
@@ -173,15 +209,19 @@ impl Host {
         value
     }
 
-    /// Make a `files` read with `f`, which gets the ticket to give it; its
-    /// answer arrives on the receiver once a poll takes it, and is
-    /// dropped where the receiver is gone.
-    pub fn ask(cx: &mut App, f: impl FnOnce(&mut Runtime, u64)) -> oneshot::Receiver<file::Event> {
+    /// Make a call answered later, a `files` read or a canvas import, with
+    /// `f`, which gets the ticket to give it; its answer arrives on the
+    /// receiver once a poll takes it, and is dropped where the receiver is
+    /// gone.
+    pub fn ask<E>(cx: &mut App, f: impl FnOnce(&mut Runtime, u64)) -> oneshot::Receiver<E>
+    where
+        oneshot::Sender<E>: Into<Reply>,
+    {
         let (reply, answer) = oneshot::channel();
         let ticket = cx.update_global(|host: &mut Self, _| {
             host.ticket += 1;
             host.asked.retain(|_, reply| !reply.is_canceled());
-            host.asked.insert(host.ticket, reply);
+            host.asked.insert(host.ticket, reply.into());
             host.ticket
         });
         Self::run(cx, |runtime| f(runtime, ticket));

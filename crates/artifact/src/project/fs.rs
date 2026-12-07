@@ -173,8 +173,7 @@ impl Project {
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_default();
-                let mut card = layout::parse_card(&id, &text, &properties);
-                card.version = Some(card_version(&text, &properties));
+                let card = layout::parse_card(&id, &text, &properties);
                 touched = touched.max(document::touched(&path));
                 cards.push(card);
             }
@@ -350,14 +349,14 @@ impl Project {
             let held = read_card_files(&path);
             let held_properties = held.as_ref().map_or("", |(_, properties)| properties);
             let properties = layout::card_properties(card, held_properties);
-            let written = card_version(&card.text, properties.as_deref().unwrap_or(""));
+            let written = layout::card_version(&card.text, properties.as_deref().unwrap_or(""));
             if card.version.as_deref() == Some(written.as_str()) {
                 continue;
             }
             if let Some(seen) = &card.version
                 && held
                     .as_ref()
-                    .map(|(text, properties)| card_version(text, properties))
+                    .map(|(text, properties)| layout::card_version(text, properties))
                     .as_ref()
                     != Some(seen)
             {
@@ -426,8 +425,9 @@ impl Project {
             .iter_mut()
             .flat_map(|column| &mut column.cards)
         {
-            if let Some((.., written)) = writes.iter().find(|(id, ..)| *id == card.id) {
+            if let Some((.., properties, written)) = writes.iter().find(|(id, ..)| *id == card.id) {
                 card.version = Some(written.clone());
+                card.properties = properties.clone().unwrap_or_default();
             }
         }
         board.touched = stamp::now();
@@ -1267,11 +1267,6 @@ fn read_card_files(content: &Path) -> Option<(String, String)> {
     let text = std::fs::read_to_string(content).ok()?;
     let properties = std::fs::read_to_string(document::properties(content)).unwrap_or_default();
     Some((text, properties))
-}
-
-/// What a card's two files hold, as one version.
-fn card_version(text: &str, properties: &str) -> String {
-    project::version(format!("{text}\0{properties}").as_bytes())
 }
 
 /// A board id no directory or flat file under `dir` is using.

@@ -28,12 +28,8 @@ impl Kept for Design {
         &self.id
     }
 
-    fn version(&self) -> Option<&str> {
-        self.version.as_deref()
-    }
-
-    fn version_mut(&mut self) -> &mut Option<String> {
-        &mut self.version
+    fn rebase(&mut self, base: &Self) {
+        self.version = base.version.clone();
     }
 
     fn touched(&self) -> u128 {
@@ -120,20 +116,21 @@ impl Designs {
         self.0
             .take_notes()
             .into_iter()
-            .map(|note| match note {
-                Note::Listed(project, designs) => Event::Listed(Shelf {
+            .filter_map(|note| match note {
+                Note::Listed(project, designs) => Some(Event::Listed(Shelf {
                     project,
                     designs: designs.iter().map(Held::from).collect(),
+                })),
+                Note::Changed(project, design) => Some(Event::Changed {
+                    project,
+                    design: Held::from(&design),
                 }),
-                Note::Changed(project, design) => Event::Changed {
+                Note::Read(project, design) | Note::Refused(project, design) => Some(Event::Read {
                     project,
                     design: Held::from(&design),
-                },
-                Note::Read(project, design) | Note::Refused(project, design) => Event::Read {
-                    project,
-                    design: Held::from(&design),
-                },
-                Note::Removed(project, design) => Event::Removed { project, design },
+                }),
+                Note::Removed(project, design) => Some(Event::Removed { project, design }),
+                Note::Made(..) => None,
             })
             .collect()
     }
@@ -320,19 +317,17 @@ impl Handler for Designs {
                 (!every).then_some(ids)
             }
         };
-        let named = ids.clone();
         self.0.reload(
             &project,
-            ids,
             Box::new(move |store| {
-                let mut read = match &named {
+                let mut read = match &ids {
                     Some(ids) => ids.iter().filter_map(|id| store.design(id)).collect(),
                     None => store.designs(),
                 };
                 for design in read.iter_mut().filter(|design| shown.contains(&design.id)) {
                     store.load_design_revisions(design);
                 }
-                read
+                (ids, read)
             }),
         );
     }

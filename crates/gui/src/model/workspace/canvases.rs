@@ -3,11 +3,12 @@
 
 use crate::model::{
     canvas::Canvas,
+    host::Host,
     project::{HeldCanvas, ProjectId},
     workspace::{Entry, Member, Workspace},
 };
 use artifact::kind::Kind;
-use bezel::gpui::{Context, Entity};
+use bezel::gpui::{Context, Entity, Task};
 use protocol::{canvas::Event, canvases::Handler as _};
 use std::{collections::HashMap, path::PathBuf};
 
@@ -32,7 +33,8 @@ impl Workspace {
             Event::Changed { project, .. }
             | Event::Read { project, .. }
             | Event::Refused { project, .. }
-            | Event::Removed { project, .. } => project,
+            | Event::Removed { project, .. }
+            | Event::Imported { project, .. } => project,
         };
         let id = self.ids.intern(path);
         let Some(ix) = self.project_ix(id) else {
@@ -109,6 +111,7 @@ impl Workspace {
                     .map(|open| if open > at { open - 1 } else { open });
                 cx.notify();
             }
+            Event::Imported { .. } => {}
         }
     }
 
@@ -141,19 +144,37 @@ impl Workspace {
         ))
     }
 
-    /// Make a canvas of the `.canvas` file at `source` in `project`.
+    /// Make a canvas of the `.canvas` file at `source` in `project`, on the
+    /// runtime's writer; resolves to the canvas made, once the workspace
+    /// holds it, or why none was.
     pub fn import_canvas(
         &mut self,
         project: ProjectId,
         source: PathBuf,
         cx: &mut Context<Self>,
-    ) -> Result<Member, String> {
-        let ix = self
+    ) -> Task<Result<Member, String>> {
+        let asked = self
             .project_ix(project)
-            .ok_or("project is no longer open")?;
-        let path = self.canvas_home(ix)?;
-        let made = self.run_projects(cx, |runtime| runtime.canvases().import(path, source))?;
-        Ok(Member::new(project, Kind::Canvas, made.id))
+            .ok_or_else(|| "project is no longer open".to_owned())
+            .and_then(|ix| self.canvas_home(ix))
+            .map(|path| {
+                Host::ask(cx, move |runtime, ticket| {
+                    runtime.canvases().import(path, source, ticket)
+                })
+            });
+        cx.spawn(async move |workspace, cx| {
+            let answer = asked?
+                .await
+                .map_err(|_| "the import was dropped".to_owned())?;
+            let Event::Imported { canvas, .. } = answer else {
+                return Err("the import was not answered".to_owned());
+            };
+            let made = canvas?;
+            workspace
+                .update(cx, |workspace, cx| workspace.run_projects(cx, |_| ()))
+                .map_err(|_| "the window has closed".to_owned())?;
+            Ok(Member::new(project, Kind::Canvas, made.id))
+        })
     }
 
     pub fn rename_canvas(&mut self, entry: &Entry, title: String, cx: &mut Context<Self>) {

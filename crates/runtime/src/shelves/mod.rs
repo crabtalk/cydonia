@@ -1,7 +1,7 @@
-//! The canvases and designs of the projects the runtime holds, kept in memory
-//! and written on its writer: [`Shelves`], over one [`Kept`] kind.
+//! The boards, canvases and designs of the projects the runtime holds, kept
+//! in memory and written on its writer: [`Shelves`], over one [`Kept`] kind.
 //!
-//! A write changes the entry in memory, sealed with the version its file will
+//! A write changes the entry in memory, sealed with the versions its files will
 //! have, puts a [`Note`] in the outbox and is saved on the writer — see
 //! [`disk`]. A project not open is read off disk the first time a call names
 //! it, once the writes asked for before have landed, and kept until
@@ -22,19 +22,25 @@ pub(crate) mod disk;
 /// of it cannot land as it is. Answers whether it applies there.
 pub(crate) type Edit<T> = Arc<dyn Fn(&mut T) -> bool + Send + Sync>;
 
-/// What reads a project's entries off disk on the writer.
-pub(crate) type Reader<T> = Box<dyn FnOnce(&fs::Project) -> Vec<T> + Send>;
+/// What reads a project's entries off disk on the writer: the entries read,
+/// every one for `None`, and what it found of them.
+pub(crate) type Reader<T> =
+    Box<dyn FnOnce(&fs::Project) -> (Option<BTreeSet<String>>, Vec<T>) + Send>;
+
+/// What makes an entry in a project's store on the writer.
+pub(crate) type Maker<T> = Box<dyn FnOnce(&fs::Project) -> Result<T, String> + Send>;
 
 /// A kind of entry a project's store holds in files of its own.
 pub(crate) trait Kept: Clone + Send + 'static {
     fn id(&self) -> &str;
-    fn version(&self) -> Option<&str>;
-    fn version_mut(&mut self) -> &mut Option<String>;
+    /// Take the versions `base` holds, as a save of this made over `base`
+    /// carries them.
+    fn rebase(&mut self, base: &Self);
     fn touched(&self) -> u128;
     fn touch(&mut self, at: u128);
     fn labels(&self) -> &[String];
     fn labels_mut(&mut self) -> &mut Vec<String>;
-    /// Set the version its file will have when saved as it is.
+    /// Set the versions its files will have when saved as it is.
     fn seal(&mut self);
     /// Whether `other` says what this says, whenever either was written.
     fn holds_the_same(&self, other: &Self) -> bool;
@@ -56,6 +62,9 @@ pub(crate) enum Note<T> {
     /// disk holds it.
     Refused(PathBuf, T),
     Removed(PathBuf, String),
+    /// What [`Shelves::make`] made, or why it did not, for the call carrying
+    /// `ticket`; one made is noted as changed before it.
+    Made(PathBuf, u64, Result<T, String>),
 }
 
 /// The entries of kind `T` of every project the runtime holds, and what
@@ -177,7 +186,11 @@ impl<T: Kept> Shelves<T> {
                         continue;
                     };
                     live.pending = live.pending.saturating_sub(1);
-                    if live.pending > 0 || live.record.holds_the_same(&record) {
+                    if live.pending > 0 {
+                        continue;
+                    }
+                    if live.record.holds_the_same(&record) {
+                        live.record.rebase(&record);
                         continue;
                     }
                     live.record = record.clone();
@@ -204,6 +217,18 @@ impl<T: Kept> Shelves<T> {
                     records,
                     seq,
                 } => self.read(&root, ids, records, seq),
+                Landed::Made { root, ticket, made } => {
+                    let path = match self.find(&root) {
+                        Some(s) => {
+                            if let Ok(record) = &made {
+                                self.hold(s, record.clone());
+                            }
+                            self.shelves[s].path.clone()
+                        }
+                        None => root,
+                    };
+                    self.notes.push(Note::Made(path, ticket, made));
+                }
             }
         }
     }
@@ -224,7 +249,11 @@ impl<T: Kept> Shelves<T> {
             let open = shelf.open.then(|| shelf.path.clone());
             match shelf.live(record.id()) {
                 Some(live) => {
-                    if live.pending > 0 || live.record.holds_the_same(&record) {
+                    if live.pending > 0 {
+                        continue;
+                    }
+                    if live.record.holds_the_same(&record) {
+                        live.record.rebase(&record);
                         continue;
                     }
                     live.record = record.clone();
@@ -292,6 +321,24 @@ impl<T: Kept> Shelves<T> {
         Ok(self.shelves.len() - 1)
     }
 
+    /// The projects held open, as each was opened.
+    pub(crate) fn opened(&self) -> impl Iterator<Item = &Path> {
+        self.shelves
+            .iter()
+            .filter(|shelf| shelf.open)
+            .map(|shelf| shelf.path.as_path())
+    }
+
+    /// The project at `path` as its shelf names it, and the entries held for
+    /// it, where a shelf is held. Nothing is read off disk.
+    pub(crate) fn held(&self, path: &Path) -> Option<(&Path, impl Iterator<Item = &T>)> {
+        let shelf = &self.shelves[self.find(path)?];
+        Some((
+            shelf.path.as_path(),
+            shelf.held.iter().map(|live| &live.record),
+        ))
+    }
+
     /// The store of the project at `path`.
     pub(crate) fn store(&mut self, path: &Path) -> Result<fs::Project, String> {
         let s = self.shelf(path)?;
@@ -317,6 +364,12 @@ impl<T: Kept> Shelves<T> {
     /// Hold `record`, just made in the project at `path`, listed first.
     pub(crate) fn add(&mut self, path: &Path, record: T) -> Result<(), String> {
         let s = self.shelf(path)?;
+        self.hold(s, record);
+        Ok(())
+    }
+
+    /// Hold `record`, just made on shelf `s`, listed first.
+    fn hold(&mut self, s: usize, record: T) {
         let shelf = &mut self.shelves[s];
         shelf.seq += 1;
         shelf.held.insert(
@@ -329,7 +382,21 @@ impl<T: Kept> Shelves<T> {
         if shelf.open {
             self.notes.push(Note::Changed(shelf.path.clone(), record));
         }
-        Ok(())
+    }
+
+    /// Make an entry in the project at `path` with `maker` on the writer,
+    /// after the writes asked for before, noted as made for `ticket`.
+    pub(crate) fn make(&mut self, path: &Path, ticket: u64, maker: Maker<T>) {
+        match self.shelf(path) {
+            Ok(s) => {
+                let shelf = &self.shelves[s];
+                self.disk
+                    .make(shelf.store.clone(), shelf.path.clone(), ticket, maker);
+            }
+            Err(error) => self
+                .notes
+                .push(Note::Made(path.to_path_buf(), ticket, Err(error))),
+        }
     }
 
     /// Change entry `id` of the project at `path` with `edit`, and save it
@@ -351,16 +418,15 @@ impl<T: Kept> Shelves<T> {
         if !edit(&mut next) {
             return None;
         }
-        let base = live.record.version().map(str::to_owned);
         next.seal();
         if next.holds_the_same(&live.record) {
             return Some(live.record.clone());
         }
         next.touch(stamp::now());
+        let mut saved = next.clone();
+        saved.rebase(&live.record);
         live.record = next.clone();
         live.pending += 1;
-        let mut saved = next.clone();
-        *saved.version_mut() = base;
         let edit: Option<Edit<T>> = remake.then(|| Arc::new(edit) as Edit<T>);
         self.disk
             .save(shelf.store.clone(), shelf.path.clone(), saved, edit);
@@ -415,20 +481,15 @@ impl<T: Kept> Shelves<T> {
         self.disk.after(job);
     }
 
-    /// Read the entries `ids` of the project at `path` with `reader`, or
-    /// every one for `None`, once the writes asked for before have landed.
-    pub(crate) fn reload(&mut self, path: &Path, ids: Option<BTreeSet<String>>, reader: Reader<T>) {
+    /// Read entries of the project at `path` with `reader`, once the writes
+    /// asked for before have landed.
+    pub(crate) fn reload(&mut self, path: &Path, reader: Reader<T>) {
         let Some(s) = self.find(path) else {
             return;
         };
         let shelf = &self.shelves[s];
-        self.disk.read(
-            shelf.store.clone(),
-            shelf.path.clone(),
-            ids,
-            shelf.seq,
-            reader,
-        );
+        self.disk
+            .read(shelf.store.clone(), shelf.path.clone(), shelf.seq, reader);
     }
 
     /// Apply `relabel` to every entry of every open project.

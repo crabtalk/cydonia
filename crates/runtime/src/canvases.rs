@@ -26,12 +26,8 @@ impl Kept for Canvas {
         &self.id
     }
 
-    fn version(&self) -> Option<&str> {
-        self.version.as_deref()
-    }
-
-    fn version_mut(&mut self) -> &mut Option<String> {
-        &mut self.version
+    fn rebase(&mut self, base: &Self) {
+        self.version = base.version.clone();
     }
 
     fn touched(&self) -> u128 {
@@ -130,6 +126,11 @@ impl Canvases {
                     canvas: Held::from(&canvas),
                 },
                 Note::Removed(project, canvas) => Event::Removed { project, canvas },
+                Note::Made(project, ticket, made) => Event::Imported {
+                    project,
+                    ticket,
+                    canvas: made.map(|canvas| Held::from(&canvas)),
+                },
             })
             .collect()
     }
@@ -173,9 +174,16 @@ impl Handler for Canvases {
         self.made(&project, store.create_canvas(&title, &document))
     }
 
-    fn import(&mut self, project: PathBuf, source: PathBuf) -> Result<Held, String> {
-        let store = self.0.store(&project)?;
-        self.made(&project, store.import_canvas(&source).map_err(Error::from))
+    fn import(&mut self, project: PathBuf, source: PathBuf, ticket: u64) {
+        self.0.make(
+            &project,
+            ticket,
+            Box::new(move |store| {
+                store
+                    .import_canvas(&source)
+                    .map_err(|error| Error::from(error).to_string())
+            }),
+        );
     }
 
     fn save(
@@ -246,7 +254,7 @@ impl Handler for Canvases {
 
     fn reload(&mut self, project: PathBuf) {
         self.0
-            .reload(&project, None, Box::new(|store| store.canvases()));
+            .reload(&project, Box::new(|store| (None, store.canvases())));
     }
 
     fn snapshot(&mut self) -> Vec<Shelf> {

@@ -45,6 +45,10 @@ pub struct Card {
     /// [`super::Board::version`]. `None` for a card not read from a backend.
     #[serde(skip)]
     pub version: Option<String>,
+    /// Its `properties.toml` as this copy was read or sealed, empty for none.
+    /// [`Card::version`] is taken over it and the text.
+    #[serde(skip)]
+    pub properties: String,
 }
 
 impl Card {
@@ -60,6 +64,7 @@ impl Card {
             blocked_by: Vec::new(),
             blocks: Vec::new(),
             version: None,
+            properties: String::new(),
         }
     }
 }

@@ -382,6 +382,7 @@ fn unnamed(name: &str, cards: usize) -> Column {
             blocked_by: Vec::new(),
             blocks: Vec::new(),
             version: None,
+            properties: String::new(),
         })
         .collect();
     column

@@ -52,14 +52,17 @@ impl Cydonia {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let _ = this.update_in(cx, |this, window, cx| {
-                let imported = this.workspace.update(cx, |workspace, cx| {
+            let Ok(imported) = this.update(cx, |this, cx| {
+                this.workspace.update(cx, |workspace, cx| {
                     workspace.import_canvas(project, path, cx)
-                });
-                match imported {
-                    Ok(member) => this.enter_member(member, Opening::Kept, window, cx),
-                    Err(error) => this.show_error("Cannot import canvas".into(), error, window, cx),
-                }
+                })
+            }) else {
+                return;
+            };
+            let imported = imported.await;
+            let _ = this.update_in(cx, |this, window, cx| match imported {
+                Ok(member) => this.enter_member(member, Opening::Kept, window, cx),
+                Err(error) => this.show_error("Cannot import canvas".into(), error, window, cx),
             });
         })
         .detach();

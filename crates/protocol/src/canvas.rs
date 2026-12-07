@@ -1,5 +1,6 @@
 //! The canvases of the projects a machine holds, as the `canvases` service
-//! carries them, and the events that say one was listed, changed or removed.
+//! carries them, and the events that say one was listed, changed or removed,
+//! or answer an import.
 
 use artifact::canvas::Canvas;
 use serde::{Deserialize, Serialize};
@@ -81,4 +82,22 @@ pub enum Event {
         project: PathBuf,
         canvas: String,
     },
+    /// The answer to the `import` call carrying `ticket`: the canvas made,
+    /// after its [`Event::Changed`], or why none was.
+    Imported {
+        project: PathBuf,
+        ticket: u64,
+        canvas: Result<Held, String>,
+    },
+}
+
+impl Event {
+    /// The ticket of the call it answers; `None` for every event but
+    /// [`Event::Imported`].
+    pub fn ticket(&self) -> Option<u64> {
+        match self {
+            Self::Imported { ticket, .. } => Some(*ticket),
+            _ => None,
+        }
+    }
 }
