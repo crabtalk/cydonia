@@ -1,5 +1,5 @@
 use crate::{
-    model::{host::Answered as _, workspace::references},
+    model::{host::Answered as _, mirror::Mirror, workspace::references},
     view::{
         canvas::{CanvasView, embed, image},
         component::file::external,
@@ -232,7 +232,11 @@ impl CanvasView {
                 cx.open_url(&url);
             }
         } else if let Some(file) = &node.file {
-            external::launch(self.path.join(file), cx);
+            let path = self.path.join(file);
+            // Another machine's file is not handed to this one's apps.
+            if Mirror::remote(cx, &path).is_none() {
+                external::launch(path, cx);
+            }
         }
     }
 

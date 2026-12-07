@@ -1,7 +1,7 @@
-//! What a project's directory holds beyond `.cydonia/` as the `files` service
-//! carries it: a repository's changes and their patches, a file tree, a
-//! directory's directories, and the events that answer each read and say what
-//! changed.
+//! What a project's directory holds as the `files` service carries it: a
+//! repository's changes and their patches, a file tree, a directory's
+//! directories, the files under a tracked path with their content hashes, a
+//! file's bytes, and the events that answer each read and say what changed.
 
 use serde::{Deserialize, Serialize};
 use skills::Skill;
@@ -85,8 +85,34 @@ pub struct Directories {
     pub names: Vec<String>,
 }
 
+/// A file under a tracked path, as its bytes were when it was hashed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hashed {
+    /// Absolute, on the machine.
+    pub path: PathBuf,
+    pub size: u64,
+    /// The sha256 of its bytes, in lowercase hex.
+    pub hash: String,
+}
+
+/// Bytes of a file from where a `read` asked, and how long the file is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Chunk {
+    /// At most 1 MiB; empty at or past the end.
+    pub bytes: Vec<u8>,
+    pub total: u64,
+}
+
+/// What the `files` service holds: the directories watched, and each tracked
+/// path with the files under it as last hashed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub watched: Vec<PathBuf>,
+    pub tracked: Vec<(PathBuf, Vec<Hashed>)>,
+}
+
 /// What a `files` call asked for arriving, or a change under a watched
-/// directory.
+/// directory or a tracked path.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Event {
     /// The answer to `status`: `None` outside a repository.
@@ -119,10 +145,20 @@ pub enum Event {
     /// Something under `root`, as `watch` was given it, changed at `paths`.
     /// `paths` holds `root` itself where the watcher lost track of what.
     Changed { root: PathBuf, paths: Vec<PathBuf> },
+    /// Every file under `path`, as `track` was given it, by path: on the
+    /// track, and again after anything under it changed. Empty where
+    /// nothing is there.
+    Hashed { path: PathBuf, files: Vec<Hashed> },
+    /// The answer to `read`.
+    Read {
+        ticket: u64,
+        read: Result<Chunk, String>,
+    },
 }
 
 impl Event {
-    /// The ticket of the call it answers; `None` for [`Event::Changed`].
+    /// The ticket of the call it answers; `None` for [`Event::Changed`] and
+    /// [`Event::Hashed`].
     pub fn ticket(&self) -> Option<u64> {
         match self {
             Self::Status { ticket, .. }
@@ -130,8 +166,9 @@ impl Event {
             | Self::Tree { ticket, .. }
             | Self::Directories { ticket, .. }
             | Self::Skills { ticket, .. }
-            | Self::Switched { ticket, .. } => Some(*ticket),
-            Self::Changed { .. } => None,
+            | Self::Switched { ticket, .. }
+            | Self::Read { ticket, .. } => Some(*ticket),
+            Self::Changed { .. } | Self::Hashed { .. } => None,
         }
     }
 }

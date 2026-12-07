@@ -66,6 +66,18 @@ with its agents after them. Its projects hold its sessions, articles, boards,
 tables, canvases and designs, as a project on this machine does. Its agents are
 the ones kept on that machine, and a session started as one runs there.
 
+## Pictures and designs on a machine
+
+The pictures in a machine's articles, cards and canvases, and its designs'
+artboards, are copied to this computer as they are shown, each file once for
+its content, and shown from the copy. A file changed on the machine is copied
+again. The copies are kept in `~/.local/share/cydonia/remote/`, at most 2 GiB
+of them: past that, the ones shown longest ago are removed first. Removing a
+machine removes its copies.
+
+A machine's files are not offered to this computer's apps: there is no
+**Reveal in Finder** or open-with button for them.
+
 ## While a machine is not connected
 
 A machine that is not connected keeps its projects listed, and each of its
@@ -74,7 +86,7 @@ canvases and designs on it can still be edited: the changes are sent once the
 machine is connected again, and a change made over one another writer saved in
 the meantime is handled as it is on this machine. Its sessions take no prompt
 and no permission answer, and the composer names the machine that is not
-connected.
+connected. Pictures and artboards already copied still show.
 
 Connecting again sends what is waiting first, then reads the machine afresh.
 

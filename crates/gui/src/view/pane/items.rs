@@ -67,7 +67,7 @@ impl Tab {
             if let Some(source) = workspace.design_entity(&design).cloned()
                 && let Some(project) = workspace.project(design.project)
             {
-                let folder = project.root().design_dir(&design.id).ok();
+                let folder = project.local_root(cx).design_dir(&design.id).ok();
                 let root = self.root.clone();
                 let workspace = self.workspace.clone();
                 let source_view =
@@ -167,7 +167,11 @@ impl Tab {
         }
         let workspace = self.workspace.read(cx);
         let source = workspace.canvas_entity(&canvas)?.clone();
-        let path = workspace.project(canvas.project)?.path.clone();
+        let path = workspace
+            .project(canvas.project)?
+            .local_root(cx)
+            .path()
+            .to_path_buf();
         let (root, workspace) = (self.root.clone(), self.workspace.clone());
         let view = cx.new(|cx| CanvasView::new(canvas, source, root, workspace, path, cx));
         self.canvases.push(view.clone());

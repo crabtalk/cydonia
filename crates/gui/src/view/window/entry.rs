@@ -877,7 +877,7 @@ impl Cydonia {
         else {
             return;
         };
-        let dir = match project.root().design_dir(&entry.id) {
+        let dir = match project.local_root(cx).design_dir(&entry.id) {
             Ok(dir) => dir,
             Err(error) => {
                 self.show_error("Cannot export design".into(), error.to_string(), window, cx);

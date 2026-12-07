@@ -9,6 +9,7 @@ use crate::model::{
     article::Article,
     canvas::Canvas,
     host::Host,
+    mirror::Mirror,
     session::{ChatSession, SessionId},
     table::Table,
     workspace::{Entry, Showing},
@@ -283,6 +284,12 @@ impl Project {
     /// Where its entries are under its directory, on its machine.
     pub fn root(&self) -> Root {
         Root::new(self.path.clone())
+    }
+
+    /// Where its entries' files are read on this desktop: its directory on
+    /// this machine, and where the mirror links them for a saved one.
+    pub fn local_root(&self, cx: &App) -> Root {
+        Root::new(Mirror::local(cx, self.machine, &self.path))
     }
 
     /// The board whose key is `key`, matched as a handle matches it.

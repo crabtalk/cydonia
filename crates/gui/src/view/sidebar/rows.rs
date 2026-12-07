@@ -1355,7 +1355,9 @@ impl Sidebar {
             Item::action("Show archived").with_icon(icons::files::Archive),
             move |this, window, cx| this.open_library(Shelf::archived_in(project), window, cx),
         ));
-        rows.extend(menu::on_disk(workspace.path_of(project).to_path_buf()));
+        if workspace.machine_of(project) == Machine::Local {
+            rows.extend(menu::on_disk(workspace.path_of(project).to_path_buf()));
+        }
         rows.push(menu::row::<Cydonia>(
             Item::action("Remove project").with_icon(icons::files::FolderMinus),
             move |this, _, cx| this.close_project(ix, cx),

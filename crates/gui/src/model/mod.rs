@@ -18,6 +18,7 @@ pub mod link;
 pub mod machines;
 pub mod media;
 pub mod migrate;
+pub mod mirror;
 pub mod notify;
 pub mod prices;
 pub mod project;

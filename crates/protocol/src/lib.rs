@@ -32,7 +32,7 @@ use window::{Act, Artboard, Page, Served, Shown};
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 26;
+pub const VERSION: u32 = 27;
 
 pub mod agent;
 pub mod article;
@@ -465,17 +465,17 @@ cupola::service! {
 }
 
 cupola::service! {
-    /// What the directories of a machine's projects hold beyond `.cydonia/`:
-    /// their repositories' changes and patches, their file trees and the
-    /// changes made under them, the skills the agents read, and the
-    /// directories a project can be opened in. Each read runs
-    /// off the caller's thread and answers later with the [`file::Event`]
-    /// carrying its `ticket`, in the order the reads were asked for. Its
-    /// snapshot is the directories watched.
+    /// What the directories of a machine's projects hold: their
+    /// repositories' changes and patches, their file trees and the changes
+    /// made under them, the files under a tracked path and their bytes, the
+    /// skills the agents read, and the directories a project can be opened
+    /// in. Each read runs off the caller's thread and answers later with the
+    /// [`file::Event`] carrying its `ticket`, in the order the reads were
+    /// asked for.
     pub service files {
         const NAME = "files";
         type Event = file::Event;
-        type Snapshot = Vec<PathBuf>;
+        type Snapshot = file::Snapshot;
         /// The repository holding `cwd`, and its changes.
         fn status(cwd: PathBuf, ticket: u64);
         /// The patch of `change` in the repository at `root`, and with
@@ -493,6 +493,15 @@ cupola::service! {
         /// calls are made.
         fn watch(root: PathBuf);
         fn unwatch(root: PathBuf);
+        /// Report every file under `path`, a directory or a file, with its
+        /// content hash as [`file::Event::Hashed`], now and after anything
+        /// under it changes, until as many `untrack` calls as `track` calls
+        /// are made. Under a project's `.cydonia/`, changes are seen while
+        /// the project is open.
+        fn track(path: PathBuf);
+        fn untrack(path: PathBuf);
+        /// The bytes of the file at `path` from `offset`, at most 1 MiB.
+        fn read(path: PathBuf, offset: u64, ticket: u64);
         /// The skills each of `harnesses` reads, over `projects`.
         fn skills(harnesses: Vec<Harness>, projects: Vec<PathBuf>, ticket: u64);
         /// Switch `skill` on or off in its agent's own settings, on the

@@ -10,6 +10,7 @@ use crate::{
     model::{
         host::Answered as _,
         language::Grammars as _,
+        mirror::{Mirror, Tracked},
         project::ProjectId,
         session::{ChatSession, SessionId},
         workspace::{BoardRefused, Entry, Member, Opening, Workspace},
@@ -229,9 +230,10 @@ fn card_base(
     project: usize,
     board: &str,
     card: &str,
+    cx: &App,
 ) -> Option<std::path::PathBuf> {
     let open = workspace.projects.get(project)?;
-    Some(open.root().card_dir(board, card))
+    Some(open.local_root(cx).card_dir(board, card))
 }
 
 /// Render Markdown at the lane's text scale. Full reading uses the drawer.
@@ -674,7 +676,7 @@ pub(crate) fn ghost(root: &WeakEntity<Cydonia>, item: &BoardItem, cx: &mut App) 
                 match board.view {
                     View::Lanes => Held::Card(
                         text,
-                        card_base(root.workspace.read(cx), project, &board.id, card),
+                        card_base(root.workspace.read(cx), project, &board.id, card, cx),
                     ),
                     View::List => Held::Row(
                         board.card(card).and_then(|card| board.handle_of(card)),
@@ -837,6 +839,9 @@ pub(crate) struct BoardView {
     watch: Watch,
     /// The open card's blocker picker.
     blockers: blockers::Blockers,
+    /// The board's directory as the mirror tracks it, for a board on another
+    /// machine.
+    _tracked: Option<(Entity<Tracked>, gpui::Subscription)>,
     _name: gpui::Subscription,
     _refused: gpui::Subscription,
 }
@@ -1241,7 +1246,7 @@ impl Cydonia {
         let board = workspace.projects.get(project)?.boards.get(board_at)?;
         board.board.read(cx).card(id)?;
         let board = board.board.clone();
-        let base = card_base(workspace, project, &board.read(cx).id, id);
+        let base = card_base(workspace, project, &board.read(cx).id, id, cx);
         let home = workspace.projects.get(project)?.id;
         let (card, reference) = (id.to_owned(), reference.to_owned());
         let (docs, root) = (self.card_docs.clone(), cx.entity().downgrade());
@@ -1390,6 +1395,14 @@ impl BoardView {
         let refused = cx.subscribe(&workspace, |this, _, refused: &BoardRefused, cx| {
             this.refused(refused, cx);
         });
+        let dir = workspace
+            .read(cx)
+            .project(board.project)
+            .map(|open| open.local_root(cx).board_dir(&board.id));
+        let tracked = dir.and_then(|dir| Mirror::track(cx, &dir)).map(|tracked| {
+            let watch = cx.observe(&tracked, |_, _, cx| cx.notify());
+            (tracked, watch)
+        });
         Self {
             board,
             pane,
@@ -1411,6 +1424,7 @@ impl BoardView {
             shown: PaneState::default(),
             watch: Watch::default(),
             blockers: blockers::Blockers::default(),
+            _tracked: tracked,
             _name: name,
             _refused: refused,
         }
@@ -1535,8 +1549,12 @@ impl BoardView {
             return;
         };
         let text_size = workspace.text_size;
-        let dir = artifact::project::fs::Project::new(workspace.path_of(self.board.project))
-            .page_dir(&self.board.id, &page);
+        let dir = artifact::project::fs::Project::new(Mirror::local(
+            cx,
+            workspace.machine_of(self.board.project),
+            workspace.path_of(self.board.project),
+        ))
+        .page_dir(&self.board.id, &page);
         let document = cx.new(|cx| editor::Document::new(&text, cx));
         let (editor, pictures) = crate::view::kit::document::editor(
             &dir,
@@ -3560,7 +3578,7 @@ impl BoardView {
                     .gap(px(6.))
                     .child(div().flex_1().min_w_0().child({
                         let (doc, shortened) = self.docs.preview(&text);
-                        let base = card_base(self.workspace.read(cx), project, &on_board, id);
+                        let base = card_base(self.workspace.read(cx), project, &on_board, id, cx);
                         card_preview(
                             &doc,
                             base.as_deref(),

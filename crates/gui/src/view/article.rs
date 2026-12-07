@@ -8,7 +8,9 @@ use crate::{
     model::{
         article,
         host::Answered as _,
+        mirror::Mirror,
         palette::Washes,
+        project::Machine,
         workspace::{Entry, Member, Opening, Showing, Workspace},
     },
     view::{
@@ -772,7 +774,8 @@ impl ArticleView {
             }
             return;
         }
-        let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let machine = self.workspace.read(cx).machine_of(self.article.project);
+        let dir = Mirror::local(cx, machine, path.parent().unwrap_or(Path::new("")));
         let scroll = self.scroll.clone();
         let (editor, pictures) = crate::view::kit::document::editor(
             &dir,
@@ -793,6 +796,8 @@ impl ArticleView {
                 _ => {}
             }
         });
+        // A picture of another machine's landing draws the cover again.
+        cx.observe(&pictures, |_, _, cx| cx.notify()).detach();
         self.editor = Some(editor);
         self.pictures = Some(pictures);
         self._editor = Some(subscription);
@@ -951,7 +956,13 @@ impl ArticleView {
         let workspace = self.workspace.read(cx);
         let article = workspace.article_in(project, at)?;
         let field = article.field.clone()?;
-        let cover = article.cover.clone();
+        let machine = workspace.machine_of(self.article.project);
+        // Another machine's cover is drawn once the mirror holds it.
+        let cover = article
+            .cover
+            .as_deref()
+            .map(|cover| Mirror::local(cx, machine, cover))
+            .filter(|cover| machine == Machine::Local || cover.is_file());
         let wide = article.wide(workspace.wide_pages);
         let stale = article.stale.is_some().then(|| article.path.clone());
         let path = article.path.clone();

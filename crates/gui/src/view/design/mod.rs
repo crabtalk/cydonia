@@ -2,6 +2,7 @@ use crate::{
     model::{
         host::Answered as _,
         media::Png,
+        mirror::{Mirror, Tracked},
         workspace::{Entry, Workspace},
     },
     view::{
@@ -118,6 +119,9 @@ pub(crate) struct DesignView {
     error: Option<String>,
     grid: surface::Grid,
     surface_events: Option<Subscription>,
+    /// The design's directory as the mirror tracks it, for a design on
+    /// another machine.
+    _tracked: Option<(Entity<Tracked>, Subscription)>,
 }
 
 /// What a press on the design does.
@@ -234,6 +238,30 @@ impl DesignView {
         );
         let owner = cx.entity().downgrade();
         let viewport_button = cx.new(|cx| ViewportButton::new(owner, source.clone(), cx));
+        // Files of another machine land after the revision naming them: the
+        // pages and pictures made before are made again once all have.
+        let tracked = folder
+            .as_deref()
+            .and_then(|folder| Mirror::track(cx, folder))
+            .map(|tracked| {
+                let mut made = 0;
+                let watch = cx.observe(&tracked, move |this: &mut Self, tracked, cx| {
+                    let tracked = tracked.read(cx);
+                    if tracked.ready && tracked.landed != made {
+                        made = tracked.landed;
+                        this.live = None;
+                        this.hover = None;
+                        this.thumbnails.clear();
+                        for detail in std::mem::take(&mut this.details).into_values() {
+                            if let Some(preview) = detail.preview {
+                                cx.drop_image(preview.image, None);
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+                (tracked, watch)
+            });
         Self {
             entry,
             source,
@@ -261,6 +289,7 @@ impl DesignView {
             error: None,
             grid: surface::Grid::default(),
             surface_events: None,
+            _tracked: tracked,
         }
     }
 
@@ -315,7 +344,12 @@ impl DesignView {
                 },
             ),
         ];
-        rows.extend(folder.into_iter().flat_map(menu::on_disk::<Self>));
+        rows.extend(
+            folder
+                .filter(|folder| Mirror::remote(cx, folder).is_none())
+                .into_iter()
+                .flat_map(menu::on_disk::<Self>),
+        );
         rows.extend([
             menu::row(Item::Separator, |_: &mut Self, _, _| {}),
             menu::row(

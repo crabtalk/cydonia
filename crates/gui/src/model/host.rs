@@ -9,6 +9,7 @@
 //! services the runtime calls.
 
 use crate::model::{
+    mirror::Mirror,
     project::Machine,
     session::{ChatSession, SessionId},
     watch::directory::Directory,
@@ -380,6 +381,7 @@ impl Host {
                 }
             }
         });
+        Mirror::install(cx);
         let quit = cx.on_app_quit(|cx| {
             cx.global::<Self>().runtime.settle_writes();
             async {}
@@ -635,18 +637,27 @@ impl Host {
         }
     }
 
-    /// Hand each watched directory on `machine` its change.
+    /// Hand each watched directory on `machine` its change, and the mirror
+    /// the files a saved machine reported under a tracked path.
     fn changed(machine: Machine, changed: Vec<file::Event>, cx: &mut App) {
         for event in changed {
-            if let file::Event::Changed { root, .. } = event {
-                let directory = cx
-                    .global::<Self>()
-                    .directories
-                    .get(&(machine, root))
-                    .and_then(WeakEntity::upgrade);
-                if let Some(directory) = directory {
-                    directory.update(cx, |directory, cx| directory.changed(cx));
+            match event {
+                file::Event::Changed { root, .. } => {
+                    let directory = cx
+                        .global::<Self>()
+                        .directories
+                        .get(&(machine, root))
+                        .and_then(WeakEntity::upgrade);
+                    if let Some(directory) = directory {
+                        directory.update(cx, |directory, cx| directory.changed(cx));
+                    }
                 }
+                file::Event::Hashed { path, files } => {
+                    if let Machine::Saved(id) = machine {
+                        Mirror::hashed(cx, id, path, files);
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -790,6 +801,7 @@ impl Host {
         let host = cx.global_mut::<Self>();
         host.reached.remove(&id);
         host.dropped.push(id);
+        Mirror::remove(cx, id);
         Self::hand_on(cx);
     }
 
@@ -815,6 +827,9 @@ impl Host {
         }
         reached.connected = connected;
         Self::reached_now(cx, id, connected);
+        if connected {
+            Mirror::connected(cx, id);
+        }
     }
 
     /// Tell machine `id`'s sessions, and the workspace, whether it is
@@ -854,6 +869,7 @@ impl Host {
     fn receive(cx: &mut App, id: HostId, followed: Vec<Followed>) {
         let machine = Machine::Saved(id);
         let mut snapshotted = false;
+        let mut tracked = Vec::new();
         let (changes, changed) = cx.update_global(|host: &mut Self, _| {
             let mut changes = Vec::new();
             let mut changed = Vec::new();
@@ -873,6 +889,7 @@ impl Host {
                                 reached.states.insert(state.id, state);
                             }
                         }
+                        tracked = std::mem::take(&mut snapshot.files.tracked);
                         host.snapshots.push((id, snapshot));
                         snapshotted = true;
                     }
@@ -903,6 +920,9 @@ impl Host {
             (changes, changed)
         });
         Self::carry(machine, changes, cx);
+        if snapshotted {
+            Mirror::snapshot(cx, id, tracked);
+        }
         Self::changed(machine, changed, cx);
         if snapshotted {
             Self::call(cx, machine, sessions::Request::identities {})

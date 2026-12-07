@@ -14,6 +14,7 @@
 
 use crate::{
     model::{
+        mirror::Mirror,
         session::SessionId,
         workspace::{
             Opening, Showing, Workspace,
@@ -108,8 +109,9 @@ impl markdown::Links for Links {
         }
         let shift = window.modifiers().shift;
         if let Some((path, line)) = file_of(link, &root, cx) {
-            // A missing file is neither revealed nor opened; its hover says so.
-            if !path.exists() {
+            // A missing file is neither revealed nor opened; its hover says
+            // so. Another machine's is not handed to this one's apps.
+            if !path.exists() || Mirror::remote(cx, &path).is_some() {
                 return;
             }
             let opened = shift
@@ -206,8 +208,9 @@ fn file_of(
             .read(cx)
             .projects
             .iter()
-            .find(|project| project.root().files(base))
-            .map(|project| project.path.clone())
+            .map(|project| project.local_root(cx))
+            .find(|root| root.files(base))
+            .map(|root| root.path().to_path_buf())
     });
     crate::model::file_url::target(project.as_deref().or(link.base), link.url)
 }

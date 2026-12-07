@@ -8,7 +8,14 @@
 //! built the page: a tab whose panel is not on screen has none.
 
 use crate::{
-    model::{host::Host, media::Png as _, project::Machine, settings::Browsing, workspace::Entry},
+    model::{
+        host::Host,
+        media::Png as _,
+        mirror::{Mirror, Tracked},
+        project::Machine,
+        settings::Browsing,
+        workspace::Entry,
+    },
     view::{
         component::{browser::Browser, panel::Panel},
         design::preview::{self, LiveArtboard},
@@ -268,7 +275,7 @@ impl Cydonia {
             .read(cx)
             .project(project)
             .ok_or("design project is closed")?
-            .root();
+            .local_root(cx);
         let entry = Entry {
             project,
             kind: Kind::Design,
@@ -304,6 +311,27 @@ impl Cydonia {
         self.browser_tool_page = Some(live.browser.clone());
         cx.notify();
         Ok((live, true))
+    }
+
+    /// Have the mirror track design `id` of `machine`'s project at
+    /// `project`; `None` on this machine.
+    fn track_design(
+        &mut self,
+        machine: Machine,
+        project: &Path,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<Tracked>> {
+        let project = self
+            .workspace
+            .update(cx, |workspace, _| workspace.intern(machine, project));
+        let folder = self
+            .workspace
+            .read(cx)
+            .project(project)?
+            .local_root(cx)
+            .place(Kind::Design, id)?;
+        Mirror::track(cx, &folder)
     }
 
     /// The right panel of `machine`'s open project at `path`.
@@ -374,6 +402,19 @@ async fn on_artboard(
             number,
             artboard,
         } => {
+            // Another machine's artboard is read from the mirror, once every
+            // file of its design is there.
+            let tracked = this
+                .update(cx, |this, cx| {
+                    this.track_design(machine, project, &design, cx)
+                })
+                .map_err(|error| error.to_string())?;
+            if let Some(tracked) = &tracked {
+                let ready = tracked.update(cx, |tracked, _| tracked.ready());
+                ready
+                    .await
+                    .map_err(|_| "the design's files did not arrive".to_owned())?;
+            }
             let (live, temporary) = window
                 .update(cx, |_, window, cx| {
                     this.update(cx, |this, cx| {
