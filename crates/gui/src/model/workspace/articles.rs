@@ -166,6 +166,17 @@ impl Workspace {
                 };
                 open.articles[at].take_comments(comments, cx);
             }
+            Event::Fetched {
+                article,
+                ticket,
+                markdown,
+                ..
+            } => {
+                let Some(at) = open.article_ix(&article) else {
+                    return;
+                };
+                open.articles[at].fetched(ticket, markdown, cx);
+            }
         }
         cx.notify();
     }

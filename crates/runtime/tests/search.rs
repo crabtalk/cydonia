@@ -44,6 +44,7 @@ fn an_open_article_is_searched_as_the_runtime_holds_it() {
             article.id.clone(),
             1,
             "# Notes\n\nunsaved pump\n".to_owned(),
+            None,
         )
     });
 

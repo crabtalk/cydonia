@@ -1,7 +1,9 @@
 //! The window's hold on a project's articles: each as the runtime holds it
 //! (`protocol::articles`), and for an open one the title field and the
 //! document every pane's editor on it shares. Each edit the document makes is
-//! sent to the runtime, which writes the files.
+//! sent to the runtime, which writes the files. The markdown is fetched from
+//! the runtime, and lands as an `article::Event::Fetched` the workspace hands
+//! to the article.
 
 use crate::model::{
     cover, file_url, host::Host, language, language::Grammars as _, workspace::Workspace,
@@ -22,7 +24,7 @@ use protocol::{
     articles::Handler as _,
 };
 use std::{
-    cell::OnceCell,
+    cell::{Cell, OnceCell},
     ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
@@ -67,6 +69,15 @@ pub struct Article {
     mode: Mode,
     /// The markdown as last sent to the runtime, while the document is held.
     sent: String,
+    /// Whether the document is made when the fetch awaited lands.
+    opening: bool,
+    /// The markdown as the runtime last answered a fetch, while no document
+    /// is held.
+    fetched: Option<String>,
+    /// Whether the markdown is to be fetched again before it is next read.
+    due: Cell<bool>,
+    /// The ticket of the fetch awaited. An answer carrying another is dropped.
+    ticket: Cell<u64>,
     /// [`Disk`], filled when first asked for and emptied whenever the
     /// markdown changes.
     disk: OnceCell<Rc<Disk>>,
@@ -129,6 +140,10 @@ impl Article {
             document: None,
             mode: Mode::default(),
             sent: String::new(),
+            opening: false,
+            fetched: None,
+            due: Cell::new(true),
+            ticket: Cell::new(0),
             disk: OnceCell::new(),
             words: OnceCell::new(),
             stale: None,
@@ -150,6 +165,9 @@ impl Article {
         } = held.properties;
         self.number = held.number;
         self.cover = held.cover.as_ref().and_then(file_url::to_path);
+        if self.touched != held.touched {
+            self.due.set(true);
+        }
         self.touched = held.touched;
         self.created = held.created;
         self.archived = archived;
@@ -164,21 +182,21 @@ impl Article {
                 field.update(cx, |field, cx| field.set_content(title, cx));
             }
         }
-        if self.document.is_none() {
-            self.forget_disk();
-        }
     }
 
     /// Let go of the document of an archived article, its edits written by
     /// the runtime first.
     pub fn unload(&mut self, cx: &mut App) {
-        if !self.archived || self.document.is_none() {
+        if !self.archived || !(self.opening || self.document.is_some()) {
             return;
         }
         self.mode = self.mode(cx);
+        self.opening = false;
         self.field = None;
-        self.document = None;
-        self.sent = String::new();
+        if self.document.take().is_none() {
+            return;
+        }
+        self.fetched = Some(std::mem::take(&mut self.sent));
         let (project, id) = (self.project.clone(), self.id.clone());
         Host::run(cx, |runtime| runtime.articles().close(project, id));
     }
@@ -212,37 +230,73 @@ impl Article {
         }
     }
 
-    /// Put a field over the title and a document under the content, and hold
-    /// the article open in the runtime. Idempotent — reopening an article is
+    /// Put a field over the title, and fetch the markdown to make the
+    /// document under it once it lands. Idempotent — reopening an article is
     /// what keeps its undo history.
     pub fn open(&mut self, cx: &mut Context<Workspace>) {
-        if self.document.is_some() {
+        if self.document.is_some() || self.opening {
             return;
         }
-        // The document's own heading type, so the title is set the way the page
-        // would set its own first heading.
-        let h1 = cx.typography().h1;
-        let title = self.title.clone();
-        let field = cx.new(|cx| {
-            let mut field = TextField::new(cx)
-                .with_frame(false)
-                // One line, because a title is: a pasted newline folds to a
-                // space.
-                .with_shape(Shape::Line)
-                .with_key_context(TITLE_CONTEXT)
-                .with_placeholder(UNNAMED)
-                .with_metrics(h1);
-            field.set_content(title, cx);
-            field
-        });
-        cx.observe(&field, |workspace, field, cx| {
-            workspace.write_article(field.entity_id(), cx);
-        })
-        .detach();
+        if self.field.is_none() {
+            // The document's own heading type, so the title is set the way the
+            // page would set its own first heading.
+            let h1 = cx.typography().h1;
+            let title = self.title.clone();
+            let field = cx.new(|cx| {
+                let mut field = TextField::new(cx)
+                    .with_frame(false)
+                    // One line, because a title is: a pasted newline folds to a
+                    // space.
+                    .with_shape(Shape::Line)
+                    .with_key_context(TITLE_CONTEXT)
+                    .with_placeholder(UNNAMED)
+                    .with_metrics(h1);
+                field.set_content(title, cx);
+                field
+            });
+            cx.observe(&field, |workspace, field, cx| {
+                workspace.write_article(field.entity_id(), cx);
+            })
+            .detach();
+            self.field = Some(field);
+        }
+        self.opening = true;
+        self.fetch(cx);
+    }
 
+    /// Ask the runtime for the markdown, once the writes asked for before
+    /// have landed.
+    fn fetch(&self, cx: &App) {
+        let host = cx.global::<Host>();
+        let ticket = host.ticket();
+        self.ticket.set(ticket);
+        self.due.set(false);
         let (project, id) = (self.project.clone(), self.id.clone());
-        let markdown =
-            Host::run(cx, |runtime| runtime.articles().read(project, id)).unwrap_or_default();
+        host.runtime.articles().fetch(project, id, ticket);
+    }
+
+    /// Take the markdown a fetch answered: the document is made of it where
+    /// the article is opening.
+    pub fn fetched(
+        &mut self,
+        ticket: u64,
+        markdown: Result<String, String>,
+        cx: &mut Context<Workspace>,
+    ) {
+        if ticket != self.ticket.get() || self.document.is_some() {
+            return;
+        }
+        let markdown = markdown.unwrap_or_default();
+        match std::mem::take(&mut self.opening) {
+            true => self.load(markdown, cx),
+            false => self.fetched = Some(markdown),
+        }
+        self.forget_disk();
+    }
+
+    /// Put a document holding `markdown` under the title, and hold the
+    /// article open in the runtime.
+    fn load(&mut self, markdown: String, cx: &mut Context<Workspace>) {
         let mode = self.mode;
         let document = cx.new(|cx| Document::new(&markdown, cx).with_mode(mode));
         language::Here::ensure(fences(document.read(cx).doc()), cx);
@@ -265,12 +319,13 @@ impl Article {
             (document.revision(), document.source())
         };
         self.sent = source.clone();
-        self.forget_disk();
-        self.field = Some(field);
+        self.fetched = None;
         self.document = Some(document);
         let (project, id) = (self.project.clone(), self.id.clone());
         Host::run(cx, |runtime| {
-            runtime.articles().open(project, id, revision, source)
+            runtime
+                .articles()
+                .open(project, id, revision, source, Some(markdown))
         });
     }
 
@@ -301,7 +356,7 @@ impl Article {
         if !kept {
             let (project, id, source) = (self.project.clone(), self.id.clone(), source.clone());
             Host::run(cx, |runtime| {
-                runtime.articles().open(project, id, revision, source)
+                runtime.articles().open(project, id, revision, source, None)
             });
         }
         self.sent = source;
@@ -540,7 +595,7 @@ impl Article {
         };
         let (project, id) = (self.project.clone(), self.id.clone());
         Host::run(cx, |runtime| {
-            runtime.articles().open(project, id, revision, source)
+            runtime.articles().open(project, id, revision, source, None)
         });
     }
 
@@ -573,29 +628,30 @@ impl Article {
     }
 
     /// The markdown: as last sent for an open article, and as the runtime
-    /// holds it, read once, for one never opened.
-    fn markdown(&self, cx: &App) -> String {
-        match self.document {
-            Some(_) => self.sent.clone(),
-            None => cx
-                .global::<Host>()
-                .runtime
-                .articles()
-                .read(self.project.clone(), self.id.clone())
-                .unwrap_or_default(),
+    /// last answered for one not open, fetched again where it is due. Empty
+    /// until the first fetch lands.
+    fn markdown(&self, cx: &App) -> &str {
+        if self.document.is_some() {
+            return &self.sent;
         }
+        if self.due.get() {
+            self.fetch(cx);
+        }
+        self.fetched.as_deref().unwrap_or_default()
     }
 
     /// The start of its body as plain text — see [`artifact::text::preview`].
     pub fn preview(&self, cx: &App) -> &str {
+        let markdown = self.markdown(cx);
         self.preview
-            .get_or_init(|| artifact::text::preview(&self.markdown(cx)))
+            .get_or_init(|| artifact::text::preview(markdown))
     }
 
     pub fn disk(&self, cx: &App) -> Rc<Disk> {
+        let source = self.markdown(cx);
         self.disk
             .get_or_init(|| {
-                let text = self.markdown(cx);
+                let text = source.to_owned();
                 let blocks = markdown::parse_ranges(&text).block_ranges;
                 Rc::new(Disk { text, blocks })
             })

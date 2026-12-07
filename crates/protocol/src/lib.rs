@@ -32,7 +32,7 @@ use window::{Act, Artboard, Page, Served, Shown};
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 21;
+pub const VERSION: u32 = 22;
 
 pub mod agent;
 pub mod article;
@@ -539,11 +539,25 @@ cupola::service! {
         /// The markdown, as the window holding it open last sent it, else as
         /// it is on disk.
         fn read(project: PathBuf, article: String) -> Result<String, String>;
+        /// The markdown, as `read` answers it, read on the runtime's writer
+        /// after the writes asked for before; answers later with the
+        /// [`article::Event::Fetched`] carrying `ticket`.
+        fn fetch(project: PathBuf, article: String, ticket: u64);
         /// Make an article holding `markdown`, called `title`.
         fn create(project: PathBuf, title: String, markdown: String) -> Result<article::Held, String>;
         /// Hold the article open in a window, its markdown `markdown` at
-        /// `revision`, in place of any copy held before.
-        fn open(project: PathBuf, article: String, revision: u64, markdown: String) -> bool;
+        /// `revision`, in place of any copy held before. `fetched` is the
+        /// markdown a `fetch` answered that the window's document was made
+        /// of, `None` where `markdown` is the window's own. Where no copy was
+        /// held and disk no longer holds `fetched`, the change since arrives
+        /// as another writer's: [`article::Event::Edited`], or `Diverged`.
+        fn open(
+            project: PathBuf,
+            article: String,
+            revision: u64,
+            markdown: String,
+            fetched: Option<String>
+        ) -> bool;
         /// Make `edits`, which the window's document made at `revision`, in
         /// order, each in the text the one before it left. `false`, with
         /// nothing made, where the copy is at another revision or the article

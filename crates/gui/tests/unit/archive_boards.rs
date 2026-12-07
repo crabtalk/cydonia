@@ -37,6 +37,8 @@ fn archived_article_releases_its_editor_and_reopens_from_disk(cx: &mut gpui::Tes
         workspace.open_project(path.clone(), cx);
         let ix = workspace.projects[0].article_ix(&made.id).unwrap();
         workspace.open_article(0, ix, cx);
+        cx.global::<Host>().runtime.settle_writes();
+        workspace.run_projects(cx, |_| ());
         let content = workspace.projects[0].articles[ix].path.clone();
         assert!(workspace.projects[0].articles[ix].document.is_some());
         workspace.archive_article(&content, true, cx);
@@ -47,6 +49,8 @@ fn archived_article_releases_its_editor_and_reopens_from_disk(cx: &mut gpui::Tes
         assert!(article.document.is_none());
         assert!(article.field.is_none());
         workspace.open_article(0, ix, cx);
+        cx.global::<Host>().runtime.settle_writes();
+        workspace.run_projects(cx, |_| ());
         assert!(
             workspace.projects[0].articles[ix]
                 .document

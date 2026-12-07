@@ -25,7 +25,7 @@ use protocol::{
     table,
 };
 use runtime::{Runtime, windows::Controller};
-use std::{collections::HashMap, path::PathBuf, time::Duration};
+use std::{cell::Cell, collections::HashMap, path::PathBuf, time::Duration};
 
 /// How long a streaming session's changes gather before they are applied.
 const STREAM_FRAME: Duration = Duration::from_millis(120);
@@ -108,8 +108,8 @@ pub struct Host {
     on_projects: Option<OnProjects>,
     /// Where the answer to each call still to come goes, by ticket.
     asked: HashMap<u64, Reply>,
-    /// The ticket the next call is given.
-    ticket: u64,
+    /// The ticket the last call was given.
+    ticket: Cell<u64>,
     /// The directories watched, by the root each watch was given.
     pub(crate) directories: HashMap<PathBuf, WeakEntity<Directory>>,
     _poll: Task<()>,
@@ -166,7 +166,7 @@ impl Host {
             sent: Vec::new(),
             on_projects: None,
             asked: HashMap::new(),
-            ticket: 0,
+            ticket: Cell::new(0),
             directories: HashMap::new(),
             _poll: poll,
             _quit: quit,
@@ -261,13 +261,19 @@ impl Host {
     {
         let (reply, answer) = oneshot::channel();
         let ticket = cx.update_global(|host: &mut Self, _| {
-            host.ticket += 1;
+            let ticket = host.ticket();
             host.asked.retain(|_, reply| !reply.is_canceled());
-            host.asked.insert(host.ticket, reply.into());
-            host.ticket
+            host.asked.insert(ticket, reply.into());
+            ticket
         });
         Self::run(cx, |runtime| f(runtime, ticket));
         answer
+    }
+
+    /// A ticket no call has been given.
+    pub fn ticket(&self) -> u64 {
+        self.ticket.set(self.ticket.get() + 1);
+        self.ticket.get()
     }
 
     /// Call `f` whenever a poll of the runtime leaves the workspace's events

@@ -55,6 +55,8 @@ pub struct Articles {
     pause: Sender<Instant>,
     /// What reads off disk on the writer found for the copies held open.
     found: Arc<Mutex<Vec<Found>>>,
+    /// The answers to `fetch` calls read on the writer, not yet taken.
+    fetched: Arc<Mutex<Vec<Event>>>,
     wake: Arc<Notify>,
 }
 
@@ -91,6 +93,9 @@ struct Open {
     writes: u64,
     /// Whether what disk holds for it has been read since it was opened.
     loaded: bool,
+    /// The markdown a fetch answered that the window's document was made of,
+    /// until what disk holds is read.
+    fetched: Option<String>,
 }
 
 /// What an agent's change to an article's markdown came to.
@@ -185,6 +190,7 @@ impl Articles {
             events: Vec::new(),
             pause,
             found: Arc::default(),
+            fetched: Arc::default(),
             wake,
         }
     }
@@ -225,6 +231,9 @@ impl Articles {
         for found in found {
             self.take_found(found);
         }
+        let fetched =
+            std::mem::take(&mut *self.fetched.lock().unwrap_or_else(PoisonError::into_inner));
+        self.events.extend(fetched);
     }
 
     pub(crate) fn relabel(&mut self, relabel: &Relabel) {
@@ -542,9 +551,17 @@ impl Articles {
         let open = &mut self.open[ix];
         if !open.loaded {
             open.loaded = true;
-            if let Some(disk) = found.markdown.filter(|_| open.writes == found.writes) {
-                open.written = disk;
+            let fetched = open.fetched.take();
+            let same = open.writes == found.writes;
+            match (fetched, found.markdown) {
+                (Some(fetched), Some(disk)) if disk != fetched => {
+                    let unwritten = open.markdown != fetched;
+                    self.arrived(ix, &fetched, disk, unwritten);
+                }
+                (_, Some(disk)) if same => open.written = disk,
+                _ => {}
             }
+            let open = &mut self.open[ix];
             let mut comments = found.comments;
             comments.carry(Some(&open.written), &open.markdown);
             open.known = newest(&comments);
@@ -560,46 +577,9 @@ impl Articles {
             return;
         }
         if let Some(disk) = found.markdown.filter(|disk| *disk != open.written) {
-            let change = match open.edited {
-                None => Some(Change::Edits {
-                    revision: open.revision,
-                    replaces: Vec::from_iter(Edit::between(&open.markdown, &disk).map(|edit| {
-                        Replace {
-                            was: open.markdown[edit.range.clone()].to_owned(),
-                            edit,
-                        }
-                    })),
-                }),
-                Some(_) => {
-                    over(&open.written, &disk, &open.markdown).map(|replace| Change::Edits {
-                        revision: open.revision,
-                        replaces: vec![replace],
-                    })
-                }
-            };
-            let (project, article) = (open.project.clone(), open.id.clone());
-            open.written = disk.clone();
-            self.events.push(match change {
-                Some(change) => Event::Edited {
-                    project,
-                    article,
-                    change,
-                    markdown: disk,
-                },
-                None => {
-                    open.edited = None;
-                    Event::Diverged {
-                        project,
-                        article,
-                        markdown: disk,
-                    }
-                }
-            });
-            self.touch(&found.project, &found.id);
+            let (written, unwritten) = (open.written.clone(), open.edited.is_some());
+            self.arrived(ix, &written, disk, unwritten);
         }
-        let Some(ix) = self.open_ix(&found.project, &found.id) else {
-            return;
-        };
         let open = &mut self.open[ix];
         let mut comments = found.comments;
         comments.carry(Some(&open.written), &open.markdown);
@@ -612,6 +592,47 @@ impl Articles {
                 comments,
             });
         }
+    }
+
+    /// Hand the window holding the `ix`th article open another writer's
+    /// change from `from` to `disk`: made over the copy's edits not yet
+    /// written where `unwritten`, and laid over the copy whole otherwise.
+    fn arrived(&mut self, ix: usize, from: &str, disk: String, unwritten: bool) {
+        let open = &mut self.open[ix];
+        let change = match unwritten {
+            false => Some(Change::Edits {
+                revision: open.revision,
+                replaces: Vec::from_iter(Edit::between(&open.markdown, &disk).map(|edit| {
+                    Replace {
+                        was: open.markdown[edit.range.clone()].to_owned(),
+                        edit,
+                    }
+                })),
+            }),
+            true => over(from, &disk, &open.markdown).map(|replace| Change::Edits {
+                revision: open.revision,
+                replaces: vec![replace],
+            }),
+        };
+        let (project, article) = (open.project.clone(), open.id.clone());
+        open.written = disk.clone();
+        self.events.push(match change {
+            Some(change) => Event::Edited {
+                project: project.clone(),
+                article: article.clone(),
+                change,
+                markdown: disk,
+            },
+            None => {
+                open.edited = None;
+                Event::Diverged {
+                    project: project.clone(),
+                    article: article.clone(),
+                    markdown: disk,
+                }
+            }
+        });
+        self.touch(&project, &article);
     }
 }
 
@@ -709,6 +730,36 @@ impl Handler for Articles {
         self.markdown(&project, &article)
     }
 
+    fn fetch(&mut self, project: PathBuf, article: String, ticket: u64) {
+        let (fetched, wake) = (self.fetched.clone(), self.wake.clone());
+        let answer = move |project, article, markdown| {
+            fetched
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(Event::Fetched {
+                    project,
+                    article,
+                    ticket,
+                    markdown,
+                });
+            wake.notify_one();
+        };
+        if let Some(ix) = self.open_ix(&project, &article) {
+            let markdown = self.open[ix].markdown.clone();
+            return answer(project, article, Ok(markdown));
+        }
+        let store = self
+            .get(&project, &article)
+            .and_then(|_| self.shelves.store(&project));
+        match store {
+            Ok(store) => self.shelves.after(move || {
+                let read = store.read_article(&article);
+                answer(project, article, read.map_err(|error| error.to_string()))
+            }),
+            Err(error) => answer(project, article, Err(error)),
+        }
+    }
+
     fn create(
         &mut self,
         project: PathBuf,
@@ -736,7 +787,14 @@ impl Handler for Articles {
         Ok(held)
     }
 
-    fn open(&mut self, project: PathBuf, article: String, revision: u64, markdown: String) -> bool {
+    fn open(
+        &mut self,
+        project: PathBuf,
+        article: String,
+        revision: u64,
+        markdown: String,
+        fetched: Option<String>,
+    ) -> bool {
         if self.shelves.get(&project, &article).is_none() {
             return false;
         }
@@ -764,6 +822,7 @@ impl Handler for Articles {
                     project: named,
                     writes: 0,
                     loaded: false,
+                    fetched,
                     known: 0,
                     id: article.clone(),
                     store,

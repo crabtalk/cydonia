@@ -1,15 +1,16 @@
 use crate::{
     model::{
         file::File,
+        project::ProjectId,
         workspace::{
             Entry, Showing, Workspace,
-            references::{self, Part},
+            references::{self, Part, Resolved},
         },
     },
     view::{
         canvas::image,
         component::file::pictures::{Assets, Pictures},
-        kit::{icon, link, text::KindName as _},
+        kit::{icon, link, text::KindName as _, watch::Watch},
     },
 };
 use artifact::{article::anchor, kind::Kind};
@@ -33,7 +34,10 @@ struct Embed {
     file: Option<Entity<File>>,
     root: PathBuf,
     workspace: Entity<Workspace>,
-    document: Option<Entity<editor::Document>>,
+    /// The article the node names, as its project and id.
+    article: Option<(ProjectId, String)>,
+    /// The article's document, once it has landed.
+    document: Watch,
     pictures: Entity<Pictures>,
     card: Card,
     parsed: markdown::Doc,
@@ -135,27 +139,28 @@ impl Embed {
         cx: &mut Context<Self>,
     ) -> Self {
         let target = node.url.as_deref().unwrap_or_default();
-        let resolved = workspace.read(cx).resolve(target, cx).ok();
-        let document = if let Some(resolved) = &resolved
-            && let Showing::Article(id) = &resolved.showing
-        {
+        let resolved = workspace.read(cx).resolve_entry(target, cx).ok();
+        let article = match &resolved {
+            Some(Resolved {
+                project,
+                showing: Showing::Article(id),
+                ..
+            }) => Some((*project, id.clone())),
+            _ => None,
+        };
+        if let Some((project, id)) = &article {
             workspace.update(cx, |workspace, cx| {
-                let project = workspace
+                let article = workspace
                     .projects
                     .iter_mut()
-                    .find(|project| project.id == resolved.project)?;
-                let article = project
+                    .find(|open| open.id == *project)?
                     .articles
                     .iter_mut()
                     .find(|article| &article.id == id)?;
                 article.open(cx);
-                let document = article.document.clone();
-                workspace.run_projects(cx, |_| ());
-                document
-            })
-        } else {
-            None
-        };
+                Some(())
+            });
+        }
         let base = resolved
             .as_ref()
             .and_then(|resolved| {
@@ -190,9 +195,6 @@ impl Embed {
             cx.observe(&workspace, |_, _, cx| cx.notify()),
             cx.observe(&pictures, |_, _, cx| cx.notify()),
         ];
-        if let Some(document) = &document {
-            watch.push(cx.observe(document, |_, _, cx| cx.notify()));
-        }
         if let Some(resolved) = &resolved {
             match &resolved.showing {
                 Showing::Session(id) => {
@@ -245,7 +247,8 @@ impl Embed {
             file,
             root,
             workspace,
-            document,
+            article,
+            document: Watch::default(),
             pictures,
             card,
             parsed: markdown::Doc::default(),
@@ -273,7 +276,18 @@ impl Render for Embed {
             .file
             .as_ref()
             .and_then(|file| self.root.join(file).parent().map(Path::to_path_buf));
-        if let Some(document) = &self.document {
+        let document = self.article.as_ref().and_then(|(project, id)| {
+            self.workspace
+                .read(cx)
+                .project(*project)?
+                .articles
+                .iter()
+                .find(|article| &article.id == id)?
+                .document
+                .clone()
+        });
+        self.document.set(&document, cx);
+        if let Some(document) = &document {
             source = document.read(cx).source();
         }
         if let Some(url) = &self.node.url {

@@ -285,7 +285,13 @@ Rules:
   `editors` service, one on disk as `article::Event::Edited`, or, where it
   does not apply over edits not yet written, `Diverged`, which waits for the
   window's reload or keep. With no window holding the article open, the
-  runtime writes it itself.
+  runtime writes it itself. The window reads an article's markdown with
+  `fetch`, never `read`: the runtime reads it on its writer, after that
+  article's pending writes, and answers with the `article::Event::Fetched`
+  carrying the ticket the `Article` asked with. The workspace hands it to the
+  `Article`, whose preview and passages are empty until it lands, and which
+  makes its `Document` of it where it is opening. Its `open` carries the
+  markdown fetched; a change on disk since arrives as another writer's.
 - What a project's directory holds beyond `.cydonia/` is the runtime's to
   read, behind `protocol::files::Handler`: a repository's status and a
   change's patch (`runtime::git`), a file tree, the skills the agents read and

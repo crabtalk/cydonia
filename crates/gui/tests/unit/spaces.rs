@@ -683,6 +683,8 @@ fn a_pane_put_on_an_article_opens_it(cx: &mut gpui::TestAppContext) {
         workspace.arrange(&board, &article, Side::Right, cx);
         let id = workspace.projects[0].articles[0].id.clone();
         workspace.select_showing(0, Showing::Article(id), cx);
+        cx.global::<Host>().runtime.settle_writes();
+        workspace.run_projects(cx, |_| ());
 
         assert!(
             workspace

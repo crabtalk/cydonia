@@ -202,6 +202,13 @@ pub enum Event {
         article: String,
         comments: Comments,
     },
+    /// The answer to the `fetch` call carrying `ticket`.
+    Fetched {
+        project: PathBuf,
+        article: String,
+        ticket: u64,
+        markdown: Result<String, String>,
+    },
 }
 
 impl Event {
@@ -214,7 +221,8 @@ impl Event {
             | Self::Removed { project, .. }
             | Self::Edited { project, .. }
             | Self::Diverged { project, .. }
-            | Self::Commented { project, .. } => project,
+            | Self::Commented { project, .. }
+            | Self::Fetched { project, .. } => project,
         }
     }
 }

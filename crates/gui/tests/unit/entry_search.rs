@@ -1,5 +1,5 @@
 use crate::{
-    model::{settings::Settings, state::State, workspace::Workspace},
+    model::{host::Host, settings::Settings, state::State, workspace::Workspace},
     view::kit::{
         entry_search::{self, Hit},
         link::mention,
@@ -42,6 +42,10 @@ fn local_references_keep_the_canvas_project_and_heading(cx: &mut gpui::TestAppCo
                 workspace.open_project(path.clone(), cx);
             }
             workspace.active = Some(0);
+            // The heading is read off the article's text, fetched and landed.
+            workspace.projects[1].articles[0].disk(cx);
+            cx.global::<Host>().runtime.settle_writes();
+            workspace.run_projects(cx, |_| ());
             let entries = mention::read(workspace, cx);
             cx.set_global(entries);
             let project = &workspace.projects[1];

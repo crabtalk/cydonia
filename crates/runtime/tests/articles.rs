@@ -3,7 +3,11 @@ mod common;
 use artifact::project::{Project as _, fs};
 use common::{Rail, Scratch, Served, refused, said, structured, with};
 use futures::FutureExt as _;
-use protocol::{article::Edit, articles::Handler as _, editors};
+use protocol::{
+    article::{Edit, Event},
+    articles::Handler as _,
+    editors,
+};
 use serde_json::json;
 use std::{
     path::Path,
@@ -71,7 +75,7 @@ fn a_windows_edits_are_kept_in_step_and_written_once_they_pause() {
     let project = scratch.path().to_path_buf();
     with(|runtime| {
         let mut articles = runtime.articles();
-        assert!(articles.open(project.clone(), id.clone(), 0, "one".into()));
+        assert!(articles.open(project.clone(), id.clone(), 0, "one".into(), None));
         assert!(articles.edit(
             project.clone(),
             id.clone(),
@@ -114,6 +118,104 @@ fn a_windows_edits_are_kept_in_step_and_written_once_they_pause() {
 }
 
 #[test]
+fn a_fetch_asked_after_a_pending_write_answers_with_the_written_text() {
+    let scratch = Scratch::new("article-fetch");
+    let server = scratch.server();
+    let id = add(&server, &scratch, "one");
+    let project = scratch.path().to_path_buf();
+    let outbox = with(|runtime| {
+        {
+            let mut articles = runtime.articles();
+            assert!(articles.open(project.clone(), id.clone(), 0, "one".into(), None));
+            assert!(articles.edit(
+                project.clone(),
+                id.clone(),
+                0,
+                vec![Edit {
+                    range: 3..3,
+                    text: " two".into(),
+                }]
+            ));
+            articles.close(project.clone(), id.clone());
+            articles.fetch(project.clone(), id.clone(), 7);
+        }
+        runtime.settle_writes();
+        runtime.take()
+    });
+    let answers: Vec<_> = outbox
+        .articles
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Fetched {
+                ticket, markdown, ..
+            } => Some((ticket, markdown)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(answers, vec![(7, Ok("one two".to_owned()))]);
+}
+
+#[test]
+fn an_agents_write_between_a_fetch_and_the_open_reaches_the_window() {
+    let scratch = Scratch::new("article-fetch-open");
+    let server = scratch.server();
+    let id = add(&server, &scratch, "one");
+    let project = scratch.path().to_path_buf();
+    with(|runtime| {
+        runtime.articles().fetch(project.clone(), id.clone(), 1);
+        runtime.settle_writes();
+        runtime.take();
+    });
+    said(server.call(
+        "article_rewrite",
+        json!({ "article": id, "text": "two" }),
+        Some(scratch.path()),
+    ));
+    with(|runtime| {
+        let mut articles = runtime.articles();
+        assert!(articles.open(
+            project.clone(),
+            id.clone(),
+            0,
+            "one".into(),
+            Some("one".into())
+        ));
+        assert!(articles.edit(
+            project.clone(),
+            id.clone(),
+            0,
+            vec![Edit {
+                range: 0..0,
+                text: "zero ".into(),
+            }]
+        ));
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let change = loop {
+        let edited = with(|runtime| runtime.take())
+            .articles
+            .into_iter()
+            .find_map(|event| match event {
+                Event::Edited { change, .. } => Some(change),
+                _ => None,
+            });
+        if let Some(change) = edited {
+            break change;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the window was not sent the change"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let mut document = "zero one".to_owned();
+    for edit in change.edits(1, &document).unwrap() {
+        assert!(edit.apply(&mut document));
+    }
+    assert_eq!(document, "zero two");
+}
+
+#[test]
 fn an_agents_edit_with_no_window_holding_the_article_writes_the_file() {
     let scratch = Scratch::new("article-agent-closed");
     let server = scratch.server();
@@ -139,9 +241,13 @@ fn an_agents_edit_for_an_old_revision_lands_where_its_text_occurs_once() {
     let id = add(&server, &scratch, "alpha beta gamma");
     let project = scratch.path().to_path_buf();
     with(|runtime| {
-        runtime
-            .articles()
-            .open(project.clone(), id.clone(), 0, "alpha beta gamma".into())
+        runtime.articles().open(
+            project.clone(),
+            id.clone(),
+            0,
+            "alpha beta gamma".into(),
+            None,
+        )
     });
     // The window has typed past what the runtime holds.
     let document = Arc::new(Mutex::new(Document {
