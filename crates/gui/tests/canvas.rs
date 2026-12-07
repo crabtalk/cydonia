@@ -160,6 +160,7 @@ fn failed_conversion_keeps_the_text_and_does_not_leave_an_article(cx: &mut TestA
         held.update(cx, |held, cx| held.convert_to_article("a", "project", cx))
             .is_err()
     );
+    cx.update(|cx| cx.global::<Host>().runtime.settle_writes());
     assert!(store.articles().is_empty());
     held.read_with(cx, |held, cx| {
         assert_eq!(

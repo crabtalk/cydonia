@@ -15,6 +15,8 @@ pub enum Served {
     Artboards,
     /// [`terminals`](crate::terminals).
     Terminals,
+    /// [`editors`](crate::editors).
+    Editors,
     /// [`focus`](crate::focus).
     Focus,
 }

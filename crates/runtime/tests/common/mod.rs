@@ -49,6 +49,12 @@ pub fn open(path: &Path) {
     runtime.take();
 }
 
+/// `f` on the process's runtime.
+pub fn with<T>(f: impl FnOnce(&mut Runtime) -> T) -> T {
+    let mut held = runtime();
+    f(held.as_mut().expect("made above"))
+}
+
 /// Block until every write the runtime was asked for is on disk.
 pub fn settle() {
     let mut held = runtime();

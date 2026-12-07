@@ -30,18 +30,25 @@ fn archived_article_releases_its_editor_and_reopens_from_disk(cx: &mut gpui::Tes
     let path = std::env::temp_dir().join(format!("cydonia-archive-article-{}", std::process::id()));
     std::fs::create_dir_all(&path).unwrap();
     let workspace = cx.new(|cx| Workspace::new(Settings::default(), state::State::default(), cx));
-    workspace.update(cx, |_, cx| {
-        let mut article = article::create(&artifact::project::fs::Project::new(&path)).unwrap();
-        std::fs::write(&article.path, "Durable article text").unwrap();
-        article.open(cx);
-        article.archive(true);
-        assert!(article.document.is_some());
+    let made = fs::Project::new(&path)
+        .create_article("Durable article text")
+        .unwrap();
+    workspace.update(cx, |workspace, cx| {
+        workspace.open_project(path.clone(), cx);
+        let ix = workspace.projects[0].article_ix(&made.id).unwrap();
+        workspace.open_article(0, ix, cx);
+        let content = workspace.projects[0].articles[ix].path.clone();
+        assert!(workspace.projects[0].articles[ix].document.is_some());
+        workspace.archive_article(&content, true, cx);
+        let ix = workspace.projects[0].article_ix(&made.id).unwrap();
+        let article = &mut workspace.projects[0].articles[ix];
+        assert!(article.archived);
         article.unload(cx);
         assert!(article.document.is_none());
         assert!(article.field.is_none());
-        article.open(cx);
+        workspace.open_article(0, ix, cx);
         assert!(
-            article
+            workspace.projects[0].articles[ix]
                 .document
                 .as_ref()
                 .unwrap()

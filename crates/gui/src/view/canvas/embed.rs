@@ -149,7 +149,9 @@ impl Embed {
                     .iter_mut()
                     .find(|article| &article.id == id)?;
                 article.open(cx);
-                article.document.clone()
+                let document = article.document.clone();
+                workspace.run_projects(cx, |_| ());
+                document
             })
         } else {
             None

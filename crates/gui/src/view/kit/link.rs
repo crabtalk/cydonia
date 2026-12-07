@@ -715,7 +715,7 @@ impl Cydonia {
     /// empty article or one not found.
     fn opening(&self, row: &Row, cx: &App) -> Option<Passage> {
         let (project, at) = row.located(self.workspace.read(cx))?;
-        let disk = self.workspace.read(cx).article_in(project, at)?.disk();
+        let disk = self.workspace.read(cx).article_in(project, at)?.disk(cx);
         let count = disk.blocks.len().min(HOVER_BLOCKS);
         let end = disk.blocks.get(count.checked_sub(1)?)?.end;
         Some(Passage {

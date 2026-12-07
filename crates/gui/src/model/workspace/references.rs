@@ -133,7 +133,7 @@ impl Workspace {
             (Some(Within::Span(turns)), Showing::Session(_)) => Some(Part::Turns(turns)),
             (Some(within), Showing::Article(id)) => {
                 let article = project.articles.iter().find(|article| &article.id == id);
-                let disk = article.map(|article| article.disk()).unwrap_or_default();
+                let disk = article.map(|article| article.disk(cx)).unwrap_or_default();
                 Some(Part::Passage(passage(disk, within, text)?))
             }
             (Some(_), _) => unreachable!("refused by `reference::fits`"),

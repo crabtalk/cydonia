@@ -19,8 +19,10 @@ impl Workspace {
 
     /// Follow the projects the runtime opens and closes, and the sessions it
     /// starts, between the workspace's own calls — those the MCP tools ask
-    /// for — and run the terminals it asks this window for.
+    /// for — and run the terminals and make the article edits it asks this
+    /// window for.
     pub(super) fn follow_runtime(&self, cx: &mut Context<Self>) {
+        self.serve_editors(cx);
         let workspace = cx.weak_entity();
         Host::on_projects(cx, move |cx| {
             let _ = workspace.update(cx, |workspace, cx| workspace.run_projects(cx, |_| ()));
@@ -58,9 +60,9 @@ impl Workspace {
         }
     }
 
-    /// Run `f` on the runtime, then apply the projects', tables', boards',
-    /// canvases' and designs' events and the sends it, and every call before
-    /// it, made.
+    /// Run `f` on the runtime, then apply the projects', tables', articles',
+    /// boards', canvases' and designs' events and the sends it, and every call
+    /// before it, made.
     pub(crate) fn run_projects<T>(
         &mut self,
         cx: &mut Context<Self>,
@@ -72,6 +74,9 @@ impl Workspace {
         }
         for event in Host::take_tables(cx) {
             self.apply_table(event, cx);
+        }
+        for event in Host::take_articles(cx) {
+            self.apply_article(event, cx);
         }
         for event in Host::take_boards(cx) {
             self.apply_board(event, cx);
@@ -103,26 +108,6 @@ impl Workspace {
                 let id = self.ids.intern(&path);
                 if let Some(ix) = self.project_ix(id) {
                     self.drop_project(ix, cx);
-                }
-            }
-            project::Event::Labelled {
-                project,
-                kind,
-                id,
-                labels,
-            } => {
-                let showing = match kind {
-                    Kind::Article => Showing::Article(id),
-                    Kind::Session
-                    | Kind::Board
-                    | Kind::Canvas
-                    | Kind::Design
-                    | Kind::Table
-                    | Kind::App => return,
-                };
-                let project = self.ids.intern(&project);
-                if let Some(ix) = self.project_ix(project) {
-                    self.write_labels(ix, &showing, labels, cx);
                 }
             }
             project::Event::Relabelled(relabel) => self.write_relabel(&relabel, cx),

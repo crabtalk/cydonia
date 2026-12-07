@@ -40,14 +40,8 @@ fn workspace_search_keeps_results_beyond_the_palette_limit(cx: &mut gpui::TestAp
     window
         .update(cx, |this, window, cx| {
             this.workspace.update(cx, |workspace, cx| {
-                let mut project = crate::model::project::Project::new(
-                    workspace.intern(&root),
-                    protocol::project::Project::new(root.clone()),
-                    artifact::project::fs::Project::new(&root),
-                    cx,
-                );
-                project.expanded = false;
-                workspace.projects.push(project);
+                workspace.open_project(root.clone(), cx);
+                workspace.projects[0].expanded = false;
             });
             let before = this.list(cx).rows();
             this.search.update(cx, |search, _| {

@@ -1,6 +1,6 @@
 //! The window's hold on this machine's [`Runtime`]: it calls the runtime,
 //! hands each session's change to the session showing it, keeps the projects',
-//! tables', boards', canvases' and designs' events and what was sent to each
+//! tables', articles', boards', canvases' and designs' events and what was sent to each
 //! session for the workspace, hands each answer to a call made with a ticket
 //! to whoever asked and each watched directory's change to its [`Directory`],
 //! polls the runtime when it says something waits, and is the controller whose
@@ -19,7 +19,7 @@ use futures::{
     },
 };
 use protocol::{
-    board, canvas, design, file, project,
+    article, board, canvas, design, file, project,
     session::{Change, Event, State},
     sessions::Handler as _,
     table,
@@ -85,6 +85,8 @@ pub struct Host {
     projects: Vec<project::Event>,
     /// The tables' events not yet taken by the workspace.
     tables: Vec<table::Event>,
+    /// The articles' events not yet taken by the workspace.
+    articles: Vec<article::Event>,
     /// The boards' events not yet taken by the workspace.
     boards: Vec<board::Event>,
     /// The canvases' events not yet taken by the workspace.
@@ -149,6 +151,7 @@ impl Host {
             chats: HashMap::new(),
             projects: Vec::new(),
             tables: Vec::new(),
+            articles: Vec::new(),
             boards: Vec::new(),
             canvases: Vec::new(),
             designs: Vec::new(),
@@ -180,6 +183,7 @@ impl Host {
                     None => host.tables.push(event),
                 }
             }
+            host.articles.extend(outbox.articles);
             host.boards.extend(outbox.boards);
             let mut changed = Vec::new();
             for event in outbox.files {
@@ -296,6 +300,12 @@ impl Host {
         std::mem::take(&mut cx.global_mut::<Self>().tables)
     }
 
+    /// The articles' events made since the last take, in the order they were
+    /// made.
+    pub fn take_articles(cx: &mut App) -> Vec<article::Event> {
+        std::mem::take(&mut cx.global_mut::<Self>().articles)
+    }
+
     /// The boards' events made since the last take, in the order they were
     /// made.
     pub fn take_boards(cx: &mut App) -> Vec<board::Event> {
@@ -324,6 +334,7 @@ impl Host {
     fn waiting(&self) -> bool {
         !(self.projects.is_empty()
             && self.tables.is_empty()
+            && self.articles.is_empty()
             && self.boards.is_empty()
             && self.canvases.is_empty()
             && self.designs.is_empty()

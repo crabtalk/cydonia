@@ -1,12 +1,13 @@
-//! The boards, canvases and designs of the projects the runtime holds, kept
-//! in memory and written on its writer: [`Shelves`], over one [`Kept`] kind.
+//! The articles, boards, canvases and designs of the projects the runtime
+//! holds, kept in memory and written on its writer: [`Shelves`], over one
+//! [`Kept`] kind.
 //!
 //! A write changes the entry in memory, sealed with the versions its files will
 //! have, puts a [`Note`] in the outbox and is saved on the writer — see
 //! [`disk`]. A project not open is read off disk the first time a call names
 //! it, and kept until [`Shelves::forget_closed`]. A shelf with work queued on
 //! the writer is kept until that work lands. Nothing here waits for the
-//! writer.
+//! writer but [`Shelves::settle`].
 
 use crate::shelves::disk::{Disk, Landed};
 use artifact::{error::Error, project::fs, stamp};
@@ -500,6 +501,31 @@ impl<T: Kept> Shelves<T> {
                 .push(Note::Removed(shelf.path.clone(), id.to_owned()));
         }
         true
+    }
+
+    /// Let entry `id` of the project at `path` go, its files left where they
+    /// are.
+    pub(crate) fn forget(&mut self, path: &Path, id: &str) -> bool {
+        let Some(s) = self.find(path) else {
+            return false;
+        };
+        let shelf = &mut self.shelves[s];
+        let before = shelf.held.len();
+        shelf.held.retain(|live| live.record.id() != id);
+        if before == shelf.held.len() {
+            return false;
+        }
+        shelf.seq += 1;
+        if shelf.open {
+            self.notes
+                .push(Note::Removed(shelf.path.clone(), id.to_owned()));
+        }
+        true
+    }
+
+    /// Block until every job queued on the writer has run.
+    pub(crate) fn settle(&self) {
+        self.disk.settle();
     }
 
     /// Run `job` on the writer, after the writes asked for before.

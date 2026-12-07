@@ -1,42 +1,32 @@
-//! A project's articles: title, properties and content, under its `.cydonia/`.
-//!
-//! An article is a directory — `articles/untitled/` holding `content.md`, the
-//! `properties.toml` beside it, and the cover. The markdown is content and
-//! nothing else: an article is written to be read by the agent running in that
-//! directory, and a path is how it gets handed over.
-//!
-//! The directory is named for when it was made, and nothing reads that name.
-//! An id rather than a title: the title is a property, and a directory named
-//! after it would be a second copy of it that a refused rename could leave
-//! disagreeing — and a path already handed to an agent is not one we can
-//! rewrite the way a vault rewrites its own links.
+//! The window's hold on a project's articles: each as the runtime holds it
+//! (`protocol::articles`), and for an open one the title field and the
+//! document every pane's editor on it shares. Each edit the document makes is
+//! sent to the runtime, which writes the files.
 
-use crate::model::{cover, file_url, language, language::Grammars as _, workspace::Workspace};
-use artifact::{
-    article as layout,
-    article::{
-        comments::{Author, Comment, Comments},
-        properties::{self, CommentDisplay, Properties},
-    },
-    kind::Kind,
-    project::Project as _,
+use crate::model::{
+    cover, file_url, host::Host, language, language::Grammars as _, workspace::Workspace,
+};
+use artifact::article::{
+    self as layout,
+    comments::{Author, Comment, Comments},
+    properties::{CommentDisplay, Properties},
 };
 use bezel::{
     gpui::{App, AppContext as _, Context, Entity},
     ui::input::{Shape, TextField},
 };
-use editor::{Anchor, AnchorId, Document, DocumentEvent, Mode, SourceAnchor};
+use editor::{Anchor, AnchorId, Document, DocumentEvent, Mode, SourceAnchor, SourceEdit};
 use markdown::AppExt as _;
+use protocol::{
+    article::{Change, Cover, Edit, Held},
+    articles::Handler as _,
+};
 use std::{
     cell::OnceCell,
     ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
 };
-
-/// What articles were called before they were named for their age, and what an
-/// unnamed one was called among them.
-const UNTITLED: &str = "untitled";
 
 /// What a document with no title is shown as.
 pub const UNNAMED: &str = "Untitled";
@@ -45,8 +35,8 @@ pub const UNNAMED: &str = "Untitled";
 /// newline in every other field.
 pub const TITLE_CONTEXT: &str = "CydoniaArticleTitle";
 
-/// An article's markdown as it is on disk, and the bytes each of its blocks
-/// was parsed from — what a reference to part of it resolves against.
+/// An article's markdown as the runtime holds it, and the bytes each of its
+/// blocks was parsed from — what a reference to part of it resolves against.
 #[derive(Default)]
 pub struct Disk {
     pub text: String,
@@ -57,18 +47,15 @@ pub struct Disk {
 
 pub struct Article {
     pub number: Option<u64>,
-    /// What the project's backend names it by.
+    /// What the runtime names it by.
     pub id: String,
-    /// Where its document is, derived from the project and the id whether or
-    /// not the backend keeps files. What the app tells articles apart by.
+    /// Where its document is. What the app tells articles apart by.
     pub path: PathBuf,
-    store: artifact::project::fs::Project,
-    /// The picture above the document, if it has been given one. See
-    /// [`crate::model::cover`] — this is a cache of a file's existence, and the
-    /// file is what decides.
+    /// The directory of the project it is in, as the runtime names it.
+    project: PathBuf,
+    /// The picture above the document, if it has been given one.
     pub cover: Option<PathBuf>,
-    /// What the document is called. Held here as well as in the field, because
-    /// the sidebar labels articles nobody has opened.
+    /// What the document is called, as the runtime last said.
     pub title: String,
     /// The title's field, once the article has been opened.
     pub field: Option<Entity<TextField>>,
@@ -78,79 +65,73 @@ pub struct Article {
     /// Which form the document opens in: the one it was last in, while no
     /// document is held.
     mode: Mode,
-    /// What is on disk, as this process last wrote or read it.
-    saved: String,
-    /// [`Disk`], filled when first asked for and emptied whenever what is on
-    /// disk changes.
+    /// The markdown as last sent to the runtime, while the document is held.
+    sent: String,
+    /// [`Disk`], filled when first asked for and emptied whenever the
+    /// markdown changes.
     disk: OnceCell<Rc<Disk>>,
-    /// How many words [`Article::saved`] holds, filled when first asked for
+    /// How many words [`Article::sent`] holds, filled when first asked for
     /// and emptied with [`Article::disk`]. Read every frame the page is on.
     words: OnceCell<usize>,
-    /// When the document was last written. Held rather than read back per
-    /// frame: the sidebar orders on it, and a project of a thousand articles
-    /// would be a thousand `stat` calls a frame.
+    /// When the markdown was last written.
     pub touched: u128,
-    /// When it was made, where the backend knows — see
-    /// [`layout::Article::created`].
     pub created: Option<u128>,
-    /// Put away: listed under the divider rather than gone. Cached beside
-    /// [`Article::touched`], and for the same reason.
     pub archived: bool,
     /// Set across the pane rather than in the reading column, and `None` for a
-    /// page nobody has decided about — which follows the app's own default,
-    /// see [`Article::wide`]. Cached like [`Article::archived`]: the frame
-    /// reads it, and a frame is not somewhere to open a file.
+    /// page nobody has decided about — see [`Article::wide`].
     pub full_width: Option<bool>,
     /// How its margin shows its comments, and `None` for a page nobody has
-    /// decided about — see [`Article::comments_shown`]. Cached like
-    /// [`Article::full_width`].
+    /// decided about — see [`Article::comments_shown`].
     pub comment_display: Option<CommentDisplay>,
-    /// Its labels, normalised — see [`artifact::label`]. Cached like
-    /// [`Article::archived`].
+    /// Its labels, normalised — see [`artifact::label`].
     pub labels: Vec<String>,
     /// The start of its body as plain text — see [`Article::preview`].
     preview: OnceCell<String>,
-    /// The file moved under an open document that has edits of its own — see
-    /// [`Article::adopt`]. Runtime only: what it marks is a disagreement
-    /// between the buffer and the disk, and reopening the app ends it by
-    /// reading the disk.
-    pub stale: bool,
-    /// The notes in its margin, held against [`Article::saved`] while it is
+    /// The markdown another writer left on disk under a document with edits
+    /// of its own not yet written, until the pane's notice is answered.
+    pub stale: Option<String>,
+    /// The notes in its margin, held against [`Article::sent`] while it is
     /// open.
     pub comments: Comments,
     /// The comment whose note is open, pressed in the margin or on its text.
     pub active_comment: Option<u64>,
     /// The comment whose note, or whose text, the pointer is over.
     pub hovered_comment: Option<u64>,
-    /// The newest comment id read from the file. One there above it was filed
-    /// since, and a write here keeps it.
+    /// The newest comment id the runtime has given.
     known_comment: u64,
 }
 
 impl Article {
-    fn new(project: &Path, store: artifact::project::fs::Project, held: layout::Article) -> Self {
-        let properties = store.properties(&held.id);
+    /// Article `held` of the project at `project`.
+    pub fn new(project: &Path, held: Held) -> Self {
+        let Properties {
+            title,
+            archived,
+            full_width,
+            comments,
+            labels,
+        } = held.properties;
         Self {
-            number: store.number(Kind::Article, &held.id).ok(),
+            number: held.number,
             path: layout::content(&layout::dir(project).join(&held.id)),
+            project: project.to_path_buf(),
             cover: held.cover.as_ref().and_then(file_url::to_path),
-            title: properties.title,
+            title,
             touched: held.touched,
             created: held.created,
-            archived: properties.archived,
-            full_width: properties.full_width,
-            comment_display: properties.comments,
-            labels: properties.labels,
+            archived,
+            full_width,
+            comment_display: comments,
+            labels,
             preview: OnceCell::new(),
             id: held.id,
-            store,
             field: None,
             document: None,
             mode: Mode::default(),
-            saved: String::new(),
+            sent: String::new(),
             disk: OnceCell::new(),
             words: OnceCell::new(),
-            stale: false,
+            stale: None,
             comments: Comments::default(),
             active_comment: None,
             hovered_comment: None,
@@ -158,56 +139,54 @@ impl Article {
         }
     }
 
-    /// What is held beside the markdown, as the backend files it.
-    fn properties(&self) -> Properties {
-        Properties {
-            title: self.title.clone(),
-            archived: self.archived,
-            full_width: self.full_width,
-            comments: self.comment_display,
-            labels: self.labels.clone(),
+    /// Take `held`, the article as the runtime holds it now.
+    pub fn adopt(&mut self, held: Held, cx: &mut App) {
+        let Properties {
+            title,
+            archived,
+            full_width,
+            comments,
+            labels,
+        } = held.properties;
+        self.number = held.number;
+        self.cover = held.cover.as_ref().and_then(file_url::to_path);
+        self.touched = held.touched;
+        self.created = held.created;
+        self.archived = archived;
+        self.full_width = full_width;
+        self.comment_display = comments;
+        self.labels = labels;
+        if self.title != title {
+            self.title = title.clone();
+            if let Some(field) = &self.field
+                && *field.read(cx).content() != title
+            {
+                field.update(cx, |field, cx| field.set_content(title, cx));
+            }
+        }
+        if self.document.is_none() {
+            self.forget_disk();
         }
     }
 
-    pub fn unload(&mut self, cx: &App) {
-        if !self.archived || self.edited(cx) {
+    /// Let go of the document of an archived article, its edits written by
+    /// the runtime first.
+    pub fn unload(&mut self, cx: &mut App) {
+        if !self.archived || self.document.is_none() {
             return;
         }
         self.mode = self.mode(cx);
         self.field = None;
         self.document = None;
-        self.saved = String::new();
-    }
-
-    pub fn archive(&mut self, archived: bool) {
-        self.archived = archived;
-        let _ = self.store.save_properties(&self.id, &self.properties());
-    }
-
-    /// Give the article exactly these labels.
-    pub fn set_labels(&mut self, labels: Vec<String>) {
-        self.labels = labels;
-        let _ = self.store.save_properties(&self.id, &self.properties());
-    }
-
-    /// Set the page across the pane, or back in the column. `None` hands it
-    /// back to the reader's default and takes the key out of the file.
-    pub fn set_full_width(&mut self, wide: Option<bool>) {
-        self.full_width = wide;
-        let _ = self.store.save_properties(&self.id, &self.properties());
+        self.sent = String::new();
+        let (project, id) = (self.project.clone(), self.id.clone());
+        Host::run(cx, |runtime| runtime.articles().close(project, id));
     }
 
     /// How wide this page is actually drawn, against the app's own default.
     /// One answer, so the pane and the menu that toggles it cannot disagree.
     pub fn wide(&self, default: bool) -> bool {
         self.full_width.unwrap_or(default)
-    }
-
-    /// Set how the margin shows its comments. `None` hands it back to the
-    /// reader's default and takes the key out of the file.
-    pub fn set_comment_display(&mut self, display: Option<CommentDisplay>) {
-        self.comment_display = display;
-        let _ = self.store.save_properties(&self.id, &self.properties());
     }
 
     /// How this page's margin shows its comments, against the app's own
@@ -233,8 +212,9 @@ impl Article {
         }
     }
 
-    /// Put a field over the title and a document under the content.
-    /// Idempotent — reopening an article is what keeps its undo history.
+    /// Put a field over the title and a document under the content, and hold
+    /// the article open in the runtime. Idempotent — reopening an article is
+    /// what keeps its undo history.
     pub fn open(&mut self, cx: &mut Context<Workspace>) {
         if self.document.is_some() {
             return;
@@ -260,20 +240,19 @@ impl Article {
         })
         .detach();
 
-        self.saved = self.store.read_article(&self.id).unwrap_or_default();
-        self.forget_disk();
-        let (saved, mode) = (self.saved.clone(), self.mode);
-        let document = cx.new(|cx| Document::new(&saved, cx).with_mode(mode));
+        let (project, id) = (self.project.clone(), self.id.clone());
+        let markdown =
+            Host::run(cx, |runtime| runtime.articles().read(project, id)).unwrap_or_default();
+        let mode = self.mode;
+        let document = cx.new(|cx| Document::new(&markdown, cx).with_mode(mode));
         language::Here::ensure(fences(document.read(cx).doc()), cx);
-        // Edits only: a selection drag and the caret blink notify too, and
-        // each write serializes the whole document.
         cx.subscribe(
             &document,
             |workspace, document, event: &DocumentEvent, cx| {
-                if !event.edited() {
+                if event.edits.is_empty() && !event.edited() {
                     return;
                 }
-                workspace.write_article(document.entity_id(), cx);
+                workspace.send_article(document.entity_id(), event, cx);
                 // On every change rather than on open alone: a fence is usually
                 // tagged after it is made, and the grammar is wanted the moment it
                 // is named.
@@ -281,13 +260,75 @@ impl Article {
             },
         )
         .detach();
-
+        let (revision, source) = {
+            let document = document.read(cx);
+            (document.revision(), document.source())
+        };
+        self.sent = source.clone();
+        self.forget_disk();
         self.field = Some(field);
         self.document = Some(document);
-        self.comments = self.store.comments(&self.id);
-        self.comments.carry(None, &self.saved);
-        self.know_comments();
-        self.place_comments(cx);
+        let (project, id) = (self.project.clone(), self.id.clone());
+        Host::run(cx, |runtime| {
+            runtime.articles().open(project, id, revision, source)
+        });
+    }
+
+    /// Send the runtime the edits `event` made to the document.
+    pub fn send(&mut self, event: &DocumentEvent, cx: &mut App) {
+        let Some(document) = &self.document else {
+            return;
+        };
+        if event.edits.is_empty() {
+            return;
+        }
+        let edits = event
+            .edits
+            .iter()
+            .map(|edit| Edit {
+                range: edit.range.clone(),
+                text: edit.text.clone(),
+            })
+            .collect();
+        let (project, id, revision) = (self.project.clone(), self.id.clone(), event.revision);
+        let kept = Host::run(cx, |runtime| {
+            runtime.articles().edit(project, id, revision, edits)
+        });
+        let (revision, source) = {
+            let document = document.read(cx);
+            (document.revision(), document.source())
+        };
+        if !kept {
+            let (project, id, source) = (self.project.clone(), self.id.clone(), source.clone());
+            Host::run(cx, |runtime| {
+                runtime.articles().open(project, id, revision, source)
+            });
+        }
+        self.sent = source;
+        self.forget_disk();
+        self.touched = artifact::stamp::now();
+        self.stale = None;
+    }
+
+    /// Make `change`, another writer's, in the document as an edit of its
+    /// own.
+    pub fn apply(&self, change: &Change, cx: &mut App) -> Result<(), String> {
+        let document = self
+            .document
+            .as_ref()
+            .ok_or_else(|| "the article is not open".to_owned())?;
+        let (revision, source) = {
+            let document = document.read(cx);
+            (document.revision(), document.source())
+        };
+        let edits: Vec<SourceEdit> = change
+            .edits(revision, &source)?
+            .into_iter()
+            .map(|edit| SourceEdit::new(edit.range, edit.text))
+            .collect();
+        document
+            .update(cx, |document, cx| document.apply(revision, &edits, cx))
+            .map_err(|error| error.to_string())
     }
 
     fn know_comments(&mut self) {
@@ -300,33 +341,39 @@ impl Article {
         self.known_comment = self.known_comment.max(newest.unwrap_or_default());
     }
 
-    /// Write the comments beside `text`, the markdown on disk, with any filed
-    /// there since they were read. Answers whether any were.
-    fn save_comments(&mut self, text: &str) -> bool {
-        let mut file = self.store.comments(&self.id);
-        file.carry(None, text);
-        let answered = self.filed_by_agent(&file);
-        self.comments.take_replies(&file);
-        let arrived: Vec<Comment> = file
-            .comments
-            .into_iter()
-            .filter(|comment| {
-                comment.id > self.known_comment
-                    && !self
-                        .comments
-                        .comments
-                        .iter()
-                        .any(|held| held.id == comment.id)
-            })
-            .collect();
-        let any = !arrived.is_empty();
-        self.comments.comments.extend(arrived);
+    /// Take `fresh`, the comments as the runtime holds them, against the
+    /// markdown it holds.
+    pub fn take_comments(&mut self, fresh: Comments, cx: &mut App) {
+        let answered = self.filed_by_agent(&fresh);
+        self.comments = fresh;
         self.know_comments();
         if let Some(id) = answered {
             self.active_comment = Some(id);
         }
-        let _ = self.store.save_comments(&self.id, &self.comments);
-        any || answered.is_some()
+        self.place_comments(cx);
+    }
+
+    /// Hand the runtime the comments, their ranges as the document holds them.
+    fn save_comments(&mut self, cx: &mut App) {
+        if let Some(document) = &self.document {
+            let (placed, ranges) = document.read(cx).source_with_anchors();
+            for comment in &mut self.comments.comments {
+                if let Some(range) = ranges
+                    .iter()
+                    .find(|(id, _)| id.0 == comment.id)
+                    .and_then(|(_, range)| range.clone())
+                {
+                    comment.start = range.start;
+                    comment.end = range.end;
+                }
+            }
+            self.comments.stamp(&placed);
+        }
+        let (project, id, comments) =
+            (self.project.clone(), self.id.clone(), self.comments.clone());
+        Host::run(cx, |runtime| {
+            runtime.articles().save_comments(project, id, comments)
+        });
     }
 
     /// The newest open comment an agent has just filed in `fresh`: a note it
@@ -354,12 +401,6 @@ impl Article {
     /// Hand the comments' ranges to the document, which carries them through
     /// edits from here on.
     fn place_comments(&self, cx: &mut App) {
-        self.place_comments_over(&self.saved.clone(), cx);
-    }
-
-    /// [`Article::place_comments`] with the ranges into `text`, the markdown
-    /// the document is.
-    fn place_comments_over(&self, text: &str, cx: &mut App) {
         let Some(document) = &self.document else {
             return;
         };
@@ -374,8 +415,9 @@ impl Article {
                 actionable: comment.opens(),
             })
             .collect();
+        let text = self.sent.clone();
         document.update(cx, |document, cx| {
-            document.set_source_anchors(text, anchors, cx)
+            document.set_source_anchors(&text, anchors, cx)
         });
     }
 
@@ -417,53 +459,6 @@ impl Article {
         }
     }
 
-    /// Take the document's ranges into the comments, which hold them against
-    /// `source`, what was just written, and write them beside it.
-    fn write_comments(&mut self, source: &str, cx: &mut App) {
-        let Some(document) = &self.document else {
-            return;
-        };
-        // None held, none to lose: one filed meanwhile arrives through the
-        // watch.
-        if self.comments.comments.is_empty() {
-            return;
-        }
-        let (placed, ranges) = document.read(cx).source_with_anchors();
-        for comment in &mut self.comments.comments {
-            if let Some(range) = ranges
-                .iter()
-                .find(|(id, _)| id.0 == comment.id)
-                .and_then(|(_, range)| range.clone())
-            {
-                comment.start = range.start;
-                comment.end = range.end;
-            }
-        }
-        self.comments.stamp(&placed);
-        self.comments.carry(Some(&placed), source);
-        if self.save_comments(source) {
-            self.place_comments_over(source, cx);
-        }
-    }
-
-    /// Read the comments again, for a file that moved beside a document that
-    /// did not. Answers whether they changed.
-    fn reread_comments(&mut self, cx: &mut App) -> bool {
-        let mut fresh = self.store.comments(&self.id);
-        fresh.carry(None, &self.saved);
-        if fresh == self.comments {
-            return false;
-        }
-        let answered = self.filed_by_agent(&fresh);
-        self.comments = fresh;
-        self.know_comments();
-        if let Some(id) = answered {
-            self.active_comment = Some(id);
-        }
-        self.place_comments(cx);
-        true
-    }
-
     /// Open one comment's note, or close the one open.
     pub fn activate_comment(&mut self, id: Option<u64>, cx: &mut App) {
         self.active_comment = id;
@@ -493,10 +488,8 @@ impl Article {
         if resolved && self.active_comment == Some(id) {
             self.active_comment = None;
         }
-        match self.save_comments(&self.saved.clone()) {
-            true => self.place_comments(cx),
-            false => self.restate_comments(cx),
-        }
+        self.save_comments(cx);
+        self.restate_comments(cx);
     }
 
     /// Add the reader's follow-up `question` to comment `id`'s thread.
@@ -505,7 +498,7 @@ impl Article {
             return;
         };
         comment.reply(Author::Reader, question, None);
-        self.save_comments(&self.saved.clone());
+        self.save_comments(cx);
         self.restate_comments(cx);
     }
 
@@ -514,237 +507,113 @@ impl Article {
         if self.active_comment == Some(id) {
             self.active_comment = None;
         }
-        self.save_comments(&self.saved.clone());
+        self.save_comments(cx);
         self.place_comments(cx);
     }
 
-    /// Best effort, like every other write here: a document that cannot be
-    /// saved is not worth failing a keystroke over.
-    ///
-    /// Each surface writes its own file, so typing in the body never touches
-    /// the properties and naming the page never touches the markdown. Answers
-    /// whether the title moved, which is what the caller repaints on.
+    /// Hand the runtime the title the field holds, where it moved. Answers
+    /// whether it did, which is what the caller repaints on.
     pub fn write(&mut self, cx: &mut App) -> bool {
-        let renamed = match &self.field {
-            Some(field) => {
-                let title = field.read(cx).content().to_string();
-                let moved = self.title != title;
-                if moved {
-                    self.title = title;
-                    self.touched = artifact::stamp::now();
-                    let _ = self.store.save_properties(&self.id, &self.properties());
-                }
-                moved
-            }
-            None => false,
+        let Some(field) = &self.field else {
+            return false;
+        };
+        let title = field.read(cx).content().to_string();
+        if self.title == title {
+            return false;
+        }
+        self.title = title.clone();
+        let (project, id) = (self.project.clone(), self.id.clone());
+        Host::run(cx, |runtime| runtime.articles().rename(project, id, title));
+        true
+    }
+
+    /// Keep the document and have it written over what another writer left —
+    /// the pane's other way out of the notice.
+    pub fn keep(&mut self, cx: &mut App) {
+        self.stale = None;
+        let Some(document) = &self.document else {
+            return;
+        };
+        let (revision, source) = {
+            let document = document.read(cx);
+            (document.revision(), document.source())
+        };
+        let (project, id) = (self.project.clone(), self.id.clone());
+        Host::run(cx, |runtime| {
+            runtime.articles().open(project, id, revision, source)
+        });
+    }
+
+    /// Take what another writer left on disk over the document — what the
+    /// pane's Reload does. The undo history goes with what it was a history
+    /// of.
+    pub fn revert(&mut self, cx: &mut App) {
+        let Some(disk) = self.stale.take() else {
+            return;
         };
         if let Some(document) = &self.document {
-            let source = document.read(cx).source();
-            if self.saved != source && self.store.write_article(&self.id, &source).is_ok() {
-                self.write_comments(&source, cx);
-                self.saved = source;
-                self.forget_disk();
-                self.touched = artifact::stamp::now();
-                // The buffer is the file again, whatever landed under it while
-                // it was not — typing on is the third answer to the notice, and
-                // it is the one most people will give.
-                self.stale = false;
-            }
+            document.update(cx, |document, cx| document.reload(&disk, cx));
         }
-        renamed
     }
 
-    /// Keep the buffer and write it over what landed on disk — the pane's other
-    /// way out of the notice. The same write a keystroke makes, said out loud.
-    pub fn keep(&mut self, cx: &mut App) {
-        self.write(cx);
-        self.stale = false;
-    }
-
-    /// Take what a re-read of the project found — see [`runtime::watch`].
-    ///
-    /// The file wins, except where the document is open with edits that have
-    /// not been written. There the buffer stands and the pane is told the file
-    /// moved underneath it: an agent's write and a half-typed paragraph are
-    /// both somebody's work, and this is not the layer that gets to choose.
-    pub fn adopt(&mut self, fresh: &Self, cx: &mut Context<Workspace>) {
-        self.number = fresh.number;
-        self.cover = fresh.cover.clone();
-        self.archived = fresh.archived;
-        self.full_width = fresh.full_width;
-        self.comment_display = fresh.comment_display;
-        self.labels = fresh.labels.clone();
-        self.touched = fresh.touched;
-        self.created = fresh.created;
-        // Never opened: the label is the whole of what is held, and the file
-        // is where it came from.
-        if self.document.is_none() {
-            self.title = fresh.title.clone();
-            self.forget_disk();
-            return;
-        }
-        // The echo of our own write, which every save produces. `saved` is what
-        // this process last put on disk, so the two agreeing is the file saying
-        // nothing new.
-        let disk = self.store.read_article(&self.id).unwrap_or_default();
-        if disk == self.saved && fresh.title == self.title {
-            self.reread_comments(cx);
-            return;
-        }
-        if self.edited(cx) {
-            self.stale = true;
-            return;
-        }
-        self.revert(cx);
-    }
-
-    /// Read the title and the document again from what is on disk. What the
-    /// pane's Reload does, and what [`Article::adopt`] does for a document
-    /// with nothing of its own to lose.
-    ///
-    /// The undo history goes: it is a history of a document this one no
-    /// longer is.
-    pub fn revert(&mut self, cx: &mut Context<Workspace>) {
-        let held = self.store.properties(&self.id);
-        self.title = held.title;
-        if let Some(article) = self.store.article(&self.id) {
-            self.touched = article.touched;
-            self.cover = article.cover.as_ref().and_then(file_url::to_path);
-        }
-        self.archived = held.archived;
-        self.full_width = held.full_width;
-        self.comment_display = held.comments;
-        self.labels = held.labels;
-        let old = std::mem::take(&mut self.saved);
-        self.saved = self.store.read_article(&self.id).unwrap_or_default();
-        self.forget_disk();
-        if let Some(field) = &self.field {
-            let title = self.title.clone();
-            field.update(cx, |field, cx| field.set_content(title, cx));
-        }
-        if let Some(document) = &self.document {
-            let saved = self.saved.clone();
-            document.update(cx, |document, cx| document.reload(&saved, cx));
-        }
-        // Through the change from what was written here, where the file still
-        // holds the comments against it.
-        let mut held = self.store.comments(&self.id);
-        held.carry(Some(&old), &self.saved);
-        self.comments = held;
-        self.know_comments();
-        let _ = self.store.save_comments(&self.id, &self.comments);
-        self.place_comments(cx);
-        self.stale = false;
-    }
-
-    /// The markdown on disk and its blocks: what this process last wrote for an
-    /// open article, and a read of the file for one never opened.
-    /// The words in the open document as last saved: each run of letters or
+    /// The words in the open document as last sent: each run of letters or
     /// digits, and each CJK character on its own. `None` while it is not open.
     pub fn words(&self) -> Option<usize> {
         self.document.as_ref()?;
         Some(*self.words.get_or_init(|| {
-            unicode_segmentation::UnicodeSegmentation::unicode_words(self.saved.as_str()).count()
+            unicode_segmentation::UnicodeSegmentation::unicode_words(self.sent.as_str()).count()
         }))
     }
 
-    /// Drop what is derived from the file: it has changed.
+    /// Drop what is derived from the markdown: it has changed.
     fn forget_disk(&mut self) {
         self.disk = OnceCell::new();
         self.words = OnceCell::new();
         self.preview = OnceCell::new();
     }
 
-    /// The start of its body as plain text — see [`artifact::text::preview`]:
-    /// of what this process last wrote for an open article, and of the file,
-    /// read once, for one never opened.
-    pub fn preview(&self) -> &str {
-        self.preview.get_or_init(|| match self.document {
-            Some(_) => artifact::text::preview(&self.saved),
-            None => artifact::text::preview(&self.store.read_article(&self.id).unwrap_or_default()),
-        })
+    /// The markdown: as last sent for an open article, and as the runtime
+    /// holds it, read once, for one never opened.
+    fn markdown(&self, cx: &App) -> String {
+        match self.document {
+            Some(_) => self.sent.clone(),
+            None => cx
+                .global::<Host>()
+                .runtime
+                .articles()
+                .read(self.project.clone(), self.id.clone())
+                .unwrap_or_default(),
+        }
     }
 
-    pub fn disk(&self) -> Rc<Disk> {
+    /// The start of its body as plain text — see [`artifact::text::preview`].
+    pub fn preview(&self, cx: &App) -> &str {
+        self.preview
+            .get_or_init(|| artifact::text::preview(&self.markdown(cx)))
+    }
+
+    pub fn disk(&self, cx: &App) -> Rc<Disk> {
         self.disk
             .get_or_init(|| {
-                let text = match self.document {
-                    Some(_) => self.saved.clone(),
-                    None => self.store.read_article(&self.id).unwrap_or_default(),
-                };
+                let text = self.markdown(cx);
                 let blocks = markdown::parse_ranges(&text).block_ranges;
                 Rc::new(Disk { text, blocks })
             })
             .clone()
     }
 
-    /// Whether either surface holds something the disk does not. The title is
-    /// filed on the keystroke, so in practice this is the body — but a rename
-    /// that failed to write leaves the field ahead of the file too.
-    fn edited(&self, cx: &App) -> bool {
-        self.document
-            .as_ref()
-            .is_some_and(|document| document.read(cx).source() != self.saved)
-            || self
-                .field
-                .as_ref()
-                .is_some_and(|field| *field.read(cx).content() != self.title)
-    }
-
-    /// All of it: document, properties, cover and assets, and its number.
-    pub fn remove(&self) {
-        let _ = self.store.remove_article(&self.id);
-    }
-
-    /// Put a cover on the document, or take it off: `Some` brings that image
-    /// in, `None` removes what is there.
-    ///
-    /// An import that fails leaves the cover that is already up. The person
-    /// picked a file we could not read, and the answer to that is the picture
-    /// they had, not a blank band.
-    pub fn set_cover(&mut self, source: Option<&Path>) {
-        let Some(source) = source else {
-            self.replace_cover(None);
-            return;
-        };
-        let seed = cover::Seed::next(&self.path, self.cover.as_deref());
-        let to = source
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .map(str::to_ascii_lowercase)
-            .and_then(|ext| seed.path(&self.path, &ext));
-        if let Some(to) = to.filter(|to| artifact::article::cover::import(source, to).is_ok()) {
-            self.replace_cover(Some(to));
-        }
-    }
-
     /// A fresh generated cover. Adding one and shuffling are the same act —
     /// the first cover an article is given is already a throw.
-    pub fn shuffle_cover(&mut self) {
+    pub fn shuffled_cover(&self) -> Cover {
         let seed = cover::Seed::next(&self.path, self.cover.as_deref());
-        let Some(to) = seed.path(&self.path, "svg") else {
-            return;
-        };
-        if std::fs::write(&to, seed.svg()).is_ok() {
-            self.replace_cover(Some(to));
-        }
-    }
-
-    /// Take down whatever is up and put this in its place. The old file goes
-    /// with it, unless the new cover *is* the old file.
-    fn replace_cover(&mut self, next: Option<PathBuf>) {
-        let previous = std::mem::replace(&mut self.cover, next);
-        if let Some(old) = previous.filter(|old| Some(old) != self.cover.as_ref()) {
-            let _ = std::fs::remove_file(old);
+        Cover::Drawn {
+            stem: seed.0,
+            svg: seed.svg(),
         }
     }
 }
 
 /// What a reader gets, out of what the pane holds.
-///
-/// The cover crosses as `file://` because this backend's covers *are* files.
-/// Kept a conversion rather than a field: the picture is one this article
-/// seeds from, writes and deletes, and every one of those wants the path back.
 impl From<&Article> for layout::Article {
     fn from(article: &Article) -> Self {
         Self {
@@ -755,67 +624,6 @@ impl From<&Article> for layout::Article {
             created: article.created,
             cover: article.cover.as_deref().and_then(file_url::from_path),
             labels: article.labels.clone(),
-        }
-    }
-}
-
-/// The articles in `store`, most recently touched first.
-pub fn list(store: &artifact::project::fs::Project) -> Vec<Article> {
-    let project = store.root();
-    migrate(project);
-    store
-        .articles()
-        .into_iter()
-        .map(|held| Article::new(project, store.clone(), held))
-        .collect()
-}
-
-/// A new, empty document in `store`.
-pub fn create(store: &artifact::project::fs::Project) -> Option<Article> {
-    let held = store.create_article("").ok()?;
-    Some(Article::new(store.root(), store.clone(), held))
-}
-
-/// Articles used to sit loose in `.cydonia/` as `foo.md` beside `foo.cover-N.svg`,
-/// and the stem was the name the sidebar showed. Give each one a directory of
-/// its own age, and keep that stem by writing it in as the title it was.
-///
-/// Runs the first time a project is opened after the change; one with nothing
-/// loose in it costs the `read_dir` [`list`] was about to do anyway.
-fn migrate(project: &Path) {
-    let Ok(entries) = std::fs::read_dir(layout::dir(project)) else {
-        return;
-    };
-    let loose: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
-    for path in loose
-        .iter()
-        .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
-    {
-        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
-            continue;
-        };
-        let to = layout::free(&layout::dir(project), artifact::stamp::of(path));
-        if std::fs::create_dir_all(&to).is_err() {
-            continue;
-        }
-        // The old name carried the document's stem so the two could sit in one
-        // directory. Taking it off is what leaves today's `cover-<seed>.<ext>`.
-        let worn = format!("{stem}.");
-        for cover in loose.iter().filter_map(|cover| {
-            cover
-                .file_name()
-                .and_then(|name| name.to_str())?
-                .strip_prefix(&worn)
-                .filter(|tail| tail.starts_with("cover-"))
-                .map(|tail| (cover, tail))
-        }) {
-            let _ = std::fs::rename(cover.0, to.join(cover.1));
-        }
-        let content = layout::content(&to);
-        if std::fs::rename(path, &content).is_ok() && !stem.starts_with(UNTITLED) {
-            // Verbatim, slug and all: it is what the sidebar was already
-            // showing, so nothing a person is looking at changes.
-            properties::set_title(&content, stem);
         }
     }
 }

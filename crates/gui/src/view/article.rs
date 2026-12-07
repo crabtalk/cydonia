@@ -942,7 +942,7 @@ impl ArticleView {
         let field = article.field.clone()?;
         let cover = article.cover.clone();
         let wide = article.wide(workspace.wide_pages);
-        let stale = article.stale.then(|| article.path.clone());
+        let stale = article.stale.is_some().then(|| article.path.clone());
         let path = article.path.clone();
         // What the composer under the article covers of the pane's foot.
         let covered = match workspace.settings.features.threads()

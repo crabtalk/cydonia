@@ -1,11 +1,12 @@
 //! The watches on the open projects' `.cydonia/`. What changes there, gathered
 //! for a bounce after the first change, waits for [`Runtime::poll`], which
-//! reads the boards, canvases and designs it names again and lists the paths
-//! as [`Event::Changed`]; [`Runtime::waker`] is notified when it arrives.
+//! reads the articles, boards, canvases and designs it names again and lists
+//! the paths as [`Event::Changed`]; [`Runtime::waker`] is notified when it
+//! arrives.
 
 use crate::Runtime;
 use artifact::project::{Project as _, Watching, fs, fs::Touched};
-use protocol::{boards, canvases, designs, project::Event};
+use protocol::{articles, boards, canvases, designs, project::Event};
 use std::{
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
@@ -137,10 +138,10 @@ impl Runtime {
         }
     }
 
-    /// Read again the boards, canvases and designs `paths` name in the
-    /// project at `path`. An empty path names everything.
+    /// Read again the articles, boards, canvases and designs `paths` name in
+    /// the project at `path`. An empty path names everything.
     fn reread(&mut self, path: &Path, paths: &[PathBuf]) {
-        let (mut canvases, mut designs, mut every) = (false, false, false);
+        let (mut articles, mut canvases, mut designs, mut every) = (false, false, false, false);
         let mut boards: Option<Option<BTreeSet<String>>> = None;
         for touched in paths.iter().map(|path| Touched::of(path)) {
             match touched {
@@ -155,11 +156,17 @@ impl Runtime {
                     None => boards = Some(Some(BTreeSet::from([id]))),
                 },
                 Touched::Everything => every = true,
-                Touched::Articles | Touched::Data => {}
+                Touched::Articles => articles = true,
+                Touched::Data => {}
             }
         }
         if every {
-            (canvases, designs, boards) = (true, true, Some(None));
+            (articles, canvases, designs, boards) = (true, true, true, Some(None));
+        }
+        if articles {
+            let mut held = self.articles();
+            articles::Handler::reload(&mut *held, path.to_path_buf());
+            held.reread_open(path);
         }
         if let Some(ids) = boards {
             let ids = ids.map(|ids| ids.into_iter().collect());

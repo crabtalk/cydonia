@@ -1,14 +1,14 @@
 mod common;
 
-use common::{Scratch, invalid, refused, said};
-use cydonia_mcp::{Server, tools};
+use common::{Scratch, Served, invalid, refused, said};
+use mcp::tools;
 use serde_json::{Value, json};
 use std::sync::{Arc, atomic::AtomicBool};
 
 const ORIGINAL: &str =
     "# Notes\n\n## Architecture\n\nStatus: draft\n\n## Design\n\nStatus: draft\n";
 
-fn fixture(name: &str) -> (Scratch, Server) {
+fn fixture(name: &str) -> (Scratch, Served) {
     let scratch = Scratch::new(name);
     let server = scratch.server();
     said(server.call(
@@ -19,7 +19,7 @@ fn fixture(name: &str) -> (Scratch, Server) {
     (scratch, server)
 }
 
-fn read(server: &Server, scratch: &Scratch) -> String {
+fn read(server: &Served, scratch: &Scratch) -> String {
     said(server.call(
         "article_read",
         json!({ "article": "Notes" }),

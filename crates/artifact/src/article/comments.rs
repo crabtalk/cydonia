@@ -7,15 +7,18 @@
 //! file whose hash does not match the document is re-found by each comment's
 //! quote and the text around it.
 
+use crate::comment::Thread;
 pub use crate::comment::{Author, Reply};
-use crate::{comment::Thread, project};
+#[cfg(feature = "store")]
+use crate::project;
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "store")]
 use similar::{Algorithm, DiffOp, capture_diff_slices};
-use std::{
-    ops::Range,
-    path::{Path, PathBuf},
-};
+use std::ops::Range;
+#[cfg(feature = "store")]
+use std::path::{Path, PathBuf};
 
+#[cfg(feature = "store")]
 pub const FILE: &str = "comments.toml";
 
 /// Bytes of text kept on each side of a quote.
@@ -113,6 +116,14 @@ impl Comments {
         }
     }
 
+    /// An id no comment here has, from `now`.
+    pub fn fresh_id(&self, now: u64) -> u64 {
+        Thread::fresh_id(now, self.comments.iter().map(|comment| comment.id))
+    }
+}
+
+#[cfg(feature = "store")]
+impl Comments {
     /// Hold the ranges against `text`.
     pub fn stamp(&mut self, text: &str) {
         self.content = project::version(text.as_bytes());
@@ -180,18 +191,15 @@ impl Comments {
         }
         self.stamp(text);
     }
-
-    /// An id no comment here has, from `now`.
-    pub fn fresh_id(&self, now: u64) -> u64 {
-        Thread::fresh_id(now, self.comments.iter().map(|comment| comment.id))
-    }
 }
 
+#[cfg(feature = "store")]
 /// The comments file beside a `content.md`.
 pub fn path(content: &Path) -> PathBuf {
     content.with_file_name(FILE)
 }
 
+#[cfg(feature = "store")]
 /// The comments beside `content` as they were written, held against whatever
 /// text their hash names. Empty for an article with none, or a file that does
 /// not parse.
@@ -199,6 +207,7 @@ pub fn read(content: &Path) -> Comments {
     parse(&std::fs::read_to_string(path(content)).unwrap_or_default())
 }
 
+#[cfg(feature = "store")]
 /// Write `comments`, held against `text`, beside `content`. No comments
 /// removes the file.
 pub fn save(content: &Path, text: &str, comments: &Comments) -> std::io::Result<()> {
@@ -214,14 +223,17 @@ pub fn save(content: &Path, text: &str, comments: &Comments) -> std::io::Result<
     crate::fs::save(&path, serialize(&comments))
 }
 
+#[cfg(feature = "store")]
 pub fn parse(text: &str) -> Comments {
     toml::from_str(text).unwrap_or_default()
 }
 
+#[cfg(feature = "store")]
 pub fn serialize(comments: &Comments) -> String {
     toml::to_string(comments).unwrap_or_default()
 }
 
+#[cfg(feature = "store")]
 /// Where `at` in the old text lands in the new.
 fn map(ops: &[DiffOp], at: usize, end: usize) -> usize {
     for op in ops {
@@ -248,6 +260,7 @@ fn map(ops: &[DiffOp], at: usize, end: usize) -> usize {
     end
 }
 
+#[cfg(feature = "store")]
 /// How much of `want`'s end `text` ends with.
 fn suffix(text: &str, want: &str) -> usize {
     text.bytes()
@@ -257,6 +270,7 @@ fn suffix(text: &str, want: &str) -> usize {
         .count()
 }
 
+#[cfg(feature = "store")]
 /// How much of `want`'s start `text` starts with.
 fn prefix(text: &str, want: &str) -> usize {
     text.bytes()

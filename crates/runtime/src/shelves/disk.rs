@@ -149,6 +149,10 @@ impl<T: Kept> Disk<T> {
         self.writer.queue(job);
     }
 
+    pub(crate) fn settle(&self) {
+        self.writer.settle();
+    }
+
     /// Make an entry with `maker`, as [`Landed::Made`] under `root`.
     pub(crate) fn make(&self, store: fs::Project, root: PathBuf, ticket: u64, maker: Maker<T>) {
         let this = self.clone();

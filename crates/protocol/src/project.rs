@@ -1,7 +1,7 @@
 //! The projects a machine holds open, and the events that say one opened,
 //! closed, or had an entry's labels changed.
 
-use artifact::{kind::Kind, label};
+use artifact::label;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -30,18 +30,8 @@ pub enum Event {
     /// Listed after every project already open.
     Opened(Project),
     Closed(PathBuf),
-    /// The entry `id` of `kind` in `project` carries exactly `labels`, already
-    /// normalised. Sessions, boards, canvases and designs are labelled
-    /// through their own events instead.
-    Labelled {
-        project: PathBuf,
-        kind: Kind,
-        id: String,
-        labels: Vec<String>,
-    },
-    /// Every entry of every open project carrying the label is to carry the
-    /// relabelled set. Sessions, boards, canvases and designs are relabelled
-    /// through their own events instead.
+    /// A label renamed or deleted on every entry of every open project. The
+    /// entries carry it through their own events.
     Relabelled(Relabel),
     /// The runtime holds session `session` in `project` on its own: one it
     /// opened for the MCP tools, or one filed there it restored.
@@ -51,7 +41,8 @@ pub enum Event {
     },
     /// What a watch saw change under the project's `.cydonia/`, relative to
     /// it, once the directory went quiet; an empty path names everything.
-    /// The runtime has read its boards, canvases and designs there again.
+    /// The runtime has read its articles, boards, canvases and designs there
+    /// again.
     Changed {
         project: PathBuf,
         paths: Vec<PathBuf>,

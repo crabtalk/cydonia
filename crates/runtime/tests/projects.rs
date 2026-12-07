@@ -6,6 +6,8 @@ use artifact::{
 use cydonia_runtime::Runtime;
 use protocol::{
     agent::Agent,
+    article,
+    articles::Handler as _,
     project::{Event, Project, Relabel},
     projects::Handler as _,
     sessions::Handler as _,
@@ -95,22 +97,32 @@ fn an_entry_keeps_its_number_and_another_gets_its_own() {
 }
 
 #[test]
-fn labelling_an_entry_says_its_normalised_labels() {
+fn labelling_an_article_says_its_normalised_labels() {
     let scratch = Scratch::new();
     let mut runtime = Runtime::load();
     runtime.open_project(scratch.0.clone());
+    let made = runtime
+        .articles()
+        .create(scratch.0.clone(), "Plan".into(), String::new())
+        .unwrap();
     runtime.take();
 
     let labels = vec!["Q3".into(), "deep research".into(), "q3".into()];
-    runtime.label_entry(scratch.0.clone(), Kind::Article, "plan".into(), labels);
+    runtime.label_entry(scratch.0.clone(), Kind::Article, made.id.clone(), labels);
+    let labelled: Vec<_> = runtime
+        .take()
+        .articles
+        .into_iter()
+        .filter_map(|event| match event {
+            article::Event::Changed { article, .. } => Some(article),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(labelled.len(), 1);
+    assert_eq!(labelled[0].id, made.id);
     assert_eq!(
-        runtime.take().projects,
-        vec![Event::Labelled {
-            project: scratch.0.clone(),
-            kind: Kind::Article,
-            id: "plan".into(),
-            labels: vec!["deep-research".into(), "q3".into()],
-        }]
+        labelled[0].properties.labels,
+        vec!["deep-research".to_owned(), "q3".to_owned()]
     );
 }
 

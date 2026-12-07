@@ -236,11 +236,12 @@ fn label_entry(args: Args<'_>) -> Outcome {
     };
     match entry.kind {
         Kind::Article => {
-            let mut properties = store.properties(&entry.id);
-            properties.labels = labels.clone();
-            store
-                .save_properties(&entry.id, &properties)
-                .map_err(refused)?;
+            let held = rail::articles(|articles| {
+                articles.label(project.clone(), entry.id.clone(), labels.clone())
+            })?;
+            if !held {
+                return Err(gone().into());
+            }
         }
         Kind::Board => {
             let held = rail::boards(|boards| {
@@ -310,8 +311,15 @@ fn read_entry(args: Args<'_>) -> Outcome {
             "{named} names turns — read them with session_read"
         )));
     }
-    let content =
-        artifact::entry::read(project, &entry).map_err(|e| Trouble::Refused(e.to_string()))?;
+    let content = match entry.kind {
+        Kind::Article => json!({
+            "markdown": rail::articles(|articles| {
+                articles.read(project.to_path_buf(), entry.id.clone())
+            })?
+            .map_err(Trouble::Refused)?,
+        }),
+        _ => artifact::entry::read(project, &entry).map_err(|e| Trouble::Refused(e.to_string()))?,
+    };
     let markdown = content.get("markdown").and_then(serde_json::Value::as_str);
     if let (Some(within), Some(markdown)) = (within, markdown) {
         let (range, lines) = super::article::excerpt(markdown, within, named)?;

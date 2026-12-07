@@ -1,11 +1,12 @@
 //! Cydonia without a window: the projects open on this machine, the sessions
-//! in them and the agents they run, their tables, boards, canvases and
-//! designs, and what their directories hold beyond `.cydonia/`. Nothing here
+//! in them and the agents they run, their articles, tables, boards, canvases
+//! and designs, and what their directories hold beyond `.cydonia/`. Nothing here
 //! reaches for gpui. It answers
 //! `cydonia-protocol`'s services, calls the window services of the
 //! controllers attached to it through [`windows::Windows`], and answers the
 //! MCP tools ([`tools`]); what else is public is for the host that embeds it.
 
+use articles::Articles;
 use boards::Boards;
 use canvases::Canvases;
 use designs::Designs;
@@ -13,7 +14,9 @@ use files::Files;
 use mcp::rail;
 use preferences::OfferCache;
 use projects::Open;
-use protocol::{agent::Agent, board, canvas, design, file, project, session::Change, table};
+use protocol::{
+    agent::Agent, article, board, canvas, design, file, project, session::Change, table,
+};
 use sessions::{Held, Input};
 use settings::Mcp;
 use shelves::disk::Disk;
@@ -32,6 +35,7 @@ use windows::Windows;
 use worker::Worker;
 
 pub mod agent;
+pub mod articles;
 pub mod attachment;
 pub mod boards;
 pub mod canvases;
@@ -59,6 +63,7 @@ pub struct Outbox {
     pub sessions: Vec<Change>,
     pub projects: Vec<project::Event>,
     pub tables: Vec<table::Event>,
+    pub articles: Vec<article::Event>,
     pub boards: Vec<board::Event>,
     pub files: Vec<file::Event>,
     pub canvases: Vec<canvas::Event>,
@@ -73,6 +78,8 @@ pub struct Runtime {
     /// The open projects, in the order they were opened.
     projects: Vec<Open>,
     sessions: BTreeMap<u64, Held>,
+    /// Shared with the hand the MCP tools reach them through.
+    articles: Arc<Mutex<Articles>>,
     /// Shared with the hand the MCP tools reach them through.
     boards: Arc<Mutex<Boards>>,
     /// Shared with the hand the MCP tools reach them through.
@@ -126,6 +133,10 @@ impl Runtime {
             offers: OfferCache::load(),
             projects: Vec::new(),
             sessions: BTreeMap::new(),
+            articles: Arc::new(Mutex::new(Articles::new(
+                Disk::new(writer.clone(), wake.clone()),
+                wake.clone(),
+            ))),
             boards: Arc::new(Mutex::new(Boards::new(Disk::new(
                 writer.clone(),
                 wake.clone(),
@@ -162,6 +173,8 @@ impl Runtime {
 
     /// The changes made since the last take, in the order they were made.
     pub fn take(&mut self) -> Outbox {
+        let articles = self.articles().take_events();
+        self.outbox.articles.extend(articles);
         let boards = self.boards().take_events();
         self.outbox.boards.extend(boards);
         let canvases = self.canvases().take_events();
@@ -169,6 +182,14 @@ impl Runtime {
         let designs = self.designs().take_events();
         self.outbox.designs.extend(designs);
         std::mem::take(&mut self.outbox)
+    }
+
+    /// The articles, and the calls on them: `protocol::articles`. Never held
+    /// across a call on the MCP tools.
+    pub fn articles(&self) -> MutexGuard<'_, Articles> {
+        let mut articles = self.articles.lock().unwrap_or_else(PoisonError::into_inner);
+        articles.land();
+        articles
     }
 
     /// The boards, and the calls on them: `protocol::boards`. Never held
@@ -201,8 +222,10 @@ impl Runtime {
         self.wake.clone()
     }
 
-    /// Block until every write asked for so far is on disk.
+    /// Block until every write asked for so far, and every article's edits,
+    /// are on disk.
     pub fn settle_writes(&self) {
+        self.articles().write_all();
         self.writer.settle();
     }
 }

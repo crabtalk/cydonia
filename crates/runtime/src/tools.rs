@@ -3,12 +3,15 @@
 //!
 //! What the hand reads — the open projects, the offered agents — it answers
 //! on the calling thread from what the runtime last left it. What only a
-//! window can do it asks of [`Windows`] off that thread. A change to the
-//! runtime waits in the runtime's inbox for [`Runtime::poll`].
+//! window can do it asks of [`Windows`] off that thread. An agent's change to
+//! an article's markdown is made on the calling thread, or asked of the
+//! window holding the article open. A change to the runtime waits in the
+//! runtime's inbox for [`Runtime::poll`].
 
 use crate::{
     Runtime,
     agent::{acp, serve},
+    articles::{Articles, Written},
     identity::{Shelf, Store as _},
     preferences,
     settings::{self, File, Listed, Mcp},
@@ -16,16 +19,16 @@ use crate::{
 };
 use artifact::session::mode::Mode;
 use cupola::Service;
-use mcp::rail::{self, Browse, Change, PageTarget, Request, Start};
+use mcp::rail::{self, ArticleWrite, Browse, Change, PageTarget, Request, Start, Write};
 use protocol::{
     agent::Agent,
-    artboards, browser, focus, project, projects,
+    artboards, browser, editors, focus, project, projects,
     session::{Connection, Opening, Started},
     sessions::{self, Handler as _},
 };
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, PoisonError, RwLock, mpsc},
+    sync::{Arc, Mutex, PoisonError, RwLock, mpsc},
 };
 use tokio::sync::{Notify, mpsc::UnboundedSender};
 
@@ -61,6 +64,7 @@ impl Offered {
 struct Hand {
     offered: Offered,
     windows: Windows,
+    articles: Arc<Mutex<Articles>>,
     asked: UnboundedSender<Request>,
     wake: Arc<Notify>,
 }
@@ -123,6 +127,7 @@ impl Hand {
                 }
                 self.ask(Request::Change(Change::Open(path)))?;
             }
+            Request::Article(write) => self.write_article(write),
             request @ (Request::Change(_)
             | Request::Start(_)
             | Request::Send(_)
@@ -130,6 +135,76 @@ impl Hand {
             | Request::Tables(_)) => self.ask(request)?,
         }
         Ok(())
+    }
+
+    /// Make an agent's change to an article's markdown, or ask the window
+    /// holding the article open to: in its document, where it can be undone.
+    /// With no window serving [`editors`], the article is let go and the
+    /// change made here.
+    fn write_article(&self, write: ArticleWrite) {
+        let ArticleWrite {
+            project,
+            article,
+            write,
+            reply,
+        } = write;
+        let made = self.on_articles(|articles| match &write {
+            Write::Replace { old, new, all } => {
+                articles.replace(&project, &article, old, new, *all)
+            }
+            Write::Rewrite(markdown) => articles
+                .rewrite(&project, &article, markdown.clone())
+                .map(|made| (1, made)),
+        });
+        let (count, change) = match made {
+            Err(refused) => {
+                let _ = reply.send(Err(refused));
+                return;
+            }
+            Ok((count, Written::Made)) => {
+                let _ = reply.send(Ok(count));
+                return;
+            }
+            Ok((count, Written::Held(change))) => (count, change),
+        };
+        let asked = self
+            .windows
+            .call::<editors::Service>(editors::Request::edit {
+                project: project.clone(),
+                article: article.clone(),
+                change,
+            });
+        if asked.is_err() {
+            let made = self.on_articles(|articles| {
+                articles.release(&project, &article);
+                match write {
+                    Write::Replace { old, new, all } => {
+                        articles.replace(&project, &article, &old, &new, all)
+                    }
+                    Write::Rewrite(markdown) => articles
+                        .rewrite(&project, &article, markdown)
+                        .map(|made| (1, made)),
+                }
+            });
+            let _ = reply.send(made.map(|(count, _)| count));
+            return;
+        }
+        Self::reply::<editors::Service, _>(asked, reply, move |response| match response {
+            editors::Response::edit(made) => Some(made.map(|()| count)),
+            _ => None,
+        });
+    }
+
+    /// `work` on the runtime's articles, the runtime woken where it changed
+    /// them.
+    fn on_articles<T>(&self, work: impl FnOnce(&mut Articles) -> T) -> T {
+        let mut articles = self.articles.lock().unwrap_or_else(PoisonError::into_inner);
+        articles.land();
+        let out = work(&mut articles);
+        if articles.changed() {
+            self.wake.notify_one();
+        }
+        out
     }
 
     /// Leave `request` in the runtime's inbox for its next poll.
@@ -172,10 +247,21 @@ impl Runtime {
         let hand = Hand {
             offered: self.offered.clone(),
             windows: self.windows.clone(),
+            articles: self.articles.clone(),
             asked: self.asked.clone(),
             wake: self.wake.clone(),
         };
         rail::install(move |request| hand.answer(request));
+        let (articles, wake) = (self.articles.clone(), self.wake.clone());
+        rail::serve_articles(move |work| {
+            let mut articles = articles.lock().unwrap_or_else(PoisonError::into_inner);
+            articles.land();
+            articles.forget_closed();
+            work(&mut *articles);
+            if articles.changed() {
+                wake.notify_one();
+            }
+        });
         let (boards, wake) = (self.boards.clone(), self.wake.clone());
         rail::serve_boards(move |work| {
             let mut boards = boards.lock().unwrap_or_else(PoisonError::into_inner);

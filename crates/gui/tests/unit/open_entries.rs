@@ -701,7 +701,7 @@ fn an_article_session_starts_as_its_projects_agent(cx: &mut gpui::TestAppContext
                     env: Default::default(),
                 }];
                 workspace.open_project(project.clone(), cx);
-                let at = workspace.create_article().expect("an article");
+                let at = workspace.create_article(cx).expect("an article");
                 let path = workspace.projects[0].articles[at].path.clone();
 
                 assert!(workspace.article_wants_agent(&path, cx));

@@ -3,8 +3,7 @@ use artifact::{
     kind::Kind,
     table::{ColType, Column, Home},
 };
-use cydonia_gui::model::article;
-use protocol::tables::Handler as _;
+use protocol::{articles::Handler as _, tables::Handler as _};
 use runtime::Runtime;
 use serde_json::json;
 
@@ -29,8 +28,11 @@ impl Drop for Scratch {
 #[test]
 fn app_and_agent_catalog_share_article_and_table_numbers() {
     let scratch = Scratch::new("catalog");
-    let article = article::create(&artifact::project::fs::Project::new(&scratch.0)).unwrap();
     let mut runtime = Runtime::load();
+    let article = runtime
+        .articles()
+        .create(scratch.0.clone(), String::new(), String::new())
+        .unwrap();
     let home = Home::Project(scratch.0.clone());
     let table = runtime
         .create_table(
@@ -65,6 +67,7 @@ fn app_and_agent_catalog_share_article_and_table_numbers() {
     assert_eq!(Some(found.number), table.number);
     let content = entry::read(&scratch.0, found).unwrap();
     assert_eq!(content["rows"][0][0], "hello");
-    article.remove();
+    runtime.articles().remove(scratch.0.clone(), article.id);
+    runtime.settle_writes();
     assert_eq!(entry::list(&scratch.0).unwrap().len(), 1);
 }

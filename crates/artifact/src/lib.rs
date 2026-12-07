@@ -20,13 +20,11 @@
 #[cfg(feature = "store")]
 pub mod app;
 pub mod archive;
-#[cfg(feature = "store")]
 pub mod article;
 #[cfg(feature = "store")]
 pub mod backup;
 pub mod board;
 pub mod canvas;
-#[cfg(feature = "store")]
 pub mod comment;
 pub mod design;
 #[cfg(feature = "store")]

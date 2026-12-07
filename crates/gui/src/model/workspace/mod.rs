@@ -11,7 +11,7 @@
 use crate::{
     agent,
     model::{
-        article::{self, Article},
+        article::Article,
         fonts,
         host::Host,
         project::{Project, ProjectId, ProjectIds},

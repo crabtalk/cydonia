@@ -3,16 +3,13 @@
 
 use crate::model::host::Host;
 use artifact::{
-    article::Article,
     canvas::{Canvas as Record, Edit},
     error::Error,
-    kind::Kind,
-    project::Project as _,
     reference::Reference,
 };
 use bezel::gpui::{AppContext as _, Context, Entity, Subscription};
 use canvas::{Change, Document, DocumentChange, DocumentEvent, model};
-use protocol::{canvases::Handler as _, projects::Handler as _};
+use protocol::{article::Held, articles::Handler as _, canvases::Handler as _};
 use std::path::PathBuf;
 
 pub struct Canvas {
@@ -68,7 +65,7 @@ impl Canvas {
         id: &str,
         project: &str,
         cx: &mut Context<Self>,
-    ) -> Result<Article, String> {
+    ) -> Result<Held, String> {
         let mut node = self
             .document
             .read(cx)
@@ -78,15 +75,11 @@ impl Canvas {
         if node.kind != model::TEXT {
             return Err("only a text card can become an article".into());
         }
-        let store = cx.global::<Host>().runtime.store(&self.project);
-        let article = store
-            .create_article(node.text.as_deref().unwrap_or_default())
-            .map_err(|error| error.to_string())?;
-        let (root, article_id) = (store.root().to_path_buf(), article.id.clone());
-        let number = Host::run(cx, |runtime| {
-            runtime.number(root, Kind::Article, article_id)
-        })
-        .ok_or("the article could not be numbered")?;
+        let (project_path, text) = (self.project.clone(), node.text.clone().unwrap_or_default());
+        let article = Host::run(cx, |runtime| {
+            runtime.articles().create(project_path, String::new(), text)
+        })?;
+        let number = article.number.ok_or("the article could not be numbered")?;
         node.kind = model::LINK.into();
         node.text = None;
         node.url = Some(Reference::entry(Some(project), number, None).link());
@@ -102,7 +95,8 @@ impl Canvas {
         match edited {
             Ok(held) => self.record = held.into(),
             Err(error) => {
-                let _ = store.remove_article(&article.id);
+                let (project, id) = (self.project.clone(), article.id.clone());
+                Host::run(cx, |runtime| runtime.articles().remove(project, id));
                 return Err(error);
             }
         }

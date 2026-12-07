@@ -3,7 +3,9 @@
 //! async runtime, so any client of a machine can link it.
 
 use agent::{Agent, Interactive};
+use article::Cover;
 use artifact::{
+    article::{comments::Comments, properties::CommentDisplay},
     board::{Landed, View},
     canvas::Document,
     design::{Artboard as Sheet, Cell},
@@ -30,9 +32,10 @@ use window::{Act, Artboard, Page, Served, Shown};
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 17;
+pub const VERSION: u32 = 18;
 
 pub mod agent;
+pub mod article;
 pub mod board;
 pub mod canvas;
 pub mod choices;
@@ -497,6 +500,88 @@ cupola::service! {
 }
 
 cupola::service! {
+    /// The articles of the projects a machine holds, and every write to them:
+    /// their markdown, comments, properties and covers. An article is named
+    /// by its id. A call on an article the project does not hold changes
+    /// nothing, and answers `false` or a refusal.
+    ///
+    /// One window holds an article open at a time, and sends the runtime each
+    /// edit its document makes, numbered by revision. The runtime keeps its
+    /// copy in step and writes the file once edits pause. Another writer's
+    /// change to the markdown is the window's to make in its document: an
+    /// agent's arrives through [`editors`], one on disk as
+    /// [`article::Event::Edited`].
+    pub service articles {
+        const NAME = "articles";
+        type Event = article::Event;
+        type Snapshot = Vec<article::Shelf>;
+        /// The articles of the project at `project`, most recently written
+        /// first. A directory not open is read as it is on disk.
+        fn list(project: PathBuf) -> Result<Vec<article::Held>, String>;
+        /// The markdown, as the window holding it open last sent it, else as
+        /// it is on disk.
+        fn read(project: PathBuf, article: String) -> Result<String, String>;
+        /// Make an article holding `markdown`, called `title`.
+        fn create(project: PathBuf, title: String, markdown: String) -> Result<article::Held, String>;
+        /// Hold the article open in a window, its markdown `markdown` at
+        /// `revision`, in place of any copy held before.
+        fn open(project: PathBuf, article: String, revision: u64, markdown: String) -> bool;
+        /// Make `edits`, which the window's document made at `revision`, in
+        /// order, each in the text the one before it left. `false`, with
+        /// nothing made, where the copy is at another revision or the article
+        /// is not held open: the window opens it again.
+        fn edit(project: PathBuf, article: String, revision: u64, edits: Vec<article::Edit>) -> bool;
+        /// Let the article go, once its edits are written.
+        fn close(project: PathBuf, article: String);
+        /// Write the article's comments, their ranges into the markdown the
+        /// window holding it open last sent. Comments filed since by another
+        /// writer, and answers given on them, are kept.
+        fn save_comments(project: PathBuf, article: String, comments: Comments) -> bool;
+        /// File `note` against the one occurrence of `quote`; answers the
+        /// comment's id. `turn` links back to the turn that filed it.
+        fn comment(
+            project: PathBuf,
+            article: String,
+            quote: String,
+            note: String,
+            turn: Option<String>
+        ) -> Result<u64, String>;
+        /// Answer on comment `comment`'s thread, as an agent.
+        fn reply(
+            project: PathBuf,
+            article: String,
+            comment: u64,
+            answer: String,
+            turn: Option<String>
+        ) -> Result<(), String>;
+        fn rename(project: PathBuf, article: String, title: String) -> bool;
+        /// Give the article exactly `labels`, normalised.
+        fn label(project: PathBuf, article: String, labels: Vec<String>) -> bool;
+        fn archive(project: PathBuf, article: String, archived: bool) -> bool;
+        /// `None` takes the key out of the file.
+        fn set_full_width(project: PathBuf, article: String, wide: Option<bool>) -> bool;
+        /// `None` takes the key out of the file.
+        fn set_comment_display(
+            project: PathBuf,
+            article: String,
+            display: Option<CommentDisplay>
+        ) -> bool;
+        /// Put `cover` over the article in place of the one it has, or take
+        /// that off for `None`; answers where the cover is.
+        fn set_cover(project: PathBuf, article: String, cover: Option<Cover>) -> Result<Option<PathBuf>, String>;
+        /// Carry the article, with its files and its sessions, to the project
+        /// at `to`, once its edits are written; answers it as it landed
+        /// there, under the id it has there.
+        fn move_to(project: PathBuf, article: String, to: PathBuf) -> Result<article::Held, String>;
+        /// Delete the article, its files and its sessions.
+        fn remove(project: PathBuf, article: String) -> bool;
+        /// Read the project's articles again off disk, once the writes asked
+        /// for before have landed.
+        fn reload(project: PathBuf);
+    }
+}
+
+cupola::service! {
     /// The browser tabs of a window's projects. A window answers it; the
     /// runtime calls it.
     pub service browser {
@@ -519,6 +604,19 @@ cupola::service! {
         type Snapshot = ();
         /// Do `act` on `artboard` of the project at `project`.
         fn act(project: PathBuf, artboard: Artboard, act: Act) -> Result<Page, String>;
+    }
+}
+
+cupola::service! {
+    /// The articles a window holds open. A window answers it; the runtime
+    /// calls it.
+    pub service editors {
+        const NAME = "editors";
+        type Event = ();
+        type Snapshot = ();
+        /// Make `change` in the document of article `article` of the project
+        /// at `project`, as an edit of its own: undone like one typed.
+        fn edit(project: PathBuf, article: String, change: article::Change) -> Result<(), String>;
     }
 }
 

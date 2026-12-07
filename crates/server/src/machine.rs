@@ -1,8 +1,8 @@
 //! The machine's one [`Runtime`], answering the projects, sessions, tables,
-//! boards, canvases, designs, files and windows services.
+//! articles, boards, canvases, designs, files and windows services.
 
 use cupola::{Emitter, Server};
-use protocol::{boards, canvases, designs, files, projects, sessions, tables};
+use protocol::{articles, boards, canvases, designs, files, projects, sessions, tables};
 use runtime::Runtime;
 use std::{
     future,
@@ -19,6 +19,7 @@ pub struct Machine {
     sessions: Emitter<sessions::Service>,
     projects: Emitter<projects::Service>,
     tables: Emitter<tables::Service>,
+    articles: Emitter<articles::Service>,
     boards: Emitter<boards::Service>,
     files: Emitter<files::Service>,
     canvases: Emitter<canvases::Service>,
@@ -28,7 +29,7 @@ pub struct Machine {
 impl Machine {
     /// The runtime as this machine's files leave it, answering
     /// [`projects::Service`], [`sessions::Service`], [`tables::Service`],
-    /// [`boards::Service`], [`canvases::Service`], [`designs::Service`],
+    /// [`articles::Service`], [`boards::Service`], [`canvases::Service`], [`designs::Service`],
     /// [`files::Service`] and [`protocol::windows::Service`] on `server`.
     pub fn load(server: &Server) -> Self {
         let machine = Self {
@@ -36,6 +37,7 @@ impl Machine {
             sessions: server.emitter(),
             projects: server.emitter(),
             tables: server.emitter(),
+            articles: server.emitter(),
             boards: server.emitter(),
             files: server.emitter(),
             canvases: server.emitter(),
@@ -54,6 +56,12 @@ impl Machine {
         let answering = machine.clone();
         server.register::<tables::Service, _, _>(move |request| {
             let response = answering.with(|runtime| tables::dispatch(runtime, request));
+            future::ready(Ok(response))
+        });
+        let answering = machine.clone();
+        server.register::<articles::Service, _, _>(move |request| {
+            let response =
+                answering.with(|runtime| articles::dispatch(&mut *runtime.articles(), request));
             future::ready(Ok(response))
         });
         let answering = machine.clone();
@@ -90,6 +98,9 @@ impl Machine {
         let outbox = runtime.take();
         for event in outbox.projects {
             let _ = self.projects.emit(&event);
+        }
+        for event in outbox.articles {
+            let _ = self.articles.emit(&event);
         }
         for event in outbox.boards {
             let _ = self.boards.emit(&event);

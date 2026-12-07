@@ -6,7 +6,7 @@
 //! persists.
 
 use crate::model::{
-    article::{self, Article},
+    article::Article,
     canvas::Canvas,
     host::Host,
     session::ChatSession,
@@ -24,13 +24,10 @@ use artifact::{
 };
 use bezel::gpui::{App, AppContext as _, Context, Entity};
 use protocol::{
-    boards::Handler as _, canvases::Handler as _, designs::Handler as _, sessions::Handler as _,
-    tables::Handler as _,
+    articles::Handler as _, boards::Handler as _, canvases::Handler as _, designs::Handler as _,
+    sessions::Handler as _, tables::Handler as _,
 };
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-};
+use std::{collections::HashMap, path::PathBuf};
 
 mod id;
 pub use id::{ProjectId, ProjectIds};
@@ -144,33 +141,12 @@ impl HeldTable {
     }
 }
 
-/// Which of what the window reads itself a run of changed paths names.
-struct Reread {
-    articles: bool,
-    data: bool,
-}
-
-impl Reread {
-    fn of(paths: &[PathBuf]) -> Self {
-        let mut reread = Self {
-            articles: false,
-            data: false,
-        };
-        for path in paths {
-            match Touched::of(path) {
-                Touched::Articles => reread.articles = true,
-                Touched::Data => reread.data = true,
-                Touched::Everything => {
-                    return Self {
-                        articles: true,
-                        data: true,
-                    };
-                }
-                Touched::Board(_) | Touched::Boards | Touched::Canvases | Touched::Designs => {}
-            }
-        }
-        reread
-    }
+/// Whether a run of changed paths names the tables, which the window reads
+/// itself.
+fn tables_touched(paths: &[PathBuf]) -> bool {
+    paths
+        .iter()
+        .any(|path| matches!(Touched::of(path), Touched::Data | Touched::Everything))
 }
 
 pub struct Project {
@@ -213,7 +189,7 @@ impl Project {
         let mut this = Self {
             id,
             boards: Vec::new(),
-            articles: article::list(&store),
+            articles: Vec::new(),
             canvases: Vec::new(),
             canvas: None,
             designs: Vec::new(),
@@ -247,9 +223,10 @@ impl Project {
         Some(self.boards.get(ix)?.board.read(cx))
     }
 
-    /// Re-read everything off disk and merge it into what is held; boards,
-    /// canvases and designs are read again by the runtime, and arrive as its
-    /// events, the artboards' revisions read for the designs in `shown`.
+    /// Re-read everything off disk and merge it into what is held; articles,
+    /// boards, canvases and designs are read again by the runtime, and arrive
+    /// as its events, the artboards' revisions read for the designs in
+    /// `shown`.
     /// Answers whether the list of tables moved.
     pub fn reload(&mut self, shown: &[Entry], cx: &mut Context<Workspace>) -> bool {
         let path = self.path.clone();
@@ -259,26 +236,22 @@ impl Project {
             .map(|entry| entry.id.clone())
             .collect();
         Host::run(cx, |runtime| {
+            runtime.articles().reload(path.clone());
             runtime.canvases().reload(path.clone());
             runtime.designs().reload(path.clone(), None, shown);
             runtime.boards().reload(path, None);
         });
-        self.reload_articles(cx);
         let before = self.shape();
         self.reload_tables(cx);
         before != self.shape()
     }
 
-    /// Re-read the articles and tables `paths` name — see [`Touched`] — as
-    /// the runtime's [`protocol::project::Event::Changed`] lists them.
-    /// Answers whether the list of tables moved.
+    /// Re-read the tables where `paths` name them — see [`Touched`] — as the
+    /// runtime's [`protocol::project::Event::Changed`] lists them. Answers
+    /// whether the list of tables moved.
     pub fn changed(&mut self, paths: &[PathBuf], cx: &mut Context<Workspace>) -> bool {
-        let reread = Reread::of(paths);
-        if reread.articles {
-            self.reload_articles(cx);
-        }
         let before = self.shape();
-        if reread.data {
+        if tables_touched(paths) {
             self.reload_tables(cx);
         }
         before != self.shape()
@@ -286,39 +259,6 @@ impl Project {
 
     fn shape(&self) -> Vec<String> {
         self.tables.iter().map(|table| table.key.clone()).collect()
-    }
-
-    /// Re-list the articles and merge the re-read into what is open.
-    ///
-    /// Held by path across the merge, not by index, and for the reason
-    /// [`Self::reload_tables`] holds by key: the list is ordered by when each
-    /// was last written, so one article changing can move every other one.
-    fn reload_articles(&mut self, cx: &mut Context<Workspace>) {
-        let open = self.open_article().map(Path::to_path_buf);
-        let mut held: HashMap<PathBuf, Article> = self
-            .articles
-            .drain(..)
-            .map(|article| (article.path.clone(), article))
-            .collect();
-        self.articles = article::list(&self.store)
-            .into_iter()
-            .map(|fresh| match held.remove(&fresh.path) {
-                // Already on screen — the document under it and its undo
-                // history stay where they are.
-                Some(mut article) => {
-                    article.adopt(&fresh, cx);
-                    article
-                }
-                None => fresh,
-            })
-            .collect();
-        self.article = open.and_then(|path| self.articles.iter().position(|at| at.path == path));
-    }
-
-    /// The file the article pane is showing, if it is showing one.
-    fn open_article(&self) -> Option<&Path> {
-        let article = self.articles.get(self.article?)?;
-        Some(&article.path)
     }
 
     pub fn reload_tables(&mut self, cx: &mut App) {
@@ -554,7 +494,7 @@ impl Project {
                         .unwrap_or_default(),
                 }
             }
-            Kind::Article => self.articles[ix].preview().to_owned(),
+            Kind::Article => self.articles[ix].preview(cx).to_owned(),
             Kind::Table => String::new(),
             Kind::Design => self.designs[ix]
                 .design

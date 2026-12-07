@@ -195,10 +195,11 @@ Rules:
 
 - What more than one view draws is an entity in the model: a board is an
   `Entity<Board>` on its `Project` (`HeldBoard`), a session an
-  `Entity<ChatSession>` (`HeldSession`), an article's text an `Entity<Document>`
-  on its `Article`. A write updates that entity and notifies it, not the
-  `Workspace`. The `Workspace` notifies for what the sidebar and the library
-  list: an entry made, deleted, renamed, archived or labelled.
+  `Entity<ChatSession>` (`HeldSession`), an open article's text an
+  `Entity<Document>` on its `Article`. A write updates that entity and
+  notifies it, not the `Workspace`. The `Workspace` notifies for what the
+  sidebar and the library list: an entry made, deleted, renamed, archived or
+  labelled.
 - A session is the runtime's (`crates/runtime`, no GPUI): its state, its agent
   process and every change to it. A change is a call on the runtime's
   `protocol::sessions::Handler` through `model::host::Host::run`, which hands
@@ -224,10 +225,10 @@ Rules:
   it in its project; a terminal run's start answers once a window has run
   it.
 - The runtime watches each open project's `.cydonia/` (`runtime::watch`), on
-  the desktop and on `cydonia-server` alike, and reads the boards, canvases
-  and designs a change there names again on its writer. Each run of changes
-  is announced as `project::Event::Changed`, on which the window reads its
-  articles and tables again.
+  the desktop and on `cydonia-server` alike, and reads the articles, boards,
+  canvases and designs a change there names again on its writer. Each run of
+  changes is announced as `project::Event::Changed`, on which the window reads
+  its tables again.
 - Tables are the runtime's, behind `protocol::tables::Handler`: their SQLite
   stores, one per `artifact::table::Home` (a project, or an app's own
   directory), every edit and their exports. A `model::table::Table`
@@ -258,6 +259,20 @@ Rules:
   not apply there, a card's draft over another writer's text among them, is
   dropped and arrives as `board::Event::Refused`, which the window shows. A
   card's pictures and the project's shared assets are files the window reads.
+- Articles are the runtime's, behind `protocol::articles::Handler`, answered
+  by `runtime::articles::Articles` (`Runtime::articles`) over a
+  `runtime::shelves::Shelves`: their markdown, comments, properties, covers
+  and moves. Every write is such a call; an `Article` changes on the
+  `protocol::article::Event`s they make. The live text of an open article is
+  its `Document`, where typing never waits on the runtime: the window sends
+  each edit the document makes (`edit`, numbered by revision), the runtime
+  keeps its copy in step and writes the file on its writer once edits pause
+  (`runtime::articles::PAUSE`). Another writer's change to an open article is
+  made in the document as an edit of its own: an agent's through the window's
+  `editors` service, one on disk as `article::Event::Edited`, or, where it
+  does not apply over edits not yet written, `Diverged`, which waits for the
+  window's reload or keep. With no window holding the article open, the
+  runtime writes it itself.
 - What a project's directory holds beyond `.cydonia/` is the runtime's to
   read, behind `protocol::files::Handler`: a repository's status and a
   change's patch (`runtime::git`), a file tree, the skills the agents read and
@@ -284,18 +299,21 @@ Rules:
   and the exports rendered through them are the window's; the MCP tools reach
   a rendered artboard through the window's `artboards` service.
 - What only a window can do is a window service in `cydonia-protocol`
-  (`browser`, `artboards`, `terminals`, `focus`) the window answers and the
+  (`browser`, `artboards`, `terminals`, `focus`, `editors`) the window
+  answers and the
   runtime calls through `runtime::windows::Windows`: the call goes to the
   attached controller serving it that was active most recently, and is
   refused where none does. The window serves one with `Host::serve` and
   answers on its own thread.
 - The MCP tools reach the runtime through the one `mcp::rail` hand
   `Runtime::serve_tools` installs, on the desktop and on `cydonia-server`
-  alike; the board, canvas and design tools work the runtime's entries
-  through `rail::boards`, `rail::canvases` and `rail::designs`, on the calling
-  thread. MCP's settings (`[mcp]`, the agents' switches in
-  `[browser]`) are the runtime's, read from its machine's `settings.toml`; the
-  settings screen changes them with `Runtime::set_mcp`.
+  alike; the article, board, canvas and design tools work the runtime's
+  entries through `rail::articles`, `rail::boards`, `rail::canvases` and
+  `rail::designs`, on the calling thread, and an agent's change to an
+  article's markdown is a `rail::Request::Article`. MCP's settings (`[mcp]`,
+  the agents' switches in `[browser]`) are the runtime's, read from its
+  machine's `settings.toml`; the settings screen changes them with
+  `Runtime::set_mcp`.
 - A view observes every entity it draws from: `cx.observe` when it is made, or
   `kit::watch::Watch` where which entity it draws can change.
 - A piece drawn inside another view from an entity that view does not observe is

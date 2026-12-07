@@ -659,7 +659,8 @@ fn a_pane_put_on_an_article_opens_it(cx: &mut gpui::TestAppContext) {
     let path = scratch.project("one");
     // Written before the project is opened, so the article arrives the way one
     // read off disk at launch does: listed, and never opened.
-    crate::model::article::create(&artifact::project::fs::Project::new(&path))
+    artifact::project::fs::Project::new(&path)
+        .create_article("")
         .expect("an article on disk");
 
     cx.update(|cx| bezel::theme::Theme::install(bezel::theme::Appearance::Light, cx));

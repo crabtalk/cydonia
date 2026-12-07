@@ -10,14 +10,16 @@
 //! Every call here blocks the calling thread until the hand answers. Never
 //! call one from the thread the runtime is called on.
 //!
-//! The boards, canvases and designs are each reached through a hand of their
-//! own — [`boards`], [`canvases`], [`designs`] — which runs a tool's work on
-//! the calling thread with the runtime's entries of that kind held.
+//! The articles, boards, canvases and designs are each reached through a hand
+//! of their own — [`articles`], [`boards`], [`canvases`], [`designs`] — which
+//! runs a tool's work on the calling thread with the runtime's entries of that
+//! kind held. An agent's change to an article's markdown is a request of its
+//! own ([`Request::Article`]): the window holding the article open makes it.
 
 use crate::tool::{Answer, Trouble};
 use artifact::{board::View, session::mode::Mode};
 use protocol::{
-    boards, canvases, designs,
+    articles, boards, canvases, designs,
     session::{Settled, Started},
     tables,
     window::{Act, Artboard, Page, Shown},
@@ -30,6 +32,9 @@ use std::{
 
 /// What the runtime does about a request.
 static HAND: RwLock<Option<Hand>> = RwLock::new(None);
+
+/// What runs a tool's work on the runtime's articles.
+static ARTICLES: RwLock<Option<Shelf<dyn articles::Handler>>> = RwLock::new(None);
 
 /// What runs a tool's work on the runtime's boards.
 static BOARDS: RwLock<Option<Shelf<dyn boards::Handler>>> = RwLock::new(None);
@@ -50,6 +55,9 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long a read of what the runtime or the window holds waits.
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long an agent's change to an article waits for the window's answer.
+const ARTICLE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long a table call waits for the runtime's answer.
 const TABLE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -85,6 +93,7 @@ pub enum Request {
     Wait(Wait),
     Browse(Browse),
     Tables(TableCall),
+    Article(ArticleWrite),
     /// The projects open, in the order they were opened.
     Open(mpsc::Sender<Vec<PathBuf>>),
     /// The agents offered for session creation.
@@ -162,6 +171,25 @@ pub struct Browse {
     pub reply: mpsc::Sender<Result<Page, String>>,
 }
 
+/// An agent's change to the markdown of article `article` of the project at
+/// `project`, answered with how many replacements it made once it is made,
+/// or refused.
+pub struct ArticleWrite {
+    pub project: PathBuf,
+    pub article: String,
+    pub write: Write,
+    pub reply: mpsc::Sender<Result<usize, String>>,
+}
+
+/// What an agent writes into an article's markdown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Write {
+    /// `old`'s one occurrence, or every one where `all`, gives way to `new`.
+    Replace { old: String, new: String, all: bool },
+    /// The markdown, whole.
+    Rewrite(String),
+}
+
 /// One call of the runtime's `tables` service, with where its answer goes.
 pub struct TableCall {
     pub request: tables::Request,
@@ -178,6 +206,13 @@ pub fn install(hand: impl Fn(Request) -> Result<(), String> + Send + Sync + 'sta
     if let Ok(mut held) = HAND.write() {
         *held = Some(Box::new(hand));
     }
+}
+
+/// Hand the articles over, as [`serve_boards`] hands the boards.
+pub fn serve_articles(
+    hand: impl Fn(&mut dyn FnMut(&mut (dyn articles::Handler + 'static))) + Send + Sync + 'static,
+) {
+    serve(&ARTICLES, Box::new(hand));
 }
 
 /// Hand the boards over, replacing the hand installed before: `hand` runs the
@@ -208,6 +243,13 @@ pub(crate) fn boards<T>(
     work: impl FnOnce(&mut (dyn boards::Handler + 'static)) -> T,
 ) -> Result<T, Trouble> {
     reach(&BOARDS, work)
+}
+
+/// [`boards`], for the runtime's articles.
+pub(crate) fn articles<T>(
+    work: impl FnOnce(&mut (dyn articles::Handler + 'static)) -> T,
+) -> Result<T, Trouble> {
+    reach(&ARTICLES, work)
 }
 
 /// [`boards`], for the runtime's canvases.
@@ -354,6 +396,31 @@ pub(crate) fn browse(project: PathBuf, target: PageTarget, act: Act) -> Result<A
         )),
         Err(mpsc::RecvTimeoutError::Disconnected) => {
             Err(Trouble::Refused("the browser did not answer".to_owned()))
+        }
+    }
+}
+
+/// Make `write` in article `article` of the project at `project`; answers how
+/// many replacements it made.
+pub(crate) fn write_article(
+    project: PathBuf,
+    article: String,
+    write: Write,
+) -> Result<usize, Trouble> {
+    let (reply, answer) = mpsc::channel();
+    dispatch(Request::Article(ArticleWrite {
+        project,
+        article,
+        write,
+        reply,
+    }))?;
+    match answer.recv_timeout(ARTICLE_TIMEOUT) {
+        Ok(made) => made.map_err(Trouble::Refused),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(Trouble::Refused(
+            "the cydonia window did not make the edit in time".to_owned(),
+        )),
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            Err(Trouble::Refused("the edit was not made".to_owned()))
         }
     }
 }

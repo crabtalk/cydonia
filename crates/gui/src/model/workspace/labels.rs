@@ -1,8 +1,7 @@
 //! Labels across every open project — see [`artifact::label`]. Each entry
 //! holds its own; the set of labels is whatever the entries carry. Labelling
-//! and relabelling are the runtime's `projects` calls; the window writes an
-//! article's labels on the events they make, and the runtime writes those of
-//! sessions, boards, canvases and designs.
+//! and relabelling are the runtime's `projects` calls, and the runtime writes
+//! every entry's labels.
 
 use crate::model::{
     host::Host,
@@ -70,44 +69,13 @@ impl Workspace {
         self.run_projects(cx, |runtime| runtime.label_entry(path, kind, id, labels));
     }
 
-    /// Write `labels` on the entry `showing` of the project at `project`: the
-    /// runtime's [`protocol::project::Event::Labelled`], for an article.
-    pub(super) fn write_labels(
-        &mut self,
-        project: usize,
-        showing: &Showing,
-        labels: Vec<String>,
-        cx: &mut Context<Self>,
-    ) {
-        let Showing::Article(id) = showing else {
-            return;
-        };
-        let open = &mut self.projects[project];
-        if let Some(ix) = open.article_ix(id) {
-            open.articles[ix].set_labels(labels);
-        }
-        cx.notify();
-    }
-
     /// Apply the runtime's [`protocol::project::Event::Relabelled`] to the
-    /// sidebar's filters and the entries the window holds.
+    /// sidebar's filters.
     pub(super) fn write_relabel(&mut self, relabel: &Relabel, cx: &mut Context<Self>) {
         for open in &mut self.projects {
             if open.label.as_deref() == Some(relabel.from.as_str()) {
                 open.label = relabel.to.clone();
             }
-        }
-        for (at, showing) in self.labelled() {
-            if !matches!(showing, Showing::Article(_)) {
-                continue;
-            }
-            let Some(labels) = self
-                .labels_of(at, &showing, cx)
-                .and_then(|held| relabel.apply(held))
-            else {
-                continue;
-            };
-            self.write_labels(at, &showing, labels, cx);
         }
         cx.notify();
     }

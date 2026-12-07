@@ -4,7 +4,7 @@ use futures::{
     FutureExt as _,
     future::{self, Either},
 };
-use protocol::{artboards, browser, focus, terminals, window::Served, windows};
+use protocol::{artboards, browser, editors, focus, terminals, window::Served, windows};
 use runtime::windows::{Controller, Windows};
 
 impl Machine {
@@ -18,6 +18,7 @@ impl Machine {
         let artboards = server.service::<artboards::Service>();
         let terminals = server.service::<terminals::Service>();
         let focus = server.service::<focus::Service>();
+        let editors = server.service::<editors::Service>();
         server.register_attached::<windows::Service, _, _>(move |request, attachment| {
             let response = match request {
                 windows::Request::attach { serves } => {
@@ -32,6 +33,7 @@ impl Machine {
                                 forward(&windows, controller, &terminals, &attachment)
                             }
                             Served::Focus => forward(&windows, controller, &focus, &attachment),
+                            Served::Editors => forward(&windows, controller, &editors, &attachment),
                         }
                     }
                     let ended = attachment.ended();

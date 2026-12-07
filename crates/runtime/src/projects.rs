@@ -2,9 +2,8 @@
 //! to by, and the labels those entries carry.
 //!
 //! Each call puts its [`Event`]s in the outbox, in order, for whoever lists
-//! the projects. The labels of sessions, boards, canvases and designs change
-//! through their own events; every other kind's are written by whoever holds
-//! that kind's entries, on the events here.
+//! the projects. The labels of every entry change through the events of its
+//! own kind.
 
 use crate::{Runtime, preferences};
 use artifact::{
@@ -13,7 +12,7 @@ use artifact::{
     project::{Project as _, fs},
 };
 use protocol::{
-    boards, canvases, designs,
+    articles, boards, canvases, designs,
     project::{Event, Project, Relabel},
     projects::Handler,
     sessions,
@@ -103,6 +102,7 @@ impl Handler for Runtime {
         });
         self.restore_filed(project.path.clone(), filed);
         self.watches.watch(project.path.clone(), &store);
+        self.articles().open_project(&project.path, store.clone());
         self.boards().open(&project.path, store.clone());
         self.canvases().open(&project.path, store.clone());
         self.designs().open(&project.path, store);
@@ -116,6 +116,7 @@ impl Handler for Runtime {
         let open = self.projects.remove(ix);
         self.watches.unwatch(&open.project.path);
         self.tables.forget(&open.project.path);
+        self.articles().close_project(&open.project.path);
         self.boards().close(&open.project.path);
         self.canvases().close(&open.project.path);
         self.designs().close(&open.project.path);
@@ -138,27 +139,20 @@ impl Handler for Runtime {
         }
         let project = self.projects[ix].project.path.clone();
         match kind {
+            Kind::Article => {
+                articles::Handler::label(&mut *self.articles(), project, id, labels);
+            }
             Kind::Board => {
                 boards::Handler::label(&mut *self.boards(), project, id, labels);
-                return;
             }
             Kind::Canvas => {
                 canvases::Handler::label(&mut *self.canvases(), project, id, labels);
-                return;
             }
             Kind::Design => {
                 designs::Handler::label(&mut *self.designs(), project, id, labels);
-                return;
             }
-            _ => {}
+            Kind::Session | Kind::Table | Kind::App => {}
         }
-        let labels = label::normalize_all(labels);
-        self.emit_project(Event::Labelled {
-            project,
-            kind,
-            id,
-            labels,
-        });
     }
 
     fn rename_label(&mut self, from: String, to: String) {
@@ -170,6 +164,7 @@ impl Handler for Runtime {
         }
         let relabel = Relabel { from, to: Some(to) };
         self.relabel_sessions(&relabel);
+        self.articles().relabel(&relabel);
         self.boards().relabel(&relabel);
         self.canvases().relabel(&relabel);
         self.designs().relabel(&relabel);
@@ -182,6 +177,7 @@ impl Handler for Runtime {
             to: None,
         };
         self.relabel_sessions(&relabel);
+        self.articles().relabel(&relabel);
         self.boards().relabel(&relabel);
         self.canvases().relabel(&relabel);
         self.designs().relabel(&relabel);
