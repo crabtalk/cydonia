@@ -174,9 +174,7 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.commit(cx) {
-            return;
-        }
+        self.commit(cx);
         self.select_project(project, cx);
         let made = self
             .workspace

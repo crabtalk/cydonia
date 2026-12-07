@@ -4,7 +4,7 @@ use crate::model::{
 };
 use artifact::table::{ColType, Column, Home};
 use bezel::gpui::{self, AppContext as _};
-use protocol::tables::Handler as _;
+use protocol::{table::Write, tables::Handler as _};
 use std::path::{Path, PathBuf};
 
 fn directory(case: &str) -> PathBuf {
@@ -124,8 +124,10 @@ fn editing_a_table_keeps_other_projects_and_loaded_pages_intact(cx: &mut gpui::T
         table(cx, path, "Tasks");
     }
     let settle = |cx: &mut gpui::TestAppContext| {
-        cx.update(|cx| cx.global::<Host>().runtime.settle_tables());
-        cx.run_until_parked();
+        for _ in 0..2 {
+            cx.update(|cx| cx.global::<Host>().runtime.settle_tables());
+            cx.run_until_parked();
+        }
     };
     let (entry, source) = workspace.update(cx, |workspace, cx| {
         for path in [&first, &second] {
@@ -140,16 +142,14 @@ fn editing_a_table_keeps_other_projects_and_loaded_pages_intact(cx: &mut gpui::T
         }
         let entry = workspace.table_member(1, 0).unwrap().into_entry().unwrap();
         let source = workspace.table_entity(&entry).unwrap().clone();
-        workspace
-            .edit_table(&entry, cx, |runtime, project, key| {
-                runtime.write_cells(
-                    project,
-                    key,
-                    vec![Table::cell_edit(1, "Name".into(), "Second project".into())],
-                    None,
-                )
-            })
-            .unwrap();
+        drop(workspace.write_table(
+            &entry,
+            Write::Cells {
+                edits: vec![Table::cell_edit(1, "Name".into(), "Second project".into())],
+                revision: None,
+            },
+            cx,
+        ));
         (entry, source)
     });
     settle(cx);

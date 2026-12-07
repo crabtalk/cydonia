@@ -1,22 +1,31 @@
 use crate::model::host::Host;
 use artifact::table::{
     Home, Table as Record,
-    rows::{Edit, Page},
+    rows::{Edit, Page, Revision},
 };
 use bezel::gpui::{App, Context};
+use futures::channel::oneshot;
 use protocol::{
-    table::{Event, Sort},
+    table::{Answer, Event, Sort, Write},
     tables::Handler as _,
 };
 use serde_json::Value;
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    path::PathBuf,
+};
 
 pub const PAGE: i64 = 200;
 const COLUMN: &str = "Column";
 
+/// Where the answer to a queued write goes.
+pub type Reply = oneshot::Sender<Result<Answer, String>>;
+
 /// A table of a project as the window holds it: its record and the pages of
 /// it read so far. Pages not yet held are asked of the runtime and arrive
-/// later; each held page is asked again when the record is adopted.
+/// later; each held page is asked again when the record is adopted. The
+/// window's writes to it are asked one at a time, in the order they were
+/// queued.
 pub struct Table {
     pub record: Record,
     /// The project's path, as the runtime's `tables` calls name it.
@@ -27,6 +36,15 @@ pub struct Table {
     /// it was given.
     asked: BTreeMap<i64, u64>,
     next: u64,
+    /// The writes queued and not yet asked.
+    writes: VecDeque<(Write, Reply)>,
+    /// Whether a write is asked and not yet answered.
+    pub writing: bool,
+    /// The revision the window's last write left.
+    pub written: Option<Revision>,
+    /// The revisions the store stood at before the window's writes alone
+    /// moved it to `written`.
+    before: Vec<Revision>,
     pub error: Option<String>,
 }
 
@@ -39,6 +57,10 @@ impl Table {
             pages: BTreeMap::new(),
             asked: BTreeMap::new(),
             next: 0,
+            writes: VecDeque::new(),
+            writing: false,
+            written: None,
+            before: Vec::new(),
             error: None,
         }
     }
@@ -178,6 +200,48 @@ impl Table {
         for offset in self.held_offsets() {
             self.ask(offset, cx);
         }
+    }
+
+    /// Queue `write` behind the writes queued before it; whether it is to be
+    /// asked now.
+    pub fn queue(&mut self, write: Write, reply: Reply) -> bool {
+        self.writes.push_back((write, reply));
+        !self.writing
+    }
+
+    /// The next write queued, taken as asked. A revision it carries that the
+    /// window's writes alone moved the store from becomes the one they left.
+    pub fn next_write(&mut self) -> Option<(Write, Reply)> {
+        if self.writing {
+            return None;
+        }
+        let (mut write, reply) = self.writes.pop_front()?;
+        if let Some(revision) = write.revision_mut()
+            && self.moved(*revision)
+            && let Some(written) = self.written
+        {
+            *revision = written;
+        }
+        self.writing = true;
+        Some((write, reply))
+    }
+
+    /// Take what the write asked came to; `None` where it failed.
+    pub fn wrote(&mut self, answer: Option<&Answer>) {
+        self.writing = false;
+        if let Some(answer) = answer {
+            if self.written != Some(answer.from) {
+                self.before.clear();
+            }
+            self.before.push(answer.from);
+            self.written = Some(answer.to);
+        }
+    }
+
+    /// Whether the window's writes alone moved the store from `revision` to
+    /// [`Self::written`].
+    pub fn moved(&self, revision: Revision) -> bool {
+        self.before.contains(&revision)
     }
 
     /// The edit that writes `text` into a cell; empty text clears it.

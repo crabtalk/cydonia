@@ -91,7 +91,9 @@ impl Data {
         })
     }
 
-    pub(super) fn revision(&self) -> Result<Revision> {
+    /// The store's revision now. Every write committed to the store, from
+    /// any connection, changes it.
+    pub fn revision(&self) -> Result<Revision> {
         Ok(Revision {
             connection: self.identity,
             changes: self.writer.total_changes(),
@@ -130,9 +132,7 @@ impl Data {
         if let Some(revision) = revision
             && revision != self.revision()?
         {
-            bail!(
-                "table data changed while editing; copy your draft, press Escape, and reopen the cell to retry"
-            );
+            bail!("table data changed while editing; reopen the cell to retry");
         }
         for edit in edits {
             let changed = tx.execute(

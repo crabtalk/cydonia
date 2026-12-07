@@ -35,7 +35,7 @@ use bezel::{
     },
 };
 use markdown::{Link, Links as _};
-use protocol::{table::Sort, tables::Handler as _};
+use protocol::table::{Answer, Sort, Write};
 use serde_json::Value;
 use std::{cell::Cell as ValueCell, collections::BTreeSet, rc::Rc};
 
@@ -208,9 +208,7 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.commit(cx) {
-            return;
-        }
+        self.commit(cx);
         self.select_project(project, cx);
         let ix = self
             .workspace
@@ -230,9 +228,7 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.commit(cx) {
-            return;
-        }
+        self.commit(cx);
         let Some(member) = self.workspace.read(cx).table_member(project, ix) else {
             return;
         };
@@ -255,10 +251,10 @@ impl Cydonia {
 
     /// File every table view's open field. Called from [`Cydonia::commit`],
     /// so every way out of a pane goes through it.
-    pub(crate) fn commit_cell(&mut self, cx: &mut Context<Self>) -> bool {
-        self.table_views(cx)
-            .into_iter()
-            .all(|view| view.update(cx, |view, cx| view.commit_cell(cx)))
+    pub(crate) fn commit_cell(&mut self, cx: &mut Context<Self>) {
+        for view in self.table_views(cx) {
+            view.update(cx, |view, cx| view.commit_cell(cx));
+        }
     }
 
     // ── chrome ───────────────────────────────────────────────────
@@ -417,9 +413,6 @@ pub(crate) struct TableView {
     /// What the field is attached to, and the field itself.
     pub(crate) cell: Option<Cell>,
     revision: Option<Revision>,
-    /// The revision this pane's own edit was made over, until the page read
-    /// after it lands.
-    landing: Option<Revision>,
     original: Option<String>,
     pub(crate) cell_field: Entity<TextField>,
     menu: ContextMenu<Self, TableMenu>,
@@ -484,7 +477,6 @@ impl TableView {
             root,
             cell: None,
             revision: None,
-            landing: None,
             original: None,
             cell_field: field(cx),
             menu: ContextMenu::default(),
@@ -496,9 +488,7 @@ impl TableView {
     }
 
     fn show_page(&mut self, offset: i64, cx: &mut Context<Self>) {
-        if !self.commit_cell(cx) {
-            return;
-        }
+        self.commit_cell(cx);
         let offset = offset.max(0).min(self.source.read(cx).last_page());
         self.source
             .update(cx, |source, cx| source.load_page(offset, cx));
@@ -520,10 +510,9 @@ impl TableView {
     }
 
     fn sort_rows(&mut self, sort: Option<Sort>, cx: &mut Context<Self>) {
-        if self.commit_cell(cx) {
-            self.source.update(cx, |table, cx| table.set_sort(sort, cx));
-            self.show_page(0, cx);
-        }
+        self.commit_cell(cx);
+        self.source.update(cx, |table, cx| table.set_sort(sort, cx));
+        self.show_page(0, cx);
     }
 
     /// Point the field at `at`, filing whatever any pane had open first — so
@@ -531,12 +520,7 @@ impl TableView {
     fn edit_cell(&mut self, at: Cell, window: &mut Window, cx: &mut Context<Self>) {
         let (root, view) = (self.root.clone(), cx.entity());
         window.defer(cx, move |window, cx| {
-            if root
-                .update(cx, |root, cx| root.commit(cx))
-                .is_ok_and(|saved| !saved)
-            {
-                return;
-            }
+            let _ = root.update(cx, |root, cx| root.commit(cx));
             view.update(cx, |view, cx| {
                 if view.cell.is_none() {
                     view.start_edit(at, window, cx);
@@ -583,82 +567,117 @@ impl TableView {
         cx.notify();
     }
 
-    pub(crate) fn commit_cell(&mut self, cx: &mut Context<Self>) -> bool {
+    /// Queue what the field holds as a write, and let it go. Where the
+    /// write fails and no field is held by then, the field is held on its
+    /// cell again with the draft.
+    pub(crate) fn commit_cell(&mut self, cx: &mut Context<Self>) {
         let Some(at) = self.cell.clone() else {
-            return true;
+            return;
         };
         let text = self.cell_field.read(cx).content().to_string();
         if self.original.as_deref() == Some(&text) {
             self.drop_cell(cx);
-            return true;
+            return;
         }
         let text = match at {
             Cell::Value { .. } => text,
             _ => text.trim().to_owned(),
         };
-        let entry = self.table.clone();
-        let revision = self.revision;
-        let saved = self.workspace.update(cx, |workspace, cx| {
-            workspace.edit_table(&entry, cx, |runtime, project, key| match at {
-                Cell::Value { rowid, column } => runtime.write_cells(
-                    project,
-                    key,
-                    vec![Table::cell_edit(rowid, column, text)],
-                    revision,
-                ),
-                Cell::Head(column) if !text.is_empty() => runtime
-                    .write_column(project, key, column, None, Some(text))
-                    .map(|_| ()),
-                Cell::Option { column, previous } if !text.is_empty() => {
-                    runtime.write_option(project, key, column, previous, text)
-                }
-                _ => Ok(()),
-            })
-        });
-        if saved.is_ok() {
-            self.edited(cx);
-            self.drop_cell(cx);
+        let (original, draft, revision) = (self.original.clone(), text.clone(), self.revision);
+        let write = match at.clone() {
+            Cell::Value { rowid, column } => Write::Cells {
+                edits: vec![Table::cell_edit(rowid, column, text)],
+                revision,
+            },
+            Cell::Head(column) if !text.is_empty() => Write::Column {
+                column,
+                kind: None,
+                rename: Some(text),
+            },
+            Cell::Option { column, previous } if !text.is_empty() => Write::Option {
+                column,
+                previous,
+                name: text,
+            },
+            _ => {
+                self.drop_cell(cx);
+                return;
+            }
+        };
+        let written = self.written(write, cx);
+        self.drop_cell(cx);
+        cx.spawn(async move |this, cx| {
+            if written.await.is_err() {
+                let _ = this.update(cx, |this, cx| {
+                    this.reopen(at, original, draft, revision, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Hold the field on `at` again with `draft` in it, where no field is
+    /// held.
+    fn reopen(
+        &mut self,
+        at: Cell,
+        original: Option<String>,
+        draft: String,
+        revision: Option<Revision>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.cell.is_some() {
+            return;
         }
+        self.cell_field
+            .update(cx, |field, cx| field.set_content(draft, cx));
+        self.original = original;
+        self.revision = revision;
+        self.cell = Some(at);
         cx.notify();
-        saved.is_ok()
     }
 
-    /// Hold what this pane drew from the page on screen until the page read
-    /// after its own edit lands.
-    fn edited(&mut self, cx: &App) {
-        if self.landing.is_none() {
-            self.landing = self.page(cx).map(|page| page.revision);
-        }
+    /// Queue `write` on the table.
+    fn write(&mut self, write: Write, cx: &mut Context<Self>) {
+        drop(self.written(write, cx));
     }
 
-    /// Once the page on screen is read again after this pane's own edit,
-    /// move what was drawn from the revision the edit was made over onto
-    /// the one it left: the open cell, the paste's undo, and the selection
-    /// where its row stays in place.
+    /// Queue `write` on the table; the future resolves to its answer. The
+    /// paste's undo is let go.
+    fn written(
+        &mut self,
+        write: Write,
+        cx: &mut Context<Self>,
+    ) -> impl Future<Output = Result<Answer, String>> + use<> {
+        self.clipboard.undo = None;
+        let entry = self.table.clone();
+        self.workspace
+            .update(cx, |workspace, cx| workspace.write_table(&entry, write, cx))
+    }
+
+    /// Once the page on screen is read at the revision the window's last
+    /// write left, move what was drawn from a revision its writes alone
+    /// moved the store from onto it: the open cell, and the selection where
+    /// its row stays in place.
     fn land_edit(&mut self, cx: &App) {
-        let Some(from) = self.landing else { return };
         let table = self.source.read(cx);
         if table.reading(self.offset) {
             return;
         }
-        self.landing = None;
         let Some(page) = table.page(self.offset) else {
-            self.grid.range = None;
             return;
         };
         let to = page.revision;
-        if self.revision == Some(from) {
-            self.revision = Some(to);
+        if table.written != Some(to) {
+            return;
         }
-        if let Some(undo) = &mut self.clipboard.undo
-            && undo.revision.is_none()
-        {
-            undo.revision = Some(to);
+        if self.revision.is_some_and(|revision| table.moved(revision)) {
+            self.revision = Some(to);
         }
         let Some(range) = &mut self.grid.range else {
             return;
         };
-        if range.revision != from {
+        if !table.moved(range.revision) {
             return;
         }
         let kept = table.sort.is_none()
@@ -744,28 +763,20 @@ impl TableView {
         revision: Revision,
         cx: &mut Context<Self>,
     ) {
-        let entry = self.table.clone();
-        let saved = self.workspace.update(cx, |workspace, cx| {
-            workspace.edit_table(&entry, cx, |runtime, project, key| {
-                runtime.write_cells(
-                    project,
-                    key,
-                    vec![Table::cell_edit(
-                        rowid,
-                        column.to_owned(),
-                        option.to_owned(),
-                    )],
-                    Some(revision),
-                )
-            })
-        });
-        if saved.is_ok() {
-            self.edited(cx);
-        }
+        let write = Write::Cells {
+            edits: vec![Table::cell_edit(
+                rowid,
+                column.to_owned(),
+                option.to_owned(),
+            )],
+            revision: Some(revision),
+        };
+        self.write(write, cx);
     }
 
     fn commit_cell_action(&mut self, _: &CommitCell, window: &mut Window, cx: &mut Context<Self>) {
-        if self.commit_cell(cx) && self.grid.range.is_some() {
+        self.commit_cell(cx);
+        if self.grid.range.is_some() {
             window.focus(&self.grid.focus, cx);
         }
     }
@@ -779,53 +790,39 @@ impl TableView {
     }
 
     fn add_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.commit_cell(cx) {
-            return;
-        }
-        let entry = self.table.clone();
-        let rowid = self.workspace.update(cx, |workspace, cx| {
-            workspace.edit_table(&entry, cx, |runtime, project, key| {
-                runtime
-                    .add_rows(project, key, 1)
-                    .map(|ids| ids.first().copied().unwrap_or_default())
-            })
-        });
-        if rowid.is_ok() {
-            self.edited(cx);
-        }
-        if let Ok(rowid) = rowid
-            && let Some(column) = self
-                .source
-                .read(cx)
-                .record
-                .columns
-                .first()
-                .map(|column| column.name.clone())
-        {
-            self.show_page(self.source.read(cx).last_page(), cx);
-            self.horizontal.set_offset(gpui::point(px(0.), px(0.)));
-            self.vertical.scroll_to_bottom();
-            self.edit_cell(
-                Cell::Value {
-                    rowid,
-                    column: column.clone(),
-                },
-                window,
-                cx,
-            );
-        }
+        self.commit_cell(cx);
+        let added = self.written(Write::AddRows(1), cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(rowid) = added
+                .await
+                .ok()
+                .and_then(|answer| answer.rows.first().copied())
+            else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                let Some(column) = this
+                    .source
+                    .read(cx)
+                    .record
+                    .columns
+                    .first()
+                    .map(|column| column.name.clone())
+                else {
+                    return;
+                };
+                this.show_page(this.source.read(cx).last_page(), cx);
+                this.horizontal.set_offset(gpui::point(px(0.), px(0.)));
+                this.vertical.scroll_to_bottom();
+                this.edit_cell(Cell::Value { rowid, column }, window, cx);
+            });
+        })
+        .detach();
     }
 
     fn delete_row(&mut self, rowid: i64, cx: &mut Context<Self>) {
-        if !self.commit_cell(cx) {
-            return;
-        }
-        let entry = self.table.clone();
-        let _ = self.workspace.update(cx, |workspace, cx| {
-            workspace.edit_table(&entry, cx, |runtime, project, key| {
-                runtime.delete_rows(project, key, vec![rowid])
-            })
-        });
+        self.commit_cell(cx);
+        self.write(Write::DeleteRows(vec![rowid]), cx);
     }
 
     fn move_row(
@@ -834,64 +831,41 @@ impl TableView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.source.read(cx).sort.is_none() && self.commit_cell(cx) {
-            let entry = self.table.clone();
-            let _ = self.workspace.update(cx, |workspace, cx| {
-                workspace.edit_table(&entry, cx, |runtime, project, key| {
-                    runtime.move_row(
-                        project,
-                        key,
-                        event.item.id,
-                        event.after.as_ref().map(|row| row.id),
-                        event.before.as_ref().map(|row| row.id),
-                        event.item.revision,
-                    )
-                })
-            });
+        if self.source.read(cx).sort.is_none() {
+            self.commit_cell(cx);
+            let write = Write::MoveRow {
+                row: event.item.id,
+                after: event.after.as_ref().map(|row| row.id),
+                before: event.before.as_ref().map(|row| row.id),
+                revision: event.item.revision,
+            };
+            self.write(write, cx);
         }
     }
 
     fn add_column(&mut self, cx: &mut Context<Self>) {
-        if !self.commit_cell(cx) {
-            return;
-        }
-        let entry = self.table.clone();
-        let column = self.source.read(cx).fresh_column();
-        let _ = self.workspace.update(cx, |workspace, cx| {
-            workspace.edit_table(&entry, cx, |runtime, project, key| {
-                runtime
-                    .write_column(project, key, column, Some(ColType::Text), None)
-                    .map(|_| ())
-            })
-        });
+        self.commit_cell(cx);
+        let write = Write::Column {
+            column: self.source.read(cx).fresh_column(),
+            kind: Some(ColType::Text),
+            rename: None,
+        };
+        self.write(write, cx);
     }
 
     fn retype_column(&mut self, column: &str, kind: ColType, cx: &mut Context<Self>) {
-        if !self.commit_cell(cx) {
-            return;
-        }
-        let entry = self.table.clone();
-        let _ = self.workspace.update(cx, |workspace, cx| {
-            workspace.edit_table(&entry, cx, |runtime, project, key| {
-                runtime
-                    .write_column(project, key, column.to_owned(), Some(kind), None)
-                    .map(|_| ())
-            })
-        });
+        self.commit_cell(cx);
+        let write = Write::Column {
+            column: column.to_owned(),
+            kind: Some(kind),
+            rename: None,
+        };
+        self.write(write, cx);
     }
 
     fn delete_column(&mut self, column: &str, cx: &mut Context<Self>) {
-        if !self.commit_cell(cx) {
-            return;
-        }
-        let entry = self.table.clone();
-        let _ = self.workspace.update(cx, |workspace, cx| {
-            workspace.edit_table(&entry, cx, |runtime, project, key| {
-                runtime
-                    .delete_column(project, key, column.to_owned())
-                    .map(|_| ())
-            })
-        });
+        self.commit_cell(cx);
+        self.write(Write::DeleteColumn(column.to_owned()), cx);
     }
 
     /// The field, wired so a click anywhere else files it.
@@ -913,26 +887,22 @@ impl TableView {
             return;
         };
         if resize.current != resize.width {
-            let entry = self.table.clone();
-            let width = f32::from(resize.current).round() as u32;
-            let _ = self.workspace.update(cx, |workspace, cx| {
-                workspace.edit_table(&entry, cx, |runtime, project, key| {
-                    runtime.set_column_width(project, key, resize.column.clone(), width)
-                })
-            });
+            let write = Write::ColumnWidth {
+                column: resize.column,
+                width: f32::from(resize.current).round() as u32,
+            };
+            self.write(write, cx);
         }
         cx.notify();
     }
 
     fn set_column_format(&mut self, column: &str, format: ColumnFormat, cx: &mut Context<Self>) {
-        if self.commit_cell(cx) {
-            let entry = self.table.clone();
-            let _ = self.workspace.update(cx, |workspace, cx| {
-                workspace.edit_table(&entry, cx, |runtime, project, key| {
-                    runtime.set_column_format(project, key, column.to_owned(), format)
-                })
-            });
-        }
+        self.commit_cell(cx);
+        let write = Write::ColumnFormat {
+            column: column.to_owned(),
+            format,
+        };
+        self.write(write, cx);
     }
 
     fn move_column(
@@ -941,20 +911,13 @@ impl TableView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.commit_cell(cx) {
-            let entry = self.table.clone();
-            let _ = self.workspace.update(cx, |workspace, cx| {
-                workspace.edit_table(&entry, cx, |runtime, project, key| {
-                    runtime.move_column(
-                        project,
-                        key,
-                        event.item.clone(),
-                        event.after.clone(),
-                        event.before.clone(),
-                    )
-                })
-            });
-        }
+        self.commit_cell(cx);
+        let write = Write::MoveColumn {
+            column: event.item.clone(),
+            after: event.after.clone(),
+            before: event.before.clone(),
+        };
+        self.write(write, cx);
     }
 
     /// One heading: the column's name, and the menu that changes what it is.
@@ -1315,9 +1278,7 @@ impl TableView {
                 )
             })
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                if !this.commit_cell(cx) {
-                    return;
-                }
+                this.commit_cell(cx);
                 let extend = event.modifiers().shift;
                 this.select_cell(address.clone(), extend, window, cx);
                 if !extend && (event.click_count() > 1 || select) {
@@ -1335,9 +1296,8 @@ impl TableView {
                 grid::GridDrag(cx.entity().entity_id()),
                 move |_, _, window, cx| {
                     view.update(cx, |this, cx| {
-                        if this.commit_cell(cx) {
-                            this.select_cell(dragging.clone(), false, window, cx);
-                        }
+                        this.commit_cell(cx);
+                        this.select_cell(dragging.clone(), false, window, cx);
                     })
                     .ok();
                     cx.new(|_| Empty)

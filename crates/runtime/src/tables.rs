@@ -1,6 +1,7 @@
 //! The tables of the projects the runtime serves and of the apps: one store
 //! per [`Home`], opened on first use, and the tables thread, which reads the pages asked
-//! for with `read_page`, writes exports and answers the MCP tools' reads.
+//! for with `read_page`, makes the writes asked for with `write_table`, writes
+//! exports and answers the MCP tools' reads.
 //!
 //! Each write puts its [`Event`] in the outbox. What the tables thread
 //! answers waits for [`Runtime::poll`], and [`Runtime::waker`] is notified
@@ -14,7 +15,7 @@ use artifact::table::{
 };
 use mcp::rail::TableCall;
 use protocol::{
-    table::{Event, Listing, Sort},
+    table::{Answer, Event, Listing, Sort, Write},
     tables::{self, Handler},
 };
 use serde_json::{Map, Value};
@@ -31,9 +32,77 @@ const NO_DATABASE: &str = "there is no table database here";
 #[derive(Clone)]
 pub(crate) struct Store(Arc<Mutex<Data>>);
 
+/// What a [`Write`] made: the table as it stands after, the store's revision
+/// just before and just after, and the rows it added.
+struct Made {
+    table: Table,
+    from: Revision,
+    to: Revision,
+    rows: Vec<i64>,
+}
+
 impl Store {
     fn lock(&self) -> MutexGuard<'_, Data> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Make `write` on table `table` by its key, and mark the table written.
+    fn write(&self, table: &str, write: Write) -> Result<Made, String> {
+        let failed = |error: anyhow::Error| error.to_string();
+        let mut data = self.lock();
+        let from = data.revision().map_err(failed)?;
+        let key = data.resolve(table).map_err(failed)?;
+        let rows = match write {
+            Write::Cells { edits, revision } => data
+                .write_cells_at(&key, &edits, revision)
+                .map(|()| Vec::new()),
+            Write::AddRows(count) => data.add_rows(&key, count),
+            Write::DeleteRows(rowids) => data.delete_rows(&key, &rowids).map(|()| Vec::new()),
+            Write::MoveRow {
+                row,
+                after,
+                before,
+                revision,
+            } => data
+                .move_row(&key, row, after, before, revision)
+                .map(|()| Vec::new()),
+            Write::Column {
+                column,
+                kind,
+                rename,
+            } => data
+                .write_column(&key, &column, kind, rename.as_deref())
+                .map(|_| Vec::new()),
+            Write::DeleteColumn(column) => data.drop_column(&key, &column).map(|_| Vec::new()),
+            Write::Option {
+                column,
+                previous,
+                name,
+            } => data
+                .write_option(&key, &column, previous.as_deref(), &name)
+                .map(|()| Vec::new()),
+            Write::ColumnWidth { column, width } => data
+                .set_column_width(&key, &column, width)
+                .map(|()| Vec::new()),
+            Write::ColumnFormat { column, format } => data
+                .set_column_format(&key, &column, format)
+                .map(|()| Vec::new()),
+            Write::MoveColumn {
+                column,
+                after,
+                before,
+            } => data
+                .move_column(&key, &column, after.as_deref(), before.as_deref())
+                .map(|()| Vec::new()),
+        }
+        .map_err(failed)?;
+        data.touch(&key).map_err(failed)?;
+        Ok(Made {
+            table: data.table(&key).map_err(failed)?,
+            to: data.revision().map_err(failed)?,
+            from,
+            rows,
+        })
     }
 
     fn page(
@@ -145,10 +214,26 @@ impl Runtime {
         let record = data.table(&key);
         drop(data);
         if let Ok(table) = record {
-            self.outbox.tables.push(Event::Written { home, table });
+            self.outbox.tables.push(Event::Written {
+                home,
+                table,
+                answer: None,
+            });
         }
         touched.map_err(|error| error.to_string())?;
         Ok(value)
+    }
+
+    /// Make `write` on table `table` now, and say so.
+    fn write_now(&mut self, home: Home, table: &str, write: Write) -> Result<Made, String> {
+        let home = self.table_home(home);
+        let made = self.existing_store(&home)?.write(table, write)?;
+        self.outbox.tables.push(Event::Written {
+            home,
+            table: made.table.clone(),
+            answer: None,
+        });
+        Ok(made)
     }
 
     /// Answer a table call of the MCP tools: reads on the tables thread,
@@ -229,6 +314,7 @@ impl Handler for Runtime {
         self.outbox.tables.push(Event::Written {
             home,
             table: table.clone(),
+            answer: None,
         });
         Ok(table)
     }
@@ -303,9 +389,8 @@ impl Handler for Runtime {
         edits: Vec<Edit>,
         revision: Option<Revision>,
     ) -> Result<(), String> {
-        self.edit_table(home, &table, |data, key| {
-            data.write_cells_at(key, &edits, revision)
-        })
+        self.write_now(home, &table, Write::Cells { edits, revision })
+            .map(|_| ())
     }
 
     fn insert_rows(
@@ -318,11 +403,13 @@ impl Handler for Runtime {
     }
 
     fn add_rows(&mut self, home: Home, table: String, count: i64) -> Result<Vec<i64>, String> {
-        self.edit_table(home, &table, |data, key| data.add_rows(key, count))
+        self.write_now(home, &table, Write::AddRows(count))
+            .map(|made| made.rows)
     }
 
     fn delete_rows(&mut self, home: Home, table: String, rowids: Vec<i64>) -> Result<(), String> {
-        self.edit_table(home, &table, |data, key| data.delete_rows(key, &rowids))
+        self.write_now(home, &table, Write::DeleteRows(rowids))
+            .map(|_| ())
     }
 
     fn move_row(
@@ -334,9 +421,13 @@ impl Handler for Runtime {
         before: Option<i64>,
         revision: Revision,
     ) -> Result<(), String> {
-        self.edit_table(home, &table, |data, key| {
-            data.move_row(key, row, after, before, revision)
-        })
+        let write = Write::MoveRow {
+            row,
+            after,
+            before,
+            revision,
+        };
+        self.write_now(home, &table, write).map(|_| ())
     }
 
     fn write_column(
@@ -347,9 +438,13 @@ impl Handler for Runtime {
         kind: Option<ColType>,
         rename: Option<String>,
     ) -> Result<Vec<Column>, String> {
-        self.edit_table(home, &table, |data, key| {
-            data.write_column(key, &column, kind, rename.as_deref())
-        })
+        let write = Write::Column {
+            column,
+            kind,
+            rename,
+        };
+        self.write_now(home, &table, write)
+            .map(|made| made.table.columns)
     }
 
     fn delete_where(
@@ -370,7 +465,8 @@ impl Handler for Runtime {
         table: String,
         column: String,
     ) -> Result<Vec<Column>, String> {
-        self.edit_table(home, &table, |data, key| data.drop_column(key, &column))
+        self.write_now(home, &table, Write::DeleteColumn(column))
+            .map(|made| made.table.columns)
     }
 
     fn write_option(
@@ -381,9 +477,12 @@ impl Handler for Runtime {
         previous: Option<String>,
         name: String,
     ) -> Result<(), String> {
-        self.edit_table(home, &table, |data, key| {
-            data.write_option(key, &column, previous.as_deref(), &name)
-        })
+        let write = Write::Option {
+            column,
+            previous,
+            name,
+        };
+        self.write_now(home, &table, write).map(|_| ())
     }
 
     fn set_column_width(
@@ -393,9 +492,8 @@ impl Handler for Runtime {
         column: String,
         width: u32,
     ) -> Result<(), String> {
-        self.edit_table(home, &table, |data, key| {
-            data.set_column_width(key, &column, width)
-        })
+        self.write_now(home, &table, Write::ColumnWidth { column, width })
+            .map(|_| ())
     }
 
     fn set_column_format(
@@ -405,9 +503,8 @@ impl Handler for Runtime {
         column: String,
         format: ColumnFormat,
     ) -> Result<(), String> {
-        self.edit_table(home, &table, |data, key| {
-            data.set_column_format(key, &column, format)
-        })
+        self.write_now(home, &table, Write::ColumnFormat { column, format })
+            .map(|_| ())
     }
 
     fn move_column(
@@ -418,9 +515,37 @@ impl Handler for Runtime {
         after: Option<String>,
         before: Option<String>,
     ) -> Result<(), String> {
-        self.edit_table(home, &table, |data, key| {
-            data.move_column(key, &column, after.as_deref(), before.as_deref())
-        })
+        let write = Write::MoveColumn {
+            column,
+            after,
+            before,
+        };
+        self.write_now(home, &table, write).map(|_| ())
+    }
+
+    fn write_table(&mut self, home: Home, table: String, write: Write, ticket: u64) {
+        let home = self.table_home(home);
+        let store = self.existing_store(&home);
+        self.on_tables_thread(
+            move || match store.and_then(|store| store.write(&table, write)) {
+                Ok(made) => Event::Written {
+                    home,
+                    table: made.table,
+                    answer: Some(Answer {
+                        ticket,
+                        from: made.from,
+                        to: made.to,
+                        rows: made.rows,
+                    }),
+                },
+                Err(error) => Event::Refused {
+                    home,
+                    table,
+                    ticket,
+                    error,
+                },
+            },
+        );
     }
 
     fn export_table(&mut self, home: Home, table: String, sort: Option<Sort>, to: PathBuf) {

@@ -453,9 +453,7 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.commit(cx) {
-            return;
-        }
+        self.commit(cx);
         self.select_project(project, cx);
         let ix = self
             .workspace
@@ -479,9 +477,7 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.commit(cx) {
-            return;
-        }
+        self.commit(cx);
         let Some(member) = self.workspace.read(cx).article_member(project, ix) else {
             return;
         };

@@ -227,11 +227,18 @@ Rules:
   directory), every edit and their exports. A `model::table::Table`
   holds a record and the pages read so far. Every page the window reads, the
   clipboard's included, is a `read_page` asked with `Host::ask` and answered
-  by a `Paged` event from the runtime's tables thread. An edit goes through
-  `Workspace::edit_table`; the `Written` it makes asks again for each page
-  held, and the table view carries what it drew from the revision before the
-  edit onto the page read after it. The `Workspace` applies the tables' other
-  events with the projects' (`Workspace::run_projects`). The MCP table tools
+  by a `Paged` event from the runtime's tables thread. The table view's edits
+  are `table::Write`s queued on the `Table` by `Workspace::write_table` and
+  asked one at a time with `write_table`, made on the tables thread and
+  answered by their `Written` (or `Refused`), which carries the revisions the
+  write moved the store between. A queued write drawn from a revision the
+  window's own writes alone moved the store from is made at the one they
+  left; any other writer between them refuses it. The `Written` asks again
+  for each page held, and the view carries what it drew from those
+  revisions onto the page read at the last one. Renaming and archiving a
+  table are made on the window's thread through `Workspace::edit_table`. The
+  `Workspace` applies the tables' other events with the projects'
+  (`Workspace::run_projects`). The MCP table tools
   ask the runtime through the rail, and their reads run on the tables thread.
   An app's calls on its tables are answered on the window's thread by
   `model::apps::tables::TableCalls` on the runtime, through `Host::run`.

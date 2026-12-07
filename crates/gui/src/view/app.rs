@@ -57,9 +57,7 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.commit(cx) {
-            return;
-        }
+        self.commit(cx);
         self.enter_member(Member::app(id), opening, window, cx);
         cx.notify();
     }
@@ -81,9 +79,7 @@ impl Cydonia {
         if !self.workspace.read(cx).settings.developer_mode {
             return;
         }
-        if !self.commit(cx) {
-            return;
-        }
+        self.commit(cx);
         self.close_menu(cx);
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: false,

@@ -30,7 +30,7 @@ use window::{Act, Artboard, Page, Shown};
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 13;
+pub const VERSION: u32 = 14;
 
 pub mod agent;
 pub mod board;
@@ -154,9 +154,9 @@ cupola::service! {
     /// The tables of a machine's projects and of its apps: their stores,
     /// their pages, every edit to them and their exports. A store is named
     /// by its [`Home`]; a table by its key, its display name or, in a
-    /// project, its reference (`#12`). Every write answers after it is
-    /// committed and puts [`table::Event::Written`] in the outbox, or
-    /// [`table::Event::Removed`] for `remove_table`. A home with no table
+    /// project, its reference (`#12`). Every write but `write_table` answers
+    /// after it is committed and puts [`table::Event::Written`] in the
+    /// outbox, or [`table::Event::Removed`] for `remove_table`. A home with no table
     /// database lists no tables and refuses every other call but
     /// `create_table`, which makes the database. The snapshot lists the open
     /// projects' tables alone.
@@ -269,6 +269,10 @@ cupola::service! {
             after: Option<String>,
             before: Option<String>
         ) -> Result<(), String>;
+        /// Make `write` on the tables thread, after every read and write asked
+        /// before it. Answered later with [`table::Event::Written`] carrying
+        /// `ticket` in its answer, or [`table::Event::Refused`].
+        fn write_table(home: Home, table: String, write: table::Write, ticket: u64);
         /// Write the table as an `.xlsx` at `to`, ordered on `sort`.
         /// Answered later with [`table::Event::Exported`].
         fn export_table(home: Home, table: String, sort: Option<Sort>, to: PathBuf);

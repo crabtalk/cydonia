@@ -10,7 +10,7 @@ use bezel::{
 use protocol::tables::Handler as _;
 
 #[gpui::test]
-fn failed_table_edits_keep_the_draft_and_failed_archives_keep_the_tab(
+fn failed_table_edits_reopen_the_draft_and_failed_archives_keep_the_tab(
     cx: &mut gpui::TestAppContext,
 ) {
     let path = std::env::temp_dir().join(format!("cydonia-table-editing-{}", uuid::Uuid::new_v4()));
@@ -51,9 +51,15 @@ fn failed_table_edits_keep_the_draft_and_failed_archives_keep_the_tab(
             .cells[0]
             .clone()
     };
+    let settle = |cx: &mut gpui::TestAppContext| {
+        for _ in 0..3 {
+            cx.update(|cx| cx.global::<Host>().runtime.settle_tables());
+            cx.run_until_parked();
+        }
+    };
     let connection = rusqlite::Connection::open(path.join(".cydonia/data.db")).unwrap();
     connection.execute_batch("CREATE TRIGGER reject_edit BEFORE UPDATE ON tasks BEGIN SELECT RAISE(ABORT, 'edit refused'); END;").unwrap();
-    window
+    let (member, entry, source, view) = window
         .update(cx, |root, window, cx| {
             let member = root.workspace.update(cx, |workspace, cx| {
                 workspace.open_project(path.clone(), cx);
@@ -78,7 +84,16 @@ fn failed_table_edits_keep_the_draft_and_failed_archives_keep_the_tab(
                 });
                 view.cell_field
                     .update(cx, |field, cx| field.set_content("Keep this draft", cx));
-                assert!(!view.commit_cell(cx));
+                view.commit_cell(cx);
+                assert!(view.cell.is_none());
+            });
+            (member, entry, source, view)
+        })
+        .unwrap();
+    settle(cx);
+    window
+        .update(cx, |_, _, cx| {
+            view.update(cx, |view, cx| {
                 assert!(view.cell.is_some());
                 assert_eq!(view.cell_field.read(cx).content(), "Keep this draft");
                 assert!(
@@ -89,30 +104,18 @@ fn failed_table_edits_keep_the_draft_and_failed_archives_keep_the_tab(
                         .unwrap()
                         .contains("edit refused")
                 );
-            });
-            root.close_project(0, cx);
-            root.sync_leaves(window, cx);
-            assert_eq!(root.workspace.read(cx).projects.len(), 1);
-            assert!(root.table_view_of(Some(&member), cx).is_some());
-            assert!(view.read(cx).cell.is_some());
-            root.close_pane(&member, window, cx);
-            assert!(root.table_view_of(Some(&member), cx).is_some());
-            assert!(view.read(cx).cell.is_some());
-            let row = Row::Entry {
-                project: entry.project,
-                showing: crate::model::workspace::Showing::Table(key.clone()),
-            };
-            root.archive_entry(&row, true, window, cx);
-            assert!(!source.read(cx).record.archived);
-            assert!(view.read(cx).cell.is_some());
-            view.update(cx, |view, cx| {
                 connection
                     .execute_batch("DROP TRIGGER reject_edit")
                     .unwrap();
-                assert!(view.commit_cell(cx));
-                assert!(view.cell.is_none());
+                view.commit_cell(cx);
             });
+        })
+        .unwrap();
+    settle(cx);
+    window
+        .update(cx, |root, _, cx| {
             assert_eq!(first(cx), "Keep this draft");
+            assert!(view.read(cx).cell.is_none());
             view.update(cx, |view, cx| {
                 view.cell = Some(Cell::Value {
                     rowid: 1,
@@ -129,9 +132,18 @@ fn failed_table_edits_keep_the_draft_and_failed_archives_keep_the_tab(
             });
             view.update(cx, |view, cx| {
                 assert!(view.cell.is_some());
-                assert!(view.commit_cell(cx));
+                view.commit_cell(cx);
             });
+        })
+        .unwrap();
+    settle(cx);
+    window
+        .update(cx, |root, window, cx| {
             assert_eq!(first(cx), "After schema change");
+            let row = Row::Entry {
+                project: entry.project,
+                showing: crate::model::workspace::Showing::Table(key.clone()),
+            };
             connection.execute_batch("CREATE TRIGGER reject_archive BEFORE UPDATE ON _tables WHEN NEW.archived = 1 BEGIN SELECT RAISE(ABORT, 'archive refused'); END;").unwrap();
             root.archive_entry(&row, true, window, cx);
             assert!(!source.read(cx).record.archived);

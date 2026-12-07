@@ -436,9 +436,7 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.commit(cx) {
-            return;
-        }
+        self.commit(cx);
         let located = entry.located(self.workspace.read(cx));
         let landing_project = match (entry, located) {
             (
@@ -613,19 +611,12 @@ impl Cydonia {
                 kind: Kind::Table,
                 id: key.clone(),
             };
-            if archived
-                && !self.table_views(cx).into_iter().all(|view| {
-                    view.read(cx).table != table || view.update(cx, |view, cx| view.commit_cell(cx))
-                })
-            {
-                let error = self
-                    .workspace
-                    .read(cx)
-                    .table_entity(&table)
-                    .and_then(|source| source.read(cx).error.clone())
-                    .unwrap_or_else(|| "The table has unsaved changes.".into());
-                self.show_error("Cannot archive table".into(), error, window, cx);
-                return;
+            if archived {
+                for view in self.table_views(cx) {
+                    if view.read(cx).table == table {
+                        view.update(cx, |view, cx| view.commit_cell(cx));
+                    }
+                }
             }
             if let Err(error) = self.workspace.update(cx, |workspace, cx| {
                 workspace.archive_table(&table, archived, cx)

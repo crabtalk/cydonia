@@ -7,7 +7,11 @@ use mcp::{
     tool::{Answer, Outcome, Trouble},
     tools,
 };
-use protocol::{projects::Handler as _, table::Event, tables::Handler as _};
+use protocol::{
+    projects::Handler as _,
+    table::{Event, Write},
+    tables::Handler as _,
+};
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -146,7 +150,7 @@ fn an_edit_is_applied_and_its_table_emitted_as_written() {
     let events = runtime.take().tables;
     assert!(matches!(
         &events[..],
-        [Event::Written { home, table }]
+        [Event::Written { home, table, answer: None }]
             if *home == scratch.home() && table.key == key && table.rows == 1
     ));
     let page = runtime.page(scratch.home(), key, None, 0, 10).unwrap();
@@ -182,6 +186,54 @@ fn a_page_asked_for_arrives_with_its_ticket_once_polled() {
     };
     assert_eq!((page.total, page.offset, page.rows.len()), (5, 2, 2));
     assert_eq!(page.key, key);
+}
+
+#[test]
+fn writes_asked_are_answered_in_order_with_the_revisions_they_moved_between() {
+    let scratch = Scratch::new("asked");
+    let mut runtime = Runtime::load();
+    let key = tasks(&mut runtime, scratch.home(), 1);
+    let project = scratch.home();
+    let drawn = runtime
+        .page(project.clone(), key.clone(), None, 0, 10)
+        .unwrap()
+        .revision;
+    let cell = |value: &str, revision| Write::Cells {
+        edits: vec![Edit {
+            rowid: 1,
+            column: "Name".into(),
+            value: json!(value),
+        }],
+        revision: Some(revision),
+    };
+    runtime.write_table(project.clone(), key.clone(), Write::AddRows(1), 1);
+    runtime.write_table(project.clone(), key.clone(), cell("Stale", drawn), 2);
+    runtime.settle_tables();
+    assert!(runtime.take().tables.is_empty());
+    runtime.poll();
+    let events = runtime.take().tables;
+    let [
+        Event::Written {
+            table,
+            answer: Some(added),
+            ..
+        },
+        Event::Refused { ticket: 2, .. },
+    ] = &events[..]
+    else {
+        panic!("not answered in order: {events:?}");
+    };
+    assert_eq!((added.ticket, added.from, added.rows.len()), (1, drawn, 1));
+    assert_eq!(table.rows, 2);
+    runtime.write_table(project.clone(), key.clone(), cell("Kept", added.to), 3);
+    runtime.settle_tables();
+    runtime.poll();
+    assert!(matches!(
+        &runtime.take().tables[..],
+        [Event::Written { answer: Some(answer), .. }] if answer.ticket == 3 && answer.from == added.to
+    ));
+    let page = runtime.page(project, key, None, 0, 10).unwrap();
+    assert_eq!(page.rows[0].cells[0], json!("Kept"));
 }
 
 #[test]
@@ -248,7 +300,7 @@ fn an_app_home_holds_its_own_tables() {
     let events = runtime.take().tables;
     assert_eq!(events.len(), 2);
     assert!(events.iter().all(
-        |event| matches!(event, Event::Written { home: written, table } if *written == home && table.number.is_none())
+        |event| matches!(event, Event::Written { home: written, table, .. } if *written == home && table.number.is_none())
     ));
     let page = runtime.page(home, key, None, 0, 10).unwrap();
     assert_eq!(page.rows.len(), 1);

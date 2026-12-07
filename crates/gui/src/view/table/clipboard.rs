@@ -7,18 +7,22 @@ use bezel::{
     gpui::{App, ClipboardItem, Context, Window},
     ui::input,
 };
-use protocol::tables::Handler as _;
+use protocol::table::Write;
 use serde_json::{Number, Value};
 
 #[derive(Default)]
 pub(super) struct Clipboard {
     pub(super) error: Option<String>,
     pub(super) undo: Option<PasteUndo>,
+    /// The number the last paste was given.
+    pastes: u64,
 }
 
 pub(super) struct PasteUndo {
-    /// The revision the paste left, once the page read after it lands.
-    pub(super) revision: Option<Revision>,
+    /// The number of the paste it undoes.
+    paste: u64,
+    /// The revision the paste left, once it is answered.
+    revision: Option<Revision>,
     edits: Vec<Edit>,
 }
 
@@ -209,11 +213,7 @@ impl TableView {
         if edits.is_empty() {
             return Ok(());
         }
-        self.write_clipboard_batch(&edits, targets.revision, cx)?;
-        self.clipboard.undo = Some(PasteUndo {
-            revision: None,
-            edits: undo,
-        });
+        self.write_clipboard_batch(edits, targets.revision, Some(undo), cx);
         Ok(())
     }
 
@@ -230,11 +230,12 @@ impl TableView {
         let Some(PasteUndo {
             revision: Some(revision),
             edits,
+            ..
         }) = self.clipboard.undo.take_if(|undo| undo.revision.is_some())
         else {
             return;
         };
-        self.clipboard.error = self.write_clipboard_batch(&edits, revision, cx).err();
+        self.write_clipboard_batch(edits, revision, None, cx);
         cx.notify();
     }
 
@@ -258,20 +259,46 @@ impl TableView {
         })
     }
 
+    /// Queue `edits` drawn from `revision`; a failure is the clipboard's.
+    /// `undo`, where given, is held as the paste's undo once it is answered.
     fn write_clipboard_batch(
         &mut self,
-        edits: &[Edit],
+        edits: Vec<Edit>,
         revision: Revision,
+        undo: Option<Vec<Edit>>,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        let entry = self.table.clone();
-        self.workspace.update(cx, |workspace, cx| {
-            workspace.edit_table(&entry, cx, |runtime, project, key| {
-                runtime.write_cells(project, key, edits.to_vec(), Some(revision))
-            })
-        })?;
-        self.edited(cx);
-        Ok(())
+    ) {
+        let written = self.written(
+            Write::Cells {
+                edits,
+                revision: Some(revision),
+            },
+            cx,
+        );
+        self.clipboard.pastes += 1;
+        let paste = self.clipboard.pastes;
+        self.clipboard.undo = undo.map(|edits| PasteUndo {
+            paste,
+            revision: None,
+            edits,
+        });
+        cx.spawn(async move |this, cx| {
+            let written = written.await;
+            let _ = this.update(cx, |this, cx| {
+                match written {
+                    Ok(answer) => {
+                        if let Some(undo) = &mut this.clipboard.undo
+                            && undo.paste == paste
+                        {
+                            undo.revision = Some(answer.to);
+                        }
+                    }
+                    Err(error) => this.clipboard.error = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }
 

@@ -102,9 +102,7 @@ impl Cydonia {
         if !self.workspace.read(cx).settings.features.sessions {
             return;
         }
-        if !self.commit(cx) {
-            return;
-        }
+        self.commit(cx);
         self.close_menu(cx);
         let workspace = self.workspace.clone();
         let root = cx.entity().downgrade();

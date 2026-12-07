@@ -50,9 +50,7 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.commit(cx) {
-            return;
-        }
+        self.commit(cx);
         self.close_menu(cx);
         let root = cx.entity().downgrade();
         self.toggle_modal(window, cx, |_, cx| InstallApp::new(root, cx));

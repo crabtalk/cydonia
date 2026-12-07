@@ -252,7 +252,7 @@ fn dragging_a_header_resizes_its_cells_without_starting_an_edit(cx: &mut TestApp
             view.cell = Some(Cell::Head("Field 0".into()));
             view.cell_field
                 .update(cx, |field, cx| field.set_content("Renamed", cx));
-            assert!(view.commit_cell(cx));
+            view.commit_cell(cx);
         })
     });
     cx.simulate_resize(size(px(500.), px(400.)));
@@ -355,7 +355,7 @@ fn select_options_are_shared_and_rename_existing_choices(cx: &mut TestAppContext
             );
             view.cell_field
                 .update(cx, |field, cx| field.set_content("Ready", cx));
-            assert!(view.commit_cell(cx));
+            view.commit_cell(cx);
             view.start_edit(
                 Cell::Option {
                     column: "Field 0".into(),
@@ -366,7 +366,7 @@ fn select_options_are_shared_and_rename_existing_choices(cx: &mut TestAppContext
             );
             view.cell_field
                 .update(cx, |field, cx| field.set_content("Done", cx));
-            assert!(view.commit_cell(cx));
+            view.commit_cell(cx);
         });
     });
     settle(&mut cx);
@@ -660,11 +660,15 @@ fn a_reloaded_table_does_not_apply_a_draft_to_a_replacement_row(cx: &mut TestApp
         view.update(cx, |view, cx| {
             view.source
                 .update(cx, |source, cx| source.adopt(record, cx));
-            assert!(!view.commit_cell(cx));
-            assert!(view.cell.is_some());
-            assert_eq!(view.cell_field.read(cx).content(), "Draft");
-            assert!(view.source.read(cx).error.is_some());
+            view.commit_cell(cx);
         })
+    });
+    settle(&mut cx);
+    cx.update(|_, cx| {
+        let view = view.read(cx);
+        assert!(view.cell.is_some());
+        assert_eq!(view.cell_field.read(cx).content(), "Draft");
+        assert!(view.source.read(cx).error.is_some());
     });
     assert_eq!(directory.read(&mut cx, 10).rows[0].cells[0], "Replacement");
 }
@@ -791,7 +795,7 @@ fn unchanged_cells_preserve_spaces_empty_strings_nulls_and_storage_types(cx: &mu
                     window,
                     cx,
                 );
-                assert!(view.commit_cell(cx));
+                view.commit_cell(cx);
                 assert!(view.cell.is_none());
             })
         });
@@ -824,8 +828,22 @@ fn unchanged_cells_preserve_spaces_empty_strings_nulls_and_storage_types(cx: &mu
             );
             view.cell_field
                 .update(cx, |field, cx| field.set_content("  changed  ", cx));
-            assert!(view.commit_cell(cx));
+            view.commit_cell(cx);
+            view.start_edit(
+                Cell::Value {
+                    rowid: 2,
+                    column: "Field 0".into(),
+                },
+                window,
+                cx,
+            );
+            view.cell_field
+                .update(cx, |field, cx| field.set_content("queued", cx));
+            view.commit_cell(cx);
         })
     });
-    assert_eq!(directory.read(&mut cx, 10).rows[0].cells[0], "  changed  ");
+    settle(&mut cx);
+    let rows = directory.read(&mut cx, 10).rows;
+    assert_eq!(rows[0].cells[0], "  changed  ");
+    assert_eq!(rows[1].cells[0], "queued");
 }

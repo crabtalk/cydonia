@@ -164,9 +164,7 @@ impl TableView {
             cx.propagate();
             return;
         }
-        if !self.commit_cell(cx) {
-            return;
-        }
+        self.commit_cell(cx);
         if editing.is_some() {
             window.focus(&self.grid.focus, cx);
         }

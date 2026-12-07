@@ -2,7 +2,10 @@
 //! carries them, and the events that say one was written, removed, paged or
 //! exported.
 
-use artifact::table::{Home, Table, rows::Page};
+use artifact::table::{
+    ColType, ColumnFormat, Home, Table,
+    rows::{Edit, Page, Revision},
+};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -20,14 +23,97 @@ pub struct Listing {
     pub tables: Vec<Table>,
 }
 
+/// A write to one table, asked with `write_table`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Write {
+    /// Cells in one transaction. A `revision` other than the table's then
+    /// refuses the whole batch.
+    Cells {
+        edits: Vec<Edit>,
+        revision: Option<Revision>,
+    },
+    /// This many empty rows appended.
+    AddRows(i64),
+    DeleteRows(Vec<i64>),
+    /// `row` put after `after` or before `before`. A `revision` other than
+    /// the table's then refuses it.
+    MoveRow {
+        row: i64,
+        after: Option<i64>,
+        before: Option<i64>,
+        revision: Revision,
+    },
+    /// `column` added holding `kind`, or the column it names renamed or
+    /// retyped.
+    Column {
+        column: String,
+        kind: Option<ColType>,
+        rename: Option<String>,
+    },
+    DeleteColumn(String),
+    /// An option added to a select column, or `previous` renamed in it and
+    /// in every cell holding it.
+    Option {
+        column: String,
+        previous: Option<String>,
+        name: String,
+    },
+    ColumnWidth {
+        column: String,
+        width: u32,
+    },
+    ColumnFormat {
+        column: String,
+        format: ColumnFormat,
+    },
+    /// `column` put after `after` or before `before`.
+    MoveColumn {
+        column: String,
+        after: Option<String>,
+        before: Option<String>,
+    },
+}
+
+impl Write {
+    /// The revision the write is refused at any other than; `None` for a
+    /// write that carries none.
+    pub fn revision_mut(&mut self) -> Option<&mut Revision> {
+        match self {
+            Self::Cells { revision, .. } => revision.as_mut(),
+            Self::MoveRow { revision, .. } => Some(revision),
+            _ => None,
+        }
+    }
+}
+
+/// What a write asked with `write_table` answers once it is committed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Answer {
+    pub ticket: u64,
+    /// The store's revision just before the write, and just after it.
+    pub from: Revision,
+    pub to: Revision,
+    /// The rows it added, in order.
+    pub rows: Vec<i64>,
+}
+
 /// What a `tables` call changed, or what it asked for arriving.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Event {
     /// Table `table.key` of `home` was made or written; `table` is it as it
-    /// stands after.
+    /// stands after. `answer` is set where the write was asked with
+    /// `write_table`.
     Written {
         home: Home,
         table: Table,
+        answer: Option<Answer>,
+    },
+    /// The answer to `write_table` where the write failed.
+    Refused {
+        home: Home,
+        table: String,
+        ticket: u64,
+        error: String,
     },
     Removed {
         home: Home,
@@ -51,11 +137,15 @@ pub enum Event {
 }
 
 impl Event {
-    /// The ticket of the call it answers; `None` for every event but
-    /// [`Event::Paged`].
+    /// The ticket of the call it answers; `None` for an event no call
+    /// asked with a ticket.
     pub fn ticket(&self) -> Option<u64> {
         match self {
-            Self::Paged { ticket, .. } => Some(*ticket),
+            Self::Paged { ticket, .. } | Self::Refused { ticket, .. } => Some(*ticket),
+            Self::Written {
+                answer: Some(answer),
+                ..
+            } => Some(answer.ticket),
             _ => None,
         }
     }

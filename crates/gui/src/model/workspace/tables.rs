@@ -1,4 +1,5 @@
 use crate::model::{
+    host::Host,
     table::Table,
     workspace::{Entry, ExportFailed, Workspace},
 };
@@ -7,8 +8,9 @@ use artifact::{
     table::{ColType, Column, Home},
 };
 use bezel::gpui::{Context, Entity};
+use futures::channel::oneshot;
 use protocol::{
-    table::{Event, Sort},
+    table::{Answer, Event, Sort, Write},
     tables::Handler as _,
 };
 use runtime::Runtime;
@@ -98,37 +100,123 @@ impl Workspace {
         Some(&project.tables.get(project.table_ix(&entry.id)?)?.table)
     }
 
-    /// Run `edit` on the runtime with the table's home and key. Its error is
-    /// the table's; the pages held are asked again once it is written.
-    pub fn edit_table<T>(
+    /// Run `edit` on the runtime now, with the table's home and key, once the
+    /// write asked of the tables thread is made. Its error is the table's;
+    /// the pages held are asked again once it is written.
+    fn edit_table<T>(
         &mut self,
         entry: &Entry,
         cx: &mut Context<Self>,
         edit: impl FnOnce(&mut Runtime, Home, String) -> Result<T, String>,
     ) -> Result<T, String> {
-        let source = self
+        let table = self
             .table_entity(entry)
-            .cloned()
-            .ok_or("table is no longer open")?;
-        let (project, key) = {
-            let table = source.read(cx);
-            (
-                Home::Project(table.project.clone()),
-                table.record.key.clone(),
-            )
+            .ok_or("table is no longer open")?
+            .read(cx);
+        let (project, key, writing) = (
+            Home::Project(table.project.clone()),
+            table.record.key.clone(),
+            table.writing,
+        );
+        let result = self.run_projects(cx, |runtime| {
+            if writing {
+                runtime.settle_tables();
+            }
+            edit(runtime, project, key)
+        });
+        self.wrote(entry, &result, cx);
+        result
+    }
+
+    /// Queue `write` on table `entry`, asked of the runtime once the writes
+    /// queued before it are answered and made on its tables thread. Its
+    /// answer is applied as the runtime's other writes are, and the future
+    /// resolves to it; its error is also the table's.
+    pub fn write_table(
+        &mut self,
+        entry: &Entry,
+        write: Write,
+        cx: &mut Context<Self>,
+    ) -> impl Future<Output = Result<Answer, String>> + use<> {
+        let (reply, answer) = oneshot::channel();
+        match self.table_entity(entry).cloned() {
+            Some(source) => {
+                if source.update(cx, |table, _| table.queue(write, reply)) {
+                    self.ask_write(entry.clone(), source, cx);
+                }
+            }
+            None => {
+                let _ = reply.send(Err("table is no longer open".to_owned()));
+            }
+        }
+        async move {
+            answer
+                .await
+                .unwrap_or_else(|_| Err("the write was not answered".to_owned()))
+        }
+    }
+
+    /// Ask the runtime for the next write queued on `source`, the table
+    /// `entry` names.
+    fn ask_write(&mut self, entry: Entry, source: Entity<Table>, cx: &mut Context<Self>) {
+        let Some((write, reply)) = source.update(cx, |table, _| table.next_write()) else {
+            return;
         };
-        let result = self.run_projects(cx, |runtime| edit(runtime, project, key));
+        let table = source.read(cx);
+        let (home, key) = (
+            Home::Project(table.project.clone()),
+            table.record.key.clone(),
+        );
+        let answer = Host::ask(cx, move |runtime, ticket| {
+            runtime.write_table(home, key, write, ticket)
+        });
+        cx.spawn(async move |this, cx| {
+            let event = answer.await;
+            let _ = this.update(cx, |workspace, cx| {
+                let result = match event {
+                    Ok(Event::Written {
+                        home,
+                        table,
+                        answer: Some(answer),
+                    }) => {
+                        workspace.apply_table(
+                            Event::Written {
+                                home,
+                                table,
+                                answer: None,
+                            },
+                            cx,
+                        );
+                        Ok(answer)
+                    }
+                    Ok(Event::Refused { error, .. }) => Err(error),
+                    _ => Err("the write was not answered".to_owned()),
+                };
+                source.update(cx, |table, cx| {
+                    table.wrote(result.as_ref().ok());
+                    cx.notify();
+                });
+                workspace.wrote(&entry, &result, cx);
+                let _ = reply.send(result);
+                workspace.ask_write(entry, source, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Take what a write to table `entry` came to: its error is the table's.
+    fn wrote<T>(&mut self, entry: &Entry, result: &Result<T, String>, cx: &mut Context<Self>) {
         if result.is_ok() && self.preview.as_ref().and_then(|member| member.entry()) == Some(entry)
         {
             self.preview = None;
         }
-        let source = self.table_entity(entry).cloned().unwrap_or(source);
-        source.update(cx, |table, cx| {
-            table.error = result.as_ref().err().cloned();
-            cx.notify();
-        });
+        if let Some(source) = self.table_entity(entry) {
+            source.update(cx, |table, cx| {
+                table.error = result.as_ref().err().cloned();
+                cx.notify();
+            });
+        }
         cx.notify();
-        result
     }
 
     pub fn rename_table(
@@ -179,7 +267,7 @@ impl Workspace {
                     cx.notify();
                 }
             }
-            Event::Paged { .. } => {}
+            Event::Paged { .. } | Event::Refused { .. } => {}
             Event::Exported { result, .. } => {
                 if let Err(error) = result {
                     cx.emit(ExportFailed { error });
