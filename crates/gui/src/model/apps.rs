@@ -3,9 +3,12 @@
 //! holding one running instance of it through [`Runner`]. An app belongs to no
 //! project.
 
-use crate::data::{Data, Home, TableCalls as _};
+use crate::model::{apps::tables::TableCalls as _, host::Host};
 use anyhow::{Context as _, Result};
-use artifact::app::{Home as _, Installed};
+use artifact::{
+    app::{Home as _, Installed},
+    table::Home,
+};
 use bezel::gpui::{App, AppContext as _, Context, Entity, Task};
 use cargo::{Cargo, Stop};
 use std::{ops::Range, sync::Arc};
@@ -27,6 +30,7 @@ pub type Http = http::Ureq;
 
 pub mod cargo;
 pub mod oci;
+pub mod tables;
 
 mod http;
 mod wasmtime;
@@ -83,8 +87,6 @@ pub struct Program {
     /// its source rebuilds only an app that was.
     wanted: bool,
     building: Option<Building>,
-    /// The app's own tables, opened at its first call on them.
-    data: Option<Data>,
 }
 
 /// A build under way. Dropping it stops it.
@@ -121,7 +123,6 @@ impl Program {
             build: Build::Idle,
             wanted: false,
             building: None,
-            data: None,
         }
     }
 
@@ -223,22 +224,18 @@ impl Program {
 }
 
 impl Program {
-    /// Answer the app's call on its own tables.
-    pub fn table_call(&mut self, call: Call) -> Answer {
-        self.answer_table_call(call)
-            .unwrap_or_else(|error| Answer::Error(format!("{error:#}")))
-    }
-
-    fn answer_table_call(&mut self, call: Call) -> Result<Answer> {
-        let data = match &mut self.data {
-            Some(data) => data,
-            None => {
-                let manifest = self.manifest.as_ref().context("The app has no manifest")?;
-                let home = Home::App(manifest.home()?);
-                self.data.insert(Data::open(&home)?)
-            }
-        };
-        data.call(call)
+    /// Answer the app's call on its own tables, which the runtime holds.
+    pub fn table_call(program: &Entity<Self>, call: Call, cx: &mut App) -> Answer {
+        let home = program
+            .read(cx)
+            .manifest
+            .as_ref()
+            .context("The app has no manifest")
+            .and_then(|manifest| manifest.home());
+        match home {
+            Ok(dir) => Host::run(cx, |runtime| runtime.app_call(Home::App(dir), call)),
+            Err(error) => Answer::Error(format!("{error:#}")),
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 //! The tables handler, and the table tools the runtime answers.
 
-use artifact::table::{ColType, Column, rows::Edit};
+use artifact::table::{ColType, Column, Home, rows::Edit};
 use cydonia_runtime::Runtime;
 use mcp::{
     Server,
@@ -35,6 +35,10 @@ impl Scratch {
 
     fn path(&self) -> &Path {
         &self.0
+    }
+
+    fn home(&self) -> Home {
+        Home::Project(self.0.clone())
     }
 }
 
@@ -104,10 +108,10 @@ fn refused(outcome: Outcome) -> String {
 }
 
 /// A table `Tasks` with a text column `Name` and `rows` empty rows.
-fn tasks(runtime: &mut Runtime, project: &Path, rows: i64) -> String {
+fn tasks(runtime: &mut Runtime, home: Home, rows: i64) -> String {
     let key = runtime
         .create_table(
-            project.to_path_buf(),
+            home.clone(),
             "Tasks".into(),
             None,
             vec![Column {
@@ -117,9 +121,7 @@ fn tasks(runtime: &mut Runtime, project: &Path, rows: i64) -> String {
         )
         .unwrap()
         .key;
-    runtime
-        .add_rows(project.to_path_buf(), key.clone(), rows)
-        .unwrap();
+    runtime.add_rows(home, key.clone(), rows).unwrap();
     runtime.take();
     key
 }
@@ -128,10 +130,10 @@ fn tasks(runtime: &mut Runtime, project: &Path, rows: i64) -> String {
 fn an_edit_is_applied_and_its_table_emitted_as_written() {
     let scratch = Scratch::new("written");
     let mut runtime = Runtime::load();
-    let key = tasks(&mut runtime, scratch.path(), 1);
+    let key = tasks(&mut runtime, scratch.home(), 1);
     runtime
         .write_cells(
-            scratch.path().to_path_buf(),
+            scratch.home(),
             "Tasks".into(),
             vec![Edit {
                 rowid: 1,
@@ -144,12 +146,10 @@ fn an_edit_is_applied_and_its_table_emitted_as_written() {
     let events = runtime.take().tables;
     assert!(matches!(
         &events[..],
-        [Event::Written { project, table }]
-            if project == scratch.path() && table.key == key && table.rows == 1
+        [Event::Written { home, table }]
+            if *home == scratch.home() && table.key == key && table.rows == 1
     ));
-    let page = runtime
-        .page(scratch.path().to_path_buf(), key, None, 0, 10)
-        .unwrap();
+    let page = runtime.page(scratch.home(), key, None, 0, 10).unwrap();
     assert_eq!(page.rows[0].cells[0], json!("Draft"));
 }
 
@@ -157,16 +157,9 @@ fn an_edit_is_applied_and_its_table_emitted_as_written() {
 fn a_page_asked_for_arrives_with_its_ticket_once_polled() {
     let scratch = Scratch::new("paged");
     let mut runtime = Runtime::load();
-    let key = tasks(&mut runtime, scratch.path(), 5);
-    runtime.read_page(scratch.path().to_path_buf(), key.clone(), None, 2, 2, 7);
-    runtime.read_page(
-        scratch.path().to_path_buf(),
-        "Missing".into(),
-        None,
-        0,
-        2,
-        8,
-    );
+    let key = tasks(&mut runtime, scratch.home(), 5);
+    runtime.read_page(scratch.home(), key.clone(), None, 2, 2, 7);
+    runtime.read_page(scratch.home(), "Missing".into(), None, 0, 2, 8);
     runtime.settle_tables();
     assert!(runtime.take().tables.is_empty());
     runtime.poll();
@@ -195,8 +188,8 @@ fn a_page_asked_for_arrives_with_its_ticket_once_polled() {
 fn a_refused_edit_changes_nothing_and_emits_nothing() {
     let scratch = Scratch::new("refused");
     let mut runtime = Runtime::load();
-    let key = tasks(&mut runtime, scratch.path(), 1);
-    let project = scratch.path().to_path_buf();
+    let key = tasks(&mut runtime, scratch.home(), 1);
+    let project = scratch.home();
     let stale = runtime
         .page(project.clone(), key.clone(), None, 0, 10)
         .unwrap()
@@ -237,17 +230,44 @@ fn a_refused_edit_changes_nothing_and_emits_nothing() {
 }
 
 #[test]
+fn an_app_home_holds_its_own_tables() {
+    let scratch = Scratch::new("app");
+    let mut runtime = Runtime::load();
+    let home = Home::App(scratch.path().join("app"));
+    assert_eq!(runtime.list_tables(home.clone()), Ok(Vec::new()));
+    let key = tasks(&mut runtime, home.clone(), 0);
+    let rows = ["Keep", "Drop"]
+        .map(|name| json!({ "Name": name }).as_object().unwrap().clone())
+        .to_vec();
+    runtime
+        .insert_rows(home.clone(), key.clone(), rows)
+        .unwrap();
+    runtime
+        .delete_where(home.clone(), key.clone(), "Name".into(), json!("Drop"))
+        .unwrap();
+    let events = runtime.take().tables;
+    assert_eq!(events.len(), 2);
+    assert!(events.iter().all(
+        |event| matches!(event, Event::Written { home: written, table } if *written == home && table.number.is_none())
+    ));
+    let page = runtime.page(home, key, None, 0, 10).unwrap();
+    assert_eq!(page.rows.len(), 1);
+    assert_eq!(page.rows[0].cells[0], json!("Keep"));
+    assert!(scratch.path().join("app/data.db").is_file());
+}
+
+#[test]
 fn a_project_with_no_table_database_lists_none_and_refuses_reads() {
     let scratch = Scratch::new("empty");
     let mut runtime = Runtime::load();
-    let project = scratch.path().to_path_buf();
+    let project = scratch.home();
     assert_eq!(runtime.list_tables(project.clone()), Ok(Vec::new()));
     assert!(
         runtime
             .page(project.clone(), "Tasks".into(), None, 0, 1)
             .is_err()
     );
-    assert!(!project.join(".cydonia").exists());
+    assert!(!scratch.path().join(".cydonia").exists());
 }
 
 #[test]

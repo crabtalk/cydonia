@@ -1,7 +1,6 @@
 //! The table pane: one table's rows, and the sidebar row that opens it.
 //!
 use crate::{
-    data::{ColType, Column, ColumnDisplay, ColumnFormat, ColumnLayout, DateFormat, Revision},
     model::{
         table::{self as model, Table},
         workspace::{Entry, Member, Opening, Workspace},
@@ -14,7 +13,10 @@ use crate::{
         window::root::{Cydonia, NewTable},
     },
 };
-use artifact::table::MAX_DECIMAL_PLACES;
+use artifact::table::{
+    ColType, Column, ColumnDisplay, ColumnFormat, ColumnLayout, DateFormat, MAX_DECIMAL_PLACES,
+    rows::{Page, Revision},
+};
 use bezel::{
     gpui::{
         self, AnyElement, App, Axis, ClickEvent, Context, Div, DragMoveEvent, Empty, Entity,
@@ -489,7 +491,7 @@ impl TableView {
         }
     }
 
-    fn page<'a>(&self, cx: &'a App) -> Option<&'a crate::data::Page> {
+    fn page<'a>(&self, cx: &'a App) -> Option<&'a Page> {
         self.source.read(cx).page(self.offset)
     }
 

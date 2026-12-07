@@ -8,7 +8,7 @@ use crate::{
 use artifact::{
     kind::Kind,
     reference,
-    table::{ColType, Column, rows::Edit},
+    table::{ColType, Column, Home, rows::Edit},
 };
 use protocol::{
     table::Sort,
@@ -16,7 +16,6 @@ use protocol::{
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
-use std::path::PathBuf;
 
 const MAX_ROWS: i64 = 1000;
 /// What a table or a page carries for a window, left out of the answers.
@@ -242,7 +241,7 @@ fn answer(value: impl Serialize) -> Outcome {
     Ok(Answer::said(serde_json::to_string_pretty(&value).unwrap_or_default()).with(value))
 }
 
-fn home(args: &Args<'_>) -> Result<(PathBuf, Option<String>), Trouble> {
+fn home(args: &Args<'_>) -> Result<(Home, Option<String>), Trouble> {
     if let Some(named) = args.maybe(TABLE)
         && reference::parse(named).is_some()
     {
@@ -252,25 +251,25 @@ fn home(args: &Args<'_>) -> Result<(PathBuf, Option<String>), Trouble> {
         if entry.kind != Kind::Table {
             return Err(Trouble::Invalid(format!("{named} is not a table")));
         }
-        return Ok((project, Some(entry.id)));
+        return Ok((Home::Project(project), Some(entry.id)));
     }
     Ok((
-        tools::root(args)?.to_path_buf(),
+        Home::Project(tools::root(args)?.to_path_buf()),
         args.maybe(TABLE).map(str::to_owned),
     ))
 }
 
 /// The project and the table a call names.
-fn named(args: &Args<'_>) -> Result<(PathBuf, String), Trouble> {
-    let (project, table) = home(args)?;
+fn named(args: &Args<'_>) -> Result<(Home, String), Trouble> {
+    let (home, table) = home(args)?;
     let table = table.ok_or_else(|| Trouble::Invalid("table is required".into()))?;
-    Ok((project, table))
+    Ok((home, table))
 }
 
 fn list(args: Args<'_>) -> Outcome {
-    let (project, _) = home(&args)?;
+    let (home, _) = home(&args)?;
     answer(ask(
-        Request::list_tables { project },
+        Request::list_tables { home },
         |response| match response {
             Response::list_tables(tables) => Some(tables),
             _ => None,
@@ -281,9 +280,9 @@ fn list(args: Args<'_>) -> Outcome {
 fn create(args: Args<'_>) -> Outcome {
     let name = args.text(NAME)?.to_owned();
     let columns: Vec<Column> = decode(&args, COLUMNS)?;
-    let (project, _) = home(&args)?;
+    let (home, _) = home(&args)?;
     let request = Request::create_table {
-        project,
+        home,
         name,
         key: args.maybe(KEY).map(str::to_owned),
         columns,
@@ -311,9 +310,9 @@ fn read(args: Args<'_>) -> Outcome {
         ));
     }
     let descending = args.boolean(DESC, false)?;
-    let (project, table) = named(&args)?;
+    let (home, table) = named(&args)?;
     let request = Request::page {
-        project,
+        home,
         table,
         sort: args.maybe(SORT).map(|column| Sort {
             column: column.to_owned(),
@@ -330,9 +329,9 @@ fn read(args: Args<'_>) -> Outcome {
 
 fn query(args: Args<'_>) -> Outcome {
     let sql = args.text(SQL)?.trim().trim_end_matches(';');
-    let (project, _) = home(&args)?;
+    let (home, _) = home(&args)?;
     let request = Request::query {
-        project,
+        home,
         sql: format!("SELECT * FROM ({sql}) LIMIT {MAX_ROWS}"),
     };
     answer(ask(request, |response| match response {
@@ -342,13 +341,9 @@ fn query(args: Args<'_>) -> Outcome {
 }
 
 fn rename(args: Args<'_>) -> Outcome {
-    let (project, table) = named(&args)?;
+    let (home, table) = named(&args)?;
     let name = args.text(NAME)?.to_owned();
-    let request = Request::rename_table {
-        project,
-        table,
-        name,
-    };
+    let request = Request::rename_table { home, table, name };
     answer(ask(request, |response| match response {
         Response::rename_table(table) => Some(table),
         _ => None,
@@ -357,9 +352,9 @@ fn rename(args: Args<'_>) -> Outcome {
 
 fn write_column(args: Args<'_>) -> Outcome {
     let kind: Option<ColType> = args.value(TYPE).map(|_| decode(&args, TYPE)).transpose()?;
-    let (project, table) = named(&args)?;
+    let (home, table) = named(&args)?;
     let request = Request::write_column {
-        project,
+        home,
         table,
         column: args.text(COLUMN)?.to_owned(),
         kind,
@@ -373,13 +368,9 @@ fn write_column(args: Args<'_>) -> Outcome {
 
 fn insert(args: Args<'_>) -> Outcome {
     let rows: Vec<Map<String, Value>> = decode(&args, ROWS)?;
-    let (project, table) = named(&args)?;
+    let (home, table) = named(&args)?;
     let ids = ask(
-        Request::insert_rows {
-            project,
-            table,
-            rows,
-        },
+        Request::insert_rows { home, table, rows },
         |response| match response {
             Response::insert_rows(ids) => Some(ids),
             _ => None,
@@ -391,9 +382,9 @@ fn insert(args: Args<'_>) -> Outcome {
 fn write_cells(args: Args<'_>) -> Outcome {
     let edits: Vec<Edit> = decode(&args, EDITS)?;
     let updated = edits.len();
-    let (project, table) = named(&args)?;
+    let (home, table) = named(&args)?;
     let request = Request::write_cells {
-        project,
+        home,
         table,
         edits,
         revision: None,
@@ -408,9 +399,9 @@ fn write_cells(args: Args<'_>) -> Outcome {
 fn delete_rows(args: Args<'_>) -> Outcome {
     let rowids: Vec<i64> = decode(&args, ROWIDS)?;
     let deleted = rowids.len();
-    let (project, table) = named(&args)?;
+    let (home, table) = named(&args)?;
     let request = Request::delete_rows {
-        project,
+        home,
         table,
         rowids,
     };
@@ -422,9 +413,9 @@ fn delete_rows(args: Args<'_>) -> Outcome {
 }
 
 fn delete_column(args: Args<'_>) -> Outcome {
-    let (project, table) = named(&args)?;
+    let (home, table) = named(&args)?;
     let request = Request::delete_column {
-        project,
+        home,
         table,
         column: args.text(COLUMN)?.to_owned(),
     };
@@ -435,9 +426,9 @@ fn delete_column(args: Args<'_>) -> Outcome {
 }
 
 fn remove(args: Args<'_>) -> Outcome {
-    let (project, table) = named(&args)?;
+    let (home, table) = named(&args)?;
     let key = ask(
-        Request::remove_table { project, table },
+        Request::remove_table { home, table },
         |response| match response {
             Response::remove_table(key) => Some(key),
             _ => None,

@@ -1,8 +1,4 @@
-use cydonia_artifact::table::{
-    ColType, Column,
-    rows::Edit,
-    store::{Data, Home},
-};
+use cydonia_artifact::table::{ColType, Column, Home, rows::Edit, store::Data};
 
 #[test]
 fn manual_order_survives_schema_changes_and_does_not_follow_reused_row_ids() {
@@ -511,4 +507,34 @@ fn a_select_column_offers_the_values_its_cells_hold() {
     let page = data.read(&key, None, false, 10, 0).unwrap();
     assert!(page.rows.iter().all(|row| row.cells[0] != "Agents"));
     std::fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn table_reference_survives_key_changes_and_is_retired_on_delete() {
+    let path = std::env::temp_dir().join(format!("cydonia-table-entry-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&path);
+    let home = Home::Project(path.clone());
+    let mut data = Data::open(&home).unwrap();
+    let columns = [Column {
+        name: "text".into(),
+        kind: ColType::Text,
+    }];
+    let first = data.create("Notes", Some("notes"), &columns, None).unwrap();
+    let reference = format!("#{}", first.number.unwrap());
+    let renamed = data
+        .update(&reference, Some("Final"), Some("final_notes"))
+        .unwrap();
+    assert_eq!(first.number, renamed.number);
+    drop(data);
+    let mut data = Data::open(&home).unwrap();
+    assert_eq!(data.list().unwrap()[0].number, first.number);
+    assert!(data.read(&reference, None, false, 200, 0).is_ok());
+    data.remove(&reference).unwrap();
+    let replacement = data
+        .create("Final", Some("final_notes"), &columns, None)
+        .unwrap();
+    assert_ne!(replacement.number, first.number);
+    assert!(data.read(&reference, None, false, 200, 0).is_err());
+    drop(data);
+    let _ = std::fs::remove_dir_all(&path);
 }

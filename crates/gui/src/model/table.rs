@@ -1,6 +1,7 @@
-use crate::{
-    data::{Edit, Page, Table as Record},
-    model::host::Host,
+use crate::model::host::Host;
+use artifact::table::{
+    Home, Table as Record,
+    rows::{Edit, Page},
 };
 use bezel::gpui::{App, Context};
 use protocol::{
@@ -92,7 +93,7 @@ impl Table {
             self.sort.clone(),
         );
         let answer = Host::ask(cx, move |runtime, ticket| {
-            runtime.read_page(project, table, sort, offset, limit, ticket)
+            runtime.read_page(Home::Project(project), table, sort, offset, limit, ticket)
         });
         async move {
             match answer.await {

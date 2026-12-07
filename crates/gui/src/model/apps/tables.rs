@@ -1,50 +1,52 @@
-//! An app's calls on the store, in the shapes `cydonia-guest` reads.
+//! An app's calls on its own tables, in the shapes `cydonia-guest` reads,
+//! answered by the runtime's `tables` service.
 
-use crate::data::{ColType, Column, Data, Table};
-use anyhow::{Result, bail};
+use artifact::table::{ColType, Column, Home, Table};
 use guest::wire::{self, Answer, Call};
+use protocol::tables::Handler as _;
+use runtime::Runtime;
 
 pub trait TableCalls {
-    fn call(&mut self, call: Call) -> Result<Answer>;
+    /// Answer `call` on the tables at `home`.
+    fn app_call(&mut self, home: Home, call: Call) -> Answer;
 }
 
-impl TableCalls for Data {
-    fn call(&mut self, call: Call) -> Result<Answer> {
-        Ok(match call {
-            Call::Tables => Answer::Tables(self.list()?.iter().map(Wire::wire).collect()),
-            Call::Query { sql } => {
-                let rows = self.query(&sql)?;
+impl TableCalls for Runtime {
+    fn app_call(&mut self, home: Home, call: Call) -> Answer {
+        let answered = match call {
+            Call::Tables => self
+                .list_tables(home)
+                .map(|tables| Answer::Tables(tables.iter().map(Wire::wire).collect())),
+            Call::Query { sql } => self.query(home, sql).map(|rows| {
                 Answer::Rows(wire::Rows {
                     columns: rows.columns,
                     rows: rows.rows,
                 })
-            }
+            }),
             Call::CreateTable { name, columns } => {
-                let columns: Vec<Column> = columns
+                let columns = columns
                     .into_iter()
                     .map(|column| Column {
                         name: column.name,
                         kind: column.kind.wire(),
                     })
                     .collect();
-                Answer::Table(self.create(&name, None, &columns, None)?.wire())
+                self.create_table(home, name, None, columns)
+                    .map(|table| Answer::Table(table.wire()))
             }
-            Call::Insert { table, rows } => {
-                let ids = self.insert(&table, &rows)?;
-                let _ = self.touch(&table);
-                Answer::Ids(ids)
-            }
+            Call::Insert { table, rows } => self.insert_rows(home, table, rows).map(Answer::Ids),
             Call::Delete {
                 table,
                 column,
                 value,
-            } => {
-                self.delete_where(&table, &column, &value)?;
-                let _ = self.touch(&table);
-                Answer::Done
+            } => self
+                .delete_where(home, table, column, value)
+                .map(|()| Answer::Done),
+            Call::Fetch(request) => {
+                Err(format!("{} is a fetch, not a call on tables", request.url))
             }
-            Call::Fetch(request) => bail!("{} is a fetch, not a call on tables", request.url),
-        })
+        };
+        answered.unwrap_or_else(Answer::Error)
     }
 }
 

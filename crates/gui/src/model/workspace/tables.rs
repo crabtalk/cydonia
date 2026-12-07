@@ -1,11 +1,11 @@
-use crate::{
-    data::{ColType, Column},
-    model::{
-        table::Table,
-        workspace::{Entry, ExportFailed, Workspace},
-    },
+use crate::model::{
+    table::Table,
+    workspace::{Entry, ExportFailed, Workspace},
 };
-use artifact::kind::Kind;
+use artifact::{
+    kind::Kind,
+    table::{ColType, Column, Home},
+};
 use bezel::gpui::{Context, Entity};
 use protocol::{
     table::{Event, Sort},
@@ -43,7 +43,7 @@ impl Workspace {
         let key = self
             .run_projects(cx, |runtime| {
                 runtime.create_table(
-                    path,
+                    Home::Project(path),
                     name,
                     None,
                     vec![Column {
@@ -80,7 +80,9 @@ impl Workspace {
             return;
         };
         let (path, key) = (open.path.clone(), held.key.clone());
-        if let Err(error) = self.run_projects(cx, |runtime| runtime.remove_table(path, key)) {
+        if let Err(error) =
+            self.run_projects(cx, |runtime| runtime.remove_table(Home::Project(path), key))
+        {
             held.table.update(cx, |table, cx| {
                 table.error = Some(error);
                 cx.notify();
@@ -96,14 +98,13 @@ impl Workspace {
         Some(&project.tables.get(project.table_ix(&entry.id)?)?.table)
     }
 
-    /// Run `edit` on the runtime with the table's project path and key. Its
-    /// error is the table's; the pages held are asked again once it is
-    /// written.
+    /// Run `edit` on the runtime with the table's home and key. Its error is
+    /// the table's; the pages held are asked again once it is written.
     pub fn edit_table<T>(
         &mut self,
         entry: &Entry,
         cx: &mut Context<Self>,
-        edit: impl FnOnce(&mut Runtime, PathBuf, String) -> Result<T, String>,
+        edit: impl FnOnce(&mut Runtime, Home, String) -> Result<T, String>,
     ) -> Result<T, String> {
         let source = self
             .table_entity(entry)
@@ -111,7 +112,10 @@ impl Workspace {
             .ok_or("table is no longer open")?;
         let (project, key) = {
             let table = source.read(cx);
-            (table.project.clone(), table.record.key.clone())
+            (
+                Home::Project(table.project.clone()),
+                table.record.key.clone(),
+            )
         };
         let result = self.run_projects(cx, |runtime| edit(runtime, project, key));
         if result.is_ok() && self.preview.as_ref().and_then(|member| member.entry()) == Some(entry)
@@ -156,19 +160,21 @@ impl Workspace {
             return;
         };
         let table = source.read(cx);
-        let (project, key, sort): (PathBuf, String, Option<Sort>) = (
-            table.project.clone(),
+        let (home, key, sort): (Home, String, Option<Sort>) = (
+            Home::Project(table.project.clone()),
             table.record.key.clone(),
             table.sort.clone(),
         );
-        self.run_projects(cx, |runtime| runtime.export_table(project, key, sort, to));
+        self.run_projects(cx, |runtime| runtime.export_table(home, key, sort, to));
     }
 
     /// Apply what a `tables` call made, or what it asked for arriving.
     pub(super) fn apply_table(&mut self, event: Event, cx: &mut Context<Self>) {
         match event {
-            Event::Written { project, .. } | Event::Removed { project, .. } => {
-                if let Some(open) = self.open_at(&project) {
+            Event::Written { home, .. } | Event::Removed { home, .. } => {
+                if let Home::Project(project) = home
+                    && let Some(open) = self.open_at(&project)
+                {
                     self.projects[open].reload_tables(cx);
                     cx.notify();
                 }

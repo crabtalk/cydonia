@@ -1,8 +1,8 @@
 use crate::{
-    data::{Column, Revision},
     model::table,
     view::table::{Cell, KEY_CONTEXT, TableView},
 };
+use artifact::table::{Column, rows::Revision};
 use bezel::{
     gpui::{
         self, AnyElement, Bounds, Context, EntityId, FocusHandle, KeyBinding, Pixels, Window,

@@ -5,19 +5,21 @@
 //! in it is spawned with as its `cwd`, and what [`crate::model::state`]
 //! persists.
 
-use crate::{
-    data::Table as TableRecord,
-    model::{
-        article::{self, Article},
-        canvas::Canvas,
-        host::Host,
-        session::ChatSession,
-        table::Table,
-        workspace::{Entry, Showing, Workspace},
-    },
+use crate::model::{
+    article::{self, Article},
+    canvas::Canvas,
+    host::Host,
+    session::ChatSession,
+    table::Table,
+    workspace::{Entry, Showing, Workspace},
 };
 use artifact::{
-    board::Board, canvas::Canvas as CanvasRecord, design::Design, kind::Kind, project::fs::Touched,
+    board::Board,
+    canvas::Canvas as CanvasRecord,
+    design::Design,
+    kind::Kind,
+    project::fs::Touched,
+    table::{Home, Table as TableRecord},
     text,
 };
 use bezel::gpui::{App, AppContext as _, Context, Entity};
@@ -321,7 +323,7 @@ impl Project {
 
     pub fn reload_tables(&mut self, cx: &mut App) {
         let path = self.path.clone();
-        let records = match Host::run(cx, |runtime| runtime.list_tables(path)) {
+        let records = match Host::run(cx, |runtime| runtime.list_tables(Home::Project(path))) {
             Ok(records) => records,
             Err(error) => {
                 for held in &self.tables {

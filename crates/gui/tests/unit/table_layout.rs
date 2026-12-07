@@ -1,8 +1,8 @@
 use crate::{
-    data::{ColType, Column, Data, Home},
     model::{host::Host, project::Project, settings::Settings, state::State, workspace::Workspace},
     view::table::{self, Cell, Sizing, TablePreview, TableView},
 };
+use artifact::table::{ColType, Column, Home, Table, rows::Page};
 use bezel::{
     gpui::{
         self, AppContext as _, ClipboardItem, Entity, Modifiers, MouseButton, ScrollDelta,
@@ -11,12 +11,49 @@ use bezel::{
     theme::{Appearance, Theme},
     ui::{focus, input, menu},
 };
+use protocol::tables::Handler as _;
+use runtime::Runtime;
 use std::path::PathBuf;
+
+const STORIES: &str = "stories";
 
 struct Directory(PathBuf);
 impl Drop for Directory {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+impl Directory {
+    /// Run `f` on the runtime with the project's home.
+    fn run<T>(&self, cx: &mut VisualTestContext, f: impl FnOnce(&mut Runtime, Home) -> T) -> T {
+        let home = Home::Project(self.0.clone());
+        cx.update(|_, cx| Host::run(cx, |runtime| f(runtime, home)))
+    }
+
+    /// The table `stories` as the runtime reads it.
+    fn stories(&self, cx: &mut VisualTestContext) -> Table {
+        self.run(cx, |runtime, home| runtime.list_tables(home))
+            .unwrap()
+            .into_iter()
+            .find(|table| table.key == STORIES)
+            .unwrap()
+    }
+
+    /// The first `limit` rows of `stories`, in its own order.
+    fn read(&self, cx: &mut VisualTestContext, limit: i64) -> Page {
+        self.run(cx, |runtime, home| {
+            runtime.page(home, STORIES.into(), None, 0, limit)
+        })
+        .unwrap()
+    }
+
+    /// Run `sql` on the project's database as another writer.
+    fn write(&self, sql: &str) {
+        rusqlite::Connection::open(self.0.join(".cydonia/data.db"))
+            .unwrap()
+            .execute_batch(sql)
+            .unwrap();
     }
 }
 
@@ -27,15 +64,12 @@ fn open(
 ) -> (Directory, Entity<TableView>, VisualTestContext) {
     cx.executor().allow_parking();
     let path = std::env::temp_dir().join(format!("cydonia-table-layout-{}", uuid::Uuid::new_v4()));
-    let mut data = Data::open(&Home::Project(path.clone())).unwrap();
     let columns: Vec<_> = (0..columns)
         .map(|ix| Column {
             name: format!("Field {ix}"),
             kind: ColType::Text,
         })
         .collect();
-    let key = data.create("Stories", None, &columns, None).unwrap().key;
-    data.add_rows(&key, 20).unwrap();
     cx.update(|cx| {
         Theme::install(Appearance::Dark, cx);
         input::init(cx);
@@ -46,6 +80,16 @@ fn open(
     let mut settings = Settings::default();
     settings.features.tables = true;
     let workspace = cx.new(|cx| Workspace::new(settings, State::default(), cx));
+    cx.update(|cx| {
+        Host::run(cx, |runtime| {
+            let home = Home::Project(path.clone());
+            let key = runtime
+                .create_table(home.clone(), "Stories".into(), None, columns)
+                .unwrap()
+                .key;
+            runtime.add_rows(home, key, 20).unwrap();
+        })
+    });
     let (entry, source) = workspace.update(cx, |workspace, cx| {
         let project = Project::new(
             workspace.intern(&path),
@@ -238,8 +282,7 @@ fn dragging_a_column_persists_order_and_keeps_its_cells_together(cx: &mut TestAp
     settle(&mut cx);
     cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
     settle(&mut cx);
-    let data = Data::open(&Home::Project(directory.0.clone())).unwrap();
-    let table = data.table("stories").unwrap();
+    let table = directory.stories(&mut cx);
     assert_eq!(table.column_layout.order(&table.columns), [1, 2, 0]);
     let moved = cx.debug_bounds("table-cell-1-Field 0").unwrap();
     let left = cx.debug_bounds("table-cell-1-Field 2").unwrap();
@@ -265,8 +308,7 @@ fn dragging_a_row_persists_manual_order_and_sort_clears_back_to_it(cx: &mut Test
     cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
     settle(&mut cx);
 
-    let data = Data::open(&Home::Project(directory.0.clone())).unwrap();
-    let page = data.read("stories", None, false, 3, 0).unwrap();
+    let page = directory.read(&mut cx, 3);
     assert_eq!(
         page.rows.iter().map(|row| row.rowid).collect::<Vec<_>>(),
         [2, 3, 1]
@@ -287,17 +329,23 @@ fn dragging_a_row_persists_manual_order_and_sort_clears_back_to_it(cx: &mut Test
 #[gpui::test]
 fn select_options_are_shared_and_rename_existing_choices(cx: &mut TestAppContext) {
     let (directory, view, mut cx) = open(cx, 1, 600.);
-    let home = Home::Project(directory.0.clone());
-    let mut data = Data::open(&home).unwrap();
-    data.write(r#"UPDATE stories SET "Field 0" = 'Open' WHERE rowid IN (1, 2)"#)
+    directory.write(r#"UPDATE stories SET "Field 0" = 'Open' WHERE rowid IN (1, 2)"#);
+    directory
+        .run(&mut cx, |runtime, home| {
+            runtime.write_column(
+                home,
+                STORIES.into(),
+                "Field 0".into(),
+                Some(ColType::Select),
+                None,
+            )
+        })
         .unwrap();
-    data.write_column("stories", "Field 0", Some(ColType::Select), None)
-        .unwrap();
+    let record = directory.stories(&mut cx);
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.source.update(cx, |source, cx| {
-                source.adopt(data.table("stories").unwrap(), cx)
-            });
+            view.source
+                .update(cx, |source, cx| source.adopt(record, cx));
             view.start_edit(
                 Cell::Option {
                     column: "Field 0".into(),
@@ -344,13 +392,12 @@ fn select_options_are_shared_and_rename_existing_choices(cx: &mut TestAppContext
             view.choose_option(3, "Field 0", "", revision, cx);
         });
     });
-    let reopened = Data::open(&home).unwrap();
-    let table = reopened.table("stories").unwrap();
+    let table = directory.stories(&mut cx);
     assert_eq!(
         table.column_layout.settings["Field 0"].select_options,
         ["Ready", "Done"]
     );
-    let page = reopened.read("stories", None, false, 3, 0).unwrap();
+    let page = directory.read(&mut cx, 3);
     assert_eq!(page.rows[0].cells[0], "Done");
     assert_eq!(page.rows[1].cells[0], "Ready");
     assert!(page.rows[2].cells[0].is_null());
@@ -359,14 +406,21 @@ fn select_options_are_shared_and_rename_existing_choices(cx: &mut TestAppContext
 #[gpui::test]
 fn the_grid_selects_a_rectangle_and_pastes_and_undoes_atomically(cx: &mut TestAppContext) {
     let (directory, view, mut cx) = open(cx, 3, 600.);
-    let mut data = Data::open(&Home::Project(directory.0.clone())).unwrap();
-    data.write_column("stories", "Field 1", Some(ColType::Number), None)
+    directory
+        .run(&mut cx, |runtime, home| {
+            runtime.write_column(
+                home,
+                STORIES.into(),
+                "Field 1".into(),
+                Some(ColType::Number),
+                None,
+            )
+        })
         .unwrap();
+    let record = directory.stories(&mut cx);
     cx.update(|_, cx| {
         let source = view.read(cx).source.clone();
-        source.update(cx, |source, cx| {
-            source.adopt(data.table("stories").unwrap(), cx)
-        });
+        source.update(cx, |source, cx| source.adopt(record, cx));
     });
     settle(&mut cx);
     let cell = cx.debug_bounds("table-cell-1-Field 0").unwrap().center();
@@ -379,7 +433,7 @@ fn the_grid_selects_a_rectangle_and_pastes_and_undoes_atomically(cx: &mut TestAp
     cx.simulate_keystrokes("cmd-v");
     settle(&mut cx);
     assert!(view.read_with(&cx, |view, _| view.clipboard.error.is_some()));
-    let page = data.read("stories", None, false, 2, 0).unwrap();
+    let page = directory.read(&mut cx, 2);
     assert!(
         page.rows
             .iter()
@@ -398,7 +452,7 @@ fn the_grid_selects_a_rectangle_and_pastes_and_undoes_atomically(cx: &mut TestAp
             .as_deref(),
         Some("\"a\tb\"\t3\nbeta\t2\n")
     );
-    let page = data.read("stories", None, false, 2, 0).unwrap();
+    let page = directory.read(&mut cx, 2);
     assert_eq!(
         page.rows[0].cells[..2],
         [serde_json::json!("a\tb"), serde_json::json!(3)]
@@ -409,7 +463,7 @@ fn the_grid_selects_a_rectangle_and_pastes_and_undoes_atomically(cx: &mut TestAp
     );
     cx.simulate_keystrokes("cmd-z");
     settle(&mut cx);
-    let page = data.read("stories", None, false, 2, 0).unwrap();
+    let page = directory.read(&mut cx, 2);
     assert!(
         page.rows
             .iter()
@@ -421,7 +475,7 @@ fn the_grid_selects_a_rectangle_and_pastes_and_undoes_atomically(cx: &mut TestAp
     });
     cx.simulate_keystrokes("cmd-v");
     settle(&mut cx);
-    let page = data.read("stories", None, false, 3, 0).unwrap();
+    let page = directory.read(&mut cx, 3);
     assert_eq!(page.rows[0].cells[0], "north");
     assert!(page.rows[1].cells[0].is_null());
     assert_eq!(page.rows[2].cells[0], "south");
@@ -461,22 +515,22 @@ fn moving_the_grid_selection_reveals_cells_and_drag_can_extend_it(cx: &mut TestA
 #[gpui::test]
 fn column_formats_persist_and_preserve_cell_values(cx: &mut TestAppContext) {
     let (directory, view, mut cx) = open(cx, 3, 500.);
-    let home = Home::Project(directory.0.clone());
-    let mut data = Data::open(&home).unwrap();
-    data.write_column("stories", "Field 1", Some(ColType::Number), None)
-        .unwrap();
-    data.write_column("stories", "Field 2", Some(ColType::Date), None)
-        .unwrap();
-    data.write(&format!(
+    for (column, kind) in [("Field 1", ColType::Number), ("Field 2", ColType::Date)] {
+        directory
+            .run(&mut cx, |runtime, home| {
+                runtime.write_column(home, STORIES.into(), column.into(), Some(kind), None)
+            })
+            .unwrap();
+    }
+    directory.write(&format!(
         "UPDATE stories SET \"Field 0\" = '{}', \"Field 1\" = 12.345, \"Field 2\" = 0 WHERE rowid = 1",
         "words that should wrap ".repeat(12),
-    ))
-    .unwrap();
+    ));
+    let record = directory.stories(&mut cx);
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.source.update(cx, |source, cx| {
-                source.adopt(data.table("stories").unwrap(), cx);
-            });
+            view.source
+                .update(cx, |source, cx| source.adopt(record, cx));
         });
     });
     settle(&mut cx);
@@ -494,9 +548,8 @@ fn column_formats_persist_and_preserve_cell_values(cx: &mut TestAppContext) {
     });
     settle(&mut cx);
     assert!(cx.debug_bounds("table-cell-1-Field 0").unwrap().size.height > short.size.height);
-    let reopened = Data::open(&home).unwrap();
-    let table = reopened.table("stories").unwrap();
-    let page = reopened.read("stories", None, false, 1, 0).unwrap();
+    let table = directory.stories(&mut cx);
+    let page = directory.read(&mut cx, 1);
     assert_eq!(page.rows[0].cells[1], serde_json::json!(12.345));
     assert_eq!(
         super::display_text(
@@ -520,10 +573,12 @@ fn column_formats_persist_and_preserve_cell_values(cx: &mut TestAppContext) {
 #[gpui::test]
 fn table_sort_runs_before_paging_and_can_be_cleared(cx: &mut TestAppContext) {
     let (directory, view, mut cx) = open(cx, 1, 650.);
-    let mut data = Data::open(&Home::Project(directory.0.clone())).unwrap();
-    data.add_rows("stories", 182).unwrap();
-    data.write(r#"UPDATE stories SET "Field 0" = 'a' WHERE rowid IN (201, 202); UPDATE stories SET "Field 0" = 'z' WHERE rowid = 1"#)
+    directory
+        .run(&mut cx, |runtime, home| {
+            runtime.add_rows(home, STORIES.into(), 182)
+        })
         .unwrap();
+    directory.write(r#"UPDATE stories SET "Field 0" = 'a' WHERE rowid IN (201, 202); UPDATE stories SET "Field 0" = 'z' WHERE rowid = 1"#);
     let act = |cx: &mut VisualTestContext,
                act: &dyn Fn(&mut TableView, &mut gpui::Context<TableView>)| {
         cx.update(|_, cx| view.update(cx, act));
@@ -543,7 +598,7 @@ fn table_sort_runs_before_paging_and_can_be_cleared(cx: &mut TestAppContext) {
             descending,
         })
     };
-    let record = data.table("stories").unwrap();
+    let record = directory.stories(&mut cx);
     act(&mut cx, &|view, cx| {
         view.source
             .update(cx, |source, cx| source.adopt(record.clone(), cx));
@@ -600,36 +655,34 @@ fn a_reloaded_table_does_not_apply_a_draft_to_a_replacement_row(cx: &mut TestApp
                 .update(cx, |field, cx| field.set_content("Draft", cx));
         })
     });
-    let mut data = Data::open(&Home::Project(directory.0.clone())).unwrap();
-    data.write(r#"DELETE FROM stories; INSERT INTO stories("Field 0") VALUES('Replacement')"#)
-        .unwrap();
+    directory.write(r#"DELETE FROM stories; INSERT INTO stories("Field 0") VALUES('Replacement')"#);
+    let record = directory.stories(&mut cx);
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.source.update(cx, |source, cx| {
-                source.adopt(data.table("stories").unwrap(), cx)
-            });
+            view.source
+                .update(cx, |source, cx| source.adopt(record, cx));
             assert!(!view.commit_cell(cx));
             assert!(view.cell.is_some());
             assert_eq!(view.cell_field.read(cx).content(), "Draft");
             assert!(view.source.read(cx).error.is_some());
         })
     });
-    assert_eq!(
-        data.read("stories", None, false, 10, 0).unwrap().rows[0].cells[0],
-        "Replacement"
-    );
+    assert_eq!(directory.read(&mut cx, 10).rows[0].cells[0], "Replacement");
 }
 
 #[gpui::test]
 fn table_paging_reaches_later_rows_and_opens_new_rows_on_their_page(cx: &mut TestAppContext) {
     let (directory, view, mut cx) = open(cx, 2, 800.);
-    let mut data = Data::open(&Home::Project(directory.0.clone())).unwrap();
-    data.add_rows("stories", 405).unwrap();
+    directory
+        .run(&mut cx, |runtime, home| {
+            runtime.add_rows(home, STORIES.into(), 405)
+        })
+        .unwrap();
+    let record = directory.stories(&mut cx);
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.source.update(cx, |source, cx| {
-                source.adopt(data.table("stories").unwrap(), cx)
-            });
+            view.source
+                .update(cx, |source, cx| source.adopt(record, cx));
         })
     });
     settle(&mut cx);
@@ -685,13 +738,16 @@ fn table_paging_reaches_later_rows_and_opens_new_rows_on_their_page(cx: &mut Tes
         })
     });
     assert_eq!(second.read_with(&cx, |view, _| view.offset), 0);
-    data.delete_rows("stories", &(201..=426).collect::<Vec<_>>())
+    directory
+        .run(&mut cx, |runtime, home| {
+            runtime.delete_rows(home, STORIES.into(), (201..=426).collect())
+        })
         .unwrap();
+    let record = directory.stories(&mut cx);
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.source.update(cx, |source, cx| {
-                source.adopt(data.table("stories").unwrap(), cx)
-            });
+            view.source
+                .update(cx, |source, cx| source.adopt(record, cx));
         })
     });
     settle(&mut cx);
@@ -704,16 +760,24 @@ fn table_paging_reaches_later_rows_and_opens_new_rows_on_their_page(cx: &mut Tes
 #[gpui::test]
 fn unchanged_cells_preserve_spaces_empty_strings_nulls_and_storage_types(cx: &mut TestAppContext) {
     let (directory, view, mut cx) = open(cx, 1, 600.);
-    let mut data = Data::open(&Home::Project(directory.0.clone())).unwrap();
-    data.write_column("stories", "Field 0", Some(ColType::Number), None)
+    directory
+        .run(&mut cx, |runtime, home| {
+            runtime.write_column(
+                home,
+                STORIES.into(),
+                "Field 0".into(),
+                Some(ColType::Number),
+                None,
+            )
+        })
         .unwrap();
     let connection = rusqlite::Connection::open(directory.0.join(".cydonia/data.db")).unwrap();
     connection.execute_batch(r#"DELETE FROM stories; INSERT INTO stories("Field 0") VALUES('  keep  '), (''), (NULL), (44); CREATE TRIGGER reject_unchanged BEFORE UPDATE ON stories BEGIN SELECT RAISE(ABORT, 'unchanged cells must not write'); END;"#).unwrap();
+    let record = directory.stories(&mut cx);
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.source.update(cx, |source, cx| {
-                source.adopt(data.table("stories").unwrap(), cx)
-            });
+            view.source
+                .update(cx, |source, cx| source.adopt(record, cx));
         })
     });
     settle(&mut cx);
@@ -733,7 +797,7 @@ fn unchanged_cells_preserve_spaces_empty_strings_nulls_and_storage_types(cx: &mu
             })
         });
     }
-    let rows = data.read("stories", None, false, 10, 0).unwrap().rows;
+    let rows = directory.read(&mut cx, 10).rows;
     assert_eq!(rows[0].cells[0], "  keep  ");
     assert_eq!(rows[1].cells[0], "");
     assert!(rows[2].cells[0].is_null());
@@ -741,11 +805,11 @@ fn unchanged_cells_preserve_spaces_empty_strings_nulls_and_storage_types(cx: &mu
     connection
         .execute_batch("DROP TRIGGER reject_unchanged")
         .unwrap();
+    let record = directory.stories(&mut cx);
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.source.update(cx, |source, cx| {
-                source.adopt(data.table("stories").unwrap(), cx)
-            });
+            view.source
+                .update(cx, |source, cx| source.adopt(record, cx));
         })
     });
     settle(&mut cx);
@@ -764,8 +828,5 @@ fn unchanged_cells_preserve_spaces_empty_strings_nulls_and_storage_types(cx: &mu
             assert!(view.commit_cell(cx));
         })
     });
-    assert_eq!(
-        data.read("stories", None, false, 10, 0).unwrap().rows[0].cells[0],
-        "  changed  "
-    );
+    assert_eq!(directory.read(&mut cx, 10).rows[0].cells[0], "  changed  ");
 }

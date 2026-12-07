@@ -2,9 +2,9 @@
 //! the card a handle names, and the entry a number names.
 
 use crate::{
-    data::{ColType, Column, Data, Home},
     model::{
         article::Disk,
+        host::Host,
         project::Project,
         settings::Settings,
         state::State,
@@ -19,8 +19,10 @@ use artifact::{
     kind::Kind,
     project::{Project as _, fs},
     reference::{Span, Within},
+    table::{ColType, Column, Home},
 };
 use bezel::gpui::{self, AppContext as _};
+use protocol::tables::Handler as _;
 use std::rc::Rc;
 
 const TEXT: &str = "# Guide\n\nIntro.\n\n## Set up\n\nStep one.\n\n- a\n- b\n\n## Use\n\nGo.\n";
@@ -102,12 +104,17 @@ fn a_table_mention_resolves_to_its_entry(cx: &mut gpui::TestAppContext) {
             name: "Name".to_owned(),
             kind: ColType::Text,
         };
-        let table = Data::open(&Home::Project(dir.clone()))
-            .unwrap()
-            .create("Prices", None, &[column], None)
-            .unwrap();
-        let number = table.number.unwrap();
         let workspace = cx.new(|cx| Workspace::new(Settings::default(), State::default(), cx));
+        let table = Host::run(cx, |runtime| {
+            runtime.create_table(
+                Home::Project(dir.clone()),
+                "Prices".into(),
+                None,
+                vec![column],
+            )
+        })
+        .unwrap();
+        let number = table.number.unwrap();
         workspace.update(cx, |workspace, cx| {
             let project = Project::new(
                 workspace.intern(&dir),

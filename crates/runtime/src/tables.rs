@@ -1,5 +1,5 @@
-//! The tables of the projects the runtime serves: one store per project,
-//! opened on first use, and the tables thread, which reads the pages asked
+//! The tables of the projects the runtime serves and of the apps: one store
+//! per [`Home`], opened on first use, and the tables thread, which reads the pages asked
 //! for with `read_page`, writes exports and answers the MCP tools' reads.
 //!
 //! Each write puts its [`Event`] in the outbox. What the tables thread
@@ -8,9 +8,9 @@
 
 use crate::Runtime;
 use artifact::table::{
-    ColType, Column, ColumnFormat, Table,
+    ColType, Column, ColumnFormat, Home, Table,
     rows::{Edit, Page, Revision, Rows},
-    store::{Data, Home},
+    store::Data,
 };
 use mcp::rail::TableCall;
 use protocol::{
@@ -24,9 +24,9 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-const NO_DATABASE: &str = "this project has no table database";
+const NO_DATABASE: &str = "there is no table database here";
 
-/// One project's table database. A call on it waits for any other in
+/// One home's table database. A call on it waits for any other in
 /// flight, on whichever thread.
 #[derive(Clone)]
 pub(crate) struct Store(Arc<Mutex<Data>>);
@@ -63,51 +63,54 @@ impl Store {
     }
 }
 
-/// The stores open, by the path of the project they belong to.
+/// The stores open, by their home.
 #[derive(Default)]
-pub(crate) struct Stores(Mutex<HashMap<PathBuf, Store>>);
+pub(crate) struct Stores(Mutex<HashMap<Home, Store>>);
 
 impl Stores {
-    fn held(&self) -> MutexGuard<'_, HashMap<PathBuf, Store>> {
+    fn held(&self) -> MutexGuard<'_, HashMap<Home, Store>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Let the store of the project at `project` go.
     pub(crate) fn forget(&self, project: &Path) {
-        self.held().remove(project);
+        self.held().remove(&Home::Project(project.to_path_buf()));
     }
 }
 
 impl Runtime {
-    /// `project` as an open project's path, where it names one.
-    fn table_home(&self, project: &Path) -> PathBuf {
-        match self.open_ix(project) {
-            Some(ix) => self.projects[ix].project.path.clone(),
-            None => project.to_path_buf(),
+    /// `home`, a project's named by the open project's path where it names
+    /// one.
+    fn table_home(&self, home: Home) -> Home {
+        match home {
+            Home::Project(project) => match self.open_ix(&project) {
+                Some(ix) => Home::Project(self.projects[ix].project.path.clone()),
+                None => Home::Project(project),
+            },
+            Home::App(dir) => Home::App(dir),
         }
     }
 
-    /// The store of the project at `home`, made where `create` is set.
-    /// `None` where the project has no table database and none is made.
-    fn table_store(&self, home: &Path, create: bool) -> Result<Option<Store>, String> {
+    /// The store at `home`, made where `create` is set. `None` where there
+    /// is no table database and none is made.
+    fn table_store(&self, home: &Home, create: bool) -> Result<Option<Store>, String> {
         let mut held = self.tables.held();
         if let Some(store) = held.get(home) {
             return Ok(Some(store.clone()));
         }
-        let at = Home::Project(home.to_path_buf());
         let data = match create {
-            true => Data::open(&at).map_err(|error| error.to_string())?,
-            false => match Data::attach(&at) {
+            true => Data::open(home).map_err(|error| error.to_string())?,
+            false => match Data::attach(home) {
                 Some(data) => data,
                 None => return Ok(None),
             },
         };
         let store = Store(Arc::new(Mutex::new(data)));
-        held.insert(home.to_path_buf(), store.clone());
+        held.insert(home.clone(), store.clone());
         Ok(Some(store))
     }
 
-    fn existing_store(&self, home: &Path) -> Result<Store, String> {
+    fn existing_store(&self, home: &Home) -> Result<Store, String> {
         self.table_store(home, false)?
             .ok_or_else(|| NO_DATABASE.to_owned())
     }
@@ -129,11 +132,11 @@ impl Runtime {
     /// say so.
     fn edit_table<T>(
         &mut self,
-        project: &Path,
+        home: Home,
         table: &str,
         edit: impl FnOnce(&mut Data, &str) -> anyhow::Result<T>,
     ) -> Result<T, String> {
-        let home = self.table_home(project);
+        let home = self.table_home(home);
         let store = self.existing_store(&home)?;
         let mut data = store.lock();
         let key = data.resolve(table).map_err(|error| error.to_string())?;
@@ -142,10 +145,7 @@ impl Runtime {
         let record = data.table(&key);
         drop(data);
         if let Ok(table) = record {
-            self.outbox.tables.push(Event::Written {
-                project: home,
-                table,
-            });
+            self.outbox.tables.push(Event::Written { home, table });
         }
         touched.map_err(|error| error.to_string())?;
         Ok(value)
@@ -157,25 +157,25 @@ impl Runtime {
         let TableCall { request, reply } = call;
         let read: Box<dyn FnOnce() -> tables::Response + Send> = match request {
             tables::Request::page {
-                project,
+                home,
                 table,
                 sort,
                 offset,
                 limit,
             } => {
-                let store = self.existing_store(&self.table_home(&project));
+                let store = self.existing_store(&self.table_home(home));
                 Box::new(move || {
                     tables::Response::page(
                         store.and_then(|store| store.page(&table, sort.as_ref(), offset, limit)),
                     )
                 })
             }
-            tables::Request::query { project, sql } => {
-                let store = self.existing_store(&self.table_home(&project));
+            tables::Request::query { home, sql } => {
+                let store = self.existing_store(&self.table_home(home));
                 Box::new(move || tables::Response::query(store.and_then(|store| store.query(&sql))))
             }
-            tables::Request::list_tables { project } => {
-                let store = self.table_store(&self.table_home(&project), false);
+            tables::Request::list_tables { home } => {
+                let store = self.table_store(&self.table_home(home), false);
                 Box::new(move || {
                     tables::Response::list_tables(store.and_then(|store| {
                         store.map_or_else(|| Ok(Vec::new()), |store| store.list())
@@ -204,8 +204,8 @@ impl Runtime {
 }
 
 impl Handler for Runtime {
-    fn list_tables(&mut self, project: PathBuf) -> Result<Vec<Table>, String> {
-        match self.table_store(&self.table_home(&project), false)? {
+    fn list_tables(&mut self, home: Home) -> Result<Vec<Table>, String> {
+        match self.table_store(&self.table_home(home), false)? {
             Some(store) => store.list(),
             None => Ok(Vec::new()),
         }
@@ -213,12 +213,12 @@ impl Handler for Runtime {
 
     fn create_table(
         &mut self,
-        project: PathBuf,
+        home: Home,
         name: String,
         key: Option<String>,
         columns: Vec<Column>,
     ) -> Result<Table, String> {
-        let home = self.table_home(&project);
+        let home = self.table_home(home);
         let store = self
             .table_store(&home, true)?
             .ok_or_else(|| NO_DATABASE.to_owned())?;
@@ -227,7 +227,7 @@ impl Handler for Runtime {
             .create(&name, key.as_deref(), &columns, None)
             .map_err(|error| error.to_string())?;
         self.outbox.tables.push(Event::Written {
-            project: home,
+            home,
             table: table.clone(),
         });
         Ok(table)
@@ -235,19 +235,19 @@ impl Handler for Runtime {
 
     fn read_page(
         &mut self,
-        project: PathBuf,
+        home: Home,
         table: String,
         sort: Option<Sort>,
         offset: i64,
         limit: i64,
         ticket: u64,
     ) {
-        let project = self.table_home(&project);
-        let store = self.existing_store(&project);
+        let home = self.table_home(home);
+        let store = self.existing_store(&home);
         self.on_tables_thread(move || {
             let page = store.and_then(|store| store.page(&table, sort.as_ref(), offset, limit));
             Event::Paged {
-                project,
+                home,
                 table,
                 ticket,
                 offset,
@@ -258,49 +258,39 @@ impl Handler for Runtime {
 
     fn page(
         &mut self,
-        project: PathBuf,
+        home: Home,
         table: String,
         sort: Option<Sort>,
         offset: i64,
         limit: i64,
     ) -> Result<Page, String> {
-        self.existing_store(&self.table_home(&project))?
+        self.existing_store(&self.table_home(home))?
             .page(&table, sort.as_ref(), offset, limit)
     }
 
-    fn query(&mut self, project: PathBuf, sql: String) -> Result<Rows, String> {
-        self.existing_store(&self.table_home(&project))?.query(&sql)
+    fn query(&mut self, home: Home, sql: String) -> Result<Rows, String> {
+        self.existing_store(&self.table_home(home))?.query(&sql)
     }
 
-    fn rename_table(
-        &mut self,
-        project: PathBuf,
-        table: String,
-        name: String,
-    ) -> Result<Table, String> {
-        self.edit_table(&project, &table, |data, key| {
+    fn rename_table(&mut self, home: Home, table: String, name: String) -> Result<Table, String> {
+        self.edit_table(home, &table, |data, key| {
             data.update(key, Some(name.trim()), None)
         })
     }
 
-    fn archive_table(
-        &mut self,
-        project: PathBuf,
-        table: String,
-        archived: bool,
-    ) -> Result<(), String> {
-        self.edit_table(&project, &table, |data, key| data.archive(key, archived))
+    fn archive_table(&mut self, home: Home, table: String, archived: bool) -> Result<(), String> {
+        self.edit_table(home, &table, |data, key| data.archive(key, archived))
     }
 
-    fn remove_table(&mut self, project: PathBuf, table: String) -> Result<String, String> {
-        let home = self.table_home(&project);
+    fn remove_table(&mut self, home: Home, table: String) -> Result<String, String> {
+        let home = self.table_home(home);
         let store = self.existing_store(&home)?;
         let mut data = store.lock();
         let key = data.resolve(&table).map_err(|error| error.to_string())?;
         data.remove(&key).map_err(|error| error.to_string())?;
         drop(data);
         self.outbox.tables.push(Event::Removed {
-            project: home,
+            home,
             key: key.clone(),
         });
         Ok(key)
@@ -308,132 +298,134 @@ impl Handler for Runtime {
 
     fn write_cells(
         &mut self,
-        project: PathBuf,
+        home: Home,
         table: String,
         edits: Vec<Edit>,
         revision: Option<Revision>,
     ) -> Result<(), String> {
-        self.edit_table(&project, &table, |data, key| {
+        self.edit_table(home, &table, |data, key| {
             data.write_cells_at(key, &edits, revision)
         })
     }
 
     fn insert_rows(
         &mut self,
-        project: PathBuf,
+        home: Home,
         table: String,
         rows: Vec<Map<String, Value>>,
     ) -> Result<Vec<i64>, String> {
-        self.edit_table(&project, &table, |data, key| data.insert(key, &rows))
+        self.edit_table(home, &table, |data, key| data.insert(key, &rows))
     }
 
-    fn add_rows(
-        &mut self,
-        project: PathBuf,
-        table: String,
-        count: i64,
-    ) -> Result<Vec<i64>, String> {
-        self.edit_table(&project, &table, |data, key| data.add_rows(key, count))
+    fn add_rows(&mut self, home: Home, table: String, count: i64) -> Result<Vec<i64>, String> {
+        self.edit_table(home, &table, |data, key| data.add_rows(key, count))
     }
 
-    fn delete_rows(
-        &mut self,
-        project: PathBuf,
-        table: String,
-        rowids: Vec<i64>,
-    ) -> Result<(), String> {
-        self.edit_table(&project, &table, |data, key| data.delete_rows(key, &rowids))
+    fn delete_rows(&mut self, home: Home, table: String, rowids: Vec<i64>) -> Result<(), String> {
+        self.edit_table(home, &table, |data, key| data.delete_rows(key, &rowids))
     }
 
     fn move_row(
         &mut self,
-        project: PathBuf,
+        home: Home,
         table: String,
         row: i64,
         after: Option<i64>,
         before: Option<i64>,
         revision: Revision,
     ) -> Result<(), String> {
-        self.edit_table(&project, &table, |data, key| {
+        self.edit_table(home, &table, |data, key| {
             data.move_row(key, row, after, before, revision)
         })
     }
 
     fn write_column(
         &mut self,
-        project: PathBuf,
+        home: Home,
         table: String,
         column: String,
         kind: Option<ColType>,
         rename: Option<String>,
     ) -> Result<Vec<Column>, String> {
-        self.edit_table(&project, &table, |data, key| {
+        self.edit_table(home, &table, |data, key| {
             data.write_column(key, &column, kind, rename.as_deref())
+        })
+    }
+
+    fn delete_where(
+        &mut self,
+        home: Home,
+        table: String,
+        column: String,
+        value: Value,
+    ) -> Result<(), String> {
+        self.edit_table(home, &table, |data, key| {
+            data.delete_where(key, &column, &value)
         })
     }
 
     fn delete_column(
         &mut self,
-        project: PathBuf,
+        home: Home,
         table: String,
         column: String,
     ) -> Result<Vec<Column>, String> {
-        self.edit_table(&project, &table, |data, key| data.drop_column(key, &column))
+        self.edit_table(home, &table, |data, key| data.drop_column(key, &column))
     }
 
     fn write_option(
         &mut self,
-        project: PathBuf,
+        home: Home,
         table: String,
         column: String,
         previous: Option<String>,
         name: String,
     ) -> Result<(), String> {
-        self.edit_table(&project, &table, |data, key| {
+        self.edit_table(home, &table, |data, key| {
             data.write_option(key, &column, previous.as_deref(), &name)
         })
     }
 
     fn set_column_width(
         &mut self,
-        project: PathBuf,
+        home: Home,
         table: String,
         column: String,
         width: u32,
     ) -> Result<(), String> {
-        self.edit_table(&project, &table, |data, key| {
+        self.edit_table(home, &table, |data, key| {
             data.set_column_width(key, &column, width)
         })
     }
 
     fn set_column_format(
         &mut self,
-        project: PathBuf,
+        home: Home,
         table: String,
         column: String,
         format: ColumnFormat,
     ) -> Result<(), String> {
-        self.edit_table(&project, &table, |data, key| {
+        self.edit_table(home, &table, |data, key| {
             data.set_column_format(key, &column, format)
         })
     }
 
     fn move_column(
         &mut self,
-        project: PathBuf,
+        home: Home,
         table: String,
         column: String,
         after: Option<String>,
         before: Option<String>,
     ) -> Result<(), String> {
-        self.edit_table(&project, &table, |data, key| {
+        self.edit_table(home, &table, |data, key| {
             data.move_column(key, &column, after.as_deref(), before.as_deref())
         })
     }
 
-    fn export_table(&mut self, project: PathBuf, table: String, sort: Option<Sort>, to: PathBuf) {
-        let project = self.table_home(&project);
-        let store = self.existing_store(&project);
+    fn export_table(&mut self, home: Home, table: String, sort: Option<Sort>, to: PathBuf) {
+        let home = self.table_home(home);
+        let store = self.existing_store(&home);
         self.on_tables_thread(move || {
             let result = store.and_then(|store| {
                 store
@@ -447,7 +439,7 @@ impl Handler for Runtime {
                     .map_err(|error| format!("{error:#}"))
             });
             Event::Exported {
-                project,
+                home,
                 table,
                 to,
                 result,
@@ -463,7 +455,9 @@ impl Handler for Runtime {
         projects
             .into_iter()
             .map(|project| Listing {
-                tables: self.list_tables(project.clone()).unwrap_or_default(),
+                tables: self
+                    .list_tables(Home::Project(project.clone()))
+                    .unwrap_or_default(),
                 project,
             })
             .collect()

@@ -338,9 +338,7 @@ impl AppView {
             call => {
                 let declared = manifest.is_some_and(|manifest| manifest.calls(calls::TABLES));
                 Task::ready(match (declared, &self.program) {
-                    (true, Some(program)) => {
-                        program.update(cx, |program, _| program.table_call(call))
-                    }
+                    (true, Some(program)) => Program::table_call(program, call, cx),
                     (true, None) => Answer::Error("The app is gone".into()),
                     (false, _) => Answer::Error(format!(
                         "The app's manifest does not declare `{}` among its calls",

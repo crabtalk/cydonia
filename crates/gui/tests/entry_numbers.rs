@@ -1,8 +1,12 @@
-use artifact::{entry, kind::Kind};
-use cydonia_gui::{
-    data::{ColType, Column, Data, Home},
-    model::article,
+use artifact::{
+    entry,
+    kind::Kind,
+    table::{ColType, Column, Home},
 };
+use cydonia_gui::model::article;
+use protocol::tables::Handler as _;
+use runtime::Runtime;
+use serde_json::json;
 
 struct Scratch(std::path::PathBuf);
 
@@ -23,49 +27,30 @@ impl Drop for Scratch {
 }
 
 #[test]
-fn table_reference_survives_key_changes_and_is_retired_on_delete() {
-    let scratch = Scratch::new("table");
-    let mut data = Data::open(&Home::Project(scratch.0.clone())).unwrap();
-    let columns = [Column {
-        name: "text".into(),
-        kind: ColType::Text,
-    }];
-    let first = data.create("Notes", Some("notes"), &columns, None).unwrap();
-    let reference = format!("#{}", first.number.unwrap());
-    let renamed = data
-        .update(&reference, Some("Final"), Some("final_notes"))
-        .unwrap();
-    assert_eq!(first.number, renamed.number);
-    drop(data);
-    let mut data = Data::open(&Home::Project(scratch.0.clone())).unwrap();
-    assert_eq!(data.list().unwrap()[0].number, first.number);
-    assert!(data.read(&reference, None, false, 200, 0).is_ok());
-    data.remove(&reference).unwrap();
-    let replacement = data
-        .create("Final", Some("final_notes"), &columns, None)
-        .unwrap();
-    assert_ne!(replacement.number, first.number);
-    assert!(data.read(&reference, None, false, 200, 0).is_err());
-}
-
-#[test]
 fn app_and_agent_catalog_share_article_and_table_numbers() {
     let scratch = Scratch::new("catalog");
     let article = article::create(&artifact::project::fs::Project::new(&scratch.0)).unwrap();
-    let mut data = Data::open(&Home::Project(scratch.0.clone())).unwrap();
-    let table = data
-        .create(
-            "Notes",
+    let mut runtime = Runtime::load();
+    let home = Home::Project(scratch.0.clone());
+    let table = runtime
+        .create_table(
+            home.clone(),
+            "Notes".into(),
             None,
-            &[Column {
+            vec![Column {
                 name: "text".into(),
                 kind: ColType::Text,
             }],
-            None,
         )
         .unwrap();
     assert_ne!(article.number, table.number);
-    data.write("INSERT INTO notes (text) VALUES ('hello')")
+    let row = json!({ "text": "hello" });
+    runtime
+        .insert_rows(
+            home,
+            table.key.clone(),
+            vec![row.as_object().unwrap().clone()],
+        )
         .unwrap();
     let catalog = entry::list(&scratch.0).unwrap();
     let found = catalog

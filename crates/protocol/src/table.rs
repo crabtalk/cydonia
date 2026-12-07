@@ -1,7 +1,8 @@
-//! The tables of a machine's projects as the `tables` service carries them,
-//! and the events that say one was written, removed, paged or exported.
+//! The tables of a machine's projects and apps as the `tables` service
+//! carries them, and the events that say one was written, removed, paged or
+//! exported.
 
-use artifact::table::{Table, rows::Page};
+use artifact::table::{Home, Table, rows::Page};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -22,19 +23,19 @@ pub struct Listing {
 /// What a `tables` call changed, or what it asked for arriving.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Event {
-    /// Table `table.key` of `project` was made or written; `table` is it as
-    /// it stands after.
+    /// Table `table.key` of `home` was made or written; `table` is it as it
+    /// stands after.
     Written {
-        project: PathBuf,
+        home: Home,
         table: Table,
     },
     Removed {
-        project: PathBuf,
+        home: Home,
         key: String,
     },
     /// The answer to `read`, echoing what it asked.
     Paged {
-        project: PathBuf,
+        home: Home,
         table: String,
         ticket: u64,
         offset: i64,
@@ -42,7 +43,7 @@ pub enum Event {
     },
     /// The answer to `export`.
     Exported {
-        project: PathBuf,
+        home: Home,
         table: String,
         to: PathBuf,
         result: Result<(), String>,

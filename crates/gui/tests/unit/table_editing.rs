@@ -1,12 +1,13 @@
 use crate::{
-    data::{ColType, Column, Data, Home},
-    model::{settings::Settings, state},
+    model::{host::Host, settings::Settings, state},
     view::{sidebar::Row, table::Cell, window::root::Cydonia},
 };
+use artifact::table::{ColType, Column, Home};
 use bezel::{
     gpui,
     theme::{Appearance, Theme},
 };
+use protocol::tables::Handler as _;
 
 #[gpui::test]
 fn failed_table_edits_keep_the_draft_and_failed_archives_keep_the_tab(
@@ -17,27 +18,41 @@ fn failed_table_edits_keep_the_draft_and_failed_archives_keep_the_tab(
     unsafe {
         std::env::set_var("XDG_CONFIG_HOME", path.join("config"));
     }
-    let mut data = Data::open(&Home::Project(path.clone())).unwrap();
-    let key = data
-        .create(
-            "Tasks",
-            None,
-            &[Column {
-                name: "Name".into(),
-                kind: ColType::Text,
-            }],
-            None,
-        )
-        .unwrap()
-        .key;
-    data.add_rows(&key, 1).unwrap();
-    let connection = rusqlite::Connection::open(path.join(".cydonia/data.db")).unwrap();
-    connection.execute_batch("CREATE TRIGGER reject_edit BEFORE UPDATE ON tasks BEGIN SELECT RAISE(ABORT, 'edit refused'); END;").unwrap();
     cx.update(|cx| Theme::install(Appearance::Light, cx));
     let mut settings = Settings::default();
     settings.features.tables = true;
     let window =
         cx.add_window(|window, cx| Cydonia::new(settings, state::State::default(), window, cx));
+    let home = Home::Project(path.clone());
+    let key = cx.update(|cx| {
+        Host::run(cx, |runtime| {
+            let key = runtime
+                .create_table(
+                    home.clone(),
+                    "Tasks".into(),
+                    None,
+                    vec![Column {
+                        name: "Name".into(),
+                        kind: ColType::Text,
+                    }],
+                )
+                .unwrap()
+                .key;
+            runtime.add_rows(home.clone(), key.clone(), 1).unwrap();
+            key
+        })
+    });
+    let first = |cx: &mut gpui::App| {
+        Host::run(cx, |runtime| {
+            runtime.page(home.clone(), key.clone(), None, 0, 1)
+        })
+        .unwrap()
+        .rows[0]
+            .cells[0]
+            .clone()
+    };
+    let connection = rusqlite::Connection::open(path.join(".cydonia/data.db")).unwrap();
+    connection.execute_batch("CREATE TRIGGER reject_edit BEFORE UPDATE ON tasks BEGIN SELECT RAISE(ABORT, 'edit refused'); END;").unwrap();
     window
         .update(cx, |root, window, cx| {
             let member = root.workspace.update(cx, |workspace, cx| {
@@ -97,10 +112,7 @@ fn failed_table_edits_keep_the_draft_and_failed_archives_keep_the_tab(
                 assert!(view.commit_cell(cx));
                 assert!(view.cell.is_none());
             });
-            assert_eq!(
-                data.read(&key, None, false, 1, 0).unwrap().rows[0].cells[0],
-                "Keep this draft"
-            );
+            assert_eq!(first(cx), "Keep this draft");
             view.update(cx, |view, cx| {
                 view.cell = Some(Cell::Value {
                     rowid: 1,
@@ -119,10 +131,7 @@ fn failed_table_edits_keep_the_draft_and_failed_archives_keep_the_tab(
                 assert!(view.cell.is_some());
                 assert!(view.commit_cell(cx));
             });
-            assert_eq!(
-                data.read(&key, None, false, 1, 0).unwrap().rows[0].cells[0],
-                "After schema change"
-            );
+            assert_eq!(first(cx), "After schema change");
             connection.execute_batch("CREATE TRIGGER reject_archive BEFORE UPDATE ON _tables WHEN NEW.archived = 1 BEGIN SELECT RAISE(ABORT, 'archive refused'); END;").unwrap();
             root.archive_entry(&row, true, window, cx);
             assert!(!source.read(cx).record.archived);

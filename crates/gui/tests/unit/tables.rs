@@ -1,13 +1,11 @@
-use crate::{
-    data::{ColType, Column, Data, Home},
-    model::{
-        host::Host, project::Project, settings::Settings, state::State, table::Table,
-        workspace::Workspace,
-    },
+use crate::model::{
+    host::Host, project::Project, settings::Settings, state::State, table::Table,
+    workspace::Workspace,
 };
+use artifact::table::{ColType, Column, Home};
 use bezel::gpui::{self, AppContext as _};
 use protocol::tables::Handler as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn directory(case: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("cydonia-tables-{case}-{}", uuid::Uuid::new_v4()));
@@ -15,31 +13,37 @@ fn directory(case: &str) -> PathBuf {
     path
 }
 
-fn table(data: &mut Data, name: &str) -> String {
-    let key = data
-        .create(
-            name,
-            None,
-            &[Column {
-                name: "Name".into(),
-                kind: ColType::Text,
-            }],
-            None,
-        )
-        .unwrap()
-        .key;
-    data.add_rows(&key, 1).unwrap();
-    key
+/// Make table `name` in the project at `path` through the runtime, with a
+/// text column `Name` and one empty row.
+fn table(cx: &mut gpui::TestAppContext, path: &Path, name: &str) -> String {
+    cx.update(|cx| {
+        Host::run(cx, |runtime| {
+            let home = Home::Project(path.to_path_buf());
+            let key = runtime
+                .create_table(
+                    home.clone(),
+                    name.into(),
+                    None,
+                    vec![Column {
+                        name: "Name".into(),
+                        kind: ColType::Text,
+                    }],
+                )
+                .unwrap()
+                .key;
+            runtime.add_rows(home, key.clone(), 1).unwrap();
+            key
+        })
+    })
 }
 
 #[gpui::test]
 fn table_pages_survive_selecting_another_table(cx: &mut gpui::TestAppContext) {
     cx.executor().allow_parking();
     let path = directory("pages");
-    let mut data = Data::open(&Home::Project(path.clone())).unwrap();
-    let first = table(&mut data, "First");
-    let second = table(&mut data, "Second");
     let workspace = cx.new(|cx| Workspace::new(Settings::default(), State::default(), cx));
+    let first = table(cx, &path, "First");
+    let second = table(cx, &path, "Second");
     let (first, second) = workspace.update(cx, |workspace, cx| {
         let mut project = Project::new(
             workspace.intern(&path),
@@ -72,15 +76,12 @@ fn table_pages_survive_selecting_another_table(cx: &mut gpui::TestAppContext) {
 fn table_archive_targets_its_project(cx: &mut gpui::TestAppContext) {
     let first = directory("first");
     let second = directory("second");
-    for path in [&first, &second] {
-        table(
-            &mut Data::open(&Home::Project(path.clone())).unwrap(),
-            "Tasks",
-        );
-    }
     let mut settings = Settings::default();
     settings.features.tables = true;
     let workspace = cx.new(|cx| Workspace::new(settings, State::default(), cx));
+    for path in [&first, &second] {
+        table(cx, path, "Tasks");
+    }
     workspace.update(cx, |workspace, cx| {
         for path in [&first, &second] {
             let project = Project::new(
@@ -118,15 +119,12 @@ fn editing_a_table_keeps_other_projects_and_loaded_pages_intact(cx: &mut gpui::T
     cx.executor().allow_parking();
     let first = directory("write-first");
     let second = directory("write-second");
-    for path in [&first, &second] {
-        table(
-            &mut Data::open(&Home::Project(path.clone())).unwrap(),
-            "Tasks",
-        );
-    }
     let mut settings = Settings::default();
     settings.features.tables = true;
     let workspace = cx.new(|cx| Workspace::new(settings, State::default(), cx));
+    for path in [&first, &second] {
+        table(cx, path, "Tasks");
+    }
     let settle = |cx: &mut gpui::TestAppContext| {
         cx.update(|cx| cx.global::<Host>().runtime.settle_tables());
         cx.run_until_parked();

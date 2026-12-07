@@ -1,6 +1,7 @@
-use crate::{
-    data::{ColType, Edit, Page, Revision},
-    view::table::{TableView, grid::Range, text},
+use crate::view::table::{TableView, grid::Range, text};
+use artifact::table::{
+    ColType,
+    rows::{Edit, Page, Revision},
 };
 use bezel::{
     gpui::{App, ClipboardItem, Context, Window},
