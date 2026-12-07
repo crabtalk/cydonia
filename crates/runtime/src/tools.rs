@@ -262,6 +262,26 @@ impl Runtime {
                 wake.notify_one();
             }
         });
+        let (articles, wake) = (self.articles.clone(), self.wake.clone());
+        rail::serve_move(move |project, article, to| {
+            let mut articles = articles.lock().unwrap_or_else(PoisonError::into_inner);
+            articles.land();
+            let landed = articles.move_now(project, article, to);
+            if articles.changed() {
+                wake.notify_one();
+            }
+            landed
+        });
+        let (articles, wake) = (self.articles.clone(), self.wake.clone());
+        rail::serve_cover(move |project, article, cover| {
+            let mut articles = articles.lock().unwrap_or_else(PoisonError::into_inner);
+            articles.land();
+            let covered = articles.cover_now(project, article, cover);
+            if articles.changed() {
+                wake.notify_one();
+            }
+            covered
+        });
         let (boards, wake) = (self.boards.clone(), self.wake.clone());
         rail::serve_boards(move |work| {
             let mut boards = boards.lock().unwrap_or_else(PoisonError::into_inner);

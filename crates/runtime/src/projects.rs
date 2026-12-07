@@ -213,20 +213,6 @@ impl Handler for Runtime {
         self.emit_project(Event::Relabelled(relabel));
     }
 
-    fn restore_article_sessions(&mut self, project: PathBuf, article: String) {
-        let Some(ix) = self.open_ix(&project) else {
-            return;
-        };
-        let open = &self.projects[ix];
-        let filed = open
-            .store
-            .sessions()
-            .into_iter()
-            .filter(|summary| summary.article.as_deref() == Some(article.as_str()))
-            .collect();
-        self.restore_filed(open.project.path.clone(), filed);
-    }
-
     fn search(&mut self, query: String, ticket: u64) {
         let roots: Vec<PathBuf> = self
             .projects()

@@ -522,8 +522,8 @@ impl<T: Kept> Shelves<T> {
     }
 
     /// Let entry `id` of the project at `path` go, its files left where they
-    /// are.
-    pub(crate) fn forget(&mut self, path: &Path, id: &str) -> bool {
+    /// are, noted as removed where `removed` and the project is open.
+    pub(crate) fn forget(&mut self, path: &Path, id: &str, removed: bool) -> bool {
         let Some(s) = self.find(path) else {
             return false;
         };
@@ -534,7 +534,7 @@ impl<T: Kept> Shelves<T> {
             return false;
         }
         shelf.seq += 1;
-        if shelf.open {
+        if removed && shelf.open {
             self.notes
                 .push(Note::Removed(shelf.path.clone(), id.to_owned()));
         }

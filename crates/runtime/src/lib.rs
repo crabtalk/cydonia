@@ -187,6 +187,16 @@ impl Runtime {
     /// The changes made since the last take, in the order they were made.
     pub fn take(&mut self) -> Outbox {
         let articles = self.articles().take_events();
+        for event in &articles {
+            if let article::Event::Moved {
+                to,
+                landed: Ok(landed),
+                ..
+            } = event
+            {
+                self.restore_article_sessions(to, landed);
+            }
+        }
         self.outbox.articles.extend(articles);
         let boards = self.boards().take_events();
         self.outbox.boards.extend(boards);

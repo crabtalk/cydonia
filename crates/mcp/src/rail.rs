@@ -26,7 +26,7 @@ use artifact::{
     session::mode::Mode,
 };
 use protocol::{
-    articles, boards, canvases, designs,
+    article, articles, boards, canvases, designs,
     session::{Settled, Started},
     tables,
     window::{Act, Artboard, Page, Shown},
@@ -54,6 +54,12 @@ static DESIGNS: RwLock<Option<Shelf<dyn designs::Handler>>> = RwLock::new(None);
 
 /// What runs a tool's search on the runtime's entries.
 static SEARCH: RwLock<Option<Search>> = RwLock::new(None);
+
+/// What moves an article for a tool.
+static MOVE: RwLock<Option<Move>> = RwLock::new(None);
+
+/// What sets an article's cover for a tool.
+static COVER: RwLock<Option<SetCover>> = RwLock::new(None);
 
 /// How long a browser call waits for the window's answer.
 const BROWSE_TIMEOUT: Duration = Duration::from_secs(45);
@@ -212,6 +218,14 @@ type Shelf<H> = Box<dyn Fn(&mut dyn FnMut(&mut H)) + Send + Sync>;
 
 type Search = Box<dyn Fn(&Path, &[Kind], &Query, &mpsc::Sender<Match>) + Send + Sync>;
 
+type Move = Box<dyn Fn(PathBuf, String, PathBuf) -> Result<article::Held, String> + Send + Sync>;
+
+type SetCover = Box<
+    dyn Fn(PathBuf, String, Option<article::Cover>) -> Result<Option<PathBuf>, String>
+        + Send
+        + Sync,
+>;
+
 /// Hand the rail over, replacing the hand installed before. A request the
 /// hand answers `Err` is refused with its text, and its reply is dropped.
 pub fn install(hand: impl Fn(Request) -> Result<(), String> + Send + Sync + 'static) {
@@ -271,6 +285,61 @@ pub(crate) fn search(project: &Path, kinds: &[Kind], query: &Query) -> Result<Ve
     hand(project, kinds, query, &found);
     drop(found);
     Ok(matches.into_iter().collect())
+}
+
+/// Hand the article moves over, replacing the hand installed before: `hand`
+/// carries an article of the project at the first path to the project at the
+/// last, on the thread calling it, and answers it as it landed there.
+pub fn serve_move(
+    hand: impl Fn(PathBuf, String, PathBuf) -> Result<article::Held, String> + Send + Sync + 'static,
+) {
+    if let Ok(mut held) = MOVE.write() {
+        *held = Some(Box::new(hand));
+    }
+}
+
+/// Carry article `id` of the project at `from` to the project at `to`, on
+/// this thread; answers it as it landed there, under the id it has there, or
+/// why it did not move.
+pub(crate) fn move_article(
+    from: PathBuf,
+    id: String,
+    to: PathBuf,
+) -> Result<Result<article::Held, String>, Trouble> {
+    let held = MOVE.read().map_err(|_| nobody())?;
+    let Some(hand) = held.as_ref() else {
+        return Err(nobody());
+    };
+    Ok(hand(from, id, to))
+}
+
+/// Hand the article covers over, replacing the hand installed before:
+/// `hand` puts a cover over an article of the project at the first path, on
+/// the thread calling it, and answers where the cover is.
+pub fn serve_cover(
+    hand: impl Fn(PathBuf, String, Option<article::Cover>) -> Result<Option<PathBuf>, String>
+    + Send
+    + Sync
+    + 'static,
+) {
+    if let Ok(mut held) = COVER.write() {
+        *held = Some(Box::new(hand));
+    }
+}
+
+/// Put `cover` over article `id` of the project at `project`, or take its
+/// cover off for `None`, on this thread; answers where the cover is, or why
+/// it was not set.
+pub(crate) fn set_cover(
+    project: PathBuf,
+    id: String,
+    cover: Option<article::Cover>,
+) -> Result<Result<Option<PathBuf>, String>, Trouble> {
+    let held = COVER.read().map_err(|_| nobody())?;
+    let Some(hand) = held.as_ref() else {
+        return Err(nobody());
+    };
+    Ok(hand(project, id, cover))
 }
 
 /// Run `work` on the runtime's boards, on this thread, with nothing else

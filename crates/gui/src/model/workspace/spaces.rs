@@ -796,7 +796,7 @@ impl Workspace {
     }
 
     /// Write the space at `ix` to its file, each project by its path.
-    fn write_space(&mut self, ix: usize) {
+    pub(super) fn write_space(&mut self, ix: usize) {
         let Some(space) = self.spaces.get(ix) else {
             return;
         };

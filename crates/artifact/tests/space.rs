@@ -912,3 +912,30 @@ fn the_top_edge_is_each_columns_top_pane() {
     assert!(space.insert(&b, &d, Side::Above));
     assert_eq!(space.tree.top_fronts(), vec![a, d]);
 }
+
+/// An entry replaced keeps its place: its pane, its slot in the stack, the
+/// front, the focus and the zoom.
+#[test]
+fn a_replaced_entry_keeps_its_place() {
+    let (a, b, c, d) = (
+        Member::app("a"),
+        Member::app("b"),
+        Member::app("c"),
+        Member::app("d"),
+    );
+    let mut space: Space = Space::new("1".into(), "space-1", a.clone());
+    assert!(space.insert(&a, &b, Side::Right));
+    assert!(space.stack(&b, &c));
+    space.set_front(&c);
+    space.focus(&c);
+    space.zoom(&c);
+
+    assert!(space.replace(&c, &d));
+    assert!(!space.replace(&c, &d));
+
+    assert_eq!(space.stack_of(&b), vec![b.clone(), d.clone()]);
+    assert_eq!(space.front_of(&b), Some(d.clone()));
+    assert_eq!(space.focused_front(), Some(d.clone()));
+    assert_eq!(space.zoomed(), Some(d.clone()));
+    assert!(!space.contains(&c));
+}

@@ -44,6 +44,9 @@ pub const PAUSE: Duration = Duration::from_millis(500);
 /// unnamed one was called among them.
 const UNTITLED: &str = "untitled";
 
+/// Calls the writer carried out, each by its number, and what it came to.
+type Answers<T> = Vec<(u64, Result<T, String>)>;
+
 /// The articles of every project the runtime holds, the copies of those a
 /// window holds open, and what their calls changed since the last take.
 pub struct Articles {
@@ -57,7 +60,73 @@ pub struct Articles {
     found: Arc<Mutex<Vec<Found>>>,
     /// The answers to `fetch` calls read on the writer, not yet taken.
     fetched: Arc<Mutex<Vec<Event>>>,
+    /// The moves carried out on the writer, not yet taken.
+    moved: Arc<Mutex<Vec<Moved>>>,
+    /// The covers set on the writer, not yet taken.
+    covered: Arc<Mutex<Vec<Covered>>>,
+    /// How many moves and covers were asked for.
+    asked: u64,
+    /// The articles asked to move and not yet landed.
+    moving: Vec<Moving>,
     wake: Arc<Notify>,
+}
+
+/// Where an article is on disk: its project's store and its id there. A move
+/// changes it on the writer as it lands there; each job on the writer reads it
+/// as it runs.
+#[derive(Clone)]
+struct Place(Arc<Mutex<(fs::Project, String)>>);
+
+impl Place {
+    fn new(store: fs::Project, id: &str) -> Self {
+        Self(Arc::new(Mutex::new((store, id.to_owned()))))
+    }
+
+    /// The store and the id, as they stand now.
+    fn get(&self) -> (fs::Project, String) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set(&self, store: fs::Project, id: String) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = (store, id);
+    }
+}
+
+/// An article asked to move and not yet landed.
+struct Moving {
+    /// The project as its shelf names it.
+    project: PathBuf,
+    id: String,
+    place: Place,
+    /// Whether it was removed since.
+    removed: bool,
+}
+
+/// A cover set on the writer.
+struct Covered {
+    /// [`Articles::asked`] when it was asked for.
+    number: u64,
+    /// The project the article was in when it was set.
+    root: PathBuf,
+    id: String,
+    /// Where the cover is, or why it was not set.
+    cover: Result<Option<PathBuf>, String>,
+}
+
+/// An article carried to another project on the writer.
+struct Moved {
+    /// [`Articles::asked`] when it was asked for.
+    number: u64,
+    /// The project as its shelf names it.
+    project: PathBuf,
+    id: String,
+    /// The project it was carried to, as its shelf names it.
+    to: PathBuf,
+    /// The article as it landed there, or why it did not move.
+    landed: Result<Held, String>,
 }
 
 /// What disk held for an article held open, read after the writes asked for
@@ -78,7 +147,10 @@ struct Open {
     /// The project as the filesystem resolves it.
     settled: PathBuf,
     id: String,
-    store: fs::Project,
+    /// The projects, as named and as resolved, and the ids it was held under
+    /// before it moved. A call naming it by one of them reaches it.
+    was: Vec<(PathBuf, PathBuf, String)>,
+    place: Place,
     markdown: String,
     revision: u64,
     written: String,
@@ -96,6 +168,9 @@ struct Open {
     /// The markdown a fetch answered that the window's document was made of,
     /// until what disk holds is read.
     fetched: Option<String>,
+    /// The comments the window saved before what disk holds was read, in the
+    /// order saved. The window had been given none.
+    waiting: Vec<Comments>,
 }
 
 /// What an agent's change to an article's markdown came to.
@@ -191,6 +266,10 @@ impl Articles {
             pause,
             found: Arc::default(),
             fetched: Arc::default(),
+            moved: Arc::default(),
+            covered: Arc::default(),
+            asked: 0,
+            moving: Vec::new(),
             wake,
         }
     }
@@ -234,6 +313,236 @@ impl Articles {
         let fetched =
             std::mem::take(&mut *self.fetched.lock().unwrap_or_else(PoisonError::into_inner));
         self.events.extend(fetched);
+        self.take_written();
+    }
+
+    /// Take the moves, then the covers, the writer carried out; answers each
+    /// by its number.
+    fn take_written(&mut self) -> (Answers<Held>, Answers<Option<PathBuf>>) {
+        let moved = std::mem::take(&mut *self.moved.lock().unwrap_or_else(PoisonError::into_inner));
+        let moved = moved
+            .into_iter()
+            .map(|moved| (moved.number, self.take_moved(moved)))
+            .collect();
+        let covered =
+            std::mem::take(&mut *self.covered.lock().unwrap_or_else(PoisonError::into_inner));
+        let covered = covered
+            .into_iter()
+            .map(|covered| (covered.number, self.take_covered(covered)))
+            .collect();
+        (moved, covered)
+    }
+
+    /// Carry article `article` of the project at `project` to the project at
+    /// `to`, waiting for the writer; answers it as it landed there. Its events
+    /// are those of [`Handler::move_to`].
+    pub fn move_now(
+        &mut self,
+        project: PathBuf,
+        article: String,
+        to: PathBuf,
+    ) -> Result<Held, String> {
+        let number = self.start_move(&project, &article, &to)?;
+        self.shelves.settle();
+        self.shelves.land();
+        let (moved, _) = self.take_written();
+        moved
+            .into_iter()
+            .find_map(|(asked, landed)| (asked == number).then_some(landed))
+            .unwrap_or_else(|| Err("the article did not land".to_owned()))
+    }
+
+    /// Put `cover` over article `article` of the project at `project`,
+    /// waiting for the writer; answers where the cover is. Its events are
+    /// those of [`Handler::set_cover`].
+    pub fn cover_now(
+        &mut self,
+        project: PathBuf,
+        article: String,
+        cover: Option<Cover>,
+    ) -> Result<Option<PathBuf>, String> {
+        let number = self.start_cover(&project, &article, cover)?;
+        self.shelves.settle();
+        self.shelves.land();
+        let (_, covered) = self.take_written();
+        covered
+            .into_iter()
+            .find_map(|(asked, cover)| (asked == number).then_some(cover))
+            .unwrap_or_else(|| Err("the cover was not set".to_owned()))
+    }
+
+    /// Ask the writer to put `cover` over article `id` of the project at
+    /// `project`, after the writes asked for before; answers the call's
+    /// number.
+    fn start_cover(
+        &mut self,
+        project: &Path,
+        id: &str,
+        cover: Option<Cover>,
+    ) -> Result<u64, String> {
+        self.get(project, id)?;
+        let place = self.place(project, id)?;
+        self.asked += 1;
+        let number = self.asked;
+        let (covered, wake) = (self.covered.clone(), self.wake.clone());
+        self.shelves.after(move || {
+            let (store, id) = place.get();
+            let cover = put_cover(&store, &id, cover);
+            covered
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(Covered {
+                    number,
+                    root: store.root().to_path_buf(),
+                    id,
+                    cover,
+                });
+            wake.notify_one();
+        });
+        Ok(number)
+    }
+
+    /// Take a cover the writer set: the article, where its project still
+    /// holds it, wears it.
+    fn take_covered(&mut self, covered: Covered) -> Result<Option<PathBuf>, String> {
+        let Covered {
+            root, id, cover, ..
+        } = covered;
+        if let Ok(to) = &cover {
+            let url = to.as_deref().and_then(|to| Url::from_file_path(to).ok());
+            let now = stamp::now();
+            self.shelves.refresh(&root, &id, |held| {
+                held.cover = url;
+                held.touched = now;
+            });
+        }
+        let project = self
+            .shelves
+            .held(&root)
+            .map_or_else(|| root.clone(), |(named, _)| named.to_path_buf());
+        self.events.push(Event::Covered {
+            project,
+            article: id,
+            cover: cover.clone(),
+        });
+        cover
+    }
+
+    /// Ask the writer to carry article `id` of the project at `project` to
+    /// the project at `to`, after the writes asked for before; answers the
+    /// move's number.
+    fn start_move(&mut self, project: &Path, id: &str, to: &Path) -> Result<u64, String> {
+        self.get(project, id)?;
+        if self.moving(project, id) {
+            return Err(format!("article {id} is already moving"));
+        }
+        let there = self.shelves.store(to)?;
+        let place = self.place(project, id)?;
+        let named = |shelves: &Shelves<Held>, path: &Path| {
+            shelves
+                .held(path)
+                .map_or_else(|| path.to_path_buf(), |(named, _)| named.to_path_buf())
+        };
+        let (project, to) = (named(&self.shelves, project), named(&self.shelves, to));
+        self.write_copy(&project, id);
+        self.moving.push(Moving {
+            project: project.clone(),
+            id: id.to_owned(),
+            place: place.clone(),
+            removed: false,
+        });
+        self.asked += 1;
+        let number = self.asked;
+        let (moved, wake, id) = (self.moved.clone(), self.wake.clone(), id.to_owned());
+        self.shelves.after(move || {
+            let (store, at) = place.get();
+            let landed = store
+                .article_file(&at)
+                .map_err(|error| error.to_string())
+                .and_then(|content| {
+                    layout::move_to(&content, &to).map_err(|error| error.to_string())
+                })
+                .and_then(|arrived| {
+                    let landed = there
+                        .article(&layout::id_of(&arrived))
+                        .ok_or_else(|| "the article did not land".to_owned())?;
+                    Ok(held(&there, landed))
+                });
+            if let Ok(held) = &landed {
+                place.set(there, held.id.clone());
+            }
+            moved
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(Moved {
+                    number,
+                    project,
+                    id,
+                    to,
+                    landed,
+                });
+            wake.notify_one();
+        });
+        Ok(number)
+    }
+
+    /// Take a move the writer carried out: the article let go where it was
+    /// and held where it landed, with the properties given it meanwhile, and
+    /// its copy held open there under the id it has there. Answers it as it
+    /// landed.
+    fn take_moved(&mut self, moved: Moved) -> Result<Held, String> {
+        let Moved {
+            project,
+            id,
+            to,
+            landed,
+            ..
+        } = moved;
+        let at = self
+            .moving
+            .iter()
+            .position(|moving| moving.project == project && moving.id == id);
+        let landed = match at.is_some_and(|at| self.moving.remove(at).removed) {
+            true => Err("the article was removed".to_owned()),
+            false => landed,
+        };
+        if let Ok(landed) = &landed {
+            let given = self
+                .shelves
+                .get(&project, &id)
+                .map(|held| held.properties.clone());
+            self.shelves.forget(&project, &id, false);
+            if self.shelves.get(&to, &landed.id).is_none() {
+                let _ = self.shelves.add(&to, landed.clone());
+            }
+            if let Some(given) = given {
+                self.shelves.write(&to, &landed.id, true, move |held| {
+                    held.properties = given.clone();
+                    true
+                });
+            }
+            let settled = to.canonicalize().unwrap_or_else(|_| to.clone());
+            for open in self
+                .open
+                .iter_mut()
+                .filter(|open| open.project == project && open.id == id)
+            {
+                let was = std::mem::replace(&mut open.id, landed.id.clone());
+                let named = std::mem::replace(&mut open.project, to.clone());
+                let resolved = std::mem::replace(&mut open.settled, settled.clone());
+                open.was.push((named, resolved, was));
+            }
+        }
+        self.events.push(Event::Moved {
+            project,
+            article: id,
+            to,
+            landed: landed
+                .as_ref()
+                .map(|held| held.id.clone())
+                .map_err(String::clone),
+        });
+        landed
     }
 
     pub(crate) fn relabel(&mut self, relabel: &Relabel) {
@@ -286,11 +595,51 @@ impl Articles {
         }
     }
 
+    /// The move of article `id` of the project at `project` asked for and
+    /// not landed.
+    fn moving(&self, project: &Path, id: &str) -> bool {
+        let Some((named, _)) = self.shelves.held(project) else {
+            return false;
+        };
+        self.moving
+            .iter()
+            .any(|moving| moving.project == named && moving.id == id)
+    }
+
+    /// Where article `id` of the project at `project` is on disk: the place
+    /// its copy held open or its move asked for reads.
+    fn place(&mut self, project: &Path, id: &str) -> Result<Place, String> {
+        if let Some(ix) = self.open_ix(project, id) {
+            return Ok(self.open[ix].place.clone());
+        }
+        if let Some((named, _)) = self.shelves.held(project)
+            && let Some(moving) = self
+                .moving
+                .iter()
+                .find(|moving| moving.project == named && moving.id == id)
+        {
+            return Ok(moving.place.clone());
+        }
+        Ok(Place::new(self.shelves.store(project)?, id))
+    }
+
+    /// The copy held open of article `id` of the project at `project`: the
+    /// one held there under that id, else the one held there under it before
+    /// it moved.
     fn open_ix(&self, project: &Path, id: &str) -> Option<usize> {
         let at = |project: &Path| {
-            self.open.iter().position(|open| {
-                open.id == id && (open.project == project || open.settled == project)
-            })
+            self.open
+                .iter()
+                .position(|open| {
+                    open.id == id && (open.project == project || open.settled == project)
+                })
+                .or_else(|| {
+                    self.open.iter().position(|open| {
+                        open.was.iter().any(|(named, settled, was)| {
+                            was == id && (named == project || settled == project)
+                        })
+                    })
+                })
         };
         at(project).or_else(|| at(&project.canonicalize().ok()?))
     }
@@ -308,11 +657,11 @@ impl Articles {
         }
         open.writes += 1;
         open.written = open.markdown.clone();
-        let (store, id, markdown) = (open.store.clone(), open.id.clone(), open.markdown.clone());
-        let project = open.project.clone();
-        let written = id.clone();
+        let (place, markdown) = (open.place.clone(), open.markdown.clone());
+        let (project, id) = (open.project.clone(), open.id.clone());
         self.shelves.after(move || {
-            let _ = store.write_article(&written, &markdown);
+            let (store, id) = place.get();
+            let _ = store.write_article(&id, &markdown);
         });
         self.touch(&project, &id);
     }
@@ -329,9 +678,10 @@ impl Articles {
         if let Some(ix) = self.open_ix(project, id) {
             return Ok(self.open[ix].markdown.clone());
         }
-        let store = self.shelves.store(project)?;
+        let place = self.place(project, id)?;
         self.shelves.settle();
-        store.read_article(id).map_err(|error| error.to_string())
+        let (store, id) = place.get();
+        store.read_article(&id).map_err(|error| error.to_string())
     }
 
     /// Article `id` of the project at `project`, where the project holds it.
@@ -344,10 +694,10 @@ impl Articles {
 
     /// Write `markdown` as article `id`'s, where no window holds it open.
     fn write_closed(&mut self, project: &Path, id: &str, markdown: String) -> Result<(), String> {
-        let store = self.shelves.store(project)?;
-        let owned = id.to_owned();
+        let place = self.place(project, id)?;
         self.shelves.after(move || {
-            let _ = store.write_article(&owned, &markdown);
+            let (store, id) = place.get();
+            let _ = store.write_article(&id, &markdown);
         });
         self.touch(project, id);
         Ok(())
@@ -434,17 +784,18 @@ impl Articles {
         id: &str,
         change: impl FnOnce(&mut Comments, &str) -> Result<T, String>,
     ) -> Result<T, String> {
-        self.get(project, id)?;
-        let store = self.shelves.store(project)?;
         let held = self.open_ix(project, id).filter(|ix| self.open[*ix].loaded);
         let Some(ix) = held else {
+            self.get(project, id)?;
             let markdown = self.markdown(project, id)?;
-            let mut comments = store.comments(id);
+            let place = self.place(project, id)?;
+            let (store, at) = place.get();
+            let mut comments = store.comments(&at);
             comments.carry(None, &markdown);
             let out = change(&mut comments, &markdown)?;
-            let owned = id.to_owned();
             self.shelves.after(move || {
-                let _ = store.save_comments(&owned, &comments);
+                let (store, id) = place.get();
+                let _ = store.save_comments(&id, &comments);
             });
             return Ok(out);
         };
@@ -458,12 +809,13 @@ impl Articles {
         open.comments = comments.clone();
         self.events.push(Event::Commented {
             project: open.project.clone(),
-            article: id.to_owned(),
+            article: open.id.clone(),
             comments: comments.clone(),
         });
-        let owned = id.to_owned();
+        let place = open.place.clone();
         self.shelves.after(move || {
-            let _ = store.save_comments(&owned, &comments);
+            let (store, id) = place.get();
+            let _ = store.save_comments(&id, &comments);
         });
         Ok(out)
     }
@@ -519,16 +871,17 @@ impl Articles {
     fn read_open(&self, ix: usize) {
         let open = &self.open[ix];
         let (found, wake) = (self.found.clone(), self.wake.clone());
-        let (store, project, id, writes) = (
-            open.store.clone(),
+        let (place, project, id, writes) = (
+            open.place.clone(),
             open.project.clone(),
             open.id.clone(),
             open.writes,
         );
         self.shelves.after(move || {
+            let (store, at) = place.get();
             let read = Found {
-                markdown: store.read_article(&id).ok(),
-                comments: store.comments(&id),
+                markdown: store.read_article(&at).ok(),
+                comments: store.comments(&at),
                 project,
                 id,
                 writes,
@@ -566,11 +919,18 @@ impl Articles {
             comments.carry(Some(&open.written), &open.markdown);
             open.known = newest(&comments);
             open.comments = comments.clone();
+            let waiting = std::mem::take(&mut open.waiting);
             self.events.push(Event::Commented {
                 project: open.project.clone(),
                 article: open.id.clone(),
                 comments,
             });
+            for saved in waiting {
+                let _ = self.change_comments(&found.project, &found.id, |held, _| {
+                    keep(held, saved, 0);
+                    Ok(())
+                });
+            }
             return;
         }
         if open.writes != found.writes {
@@ -634,6 +994,63 @@ impl Articles {
         });
         self.touch(&project, &article);
     }
+}
+
+/// Make `saved`, comments a window saved, what `held` holds: the replies
+/// `held` has on them, and the comments in it newer than `known` the window
+/// had not been given, are kept.
+fn keep(held: &mut Comments, saved: Comments, known: u64) {
+    let mut kept = saved;
+    kept.take_replies(held);
+    let arrived: Vec<Comment> = held
+        .comments
+        .iter()
+        .filter(|comment| {
+            comment.id > known && !kept.comments.iter().any(|ours| ours.id == comment.id)
+        })
+        .cloned()
+        .collect();
+    kept.comments.extend(arrived);
+    kept.content = held.content.clone();
+    *held = kept;
+}
+
+/// Put `cover` over article `id` of `store` in place of the one it has, or
+/// take that off for `None`; answers where the cover is.
+fn put_cover(
+    store: &fs::Project,
+    id: &str,
+    cover: Option<Cover>,
+) -> Result<Option<PathBuf>, String> {
+    let content = store.article_file(id).map_err(|error| error.to_string())?;
+    let previous = layout::cover::of(&content);
+    let to = match cover {
+        None => None,
+        Some(Cover::Picture(source)) => {
+            let ext = source
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .map(str::to_ascii_lowercase)
+                .ok_or_else(|| format!("{} has no extension", source.display()))?;
+            let to = layout::cover::path(&content, stamp::now(), &ext);
+            if !(layout::cover::is_cover(&source) && source == to) {
+                layout::cover::import(&source, &to).map_err(|error| error.to_string())?;
+            }
+            Some(to)
+        }
+        Some(Cover::Drawn { stem, svg }) => {
+            let to = layout::cover::path(&content, stem, "svg");
+            if let Some(dir) = to.parent() {
+                std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+            }
+            std::fs::write(&to, svg).map_err(|error| error.to_string())?;
+            Some(to)
+        }
+    };
+    if let Some(old) = previous.filter(|old| Some(old) != to.as_ref()) {
+        std::fs::remove_file(old).map_err(|error| error.to_string())?;
+    }
+    Ok(to)
 }
 
 /// The newest comment id among `comments`.
@@ -748,12 +1165,13 @@ impl Handler for Articles {
             let markdown = self.open[ix].markdown.clone();
             return answer(project, article, Ok(markdown));
         }
-        let store = self
+        let place = self
             .get(&project, &article)
-            .and_then(|_| self.shelves.store(&project));
-        match store {
-            Ok(store) => self.shelves.after(move || {
-                let read = store.read_article(&article);
+            .and_then(|_| self.place(&project, &article));
+        match place {
+            Ok(place) => self.shelves.after(move || {
+                let (store, at) = place.get();
+                let read = store.read_article(&at);
                 answer(project, article, read.map_err(|error| error.to_string()))
             }),
             Err(error) => answer(project, article, Err(error)),
@@ -795,14 +1213,7 @@ impl Handler for Articles {
         markdown: String,
         fetched: Option<String>,
     ) -> bool {
-        if self.shelves.get(&project, &article).is_none() {
-            return false;
-        }
-        let Some((named, _)) = self.shelves.held(&project) else {
-            return false;
-        };
-        let named = named.to_path_buf();
-        match self.open_ix(&project, &article) {
+        let ix = match self.open_ix(&project, &article) {
             Some(ix) => {
                 let open = &mut self.open[ix];
                 open.revision = revision;
@@ -812,9 +1223,17 @@ impl Handler for Articles {
                     open.edited = Some(Instant::now());
                     let _ = self.pause.send(Instant::now());
                 }
+                ix
             }
             None => {
-                let Ok(store) = self.shelves.store(&project) else {
+                if self.shelves.get(&project, &article).is_none() {
+                    return false;
+                }
+                let Some((named, _)) = self.shelves.held(&project) else {
+                    return false;
+                };
+                let named = named.to_path_buf();
+                let Ok(place) = self.place(&project, &article) else {
                     return false;
                 };
                 self.open.push(Open {
@@ -824,24 +1243,25 @@ impl Handler for Articles {
                     loaded: false,
                     fetched,
                     known: 0,
-                    id: article.clone(),
-                    store,
+                    id: article,
+                    was: Vec::new(),
+                    place,
                     written: markdown.clone(),
                     markdown,
                     revision,
                     edited: None,
                     comments: Comments::default(),
+                    waiting: Vec::new(),
                 });
                 self.read_open(self.open.len() - 1);
+                self.open.len() - 1
             }
-        }
-        if let Some(ix) = self.open_ix(&project, &article)
-            && self.open[ix].loaded
-        {
-            let open = &self.open[ix];
+        };
+        let open = &self.open[ix];
+        if open.loaded {
             self.events.push(Event::Commented {
                 project: open.project.clone(),
-                article,
+                article: open.id.clone(),
                 comments: open.comments.clone(),
             });
         }
@@ -871,29 +1291,36 @@ impl Handler for Articles {
 
     fn close(&mut self, project: PathBuf, article: String) {
         self.write_copy(&project, &article);
-        if let Some(ix) = self.open_ix(&project, &article) {
-            self.open.remove(ix);
+        let Some(ix) = self.open_ix(&project, &article) else {
+            return;
+        };
+        let open = self.open.remove(ix);
+        if open.waiting.is_empty() {
+            return;
         }
+        let (place, markdown, waiting) = (open.place, open.markdown, open.waiting);
+        self.shelves.after(move || {
+            let (store, id) = place.get();
+            let mut held = store.comments(&id);
+            held.carry(None, &markdown);
+            for saved in waiting {
+                keep(&mut held, saved, 0);
+            }
+            let _ = store.save_comments(&id, &held);
+        });
     }
 
     fn save_comments(&mut self, project: PathBuf, article: String, comments: Comments) -> bool {
-        let known = self
-            .open_ix(&project, &article)
-            .map_or(u64::MAX, |ix| self.open[ix].known);
+        let known = match self.open_ix(&project, &article) {
+            Some(ix) if !self.open[ix].loaded => {
+                self.open[ix].waiting.push(comments);
+                return true;
+            }
+            Some(ix) => self.open[ix].known,
+            None => u64::MAX,
+        };
         let saved = self.change_comments(&project, &article, |held, _| {
-            let mut kept = comments;
-            kept.take_replies(held);
-            let arrived: Vec<Comment> = held
-                .comments
-                .iter()
-                .filter(|comment| {
-                    comment.id > known && !kept.comments.iter().any(|ours| ours.id == comment.id)
-                })
-                .cloned()
-                .collect();
-            kept.comments.extend(arrived);
-            kept.content = held.content.clone();
-            *held = kept;
+            keep(held, comments, known);
             Ok(())
         });
         saved.is_ok()
@@ -1001,76 +1428,38 @@ impl Handler for Articles {
             .is_some()
     }
 
-    fn set_cover(
-        &mut self,
-        project: PathBuf,
-        article: String,
-        cover: Option<Cover>,
-    ) -> Result<Option<PathBuf>, String> {
-        self.get(&project, &article)?;
-        let store = self.shelves.store(&project)?;
-        let content = store
-            .article_file(&article)
-            .map_err(|error| error.to_string())?;
-        let previous = layout::cover::of(&content);
-        let to = match cover {
-            None => None,
-            Some(Cover::Picture(source)) => {
-                let ext = source
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .map(str::to_ascii_lowercase)
-                    .ok_or_else(|| format!("{} has no extension", source.display()))?;
-                let to = layout::cover::path(&content, stamp::now(), &ext);
-                if !(layout::cover::is_cover(&source) && source == to) {
-                    layout::cover::import(&source, &to).map_err(|error| error.to_string())?;
-                }
-                Some(to)
-            }
-            Some(Cover::Drawn { stem, svg }) => {
-                let to = layout::cover::path(&content, stem, "svg");
-                if let Some(dir) = to.parent() {
-                    std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
-                }
-                std::fs::write(&to, svg).map_err(|error| error.to_string())?;
-                Some(to)
-            }
-        };
-        if let Some(old) = previous.filter(|old| Some(old) != to.as_ref()) {
-            std::fs::remove_file(old).map_err(|error| error.to_string())?;
-        }
-        let url = to.as_deref().and_then(|to| Url::from_file_path(to).ok());
-        self.shelves.write(&project, &article, true, move |held| {
-            held.cover = url.clone();
-            true
-        });
-        Ok(to)
+    fn set_cover(&mut self, project: PathBuf, article: String, cover: Option<Cover>) -> bool {
+        self.start_cover(&project, &article, cover).is_ok()
     }
 
-    fn move_to(&mut self, project: PathBuf, article: String, to: PathBuf) -> Result<Held, String> {
-        self.get(&project, &article)?;
-        let store = self.shelves.store(&project)?;
-        self.close(project.clone(), article.clone());
-        self.shelves.settle();
-        let content = store
-            .article_file(&article)
-            .map_err(|error| error.to_string())?;
-        let arrived = layout::move_to(&content, &to).map_err(|error| error.to_string())?;
-        self.shelves.forget(&project, &article);
-        let there = self.shelves.store(&to)?;
-        let landed = there
-            .article(&layout::id_of(&arrived))
-            .ok_or_else(|| "the article did not land".to_owned())?;
-        let landed = held(&there, landed);
-        self.shelves.add(&to, landed.clone())?;
-        Ok(landed)
+    fn move_to(&mut self, project: PathBuf, article: String, to: PathBuf) -> bool {
+        self.start_move(&project, &article, &to).is_ok()
     }
 
     fn remove(&mut self, project: PathBuf, article: String) -> bool {
+        if self.shelves.get(&project, &article).is_none() {
+            return false;
+        }
+        let Ok(place) = self.place(&project, &article) else {
+            return false;
+        };
         if let Some(ix) = self.open_ix(&project, &article) {
             self.open.remove(ix);
         }
-        self.shelves.remove(&project, &article)
+        if let Some((named, _)) = self.shelves.held(&project) {
+            let named = named.to_path_buf();
+            for moving in &mut self.moving {
+                if moving.project == named && moving.id == article {
+                    moving.removed = true;
+                }
+            }
+        }
+        self.shelves.forget(&project, &article, true);
+        self.shelves.after(move || {
+            let (store, id) = place.get();
+            let _ = store.remove_article(&id);
+        });
+        true
     }
 
     fn reload(&mut self, project: PathBuf) {

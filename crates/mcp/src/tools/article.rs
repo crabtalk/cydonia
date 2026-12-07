@@ -540,7 +540,7 @@ fn set_cover(args: Args<'_>) -> Outcome {
         }
     };
     let id = found.id.clone();
-    let to = rail::articles(|articles| articles.set_cover(project.to_path_buf(), id, cover))?
+    let to = rail::set_cover(project.to_path_buf(), id, cover)?
         .map_err(|e| Error::failed("the cover", Act::Written, std::io::Error::other(e)))?;
     let Some(to) = to else {
         return Ok(Answer::said(format!("{} has no cover now", found.label())));
@@ -738,16 +738,14 @@ fn move_article(args: Args<'_>) -> Outcome {
     let mut spoken: Vec<String> = Vec::new();
     for held in &found {
         let label = held.label().to_owned();
-        let moved = rail::articles(|articles| {
-            articles.move_to(from.to_path_buf(), held.id.clone(), to.to_path_buf())
-        })?
-        .map_err(|e| {
-            let error = format!("{label} could not be moved: {e}");
-            Trouble::Refused(match spoken.is_empty() {
-                true => error,
-                false => format!("{error}\n{} had already landed", spoken.join(", ")),
-            })
-        })?;
+        let moved = rail::move_article(from.to_path_buf(), held.id.clone(), to.to_path_buf())?
+            .map_err(|e| {
+                let error = format!("{label} could not be moved: {e}");
+                Trouble::Refused(match spoken.is_empty() {
+                    true => error,
+                    false => format!("{error}\n{} had already landed", spoken.join(", ")),
+                })
+            })?;
         let arrived = article::content(&article::dir(to).join(&moved.id));
         let id = moved.id;
         let number = moved.number.ok_or_else(|| {

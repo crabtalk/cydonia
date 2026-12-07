@@ -1,10 +1,13 @@
 mod common;
 
-use artifact::project::{Project as _, fs};
+use artifact::{
+    article::comments::{Comment, Comments},
+    project::{Project as _, fs},
+};
 use common::{Rail, Scratch, Served, refused, said, structured, with};
 use futures::FutureExt as _;
 use protocol::{
-    article::{Edit, Event},
+    article::{Cover, Edit, Event},
     articles::Handler as _,
     editors,
 };
@@ -327,14 +330,219 @@ fn comments_properties_and_a_move_are_calls_on_the_service() {
     assert!(properties.archived);
     assert_eq!(properties.full_width, Some(true));
 
-    let landed = with(|runtime| {
+    // A window holds it open and keeps typing while it moves.
+    let to = there.path().to_path_buf();
+    let typing = |at: usize, text: &str| {
+        vec![Edit {
+            range: at..at,
+            text: text.into(),
+        }]
+    };
+    with(|runtime| {
+        runtime.take();
+        let mut articles = runtime.articles();
+        assert!(articles.open(
+            project.clone(),
+            id.clone(),
+            0,
+            "a quoted passage".into(),
+            None
+        ));
+        assert!(articles.edit(project.clone(), id.clone(), 0, typing(16, ", before")));
+        assert!(articles.move_to(project.clone(), id.clone(), to.clone()));
+        assert!(articles.edit(project.clone(), id.clone(), 1, typing(24, ", during")));
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut events = Vec::new();
+    let landed = loop {
+        events.extend(with(|runtime| runtime.take().articles));
+        let moved = events.iter().find_map(|event| match event {
+            Event::Moved { landed, .. } => Some(landed.clone()),
+            _ => None,
+        });
+        if let Some(moved) = moved {
+            break moved.expect("the move landed");
+        }
+        assert!(Instant::now() < deadline, "the move was not answered");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Event::Removed { .. }))
+    );
+    let at = |wanted: fn(&Event) -> bool| events.iter().position(wanted);
+    assert!(
+        at(|event| matches!(event, Event::Changed { .. }))
+            < at(|event| matches!(event, Event::Moved { .. }))
+    );
+    let listed = events.iter().find_map(|event| match event {
+        Event::Changed { article, .. } if article.id == landed => Some(article),
+        _ => None,
+    });
+    assert_eq!(
+        listed.expect("listed where it landed").properties.title,
+        "Renamed"
+    );
+    // Written where it was before it moved, and carried with it; the edit
+    // made meanwhile waits for its pause.
+    assert_eq!(on_disk(&to, &landed), "a quoted passage, before");
+    assert!(fs::Project::new(scratch.path()).article(&id).is_none());
+
+    // The copy is held where it landed, and the window's calls still in
+    // flight under the id it had reach it too.
+    with(|runtime| {
+        let mut articles = runtime.articles();
+        assert_eq!(
+            articles.read(to.clone(), landed.clone()).unwrap(),
+            "a quoted passage, before, during"
+        );
+        assert!(articles.edit(project.clone(), id.clone(), 2, typing(32, ", sent")));
+        assert!(articles.save_comments(project.clone(), id.clone(), Comments::default()));
+        assert!(articles.edit(to.clone(), landed.clone(), 3, typing(38, ", after")));
+    });
+    with(|runtime| runtime.settle_writes());
+    assert_eq!(
+        on_disk(&to, &landed),
+        "a quoted passage, before, during, sent, after"
+    );
+    assert!(scratch.store().article(&id).is_none());
+}
+
+#[test]
+fn comments_saved_before_the_file_is_read_land_once_it_is() {
+    let scratch = Scratch::new("article-comments-early");
+    let server = scratch.server();
+    let id = add(&server, &scratch, "a quoted passage");
+    let project = scratch.path().to_path_buf();
+    let filed = with(|runtime| {
         runtime
             .articles()
-            .move_to(project.clone(), id.clone(), there.path().to_path_buf())
-    })
-    .unwrap();
-    assert!(scratch.store().article(&id).is_none());
-    let moved = there.store().read_article(&landed.id).unwrap();
-    assert_eq!(moved, "a quoted passage");
-    assert_eq!(landed.properties.title, "Renamed");
+            .comment(
+                project.clone(),
+                id.clone(),
+                "quoted".into(),
+                "theirs".into(),
+                None,
+            )
+            .unwrap()
+    });
+    let ours = with(|runtime| {
+        let mut articles = runtime.articles();
+        assert!(articles.open(
+            project.clone(),
+            id.clone(),
+            0,
+            "a quoted passage".into(),
+            None
+        ));
+        let mut comments = Comments::default();
+        let ours = comments.fresh_id(filed + 1);
+        comments.comments.push(Comment::new(
+            ours,
+            "a quoted passage",
+            0..1,
+            "ours".into(),
+            None,
+        ));
+        assert!(articles.save_comments(project.clone(), id.clone(), comments));
+        ours
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        with(|runtime| {
+            runtime.settle_writes();
+            runtime.take();
+        });
+        let ids: Vec<u64> = scratch
+            .store()
+            .comments(&id)
+            .comments
+            .iter()
+            .map(|comment| comment.id)
+            .collect();
+        if ids.contains(&ours) {
+            assert!(ids.contains(&filed), "{ids:?}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "the saved comments did not land");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_cover_and_a_removal_asked_during_a_move_act_where_the_article_landed() {
+    let scratch = Scratch::new("article-move-later");
+    let there = Scratch::new("article-move-later-there");
+    let server = scratch.server();
+    Rail::also(there.path());
+    let covered = add(&server, &scratch, "covered");
+    let removed = add(&server, &scratch, "removed");
+    let (project, to) = (scratch.path().to_path_buf(), there.path().to_path_buf());
+
+    let events = with(|runtime| {
+        runtime.take();
+        {
+            let mut articles = runtime.articles();
+            assert!(articles.move_to(project.clone(), covered.clone(), to.clone()));
+            assert!(articles.set_cover(
+                project.clone(),
+                covered.clone(),
+                Some(Cover::Drawn {
+                    stem: 1,
+                    svg: "<svg/>".into(),
+                })
+            ));
+            assert!(articles.move_to(project.clone(), removed.clone(), to.clone()));
+            assert!(articles.remove(project.clone(), removed.clone()));
+        }
+        runtime.settle_writes();
+        runtime.take().articles
+    });
+
+    let moved = |article: &str| {
+        events.iter().find_map(|event| match event {
+            Event::Moved {
+                article: moved,
+                landed,
+                ..
+            } if moved == article => Some(landed.clone()),
+            _ => None,
+        })
+    };
+    let landed = moved(&covered).expect("the move was answered").unwrap();
+    let cover = events
+        .iter()
+        .find_map(|event| match event {
+            Event::Covered { cover, .. } => Some(cover.clone()),
+            _ => None,
+        })
+        .expect("the cover was answered")
+        .unwrap()
+        .expect("a cover");
+    let dir = fs::Project::new(&to)
+        .article_file(&landed)
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    assert!(cover.starts_with(&dir) && cover.is_file());
+    let listed = with(|runtime| runtime.articles().list(to.clone())).unwrap();
+    let held = listed.iter().find(|held| held.id == landed).unwrap();
+    assert!(held.cover.is_some());
+    assert!(fs::Project::new(&project).article(&covered).is_none());
+
+    assert!(moved(&removed).expect("the move was answered").is_err());
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Event::Removed { article, .. } if *article == removed))
+    );
+    assert!(fs::Project::new(&project).article(&removed).is_none());
+    assert!(
+        fs::Project::new(&to)
+            .articles()
+            .iter()
+            .all(|article| article.id == landed)
+    );
 }

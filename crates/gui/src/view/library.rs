@@ -835,8 +835,9 @@ impl Library {
             ) {
                 continue;
             }
-            // Read for each in turn: a move takes the article out of its
-            // project's list, and every one after it shifts up a place.
+            // Read for each in turn: a move that has landed takes the article
+            // out of its project's list, and every one after it shifts up a
+            // place.
             if let Some((from, ix)) = row.located(self.workspace.read(cx))
                 && from != to
             {

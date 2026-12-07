@@ -90,6 +90,16 @@ impl Workspace {
         let Some(ix) = self.project_ix(id) else {
             return;
         };
+        if let Event::Moved {
+            article,
+            to,
+            landed,
+            ..
+        } = event
+        {
+            self.moved_article(ix, article, &to, landed, cx);
+            return;
+        }
         let open = &mut self.projects[ix];
         match event {
             Event::Listed(shelf) => {
@@ -113,6 +123,9 @@ impl Workspace {
                         None => Article::new(&shelf.project, fresh),
                     })
                     .collect();
+                // One whose move has not been answered stays until it is.
+                open.articles
+                    .extend(held.into_values().filter(|article| article.moving));
                 open.article = selected.and_then(|id| open.article_ix(&id));
             }
             Event::Changed { project, article } => match open.article_ix(&article.id) {
@@ -177,7 +190,52 @@ impl Workspace {
                 };
                 open.articles[at].fetched(ticket, markdown, cx);
             }
+            Event::Moved { .. } | Event::Covered { .. } => {}
         }
+        cx.notify();
+    }
+
+    /// Take the runtime's answer to a move of article `id` out of project
+    /// `from`: where it landed, the article leaves `from`'s list for its place
+    /// in the project at `to`, keeping its document, and its tab and panes
+    /// point there.
+    fn moved_article(
+        &mut self,
+        from: usize,
+        id: String,
+        to: &Path,
+        landed: Result<String, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(at) = self.projects[from].article_ix(&id) else {
+            return;
+        };
+        self.projects[from].articles[at].moving = false;
+        let Ok(landed) = landed else {
+            return;
+        };
+        let source = &mut self.projects[from];
+        let mut article = source.articles.remove(at);
+        source.article = source
+            .article
+            .filter(|open| *open != at)
+            .map(|open| if open > at { open - 1 } else { open });
+        // Its sessions went with it, and are held where it landed.
+        self.drop_article_sessions(from, &id, cx);
+        let target = self.ids.intern(to);
+        if let Some(there) = self.project_ix(target)
+            && let Some(ix) = self.projects[there].article_ix(&landed)
+        {
+            let arrived = &mut self.projects[there].articles[ix];
+            article.repoint(arrived, cx);
+            *arrived = article;
+        }
+        let from = self.projects[from].id;
+        self.repoint_tab(
+            &Member::new(from, Kind::Article, id),
+            Member::new(target, Kind::Article, landed),
+            cx,
+        );
         cx.notify();
     }
 
@@ -247,8 +305,9 @@ impl Workspace {
         }
     }
 
-    /// Move an article, its folder and assets with it, into another open
-    /// project, once its edits are written.
+    /// Move an article, its folder, assets and sessions with it, into another
+    /// open project, once its edits are written. It stays where it is until
+    /// the runtime's [`Event::Moved`] lands.
     pub fn move_article(&mut self, from: usize, ix: usize, to: usize, cx: &mut Context<Self>) {
         if from == to {
             return;
@@ -267,20 +326,19 @@ impl Workspace {
             return;
         };
         article.write(cx);
+        article.moving = true;
         let id = article.id.clone();
-        let moved = self.run_projects(cx, |runtime| {
-            runtime
-                .articles()
-                .move_to(source, id.clone(), target.clone())
+        let asked = self.run_projects(cx, |runtime| {
+            runtime.articles().move_to(source, id.clone(), target)
         });
-        let Ok(landed) = moved else {
-            return;
-        };
-        // Its sessions went with it, and are held where it landed.
-        self.drop_article_sessions(from, &id, cx);
-        self.run_projects(cx, |runtime| {
-            runtime.restore_article_sessions(target, landed.id)
-        });
+        if !asked
+            && let Some(article) = self
+                .projects
+                .get_mut(from)
+                .and_then(|open| open.article_ix(&id).map(|ix| &mut open.articles[ix]))
+        {
+            article.moving = false;
+        }
     }
 
     /// Let go of the sessions opened under article `id` in the project at

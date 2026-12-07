@@ -209,6 +209,24 @@ pub enum Event {
         ticket: u64,
         markdown: Result<String, String>,
     },
+    /// The answer to a `move_to` call: the id the article has in the project
+    /// at `to`, or why it did not move. Where it moved, it has left
+    /// `project`'s articles with no `Removed`, and `Changed` in `to` comes
+    /// before it.
+    Moved {
+        project: PathBuf,
+        article: String,
+        to: PathBuf,
+        landed: Result<String, String>,
+    },
+    /// The answer to a `set_cover` call: where the cover of article
+    /// `article`, as the project at `project` holds it now, is, or why it
+    /// was not set.
+    Covered {
+        project: PathBuf,
+        article: String,
+        cover: Result<Option<PathBuf>, String>,
+    },
 }
 
 impl Event {
@@ -222,7 +240,9 @@ impl Event {
             | Self::Edited { project, .. }
             | Self::Diverged { project, .. }
             | Self::Commented { project, .. }
-            | Self::Fetched { project, .. } => project,
+            | Self::Fetched { project, .. }
+            | Self::Moved { project, .. }
+            | Self::Covered { project, .. } => project,
         }
     }
 }

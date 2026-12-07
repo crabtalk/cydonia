@@ -203,6 +203,22 @@ impl Runtime {
         }
     }
 
+    /// Hold the sessions filed in the open project at `project` under article
+    /// `article`, idle, and announce each.
+    pub(crate) fn restore_article_sessions(&mut self, project: &Path, article: &str) {
+        let Some(ix) = self.open_ix(project) else {
+            return;
+        };
+        let open = &self.projects[ix];
+        let filed = open
+            .store
+            .sessions()
+            .into_iter()
+            .filter(|summary| summary.article.as_deref() == Some(article))
+            .collect();
+        self.restore_filed(open.project.path.clone(), filed);
+    }
+
     /// Session `id` as it stands, for a window about to show it. Its events
     /// still in the outbox are taken out: the state already carries them.
     pub fn show(&mut self, id: u64) -> Option<State> {

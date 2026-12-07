@@ -110,6 +110,8 @@ pub struct Article {
     pub hovered_comment: Option<u64>,
     /// The newest comment id the runtime has given.
     known_comment: u64,
+    /// Whether a move of it was asked for and not yet answered.
+    pub moving: bool,
 }
 
 impl Article {
@@ -151,6 +153,7 @@ impl Article {
             active_comment: None,
             hovered_comment: None,
             known_comment: 0,
+            moving: false,
         }
     }
 
@@ -363,6 +366,15 @@ impl Article {
         self.forget_disk();
         self.touched = artifact::stamp::now();
         self.stale = None;
+    }
+
+    /// Point this article at `there`, the same article as it landed in
+    /// another project: its document, field and comments stay as they are.
+    pub fn repoint(&mut self, there: &Article, cx: &mut App) {
+        self.project = there.project.clone();
+        self.path = there.path.clone();
+        self.id = there.id.clone();
+        self.adopt(Held::from(there), cx);
     }
 
     /// Make `change`, another writer's, in the document as an edit of its
@@ -680,6 +692,26 @@ impl From<&Article> for layout::Article {
             created: article.created,
             cover: article.cover.as_deref().and_then(file_url::from_path),
             labels: article.labels.clone(),
+        }
+    }
+}
+
+/// The article as the runtime last said it is held.
+impl From<&Article> for Held {
+    fn from(article: &Article) -> Self {
+        Self {
+            number: article.number,
+            id: article.id.clone(),
+            properties: Properties {
+                title: article.title.clone(),
+                archived: article.archived,
+                full_width: article.full_width,
+                comments: article.comment_display,
+                labels: article.labels.clone(),
+            },
+            touched: article.touched,
+            created: article.created,
+            cover: article.cover.as_deref().and_then(file_url::from_path),
         }
     }
 }

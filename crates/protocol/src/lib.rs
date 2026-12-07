@@ -32,7 +32,7 @@ use window::{Act, Artboard, Page, Served, Shown};
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 22;
+pub const VERSION: u32 = 23;
 
 pub mod agent;
 pub mod article;
@@ -165,9 +165,6 @@ cupola::service! {
         fn rename_label(from: String, to: String);
         /// Take label `name` off every entry of every open project.
         fn delete_label(name: String);
-        /// Hold the sessions filed in the open project at `project` under
-        /// article `article`, idle, and announce each.
-        fn restore_article_sessions(project: PathBuf, article: String);
         /// Every article, board, session, canvas and design of the open
         /// projects holding `query`, a literal matched ignoring case, each
         /// once: answered from the runtime's files thread with
@@ -599,12 +596,19 @@ cupola::service! {
             display: Option<CommentDisplay>
         ) -> bool;
         /// Put `cover` over the article in place of the one it has, or take
-        /// that off for `None`; answers where the cover is.
-        fn set_cover(project: PathBuf, article: String, cover: Option<Cover>) -> Result<Option<PathBuf>, String>;
+        /// that off for `None`, on the runtime's writer after the writes
+        /// asked for before; answered with [`article::Event::Covered`].
+        /// `false`, with nothing asked, where the project does not hold it.
+        fn set_cover(project: PathBuf, article: String, cover: Option<Cover>) -> bool;
         /// Carry the article, with its files and its sessions, to the project
-        /// at `to`, once its edits are written; answers it as it landed
-        /// there, under the id it has there.
-        fn move_to(project: PathBuf, article: String, to: PathBuf) -> Result<article::Held, String>;
+        /// at `to` on the runtime's writer, once its edits are written;
+        /// answered with [`article::Event::Moved`]. `false`, with nothing
+        /// asked, where the project does not hold it, `to` is no directory or
+        /// a move of it is not yet answered. A copy held open stays open and
+        /// takes every call meanwhile; a write asked for after the move lands
+        /// where the article went. Once answered, the copy is held under the
+        /// id the article has in `to`, and still answers to the one it had.
+        fn move_to(project: PathBuf, article: String, to: PathBuf) -> bool;
         /// Delete the article, its files and its sessions.
         fn remove(project: PathBuf, article: String) -> bool;
         /// Read the project's articles again off disk, once the writes asked
