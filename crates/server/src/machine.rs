@@ -1,5 +1,5 @@
 //! The machine's one [`Runtime`], answering the projects, sessions, tables,
-//! boards, canvases, designs and files services.
+//! boards, canvases, designs, files and windows services.
 
 use cupola::{Emitter, Server};
 use protocol::{boards, canvases, designs, files, projects, sessions, tables};
@@ -28,8 +28,8 @@ pub struct Machine {
 impl Machine {
     /// The runtime as this machine's files leave it, answering
     /// [`projects::Service`], [`sessions::Service`], [`tables::Service`],
-    /// [`boards::Service`], [`canvases::Service`], [`designs::Service`] and
-    /// [`files::Service`] on `server`.
+    /// [`boards::Service`], [`canvases::Service`], [`designs::Service`],
+    /// [`files::Service`] and [`protocol::windows::Service`] on `server`.
     pub fn load(server: &Server) -> Self {
         let machine = Self {
             runtime: Arc::new(Mutex::new(Runtime::load())),
@@ -79,6 +79,7 @@ impl Machine {
                 answering.with(|runtime| designs::dispatch(&mut *runtime.designs(), request));
             future::ready(Ok(response))
         });
+        machine.answer_windows(server);
         machine
     }
 

@@ -1,9 +1,23 @@
 //! What the services a window answers carry: the pages its browser tabs and
-//! artboards show, and the entries it has on screen.
+//! artboards show, and the entries it has on screen; and which of those
+//! services a controller serves.
 
 use artifact::kind::Kind;
 use serde::{Deserialize, Serialize};
 use std::{fmt, path::PathBuf};
+
+/// A window service a controller serves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Served {
+    /// [`browser`](crate::browser).
+    Browser,
+    /// [`artboards`](crate::artboards).
+    Artboards,
+    /// [`terminals`](crate::terminals).
+    Terminals,
+    /// [`focus`](crate::focus).
+    Focus,
+}
 
 /// An entry the window is showing: an article, a board or a table.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -14,7 +14,7 @@ use futures::{
 };
 
 use crate::{
-    Connection, Error,
+    Attachment, Connection, Error,
     wire::{Envelope, Hello, Kind},
 };
 
@@ -95,14 +95,14 @@ impl Peer {
 
     /// Exchanges [`Hello`]s over `connection`, then runs it until either
     /// stream ends or fails, handing every envelope not seen before to
-    /// `receive`. A peer of another version fails the attachment with
+    /// `receive` with this connection's [`Attachment`]. A peer of another version fails the attachment with
     /// [`Error::Version`] before anything it sent is read past its hello.
     /// Attaching while another connection is attached stops writing to the
     /// earlier one once the hellos agree.
     pub(crate) async fn attach(
         &self,
         connection: Connection,
-        receive: impl Fn(Envelope),
+        receive: impl Fn(Envelope, &Attachment),
     ) -> Result<(), Error> {
         let Connection {
             mut reader,
@@ -118,6 +118,7 @@ impl Peer {
                 theirs,
             });
         }
+        let (_live, attachment) = Attachment::start();
         let (outgoing, mut queue) = mpsc::unbounded();
         let generation = {
             let mut state = self.state();
@@ -151,7 +152,7 @@ impl Peer {
         let read = async {
             while let Some(envelope) = Envelope::read(&mut reader).await? {
                 if self.accept(&envelope) {
-                    receive(envelope);
+                    receive(envelope, &attachment);
                 }
             }
             Ok(())

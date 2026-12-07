@@ -21,12 +21,13 @@ use futures::{
 };
 
 use crate::{
-    Connection, Error, Runner, Service, Spawner, payload,
+    Attachment, Connection, Error, Runner, Service, Spawner, payload,
     peer::Peer,
     wire::{Envelope, Fault, Kind},
 };
 
-type Handler = Arc<dyn Fn(Vec<u8>) -> BoxFuture<'static, Result<Vec<u8>, Fault>> + Send + Sync>;
+type Handler =
+    Arc<dyn Fn(Vec<u8>, Attachment) -> BoxFuture<'static, Result<Vec<u8>, Fault>> + Send + Sync>;
 
 /// A response payload, or why there is none.
 enum Answer {
@@ -114,26 +115,40 @@ impl Endpoint {
         F: Fn(S::Request) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = anyhow::Result<S::Response>> + Send + 'static,
     {
-        let handler: Handler =
-            Arc::new(
-                move |bytes: Vec<u8>| match payload::decode::<S::Request>(&bytes) {
-                    Ok(request) => {
-                        let response = handler(request);
-                        async move {
-                            let response = response
-                                .await
-                                .map_err(|error| Fault::Failed(format!("{error:#}")))?;
-                            payload::encode(&response)
-                                .map_err(|error| Fault::Failed(format!("encode response: {error}")))
-                        }
-                        .boxed()
+        self.register_attached::<S, _, _>(move |request, _| handler(request));
+    }
+
+    /// [`Endpoint::register`], `handler` handed the attachment each request
+    /// arrived over.
+    ///
+    /// # Panics
+    ///
+    /// If a service named `S::NAME` is already registered.
+    pub(crate) fn register_attached<S, F, Fut>(&self, handler: F)
+    where
+        S: Service,
+        F: Fn(S::Request, Attachment) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = anyhow::Result<S::Response>> + Send + 'static,
+    {
+        let handler: Handler = Arc::new(move |bytes: Vec<u8>, attachment| {
+            match payload::decode::<S::Request>(&bytes) {
+                Ok(request) => {
+                    let response = handler(request, attachment);
+                    async move {
+                        let response = response
+                            .await
+                            .map_err(|error| Fault::Failed(format!("{error:#}")))?;
+                        payload::encode(&response)
+                            .map_err(|error| Fault::Failed(format!("encode response: {error}")))
                     }
-                    Err(error) => futures::future::ready(Err(Fault::Failed(format!(
-                        "decode request: {error}"
-                    ))))
-                    .boxed(),
-                },
-            );
+                    .boxed()
+                }
+                Err(error) => {
+                    futures::future::ready(Err(Fault::Failed(format!("decode request: {error}"))))
+                        .boxed()
+                }
+            }
+        });
         let mut handlers = self.handlers.lock().unwrap();
         assert!(
             handlers.insert(S::NAME, handler).is_none(),
@@ -163,7 +178,9 @@ impl Endpoint {
     /// Exchanges envelopes over `connection` until it ends.
     pub(crate) async fn attach(self: &Arc<Self>, connection: Connection) -> Result<(), Error> {
         self.peer
-            .attach(connection, |envelope| self.receive(envelope))
+            .attach(connection, |envelope, attachment| {
+                self.receive(envelope, attachment)
+            })
             .await
     }
 
@@ -204,9 +221,9 @@ impl Endpoint {
         subscribers.clear();
     }
 
-    fn receive(self: &Arc<Self>, envelope: Envelope) {
+    fn receive(self: &Arc<Self>, envelope: Envelope, attachment: &Attachment) {
         match envelope.kind {
-            Kind::Request => self.serve(envelope),
+            Kind::Request => self.serve(envelope, attachment),
             Kind::Response { to } => self.answer(to, Answer::Payload(envelope.payload)),
             Kind::Failure { to } => {
                 let fault = payload::decode(&envelope.payload)
@@ -228,7 +245,7 @@ impl Endpoint {
     }
 
     /// Runs the request's handler on the runner and sends its answer.
-    fn serve(self: &Arc<Self>, envelope: Envelope) {
+    fn serve(self: &Arc<Self>, envelope: Envelope, attachment: &Attachment) {
         let epoch = {
             let calls = self.calls.lock().unwrap();
             if calls.closed {
@@ -247,7 +264,7 @@ impl Endpoint {
             self.reply(epoch, &service, id, Err(Fault::NoService));
             return;
         };
-        let answer = handler(payload);
+        let answer = handler(payload, attachment.clone());
         let endpoint = Arc::downgrade(self);
         self.spawner.spawn(async move {
             let answer = answer.await;

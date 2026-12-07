@@ -24,3 +24,4 @@ pub mod machine;
 #[cfg(unix)]
 pub mod release;
 mod tools;
+mod windows;

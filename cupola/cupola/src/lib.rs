@@ -54,7 +54,7 @@ pub mod shell;
 pub mod wire;
 
 pub use client::Client;
-pub use connection::Connection;
+pub use connection::{Attachment, Connection};
 pub use endpoint::{Emitter, Events, Handle};
 pub use error::Error;
 pub use runner::{Runner, Spawner};

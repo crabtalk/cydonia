@@ -25,12 +25,12 @@ use session::{Opening, Settled, State};
 use skills::{Harness, Skill};
 use std::path::PathBuf;
 use table::{Listing, Sort};
-use window::{Act, Artboard, Page, Shown};
+use window::{Act, Artboard, Page, Served, Shown};
 
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 14;
+pub const VERSION: u32 = 15;
 
 pub mod agent;
 pub mod board;
@@ -536,5 +536,24 @@ cupola::service! {
         /// Bring the project at `project` to the front, opening it where it
         /// is not open.
         fn front(project: PathBuf);
+    }
+}
+
+cupola::service! {
+    /// The controllers attached to a machine. A controller answers the
+    /// window services it attached serving over the connection it attached
+    /// on, and is detached when that connection ends. A window service's call
+    /// goes to the controller serving it that was active most recently.
+    pub service windows {
+        const NAME = "windows";
+        type Event = ();
+        type Snapshot = ();
+        /// Attach as the most recently active controller, serving `serves`;
+        /// answers its id.
+        fn attach(serves: Vec<Served>) -> u64;
+        /// Make the controller the most recently active: its window is the
+        /// one in front.
+        fn activate(controller: u64);
+        fn detach(controller: u64);
     }
 }

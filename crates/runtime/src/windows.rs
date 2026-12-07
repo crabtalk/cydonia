@@ -19,9 +19,10 @@ pub type Answer<S> = BoxFuture<'static, Result<<S as Service>::Response, String>
 
 type Call<S> = Arc<dyn Fn(<S as Service>::Request) -> Answer<S> + Send + Sync>;
 
-/// A controller attached to the runtime.
+/// A controller attached to the runtime; `protocol::windows` names it by its
+/// id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Controller(u64);
+pub struct Controller(pub u64);
 
 /// Clones are the same controllers.
 #[derive(Clone, Default)]

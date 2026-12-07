@@ -26,3 +26,6 @@ protocol.workspace = true
 runtime.workspace = true
 sha2.workspace = true
 ureq.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

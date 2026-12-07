@@ -5,8 +5,9 @@ mod fixture;
 
 use cupola::{Client, Error, Server, Service};
 use fixture::attach;
-use futures::StreamExt as _;
+use futures::{StreamExt as _, channel::mpsc};
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 
 struct Shout;
 
@@ -148,4 +149,30 @@ async fn a_server_handler_forwards_to_a_client_service() {
         .await
         .unwrap();
     assert_eq!(answer, "THROUGH");
+}
+
+#[tokio::test]
+async fn an_attachment_ends_with_its_connection_and_not_with_the_next() {
+    let server = server();
+    let (attached, mut attachments) = mpsc::unbounded();
+    server.register_attached::<Relay, _, _>(move |text, attachment| {
+        let _ = attached.unbounded_send(attachment);
+        async move { Ok(text) }
+    });
+    let client = shouting_client();
+    let relay = client.service::<Relay>();
+
+    let (wire, client_side, server_side) = attach(&client, &server);
+    relay.request(&"first".to_owned()).await.unwrap();
+    let first = attachments.next().await.unwrap();
+    wire.sever();
+    client_side.await.unwrap();
+    server_side.await.unwrap();
+    first.ended().await;
+
+    let _link = attach(&client, &server);
+    relay.request(&"second".to_owned()).await.unwrap();
+    let second = attachments.next().await.unwrap();
+    let still = tokio::time::timeout(Duration::from_millis(50), second.ended()).await;
+    assert!(still.is_err());
 }

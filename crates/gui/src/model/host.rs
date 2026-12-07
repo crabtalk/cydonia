@@ -255,6 +255,13 @@ impl Host {
         cx.global_mut::<Self>().on_projects = Some(Box::new(f));
     }
 
+    /// Make this window the controller the runtime calls first: it is the
+    /// one in front.
+    pub fn activate(cx: &App) {
+        let host = cx.global::<Self>();
+        host.runtime.windows.activate(host.controller);
+    }
+
     /// Serve window service `S` from this window: each call the runtime makes
     /// arrives on the receiver with where its answer goes. A call whose
     /// answer is dropped is refused.

@@ -1224,6 +1224,7 @@ impl Cydonia {
         // [`Workspace::reload_projects`].
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
+                Host::activate(cx);
                 this.workspace
                     .update(cx, |workspace, cx| workspace.reload_projects(cx));
             }

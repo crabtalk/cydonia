@@ -1,7 +1,8 @@
 use std::{future::Future, sync::Arc};
 
 use crate::{
-    Connection, Emitter, Error, Handle, Runner, Service, Spawner, endpoint::Endpoint, ping::Ping,
+    Attachment, Connection, Emitter, Error, Handle, Runner, Service, Spawner, endpoint::Endpoint,
+    ping::Ping,
 };
 
 /// The side a [`Client`](crate::Client) connects to; on Unix, a
@@ -38,6 +39,21 @@ impl Server {
         Fut: Future<Output = anyhow::Result<S::Response>> + Send + 'static,
     {
         self.endpoint.register::<S, F, Fut>(handler);
+    }
+
+    /// [`Server::register`], `handler` handed the [`Attachment`] each
+    /// request arrived over.
+    ///
+    /// # Panics
+    ///
+    /// If a service named `S::NAME` is already registered.
+    pub fn register_attached<S, F, Fut>(&self, handler: F)
+    where
+        S: Service,
+        F: Fn(S::Request, Attachment) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = anyhow::Result<S::Response>> + Send + 'static,
+    {
+        self.endpoint.register_attached::<S, F, Fut>(handler);
     }
 
     /// The service `S` the client registered. A request made while no
