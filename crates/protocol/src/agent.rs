@@ -63,6 +63,13 @@ impl Agent {
             })
     }
 
+    /// The agent in `agents` that `id` names, its registry id, falling back
+    /// to the first named `name`.
+    pub fn named<'a>(agents: &'a [Self], id: Option<&str>, name: &str) -> Option<&'a Self> {
+        id.and_then(|id| agents.iter().find(|agent| agent.id.as_deref() == Some(id)))
+            .or_else(|| agents.iter().find(|agent| agent.name == name))
+    }
+
     /// What an agent identity names it by: its registry id, or its name for a
     /// hand-written entry.
     pub fn reference(&self) -> &str {

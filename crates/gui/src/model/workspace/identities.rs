@@ -77,7 +77,7 @@ impl Workspace {
 
     /// The registry's mark for the program `identity` runs.
     pub fn identity_icon(&self, identity: &Identity) -> Option<Icon> {
-        named(&self.settings.agents, Some(&identity.acp), &identity.acp)
+        Agent::named(&self.settings.agents, Some(&identity.acp), &identity.acp)
             .and_then(|entry| self.agent_icon(&entry.name))
     }
 
@@ -112,7 +112,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<u64> {
         let identity = self.identity(identity)?.clone();
-        let entry = named(&self.settings.agents, Some(&identity.acp), &identity.acp)?.clone();
+        let entry =
+            Agent::named(&self.settings.agents, Some(&identity.acp), &identity.acp)?.clone();
         let project = self.ids.intern(&identity.workspace);
         if front || self.project_ix(project).is_none() {
             self.open_project(identity.workspace.clone(), cx);

@@ -6,7 +6,7 @@
 //! `use super::*`: these methods work on the same struct and reach the same
 //! names as the rest of it.
 use super::*;
-use crate::model::host::Host;
+use crate::model::{host::Host, project::HeldSession};
 use artifact::kind::Kind;
 use protocol::{project, terminals};
 use runtime::Runtime;
@@ -17,9 +17,9 @@ impl Workspace {
         self.projects.iter().map(|open| open.path.clone()).collect()
     }
 
-    /// Follow the projects the runtime opens and closes between the
-    /// workspace's own calls — those the MCP tools ask for — and run the
-    /// terminals it asks this window for.
+    /// Follow the projects the runtime opens and closes, and the sessions it
+    /// starts, between the workspace's own calls — those the MCP tools ask
+    /// for — and run the terminals it asks this window for.
     pub(super) fn follow_runtime(&self, cx: &mut Context<Self>) {
         let workspace = cx.weak_entity();
         Host::on_projects(cx, move |cx| {
@@ -129,6 +129,21 @@ impl Workspace {
                 }
             }
             project::Event::Relabelled(relabel) => self.write_relabel(&relabel, cx),
+            project::Event::SessionStarted { project, session } => {
+                let project = self.ids.intern(&project);
+                if self.session_entity(session).is_some() {
+                    return;
+                }
+                let Some(ix) = self.project_ix(project) else {
+                    return;
+                };
+                let Some(held) = HeldSession::show(session, cx) else {
+                    return;
+                };
+                self.projects[ix].sessions.push(held);
+                self.prune_archived_for(Some(Kind::Session), cx);
+                cx.notify();
+            }
         }
     }
 

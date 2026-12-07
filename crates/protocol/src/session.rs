@@ -47,6 +47,15 @@ pub struct Settled {
     pub notice: Option<String>,
 }
 
+/// A session started for an agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Started {
+    /// Its [`State::navigation_key`].
+    pub id: String,
+    /// Terminal runs have no project entry number.
+    pub number: Option<u64>,
+}
+
 /// How much of the context window the conversation has taken, as the agent
 /// counts it. Not written to the record: whichever agent reads the transcript
 /// back counts for itself.

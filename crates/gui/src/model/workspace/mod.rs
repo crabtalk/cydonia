@@ -599,10 +599,10 @@ impl Workspace {
     }
 
     /// The entry `settings.toml` files for the agent this one is a copy of —
-    /// see [`named`], and [`Self::restore_sessions`] for where the copy comes
+    /// see [`Agent::named`], and [`Self::restore_sessions`] for where the copy comes
     /// from.
     pub(super) fn agent_for(&self, held: &Agent) -> Option<&Agent> {
-        named(&self.settings.agents, held.id.as_deref(), &held.name)
+        Agent::named(&self.settings.agents, held.id.as_deref(), &held.name)
     }
 
     /// Re-read `settings.toml`. Installing an agent writes that file, and
@@ -1142,22 +1142,9 @@ impl EventEmitter<ExportFailed> for Workspace {}
 /// A session whose agent the file still does not name keeps what it has. That
 /// is the one nothing here can help, and it is what the notice is for.
 pub fn readopt(agents: &[Agent], entry: &mut Agent) {
-    if let Some(found) = named(agents, entry.id.as_deref(), &entry.name) {
+    if let Some(found) = Agent::named(agents, entry.id.as_deref(), &entry.name) {
         *entry = found.clone();
     }
-}
-
-/// Find the agent `id` names, falling back to `name`.
-///
-/// The id is the registry's — `claude-acp` — and is the only stable half: a
-/// display name is the publisher's to change, and one that changed used to
-/// strand every session opened under the old one, with the agent sitting in
-/// `settings.toml` under its new name and nothing matching it. The name is
-/// still tried, for a session written before the id was stored and for an
-/// entry somebody hand-wrote into the file, which carries no id at all.
-pub fn named<'a>(agents: &'a [Agent], id: Option<&str>, name: &str) -> Option<&'a Agent> {
-    id.and_then(|id| agents.iter().find(|agent| agent.id.as_deref() == Some(id)))
-        .or_else(|| agents.iter().find(|agent| agent.name == name))
 }
 
 /// Point bezel's tint at the preference. Free rather than a method because the

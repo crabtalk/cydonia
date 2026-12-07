@@ -13,7 +13,7 @@ use files::Files;
 use mcp::rail;
 use preferences::OfferCache;
 use projects::Open;
-use protocol::{board, canvas, design, file, project, session::Change, table};
+use protocol::{agent::Agent, board, canvas, design, file, project, session::Change, table};
 use sessions::{Held, Input};
 use settings::Mcp;
 use shelves::disk::Disk as Shelf;
@@ -95,6 +95,8 @@ pub struct Runtime {
     /// The controllers attached, and the window services each serves.
     pub windows: Windows,
     offered: Offered,
+    /// The agents `settings.toml` lists, as last read for the MCP tools.
+    listed: Vec<Agent>,
     /// What the MCP tools asked that changes the runtime.
     asks: UnboundedReceiver<rail::Request>,
     asked: UnboundedSender<rail::Request>,
@@ -143,6 +145,7 @@ impl Runtime {
             files,
             windows: Windows::default(),
             offered: Offered::default(),
+            listed: Vec::new(),
             asks,
             asked,
             mcp: file.mcp(),

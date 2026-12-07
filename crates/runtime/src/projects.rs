@@ -54,7 +54,7 @@ impl Runtime {
     }
 
     /// Put `event` in the outbox, and tell the tools which projects are open.
-    fn emit_project(&mut self, event: Event) {
+    pub(crate) fn emit_project(&mut self, event: Event) {
         if matches!(event, Event::Opened(_) | Event::Closed(_)) {
             self.offered.set_open(
                 self.projects()

@@ -11,7 +11,7 @@ use mcp::{
     tool::{Outcome, Trouble},
     tools,
 };
-use protocol::{agent::Agent, projects::Handler as _, sessions::Handler as _};
+use protocol::{agent::Agent, project, projects::Handler as _, sessions::Handler as _};
 use serde_json::json;
 use std::{
     path::{Path, PathBuf},
@@ -78,13 +78,21 @@ fn filed(name: &str, settings: &str) -> (Runtime, PathBuf, Record, u64) {
 /// What `session_send` answers for session `number` of `project`, `runtime`
 /// polled until it does.
 fn send(runtime: &mut Runtime, project: &Path, number: u64) -> Outcome {
+    session_send(
+        runtime,
+        project,
+        json!({ "session": format!("#{number}"), "message": "hi" }),
+    )
+}
+
+/// What `session_send` answers `args` with in `project`, `runtime` polled
+/// until it does.
+fn session_send(runtime: &mut Runtime, project: &Path, args: serde_json::Value) -> Outcome {
     let project = project.to_path_buf();
     let call = std::thread::spawn(move || {
-        Server::new().mount(&tools::session::TOOLS).call(
-            "session_send",
-            json!({ "session": format!("#{number}"), "message": "hi" }),
-            Some(&project),
-        )
+        Server::new()
+            .mount(&tools::session::TOOLS)
+            .call("session_send", args, Some(&project))
     });
     while !call.is_finished() {
         runtime.poll();
@@ -133,5 +141,45 @@ fn a_send_with_sessions_off_is_refused_and_nothing_is_queued() {
             .iter()
             .any(|item| matches!(item, ChatItem::User(_)))
     );
+    let _ = std::fs::remove_dir_all(project.parent().unwrap());
+}
+
+#[test]
+fn a_start_with_no_window_opens_a_session_in_the_runtime_and_announces_it() {
+    let (mut runtime, project, _, _) = filed(
+        "start",
+        "[[agents]]\nname = \"test\"\ncommand = \"/bin/false\"\n",
+    );
+    runtime.take();
+    let started = session_send(
+        &mut runtime,
+        &project,
+        json!({ "agent": "test", "message": "hi" }),
+    );
+    let Ok(started) = started else {
+        panic!("the start was refused");
+    };
+    let id = started.data.unwrap()["id"].as_str().unwrap().to_owned();
+
+    let session = runtime.by_record(&id).expect("held by the runtime");
+    assert!(runtime.take().projects.iter().any(|event| matches!(
+        event,
+        project::Event::SessionStarted { session: started, .. } if *started == session
+    )));
+    let _ = std::fs::remove_dir_all(project.parent().unwrap());
+}
+
+#[test]
+fn a_start_in_a_project_the_runtime_does_not_hold_is_refused() {
+    let (mut runtime, project, _, _) = filed(
+        "start-unheld",
+        "[[agents]]\nname = \"test\"\ncommand = \"/bin/false\"\n",
+    );
+    runtime.close_project(project.clone());
+    refused(session_send(
+        &mut runtime,
+        &project,
+        json!({ "agent": "test", "message": "hi" }),
+    ));
     let _ = std::fs::remove_dir_all(project.parent().unwrap());
 }

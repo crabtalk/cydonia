@@ -10,8 +10,7 @@ use bezel::gpui::Entity;
 use protocol::{
     agent::{Agent, Interactive},
     choices::Offers,
-    session::{Connection, Opening},
-    window::Started,
+    session::Opening,
 };
 use runtime::preferences as session_preferences;
 
@@ -278,7 +277,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let path = self.projects[ix].path.clone();
-        let entry = super::named(
+        let entry = Agent::named(
             &self.settings.agents,
             stored.agent_id.as_deref(),
             &stored.agent,
@@ -373,7 +372,8 @@ impl Workspace {
     pub fn new_article_session(&mut self, path: &Path, cx: &mut Context<Self>) -> Option<u64> {
         let (ix, article) = self.thread_article(path)?;
         let identity = self.article_identity(path)?.clone();
-        let entry = named(&self.settings.agents, Some(&identity.acp), &identity.acp)?.clone();
+        let entry =
+            Agent::named(&self.settings.agents, Some(&identity.acp), &identity.acp)?.clone();
         let opening = Opening {
             entry,
             cwd: identity.workspace.clone(),
@@ -406,7 +406,7 @@ impl Workspace {
     /// agent's choices on.
     pub fn article_offer(&self, path: &Path, cx: &App) -> Option<(Agent, Offers)> {
         let identity = self.article_identity(path)?;
-        let entry = named(&self.settings.agents, Some(&identity.acp), &identity.acp)?;
+        let entry = Agent::named(&self.settings.agents, Some(&identity.acp), &identity.acp)?;
         let offers = cx
             .global::<Host>()
             .runtime
@@ -484,65 +484,6 @@ impl Workspace {
         }
         self.article_at(path)
             .map(|(ix, article)| (ix, article.id.clone()))
-    }
-
-    /// Open a session on the agent named `agent` in the project at `path`,
-    /// seeded with `content`, behind whatever the window shows.
-    pub fn start_in(
-        &mut self,
-        path: &Path,
-        agent: &str,
-        content: String,
-        cx: &mut Context<Self>,
-    ) -> Result<Started, String> {
-        let project = self.ids.intern(path);
-        let ix = self
-            .project_ix(project)
-            .ok_or_else(|| "the project is no longer open".to_owned())?;
-        if !self.settings.features.sessions {
-            return Err("sessions are disabled".to_owned());
-        }
-        let id = if let Some(identity) = self.identity(agent).cloned() {
-            if project != self.ids.intern(&identity.workspace) {
-                return Err("the agent belongs to a different project".to_owned());
-            }
-            self.new_session_as(&identity.id, Some(content), None, false, cx)
-        } else {
-            let entry = named(&self.settings.agents, Some(agent), agent)
-                .cloned()
-                .ok_or_else(|| format!("no agent named {agent}"))?;
-            self.new_session_in(ix, entry, Some(content), false, cx)
-        }
-        .ok_or_else(|| format!("could not start a session on {agent}"))?;
-
-        Host::run(cx, |runtime| {
-            let chat = runtime.session(id)?;
-            if chat.mode == Mode::Terminal {
-                if chat.connection == Connection::Lost {
-                    return Some(Err(format!("could not start a terminal run on {agent}")));
-                }
-                return Some(
-                    chat.navigation_key()
-                        .map(|key| Started {
-                            id: key.into_owned(),
-                            number: None,
-                        })
-                        .ok_or_else(|| "the terminal run has no ID".to_owned()),
-                );
-            }
-            runtime.mint_record(id);
-            let chat = runtime.session(id)?;
-            Some(match (chat.filed(), chat.number) {
-                (Some(id), Some(number)) => Ok(Started {
-                    id: id.to_owned(),
-                    number: Some(number),
-                }),
-                _ => Err(
-                    "the session opened but its project reference could not be saved".to_owned(),
-                ),
-            })
-        })
-        .ok_or_else(|| "the new session is no longer open".to_owned())?
     }
 
     /// Send a message with pictures. Each is kept in the project's assets and

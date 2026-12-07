@@ -22,7 +22,8 @@ use protocol::{
     agent::Agent,
     choices::{self, Choices, Offers},
     session::{
-        Change, Choice, Connection, Event, Flight, History, Opening, Prompt, Settled, State,
+        Change, Choice, Connection, Event, Flight, History, Opening, Prompt, Settled, Started,
+        State,
     },
     sessions::Handler,
 };
@@ -41,6 +42,9 @@ const STDERR_GRACE: Duration = Duration::from_millis(120);
 
 /// What a reply to a session's wait carries.
 pub type Waiter = mpsc::Sender<Result<Settled, String>>;
+
+/// What a reply to a start carries.
+pub type Starter = mpsc::Sender<Result<Started, String>>;
 
 /// What the runtime's tasks hand back to it: for a session, from the agent
 /// process of one generation.
@@ -74,7 +78,8 @@ impl Drop for Driver {
 
 /// One session as the runtime holds it: its state, and what only this side
 /// has — the agent process and its task, the reply a permission request waits
-/// on, and the tool calls waiting on it to settle.
+/// on, and the tool calls waiting on it to settle or, for a terminal run, to
+/// start.
 pub(crate) struct Held {
     pub(crate) state: State,
     live: Option<acp::Session>,
@@ -83,6 +88,8 @@ pub(crate) struct Held {
     generation: u64,
     reply: Option<Reply<RequestPermissionResponse>>,
     waiters: Vec<Waiter>,
+    /// Answered when a window says whether the terminal run started.
+    pub(crate) starter: Option<Starter>,
 }
 
 impl Held {
@@ -94,6 +101,7 @@ impl Held {
             generation: 0,
             reply: None,
             waiters: Vec::new(),
+            starter: None,
         }
     }
 
@@ -130,7 +138,7 @@ impl Report {
 }
 
 impl Runtime {
-    fn held(&mut self, id: u64) -> Option<&mut Held> {
+    pub(crate) fn held(&mut self, id: u64) -> Option<&mut Held> {
         self.sessions.get_mut(&id)
     }
 
@@ -1045,6 +1053,23 @@ impl Handler for Runtime {
             false => Event::Idle,
         };
         self.emit(session, event);
+        let Some(held) = self.held(session) else {
+            return;
+        };
+        if let Some(starter) = held.starter.take() {
+            let started = match failed {
+                true => Err("the terminal run did not start".to_owned()),
+                false => held
+                    .state
+                    .navigation_key()
+                    .map(|key| Started {
+                        id: key.into_owned(),
+                        number: None,
+                    })
+                    .ok_or_else(|| "the terminal run has no ID".to_owned()),
+            };
+            let _ = starter.send(started);
+        }
     }
 
     fn snapshot(&mut self) -> Vec<State> {

@@ -10,14 +10,21 @@ use crate::{
     Runtime,
     agent::{acp, serve},
     identity::{Shelf, Store as _},
+    preferences,
     settings::{self, File, Listed, Mcp},
     windows::{Answer, Windows},
 };
+use artifact::session::mode::Mode;
 use cupola::Service;
-use mcp::rail::{self, Browse, Change, PageTarget, Request};
-use protocol::{artboards, browser, focus, projects, sessions::Handler as _};
+use mcp::rail::{self, Browse, Change, PageTarget, Request, Start};
+use protocol::{
+    agent::Agent,
+    artboards, browser, focus, project, projects,
+    session::{Connection, Opening, Started},
+    sessions::{self, Handler as _},
+};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, PoisonError, RwLock, mpsc},
 };
 use tokio::sync::{Notify, mpsc::UnboundedSender};
@@ -79,17 +86,6 @@ impl Hand {
                     _ => None,
                 });
             }
-            Request::Start(start) => {
-                let asked = self.windows.call::<focus::Service>(focus::Request::start {
-                    project: start.project,
-                    agent: start.agent,
-                    message: start.message,
-                });
-                Self::reply::<focus::Service, _>(asked, start.reply, |response| match response {
-                    focus::Response::start(started) => Some(started),
-                    _ => None,
-                });
-            }
             Request::Browse(Browse {
                 project,
                 target,
@@ -128,6 +124,7 @@ impl Hand {
                 self.ask(Request::Change(Change::Open(path)))?;
             }
             request @ (Request::Change(_)
+            | Request::Start(_)
             | Request::Send(_)
             | Request::Wait(_)
             | Request::Tables(_)) => self.ask(request)?,
@@ -217,15 +214,15 @@ impl Runtime {
     /// `settings.toml` lists.
     pub fn reload_agents(&mut self) {
         let identities = Shelf::all();
-        let listed = settings::agents(Listed::read().agents);
+        self.listed = settings::agents(Listed::read().agents);
         let agents = identities
             .iter()
             .map(rail::Agent::from)
-            .chain(listed.into_iter().map(|agent| rail::Agent {
-                name: agent.name,
-                id: agent.id,
+            .chain(self.listed.iter().map(|agent| rail::Agent {
+                name: agent.name.clone(),
+                id: agent.id.clone(),
                 workspace: None,
-                mode: artifact::session::mode::Mode::Gui,
+                mode: Mode::Gui,
             }))
             .map(|mut agent| {
                 if let Some(workspace) = &mut agent.workspace {
@@ -306,6 +303,7 @@ impl Runtime {
                         self.cancel(id);
                     }
                 }
+                Request::Start(start) => self.start_asked(start),
                 Request::Tables(call) => self.answer_table(call),
                 Request::Wait(wait) => match self.by_record(&wait.session) {
                     Some(id) => self.wait(id, wait.reply),
@@ -318,6 +316,106 @@ impl Runtime {
                 _ => {}
             }
         }
+    }
+
+    /// Open the session `start` asks for and announce it, answering `start`
+    /// once it is filed, or for a terminal run once a window says whether it
+    /// started.
+    fn start_asked(&mut self, start: Start) {
+        let Start {
+            project,
+            agent,
+            message,
+            reply,
+        } = start;
+        let (project, opening) = match self.opening(&project, &agent, message) {
+            Ok(opened) => opened,
+            Err(refused) => {
+                let _ = reply.send(Err(refused));
+                return;
+            }
+        };
+        let id = sessions::Handler::open(self, opening);
+        self.emit_project(project::Event::SessionStarted {
+            project,
+            session: id,
+        });
+        let Some(state) = self.session(id) else {
+            let _ = reply.send(Err("the new session is no longer open".to_owned()));
+            return;
+        };
+        if state.mode == Mode::Terminal {
+            if state.connection == Connection::Lost {
+                let _ = reply.send(Err(format!("could not start a terminal run on {agent}")));
+            } else if let Some(held) = self.held(id) {
+                held.starter = Some(reply);
+            }
+            return;
+        }
+        self.mint_record(id);
+        let started = self
+            .session(id)
+            .and_then(|state| {
+                Some(Started {
+                    id: state.filed()?.to_owned(),
+                    number: Some(state.number?),
+                })
+            })
+            .ok_or_else(|| {
+                "the session opened but its project reference could not be saved".to_owned()
+            });
+        let _ = reply.send(started);
+    }
+
+    /// How a session on `agent` opens in the open project at `project`, with
+    /// `seed` as its first prompt, and that project's path: as the agent
+    /// identity whose id `agent` is, else on the agent `settings.toml` lists
+    /// under that registry id or name.
+    fn opening(
+        &self,
+        project: &Path,
+        agent: &str,
+        seed: String,
+    ) -> Result<(PathBuf, Opening), String> {
+        let ix = self
+            .open_ix(project)
+            .ok_or_else(|| "the project is not open in Cydonia".to_owned())?;
+        let (sessions, _) = self.gates;
+        if !sessions {
+            return Err("sessions are off — turn them on in Settings › Features".to_owned());
+        }
+        let cwd = self.projects[ix].project.path.clone();
+        if let Some(identity) = Shelf::all().into_iter().find(|held| held.id == agent) {
+            if self.open_ix(&identity.workspace) != Some(ix) {
+                return Err("the agent belongs to a different project".to_owned());
+            }
+            let entry = Agent::named(&self.listed, Some(&identity.acp), &identity.acp)
+                .cloned()
+                .ok_or_else(|| format!("no agent named {}", identity.acp))?;
+            let opening = Opening {
+                entry,
+                cwd: identity.workspace,
+                mode: identity.creation.resolve(None),
+                preferences: identity.choices,
+                seed: Some(seed),
+                identity: Some(identity.id),
+                article: None,
+            };
+            return Ok((cwd, opening));
+        }
+        let entry = Agent::named(&self.listed, Some(agent), agent)
+            .cloned()
+            .ok_or_else(|| format!("no agent named {agent}"))?;
+        let opening = Opening {
+            preferences: preferences::load(&cwd, &entry, None),
+            entry,
+            cwd: cwd.clone(),
+            mode: Mode::Gui,
+            seed: Some(seed),
+            identity: None,
+            article: None,
+        };
+        Ok((cwd, opening))
     }
 
     /// Send `content` to session `id` as a person typing into it would: its

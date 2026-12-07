@@ -5,7 +5,7 @@ mod common;
 use artifact::{kind::Kind, session::mode::Mode};
 use common::{Rail, Scratch, refused, said, structured};
 use cydonia_mcp::rail::{self, Change, Request};
-use protocol::{session::Settled, window::Started};
+use protocol::session::{Settled, Started};
 use serde_json::json;
 
 #[test]

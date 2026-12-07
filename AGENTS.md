@@ -213,7 +213,10 @@ Rules:
   `protocol::projects::Handler`. The `Workspace` makes those calls through
   `Workspace::run_projects` and builds, drops and labels its `Project`s from
   the events they make, and from those a poll leaves (`Host::on_projects`). A
-  `Project`'s `store` is the runtime's.
+  `Project`'s `store` is the runtime's. A session the runtime opens for the
+  MCP tools, on the agent it picks, is announced as
+  `project::Event::SessionStarted`, and the window shows it in its project; a
+  terminal run's start answers once a window has run it.
 - Tables are the runtime's, behind `protocol::tables::Handler`: their SQLite
   stores, one per project, every edit and their exports. A `model::table::Table`
   holds a record and the pages read so far; an edit goes through

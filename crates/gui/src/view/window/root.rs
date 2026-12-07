@@ -800,13 +800,6 @@ impl Cydonia {
             while let Some((request, reply)) = asks.next().await {
                 let answer = this.update(cx, |this, cx| match request {
                     focus::Request::shown {} => focus::Response::shown(this.shown(cx)),
-                    focus::Request::start {
-                        project,
-                        agent,
-                        message,
-                    } => focus::Response::start(this.workspace.update(cx, |workspace, cx| {
-                        workspace.start_in(&project, &agent, message, cx)
-                    })),
                     focus::Request::front { project } => {
                         this.workspace
                             .update(cx, |workspace, cx| workspace.open_project(project, cx));

@@ -1,5 +1,5 @@
 //! What the services a window answers carry: the pages its browser tabs and
-//! artboards show, the entries it has on screen, and the sessions it starts.
+//! artboards show, and the entries it has on screen.
 
 use artifact::kind::Kind;
 use serde::{Deserialize, Serialize};
@@ -14,14 +14,6 @@ pub struct Shown {
     pub id: String,
     /// Whether it is the pane with the focus. Always set on a lone entry.
     pub focused: bool,
-}
-
-/// A session the window started for an agent.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Started {
-    pub id: String,
-    /// Terminal runs have an in-process id and no project entry number.
-    pub number: Option<u64>,
 }
 
 /// What a tool asks of a page.

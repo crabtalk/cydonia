@@ -25,12 +25,12 @@ use session::{Opening, Settled, State};
 use skills::{Harness, Skill};
 use std::path::PathBuf;
 use table::{Listing, Sort};
-use window::{Act, Artboard, Page, Shown, Started};
+use window::{Act, Artboard, Page, Shown};
 
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 8;
+pub const VERSION: u32 = 9;
 
 pub mod agent;
 pub mod board;
@@ -519,9 +519,6 @@ cupola::service! {
         /// The entries on screen, in the order the window lays them out.
         /// Empty when the window is on a chat, or has nothing open.
         fn shown() -> Vec<Shown>;
-        /// Open a session on the agent named `agent` in the project at
-        /// `project`, seeded with `message`, behind what the window shows.
-        fn start(project: PathBuf, agent: String, message: String) -> Result<Started, String>;
         /// Bring the project at `project` to the front, opening it where it
         /// is not open.
         fn front(project: PathBuf);

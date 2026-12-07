@@ -18,9 +18,9 @@ use crate::tool::{Answer, Trouble};
 use artifact::{board::View, session::mode::Mode};
 use protocol::{
     boards, canvases, designs,
-    session::Settled,
+    session::{Settled, Started},
     tables,
-    window::{Act, Artboard, Page, Shown, Started},
+    window::{Act, Artboard, Page, Shown},
 };
 use std::{
     path::{Path, PathBuf},
@@ -95,6 +95,9 @@ pub enum Request {
     Shown(mpsc::Sender<Result<Vec<Shown>, String>>),
 }
 
+/// A new session in the project at `project` on `agent` — an identity's id, or
+/// an agent's registry id or name — seeded with `message`. Answered once it is
+/// filed, or for a terminal run once a window has started it; or refused.
 pub struct Start {
     pub project: PathBuf,
     pub agent: String,
