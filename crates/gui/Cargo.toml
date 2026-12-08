@@ -9,6 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 keywords = ["acp", "agents", "gpui", "workspace"]
 categories = ["gui", "development-tools"]
+autotests = false
 
 [lib]
 name = "cydonia_gui"
@@ -78,3 +79,7 @@ libc = "0.2"
 objc2 = "0.6.4"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSButton", "NSControl", "NSResponder", "NSView", "NSWindow", "objc2-core-foundation"] }
 raw-window-handle = "0.6.2"
+
+[[test]]
+name = "tests"
+path = "tests/main.rs"

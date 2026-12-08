@@ -1,6 +1,4 @@
-mod common;
-
-use common::Scratch;
+use crate::common::Scratch;
 use cydonia_artifact::{
     board::Board,
     kind::Kind,

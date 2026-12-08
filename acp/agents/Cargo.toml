@@ -9,6 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 keywords = ["acp", "agent", "registry", "install", "ai"]
 categories = ["api-bindings", "development-tools"]
+autotests = false
 
 [dependencies]
 anyhow.workspace = true
@@ -24,3 +25,7 @@ default = ["install"]
 # network, `npm`, and processes. Off, what is left is the catalogs' types and
 # parsers, which build for wasm32.
 install = ["dep:sha2", "dep:ureq", "dep:which"]
+
+[[test]]
+name = "tests"
+path = "tests/main.rs"

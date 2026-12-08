@@ -1,8 +1,5 @@
-mod common;
-
-use common::Scratch;
-use cydonia_artifact::entry::Registry;
-use cydonia_artifact::kind::Kind;
+use crate::common::Scratch;
+use cydonia_artifact::{entry::Registry, kind::Kind};
 
 #[test]
 fn entries_db_becomes_state_db_with_its_numbers() {

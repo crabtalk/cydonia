@@ -1,12 +1,10 @@
 //! Sessions opened under an article: filed with every other session, named
 //! by the article they are under, and carried or removed with it.
 
-mod common;
-
-use common::Scratch;
-use cydonia_artifact::kind::Kind;
+use crate::common::Scratch;
 use cydonia_artifact::{
     article, entry,
+    kind::Kind,
     project::{Project as _, fs},
     session::record::Record,
 };

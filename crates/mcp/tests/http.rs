@@ -1,8 +1,6 @@
 //! The door, over a real socket: what it refuses, and what it answers.
 
-mod common;
-
-use common::{Rail, Scratch};
+use crate::common::{Rail, Scratch};
 use cydonia_mcp::{Server, http, tools};
 use std::{
     io::{Read as _, Write as _},

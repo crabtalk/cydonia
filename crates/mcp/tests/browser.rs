@@ -11,14 +11,13 @@ use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
 };
-mod common;
 
 #[test]
 fn screenshot_returns_image_content_for_the_requested_tab() {
-    let scratch = common::Scratch::new("browser-screenshot");
-    common::Rail::holding(&[scratch.path()]);
+    let scratch = crate::common::Scratch::new("browser-screenshot");
+    crate::common::Rail::holding(&[scratch.path()]);
     let project = scratch.path().to_path_buf();
-    common::Rail::answering(move |request| {
+    crate::common::Rail::answering(move |request| {
         let rail::Request::Browse(request) = request else {
             return Ok(());
         };
@@ -56,9 +55,9 @@ fn screenshot_returns_image_content_for_the_requested_tab() {
 
 #[test]
 fn screenshot_uses_the_front_tab_and_reports_capture_failures() {
-    let scratch = common::Scratch::new("browser-screenshot-error");
-    common::Rail::holding(&[scratch.path()]);
-    common::Rail::answering(|request| {
+    let scratch = crate::common::Scratch::new("browser-screenshot-error");
+    crate::common::Rail::holding(&[scratch.path()]);
+    crate::common::Rail::answering(|request| {
         let rail::Request::Browse(request) = request else {
             return Ok(());
         };
@@ -93,8 +92,8 @@ fn screenshot_uses_the_front_tab_and_reports_capture_failures() {
 
 #[test]
 fn debugging_tools_route_expressions_selectors_and_console_filters() {
-    let scratch = common::Scratch::new("browser-debugging");
-    common::Rail::holding(&[scratch.path()]);
+    let scratch = crate::common::Scratch::new("browser-debugging");
+    crate::common::Rail::holding(&[scratch.path()]);
     let cases = [
         (
             "browser_evaluate",
@@ -135,7 +134,7 @@ fn debugging_tools_route_expressions_selectors_and_console_filters() {
             .collect::<VecDeque<_>>(),
     ));
     let pending = expected.clone();
-    common::Rail::answering(move |request| {
+    crate::common::Rail::answering(move |request| {
         let rail::Request::Browse(request) = request else {
             return Ok(());
         };
@@ -148,7 +147,7 @@ fn debugging_tools_route_expressions_selectors_and_console_filters() {
     for (name, mut arguments, _) in cases {
         arguments["tab"] = json!(7);
         assert_eq!(
-            common::said(server.call(name, arguments, Some(scratch.path()))),
+            crate::common::said(server.call(name, arguments, Some(scratch.path()))),
             "debug result"
         );
     }
@@ -172,15 +171,15 @@ fn debugging_tools_reject_ambiguous_targets_and_invalid_filters() {
         ("browser_console", json!({"levels": "error"})),
         ("browser_evaluate", json!({"script": "\n "})),
     ] {
-        assert!(!common::invalid(server.call(name, arguments, None)).is_empty());
+        assert!(!crate::common::invalid(server.call(name, arguments, None)).is_empty());
     }
 }
 
 #[test]
 fn page_tools_route_canvas_references_and_keep_tab_targets_exclusive() {
-    let scratch = common::Scratch::new("browser-frame");
+    let scratch = crate::common::Scratch::new("browser-frame");
     let project = scratch.path().to_path_buf();
-    common::Rail::holding(&[&project]);
+    crate::common::Rail::holding(&[&project]);
     let server = scratch.server().mount(&tools::browser::TOOLS);
     let canvas = scratch
         .store()
@@ -188,7 +187,7 @@ fn page_tools_route_canvas_references_and_keep_tab_targets_exclusive() {
         .unwrap();
     let (number, id) = (canvas.number.unwrap(), canvas.id);
     let named = format!("#{number}");
-    common::Rail::answering(move |request| {
+    crate::common::Rail::answering(move |request| {
         let rail::Request::Browse(request) = request else {
             return Ok(());
         };
@@ -208,7 +207,7 @@ fn page_tools_route_canvas_references_and_keep_tab_targets_exclusive() {
         Ok(())
     });
     assert_eq!(
-        common::said(server.call(
+        crate::common::said(server.call(
             "browser_screenshot",
             json!({"canvas": named, "node": "preview"}),
             Some(&project),
@@ -221,21 +220,22 @@ fn page_tools_route_canvas_references_and_keep_tab_targets_exclusive() {
         json!({"canvas": named, "node": "preview", "tab": 42}),
     ] {
         assert!(
-            !common::invalid(server.call("browser_read", arguments, Some(&project))).is_empty()
+            !crate::common::invalid(server.call("browser_read", arguments, Some(&project)))
+                .is_empty()
         );
     }
 }
 
 #[test]
 fn design_artboards_route_to_browser_commands_and_exclude_other_targets() {
-    let scratch = common::Scratch::new("browser-design-artboard");
+    let scratch = crate::common::Scratch::new("browser-design-artboard");
     let project = scratch.path().to_path_buf();
-    common::Rail::holding(&[&project]);
+    crate::common::Rail::holding(&[&project]);
     let server = scratch.server().mount(&tools::browser::TOOLS);
     let design = scratch.store().create_design("Settings").unwrap();
     let (number, id) = (design.number.unwrap(), design.id);
     let named = format!("#{number}");
-    common::Rail::answering(move |request| {
+    crate::common::Rail::answering(move |request| {
         let rail::Request::Browse(request) = request else {
             return Ok(());
         };
@@ -255,7 +255,7 @@ fn design_artboards_route_to_browser_commands_and_exclude_other_targets() {
         Ok(())
     });
     assert_eq!(
-        common::said(server.call(
+        crate::common::said(server.call(
             "browser_inspect",
             json!({"design": named, "artboard": "preview", "selector": "#title"}),
             Some(&project),
@@ -269,7 +269,8 @@ fn design_artboards_route_to_browser_commands_and_exclude_other_targets() {
         json!({"design": named, "artboard": "preview", "canvas": "#5", "node": "frame"}),
     ] {
         assert!(
-            !common::invalid(server.call("browser_read", arguments, Some(&project))).is_empty()
+            !crate::common::invalid(server.call("browser_read", arguments, Some(&project)))
+                .is_empty()
         );
     }
 }

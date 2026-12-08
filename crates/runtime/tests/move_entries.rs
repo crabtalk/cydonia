@@ -1,8 +1,6 @@
 //! Moving an article to another project.
 
-mod common;
-
-use common::{Rail, Scratch, refused, said};
+use crate::common::{Rail, Scratch, refused, said};
 use serde_json::json;
 
 /// An article moves, its document with it, and it answers under the number the

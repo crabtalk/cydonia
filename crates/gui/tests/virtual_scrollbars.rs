@@ -1,10 +1,10 @@
 //! The virtual list's thumb: when it shows, when it fades, and what holds it up.
 
-use bezel::ui::AppExt as _;
 use bezel::{
     gpui::{self, Context, Render, Window, div, point, prelude::*, px},
     theme::{Appearance, Theme},
     ui::{
+        AppExt as _,
         list::VariableList,
         scroll::{self, Visibility},
     },

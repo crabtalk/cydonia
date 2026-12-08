@@ -7,6 +7,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+autotests = false
 
 [dev-dependencies]
 agent-client-protocol = { version = "2", features = ["unstable"] }
@@ -15,3 +16,7 @@ futures = "0.3.34"
 serde_json.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "rt-multi-thread", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["compat"] }
+
+[[test]]
+name = "tests"
+path = "tests/main.rs"

@@ -1,6 +1,4 @@
-mod common;
-
-use common::Scratch;
+use crate::common::Scratch;
 use cydonia_mcp::{Server, tools::table};
 use serde_json::json;
 use std::sync::{Arc, atomic::AtomicBool};

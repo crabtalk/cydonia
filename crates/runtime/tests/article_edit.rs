@@ -1,6 +1,4 @@
-mod common;
-
-use common::{Scratch, Served, invalid, refused, said};
+use crate::common::{Scratch, Served, invalid, refused, said};
 use mcp::tools;
 use serde_json::{Value, json};
 use std::sync::{Arc, atomic::AtomicBool};

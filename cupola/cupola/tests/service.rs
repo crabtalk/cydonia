@@ -1,12 +1,10 @@
-mod fixture;
-
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
 };
 
+use crate::fixture::attach;
 use cupola::{Client, Error, Server, Service, wire::MAX_FRAME};
-use fixture::attach;
 use futures::{StreamExt, channel::oneshot};
 use serde::{Deserialize, Serialize};
 

@@ -1,10 +1,8 @@
-mod common;
-
+use crate::common::{Rail, Scratch, Served, refused, said, structured, with};
 use artifact::{
     article::comments::{Comment, Comments},
     project::{Project as _, fs},
 };
-use common::{Rail, Scratch, Served, refused, said, structured, with};
 use futures::FutureExt as _;
 use protocol::{
     article::{Cover, Edit, Event},

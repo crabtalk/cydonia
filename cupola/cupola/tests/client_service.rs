@@ -1,10 +1,8 @@
 //! Services a client registers, called by the server and by the server's own
 //! handlers.
 
-mod fixture;
-
+use crate::fixture::attach;
 use cupola::{Client, Error, Server, Service};
-use fixture::attach;
 use futures::{StreamExt as _, channel::mpsc};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;

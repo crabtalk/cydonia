@@ -6,7 +6,6 @@ use cydonia_artifact::{
     kind::Kind,
     project::{Project, fs},
 };
-mod common;
 
 fn lifecycle(store: &impl Project) {
     let document = model::Canvas::parse(r##"{"nodes":[{"id":"note","type":"text","x":-50,"y":90,"width":200,"height":100,"text":"hello","custom":true}],"extension":{"keep":1}}"##).unwrap();
@@ -52,7 +51,7 @@ fn lifecycle(store: &impl Project) {
 
 #[test]
 fn filesystem_canvas_lifecycle() {
-    let scratch = common::Scratch::new("canvas-lifecycle");
+    let scratch = crate::common::Scratch::new("canvas-lifecycle");
     lifecycle(&scratch.store());
 }
 
@@ -73,7 +72,7 @@ fn plain_json_canvas_can_be_read_and_preserves_unknown_metadata() {
 
 #[test]
 fn listing_an_empty_project_does_not_create_storage() {
-    let scratch = common::Scratch::new("canvas-empty");
+    let scratch = crate::common::Scratch::new("canvas-empty");
     assert!(scratch.store().canvases().is_empty());
     assert!(!scratch.store().cydonia().exists());
 }
@@ -90,7 +89,7 @@ fn canvas_changes_are_watched() {
 
 #[test]
 fn concurrent_canvas_creates_reserve_distinct_storage() {
-    let scratch = common::Scratch::new("canvas-concurrent");
+    let scratch = crate::common::Scratch::new("canvas-concurrent");
     let store = scratch.store();
     let gate = std::sync::Arc::new(std::sync::Barrier::new(8));
     let handles: Vec<_> = (0..8)
@@ -117,7 +116,7 @@ fn concurrent_canvas_creates_reserve_distinct_storage() {
 
 #[test]
 fn canvas_search_finds_titles_and_decoded_card_text() {
-    let scratch = common::Scratch::new("canvas-search");
+    let scratch = crate::common::Scratch::new("canvas-search");
     let store = scratch.store();
     let document = model::Canvas::parse(r#"{"nodes":[{"id":"note","type":"text","x":0,"y":0,"width":200,"height":100,"text":"Quoted \"words\" and Unicode \u4f60\u597d"}]}"#).unwrap();
     let canvas = store.create_canvas("Research map", &document).unwrap();
@@ -135,7 +134,7 @@ fn canvas_search_finds_titles_and_decoded_card_text() {
 
 #[test]
 fn canvas_import_export_carries_assets_and_preserves_the_graph() {
-    let scratch = common::Scratch::new("canvas-bundle");
+    let scratch = crate::common::Scratch::new("canvas-bundle");
     let incoming = scratch.path().join("incoming");
     std::fs::create_dir_all(&incoming).unwrap();
     std::fs::write(incoming.join("image.png"), b"image bytes").unwrap();
@@ -185,7 +184,7 @@ fn canvas_import_export_carries_assets_and_preserves_the_graph() {
 
 #[test]
 fn missing_assets_do_not_create_canvas_entries_or_overwrite_exports() {
-    let scratch = common::Scratch::new("canvas-missing-assets");
+    let scratch = crate::common::Scratch::new("canvas-missing-assets");
     let source = scratch.path().join("Missing.canvas");
     std::fs::write(&source, r#"{"nodes":[{"id":"file","type":"file","x":0,"y":0,"width":100,"height":100,"file":"gone.png"}]}"#).unwrap();
     let store = scratch.store();

@@ -9,6 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 keywords = ["acp", "agents", "artifacts", "cydonia"]
 categories = ["data-structures"]
+autotests = false
 
 [features]
 default = ["store"]
@@ -58,3 +59,7 @@ zip = { workspace = true, optional = true }
 
 [dev-dependencies]
 zip = { workspace = true, features = ["deflate"] }
+
+[[test]]
+name = "tests"
+path = "tests/main.rs"

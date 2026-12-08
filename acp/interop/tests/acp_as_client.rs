@@ -9,9 +9,7 @@ use agent_client_protocol::schema::v1;
 use cydonia_acp::{Client, Result, proto};
 use std::sync::Arc;
 
-mod support;
-
-use support::{Served, byte_streams, within};
+use crate::support::{Served, byte_streams, within};
 
 /// A cydonia-acp client that answers everything and records what it was asked.
 struct Ui(Served);

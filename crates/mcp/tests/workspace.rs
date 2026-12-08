@@ -1,9 +1,7 @@
 //! What the window is showing, as `workspace_focus` answers it.
 
-mod common;
-
+use crate::common::{Rail, Scratch, said};
 use artifact::kind::Kind;
-use common::{Rail, Scratch, said};
 use protocol::window::Shown;
 use serde_json::json;
 

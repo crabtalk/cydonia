@@ -9,6 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 keywords = ["mcp", "agents", "tools", "cydonia"]
 categories = ["development-tools"]
+autotests = false
 
 [dependencies]
 anyhow.workspace = true
@@ -27,3 +28,7 @@ uuid = { workspace = true, features = ["v4"] }
 [dev-dependencies]
 image.workspace = true
 sha2.workspace = true
+
+[[test]]
+name = "tests"
+path = "tests/main.rs"

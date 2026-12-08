@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
+autotests = false
 
 [build-dependencies]
 serde_json.workspace = true
@@ -19,3 +20,7 @@ serde_json.workspace = true
 serde_yaml_ng.workspace = true
 sha2.workspace = true
 skills.workspace = true
+
+[[test]]
+name = "tests"
+path = "tests/main.rs"

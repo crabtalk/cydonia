@@ -62,8 +62,12 @@ impl Home {
 
     fn start(&self) -> Launch {
         let mut command = Command::new(std::env::current_exe().unwrap());
+        // The test's name as libtest knows it: its module path without the
+        // crate's name.
+        let (_, module) = module_path!().split_once("::").unwrap();
         command
-            .args(["daemon_process", "--exact", "--nocapture"])
+            .arg(format!("{module}::daemon_process"))
+            .args(["--exact", "--nocapture"])
             .env(DAEMON_DIR, self.path());
         Launch::Start(command)
     }

@@ -1,17 +1,19 @@
 use artifact::project::{Project as _, fs};
 use serde_json::json;
-mod common;
 
 #[test]
 fn designs_have_stable_references_and_artboard_paths() {
-    let scratch = common::Scratch::new("design-review");
+    let scratch = crate::common::Scratch::new("design-review");
     let server = scratch.server();
     let root = scratch.path();
-    let design =
-        common::structured(server.call("design_add", json!({"title": "Settings"}), Some(root)));
+    let design = crate::common::structured(server.call(
+        "design_add",
+        json!({"title": "Settings"}),
+        Some(root),
+    ));
     let id = design["id"].as_str().unwrap();
     let named = format!("#{}", design["number"]);
-    let artboard = common::structured(server.call(
+    let artboard = crate::common::structured(server.call(
         "design_add_artboard",
         json!({"design": named, "title": "Account"}),
         Some(root),
@@ -24,7 +26,8 @@ fn designs_have_stable_references_and_artboard_paths() {
     .unwrap();
     let held = fs::Project::new(root).design(id).unwrap();
     assert!(!held.revisions_loaded);
-    let read = common::structured(server.call("design_read", json!({"design": named}), Some(root)));
+    let read =
+        crate::common::structured(server.call("design_read", json!({"design": named}), Some(root)));
     assert_eq!(read["viewport"], json!({"width": 1440, "height": 900}));
     assert_eq!(
         (
@@ -34,7 +37,7 @@ fn designs_have_stable_references_and_artboard_paths() {
         (json!(0), json!(0))
     );
 
-    let variant = common::structured(server.call(
+    let variant = crate::common::structured(server.call(
         "design_add_artboard",
         json!({"design": named, "title": "Account, mobile", "row": 1, "column": 0}),
         Some(root),
@@ -43,7 +46,7 @@ fn designs_have_stable_references_and_artboard_paths() {
         (variant["row"].clone(), variant["column"].clone()),
         (json!(1), json!(0))
     );
-    let moved = common::structured(server.call(
+    let moved = crate::common::structured(server.call(
         "design_move_artboard",
         json!({"design": named, "artboard": artboard["id"], "row": 1, "column": 0}),
         Some(root),
@@ -56,7 +59,7 @@ fn designs_have_stable_references_and_artboard_paths() {
         .collect();
     assert_eq!(cells, [(json!(1), json!(0)), (json!(1), json!(1))]);
 
-    let entries = common::structured(server.call("project_entries", json!({}), Some(root)));
+    let entries = crate::common::structured(server.call("project_entries", json!({}), Some(root)));
     assert_eq!(entries["entries"][0]["kind"], "design");
     assert_eq!(entries["entries"][0]["number"], design["number"]);
 }
@@ -65,14 +68,17 @@ fn designs_have_stable_references_and_artboard_paths() {
 /// title is refused.
 #[test]
 fn artboards_are_renamed_and_removed() {
-    let scratch = common::Scratch::new("design-artboard-edit");
+    let scratch = crate::common::Scratch::new("design-artboard-edit");
     let server = scratch.server();
     let root = scratch.path();
-    let design =
-        common::structured(server.call("design_add", json!({"title": "Settings"}), Some(root)));
+    let design = crate::common::structured(server.call(
+        "design_add",
+        json!({"title": "Settings"}),
+        Some(root),
+    ));
     let named = format!("#{}", design["number"]);
     let add = |title: &str| {
-        common::structured(server.call(
+        crate::common::structured(server.call(
             "design_add_artboard",
             json!({"design": named, "title": title}),
             Some(root),
@@ -80,13 +86,13 @@ fn artboards_are_renamed_and_removed() {
     };
     let (account, billing) = (add("Account"), add("Billing"));
 
-    let renamed = common::structured(server.call(
+    let renamed = crate::common::structured(server.call(
         "design_rename_artboard",
         json!({"design": named, "artboard": account["id"], "title": " Profile "}),
         Some(root),
     ));
     assert_eq!(renamed["artboards"][0]["title"], "Profile");
-    common::refused(server.call(
+    crate::common::refused(server.call(
         "design_rename_artboard",
         json!({"design": named, "artboard": account["id"], "title": "  "}),
         Some(root),
@@ -98,7 +104,7 @@ fn artboards_are_renamed_and_removed() {
         .unwrap()
         .to_path_buf();
     assert!(folder.is_dir());
-    let removed = common::structured(server.call(
+    let removed = crate::common::structured(server.call(
         "design_remove_artboard",
         json!({"design": named, "artboard": billing["id"]}),
         Some(root),
@@ -111,7 +117,7 @@ fn artboards_are_renamed_and_removed() {
         .collect();
     assert_eq!(left, [json!("Profile")]);
     assert!(!folder.exists());
-    common::refused(server.call(
+    crate::common::refused(server.call(
         "design_remove_artboard",
         json!({"design": named, "artboard": billing["id"]}),
         Some(root),

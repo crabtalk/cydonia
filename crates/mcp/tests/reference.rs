@@ -1,10 +1,10 @@
 //! Which project a reference's name reaches.
 
-mod common;
-
-use common::{Rail, Scratch};
-use cydonia_mcp::tool::{Args, Trouble};
-use cydonia_mcp::tools::project_of;
+use crate::common::{Rail, Scratch};
+use cydonia_mcp::{
+    tool::{Args, Trouble},
+    tools::project_of,
+};
 use serde_json::json;
 
 fn reach(text: &str, at: &std::path::Path) -> Result<std::path::PathBuf, String> {

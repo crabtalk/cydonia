@@ -1,9 +1,7 @@
 //! Sending a prompt to another session through the rail.
 
-mod common;
-
+use crate::common::{Rail, Scratch, refused, said, structured};
 use artifact::{kind::Kind, session::mode::Mode};
-use common::{Rail, Scratch, refused, said, structured};
 use cydonia_mcp::rail::{self, Change, Request};
 use protocol::session::{Settled, Started};
 use serde_json::json;

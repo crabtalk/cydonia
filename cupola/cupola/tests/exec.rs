@@ -1,12 +1,10 @@
 #![cfg(unix)]
 
-mod fixture;
-
+use crate::fixture::{attach, builtin_server};
 use cupola::{
     Client, Error,
     exec::{Command, Exec, Output, Process},
 };
-use fixture::{attach, builtin_server};
 use futures::StreamExt as _;
 
 fn shell(script: &str) -> Command {

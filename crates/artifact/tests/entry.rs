@@ -1,9 +1,7 @@
-mod common;
-
-use common::Scratch;
-use cydonia_artifact::kind::Kind;
+use crate::common::Scratch;
 use cydonia_artifact::{
     entry::{self, Registry},
+    kind::Kind,
     project::Project as _,
 };
 

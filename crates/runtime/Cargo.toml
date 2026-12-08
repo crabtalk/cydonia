@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 keywords = ["acp", "agents"]
+autotests = false
 
 [lib]
 name = "cydonia_runtime"
@@ -39,3 +40,7 @@ uuid.workspace = true
 [dev-dependencies]
 canvas.workspace = true
 prompts.workspace = true
+
+[[test]]
+name = "tests"
+path = "tests/main.rs"

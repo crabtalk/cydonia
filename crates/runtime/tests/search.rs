@@ -1,10 +1,8 @@
 //! A search across the open projects' entries, as a window asks for it, and
 //! the MCP tools' session search, which reach the one search.
 
-mod common;
-
+use crate::common::{Scratch, open, said, with};
 use artifact::{kind::Kind, project::Project as _};
-use common::{Scratch, open, said, with};
 use protocol::{
     articles::Handler as _,
     project::{Event, Found},

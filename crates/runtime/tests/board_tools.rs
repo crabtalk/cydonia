@@ -1,10 +1,8 @@
 //! A board is worked through the names a person would say, and what a tool
 //! writes is on the disk the app reads back.
 
-mod common;
-
+use crate::common::{Rail, Scratch, invalid, refused, said, structured};
 use artifact::project::Project as _;
-use common::{Rail, Scratch, invalid, refused, said, structured};
 use mcp::proto::Request;
 use serde_json::json;
 

@@ -1,8 +1,6 @@
 //! Articles and numbers through the backend trait, over the filesystem backend.
 
-mod common;
-
-use common::Scratch;
+use crate::common::Scratch;
 use cydonia_artifact::{
     article::properties::{CommentDisplay, Properties},
     kind::Kind,

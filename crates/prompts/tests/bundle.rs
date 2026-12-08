@@ -1,5 +1,5 @@
 #[path = "../build/bundle.rs"]
-mod bundle;
+mod build;
 
 use std::{fs, path::PathBuf};
 
@@ -35,11 +35,11 @@ fn new_folders_are_discovered_with_yaml_metadata_and_stable_order() {
         "a-first",
         "---\nname: a-first\ndescription: 'Quoted: description'\n---\nKeep \\\"literal\\\" text.\n",
     );
-    let generated = bundle::generate(&scratch.0).unwrap();
+    let generated = build::generate(&scratch.0).unwrap();
     assert!(generated.find("a-first").unwrap() < generated.find("z-last").unwrap());
     assert!(generated.contains("A folded description."));
     assert!(generated.contains("Quoted: description"));
-    assert_eq!(generated, bundle::generate(&scratch.0).unwrap());
+    assert_eq!(generated, build::generate(&scratch.0).unwrap());
 }
 
 #[test]
@@ -53,6 +53,6 @@ fn invalid_metadata_fails_the_build() {
         "---\nname: example\ndescription: Example\n---\n",
     ] {
         scratch.resource("example", content);
-        assert!(bundle::generate(&scratch.0).is_err(), "{content}");
+        assert!(build::generate(&scratch.0).is_err(), "{content}");
     }
 }

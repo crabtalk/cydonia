@@ -1,9 +1,7 @@
 //! What an agent can do to the rail: put a directory on it, making the
 //! directory where there is none, and take one off again.
 
-mod common;
-
-use common::{Rail, Scratch, refused, said};
+use crate::common::{Rail, Scratch, refused, said};
 use cydonia_mcp::rail::Change;
 use serde_json::json;
 

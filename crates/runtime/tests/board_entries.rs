@@ -1,8 +1,6 @@
 //! A board among a project's entries: its reference and its labels.
 
-mod common;
-
-use common::{Scratch, refused, said};
+use crate::common::{Scratch, refused, said};
 use serde_json::json;
 
 #[test]

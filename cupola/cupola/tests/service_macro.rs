@@ -1,10 +1,8 @@
 //! A service defined with `cupola::service!`, answered and called over a
 //! memory wire.
 
-mod fixture;
-
+use crate::fixture::attach;
 use cupola::{Client, Emitter, Server};
-use fixture::attach;
 use futures::{FutureExt as _, StreamExt as _};
 use serde::{Deserialize, Serialize};
 

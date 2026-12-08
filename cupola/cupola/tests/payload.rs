@@ -1,10 +1,8 @@
 //! Payloads whose types use serde attributes a non-self-describing encoding
 //! cannot read back, carried by a `service!` over a memory wire.
 
-mod fixture;
-
+use crate::fixture::attach;
 use cupola::{Client, Emitter, Server};
-use fixture::attach;
 use futures::{FutureExt as _, StreamExt as _};
 use serde::{Deserialize, Serialize};
 

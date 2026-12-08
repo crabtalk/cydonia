@@ -1,6 +1,4 @@
-mod common;
-
-use common::Scratch;
+use crate::common::Scratch;
 use cydonia_artifact::{board, error::Error, project::Project as _};
 use std::fs;
 

@@ -1,6 +1,4 @@
-mod common;
-
-use common::{Scratch, refused, structured};
+use crate::common::{Scratch, refused, structured};
 use serde_json::{Value, json};
 
 fn node(id: &str, x: i64) -> Value {

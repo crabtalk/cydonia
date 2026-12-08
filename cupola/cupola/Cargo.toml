@@ -9,6 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 keywords = ["remote", "rpc", "ssh"]
 categories = ["network-programming"]
+autotests = false
 
 [dependencies]
 anyhow.workspace = true
@@ -29,3 +30,7 @@ toml.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+
+[[test]]
+name = "tests"
+path = "tests/main.rs"
