@@ -7,36 +7,8 @@
 
 use super::*;
 use crate::model::{settings::Settings, state, workspace::Showing};
+use artifact::testing::Scratch;
 use gpui::AppContext as _;
-
-/// A scratch project and a config directory of its own, for the same reason
-/// [`super::super::spaces`]'s tests have one: [`Workspace::save`] writes
-/// `state.toml` for real, and a test must not rewrite the project list of
-/// whoever ran it.
-struct Scratch(std::path::PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Self {
-        let root =
-            std::env::temp_dir().join(format!("cydonia-order-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("config")).unwrap();
-        unsafe { std::env::set_var("XDG_CONFIG_HOME", root.join("config")) };
-        Self(root)
-    }
-
-    fn project(&self, name: &str) -> std::path::PathBuf {
-        let path = self.0.join(name);
-        std::fs::create_dir_all(&path).unwrap();
-        path
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 /// What names the board listed at `ix` in the first project.
 fn board(workspace: &Workspace, ix: usize) -> Showing {
@@ -63,7 +35,7 @@ fn three_boards(
 /// board made or dropped beside one it names must not move it.
 #[gpui::test]
 fn the_order_is_keyed_by_identity(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("identity");
+    let scratch = Scratch::config_home("identity");
     let workspace = three_boards(&scratch, cx);
 
     workspace.update(cx, |workspace, cx| {
@@ -87,7 +59,7 @@ fn the_order_is_keyed_by_identity(cx: &mut gpui::TestAppContext) {
 /// those above the arrangement, so a new entry is never born under the fold.
 #[gpui::test]
 fn a_new_entry_has_no_rank(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("new");
+    let scratch = Scratch::config_home("new");
     let workspace = three_boards(&scratch, cx);
 
     workspace.update(cx, |workspace, cx| {
@@ -116,7 +88,7 @@ fn a_new_entry_has_no_rank(cx: &mut gpui::TestAppContext) {
 /// out of it — a relaunch lists the entries where they were left.
 #[gpui::test]
 fn the_order_survives_a_relaunch(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("relaunch");
+    let scratch = Scratch::config_home("relaunch");
     let workspace = three_boards(&scratch, cx);
     let path = scratch.project("one");
 
@@ -148,7 +120,7 @@ fn the_order_survives_a_relaunch(cx: &mut gpui::TestAppContext) {
 /// of the rest without displacing one.
 #[gpui::test]
 fn a_pin_is_held_apart_from_the_order(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("pinned");
+    let scratch = Scratch::config_home("pinned");
     let workspace = three_boards(&scratch, cx);
 
     workspace.update(cx, |workspace, cx| {
@@ -179,7 +151,7 @@ fn a_pin_is_held_apart_from_the_order(cx: &mut gpui::TestAppContext) {
 /// the top is the one somebody is used to reaching for.
 #[gpui::test]
 fn a_new_pin_goes_under_the_ones_already_there(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("second");
+    let scratch = Scratch::config_home("second");
     let workspace = three_boards(&scratch, cx);
 
     workspace.update(cx, |workspace, cx| {
@@ -195,7 +167,7 @@ fn a_new_pin_goes_under_the_ones_already_there(cx: &mut gpui::TestAppContext) {
 /// many ways there are to ask.
 #[gpui::test]
 fn pinning_twice_holds_one_pin(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("twice");
+    let scratch = Scratch::config_home("twice");
     let workspace = three_boards(&scratch, cx);
 
     workspace.update(cx, |workspace, cx| {
@@ -214,7 +186,7 @@ fn pinning_twice_holds_one_pin(cx: &mut gpui::TestAppContext) {
 /// The pins go to `state.toml` with the order, and come back out of it.
 #[gpui::test]
 fn pins_survive_a_relaunch(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("pin-relaunch");
+    let scratch = Scratch::config_home("pin-relaunch");
     let workspace = three_boards(&scratch, cx);
 
     workspace.update(cx, |workspace, cx| {
@@ -242,7 +214,7 @@ fn pins_survive_a_relaunch(cx: &mut gpui::TestAppContext) {
 /// nothing to come back to.
 #[gpui::test]
 fn sorting_by_name_leaves_the_arrangement_alone(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("sortmode");
+    let scratch = Scratch::config_home("sortmode");
     let workspace = three_boards(&scratch, cx);
 
     workspace.update(cx, |workspace, cx| {
@@ -274,7 +246,7 @@ fn sorting_by_name_leaves_the_arrangement_alone(cx: &mut gpui::TestAppContext) {
 /// bookkeeping — a relaunch lists each project the way it was left.
 #[gpui::test]
 fn the_sort_is_per_project_and_survives_a_relaunch(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("sortrelaunch");
+    let scratch = Scratch::config_home("sortrelaunch");
     let workspace = three_boards(&scratch, cx);
     let one = scratch.project("one");
     let two = scratch.project("two");

@@ -1,36 +1,13 @@
-use artifact::project::{Project as _, fs};
+use artifact::{
+    project::{Project as _, fs},
+    testing::Scratch,
+};
 use cydonia_runtime::{Runtime, welcome};
 use protocol::{
     project::{Event, Project},
     projects::Handler as _,
 };
-use std::{
-    collections::BTreeSet,
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
-};
-
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "cydonia-welcome-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use std::{collections::BTreeSet, path::Path};
 
 /// Every file of the checked-in project, by its path under `.cydonia/`, but
 /// its databases and its ignore file.
@@ -66,8 +43,8 @@ fn the_seed_holds_every_file_of_the_checked_in_project() {
 
 #[test]
 fn opening_the_welcome_project_writes_it_in_reading_order_and_opens_it() {
-    let scratch = Scratch::new();
-    let root = scratch.0.join("welcome");
+    let scratch = Scratch::new("welcome");
+    let root = scratch.path().join("welcome");
     let mut runtime = Runtime::load();
 
     runtime.open_welcome(root.clone());
@@ -99,21 +76,21 @@ fn opening_the_welcome_project_writes_it_in_reading_order_and_opens_it() {
 
 #[test]
 fn a_directory_already_there_is_opened_as_it_is() {
-    let scratch = Scratch::new();
+    let scratch = Scratch::new("welcome");
     let mut runtime = Runtime::load();
 
-    runtime.open_welcome(scratch.0.clone());
+    runtime.open_welcome(scratch.path().to_path_buf());
     assert_eq!(
         runtime.take().projects,
-        vec![Event::Opened(Project::new(scratch.0.clone()))]
+        vec![Event::Opened(Project::new(scratch.path().to_path_buf()))]
     );
-    assert!(!scratch.0.join(".cydonia").exists());
+    assert!(!scratch.path().join(".cydonia").exists());
 }
 
 #[test]
 fn a_welcome_project_that_cannot_be_written_opens_nothing() {
-    let scratch = Scratch::new();
-    let file = scratch.0.join("file");
+    let scratch = Scratch::new("welcome");
+    let file = scratch.path().join("file");
     std::fs::write(&file, "").unwrap();
     let mut runtime = Runtime::load();
 

@@ -20,6 +20,7 @@ use artifact::{
     project::{Project as _, fs},
     reference::{Span, Within},
     table::{ColType, Column, Home},
+    testing::Scratch,
 };
 use bezel::gpui::{self, AppContext as _};
 use protocol::tables::Handler as _;
@@ -65,9 +66,8 @@ fn a_part_the_article_lacks_is_refused() {
 
 #[gpui::test]
 fn a_handle_names_its_card_on_the_keyed_board(cx: &mut gpui::TestAppContext) {
-    let dir = std::env::temp_dir().join(format!("cydonia-references-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let scratch = Scratch::new("references");
+    let dir = scratch.path().to_path_buf();
     let store = fs::Project::new(&dir);
     let mut board = store
         .create_board("Work", "DEV", artifact::board::View::Lanes)
@@ -90,16 +90,13 @@ fn a_handle_names_its_card_on_the_keyed_board(cx: &mut gpui::TestAppContext) {
         assert!(card(project, "DEV", 99, "DEV-99", cx).is_err());
         assert!(card(project, "ROAD", handle, "ROAD-2", cx).is_err());
     });
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[gpui::test]
 fn a_table_mention_resolves_to_its_entry(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
-        let dir =
-            std::env::temp_dir().join(format!("cydonia-references-table-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = Scratch::new("references-table");
+        let dir = scratch.path().to_path_buf();
         let column = Column {
             name: "Name".to_owned(),
             kind: ColType::Text,
@@ -146,8 +143,8 @@ fn a_table_mention_resolves_to_its_entry(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn entry_links_round_trip_for_articles_boards_and_canvases(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
-        let dir = std::env::temp_dir().join(format!("cydonia-entry-links-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = Scratch::new("entry-links");
+        let dir = scratch.path().to_path_buf();
         let store = fs::Project::new(&dir);
         store.create_article("# Guide").unwrap();
         store

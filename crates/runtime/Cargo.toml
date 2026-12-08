@@ -13,6 +13,10 @@ autotests = false
 [lib]
 name = "cydonia_runtime"
 
+[features]
+# Fixtures for tests, in this crate and those built on it.
+test-support = ["artifact/test-support"]
+
 [dependencies]
 artifact = { workspace = true, features = ["store"] }
 anyhow.workspace = true
@@ -38,6 +42,8 @@ url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+mcp = { workspace = true, features = ["test-support"] }
+runtime = { workspace = true, features = ["test-support"] }
 canvas.workspace = true
 prompts.workspace = true
 

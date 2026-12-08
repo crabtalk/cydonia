@@ -1,7 +1,7 @@
-use crate::common::Scratch;
 use cydonia_artifact::{
     design::{Artboard, Cell, Design},
     project::Project,
+    testing::Scratch,
 };
 use std::path::Path;
 

@@ -1,7 +1,6 @@
 //! Carrying an article to another project, and a card to another board.
 
-use crate::common::Scratch;
-use cydonia_artifact::{article, board, entry, kind::Kind, project::fs::Project};
+use cydonia_artifact::{article, board, entry, kind::Kind, project::fs::Project, testing::Scratch};
 use std::fs;
 
 /// Put an article in a project, with `text` as its document. Answers the path

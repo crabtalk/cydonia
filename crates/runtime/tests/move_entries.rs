@@ -1,6 +1,7 @@
 //! Moving an article to another project.
 
-use crate::common::{Rail, Scratch, refused, said};
+use crate::common::{Rail, Scratch};
+use mcp::testing::{refused, said};
 use serde_json::json;
 
 /// An article moves, its document with it, and it answers under the number the

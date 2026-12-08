@@ -2,7 +2,10 @@ use crate::{
     model::{host::Host, project::Project, settings::Settings, state::State, workspace::Workspace},
     view::table::{self, Cell, Sizing, TablePreview, TableView},
 };
-use artifact::table::{ColType, Column, Home, Table, rows::Page};
+use artifact::{
+    table::{ColType, Column, Home, Table, rows::Page},
+    testing::Scratch,
+};
 use bezel::{
     gpui::{
         self, AppContext as _, ClipboardItem, Entity, Modifiers, MouseButton, ScrollDelta,
@@ -13,21 +16,15 @@ use bezel::{
 };
 use protocol::tables::Handler as _;
 use runtime::Runtime;
-use std::path::PathBuf;
 
 const STORIES: &str = "stories";
 
-struct Directory(PathBuf);
-impl Drop for Directory {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+struct Directory(Scratch);
 
 impl Directory {
     /// Run `f` on the runtime with the project's home.
     fn run<T>(&self, cx: &mut VisualTestContext, f: impl FnOnce(&mut Runtime, Home) -> T) -> T {
-        let home = Home::Project(self.0.clone());
+        let home = Home::Project(self.0.path().to_path_buf());
         cx.update(|_, cx| Host::run(cx, |runtime| f(runtime, home)))
     }
 
@@ -50,7 +47,7 @@ impl Directory {
 
     /// Run `sql` on the project's database as another writer.
     fn write(&self, sql: &str) {
-        rusqlite::Connection::open(self.0.join(".cydonia/data.db"))
+        rusqlite::Connection::open(self.0.path().join(".cydonia/data.db"))
             .unwrap()
             .execute_batch(sql)
             .unwrap();
@@ -62,7 +59,8 @@ fn open(
     columns: usize,
     width: f32,
 ) -> (Directory, Entity<TableView>, VisualTestContext) {
-    let path = std::env::temp_dir().join(format!("cydonia-table-layout-{}", uuid::Uuid::new_v4()));
+    let scratch = Scratch::new("table-layout");
+    let path = scratch.path().to_path_buf();
     let columns: Vec<_> = (0..columns)
         .map(|ix| Column {
             name: format!("Field {ix}"),
@@ -108,13 +106,13 @@ fn open(
     let mut visual = VisualTestContext::from_window(window.into(), cx);
     visual.simulate_resize(size(px(width), px(400.)));
     settle(&mut visual);
-    (Directory(path), view, visual)
+    (Directory(scratch), view, visual)
 }
 
 /// Draw until the pages asked for have arrived and been drawn.
 fn settle(cx: &mut VisualTestContext) {
     for _ in 0..3 {
-        cx.update(|_, cx| cx.global::<Host>().runtime.settle_tables());
+        cx.update(|_, cx| Host::settle(cx));
         cx.update(|window, _| window.refresh());
         cx.run_until_parked();
     }
@@ -774,7 +772,8 @@ fn unchanged_cells_preserve_spaces_empty_strings_nulls_and_storage_types(cx: &mu
             )
         })
         .unwrap();
-    let connection = rusqlite::Connection::open(directory.0.join(".cydonia/data.db")).unwrap();
+    let connection =
+        rusqlite::Connection::open(directory.0.path().join(".cydonia/data.db")).unwrap();
     connection.execute_batch(r#"DELETE FROM stories; INSERT INTO stories("Field 0") VALUES('  keep  '), (''), (NULL), (44); CREATE TRIGGER reject_unchanged BEFORE UPDATE ON stories BEGIN SELECT RAISE(ABORT, 'unchanged cells must not write'); END;"#).unwrap();
     let record = directory.stories(&mut cx);
     cx.update(|_, cx| {

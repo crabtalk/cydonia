@@ -1,41 +1,31 @@
 use super::*;
 use crate::model::host::Host;
+use artifact::testing::Scratch;
 use runtime::Runtime;
-use std::sync::atomic::{AtomicUsize, Ordering};
-struct Tree(PathBuf);
-impl Tree {
-    fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let root = std::env::temp_dir().join(format!(
-            "cydonia-files-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(root.join("src/ui")).unwrap();
-        std::fs::write(root.join("README.md"), "# Project").unwrap();
-        std::fs::write(root.join("src/ui/view.rs"), "fn main() {}").unwrap();
-        Self(root)
-    }
-}
-impl Drop for Tree {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+
+/// A project holding `README.md` and `src/ui/view.rs`.
+fn tree() -> Scratch {
+    let scratch = Scratch::new("files");
+    let root = scratch.path();
+    std::fs::create_dir_all(root.join("src/ui")).unwrap();
+    std::fs::write(root.join("README.md"), "# Project").unwrap();
+    std::fs::write(root.join("src/ui/view.rs"), "fn main() {}").unwrap();
+    scratch
 }
 
 #[gpui::test]
 fn file_tree_renders_and_reveals_selected_file(cx: &mut gpui::TestAppContext) {
-    let tree = Tree::new();
+    let tree = tree();
     cx.update(|cx| {
         Theme::install(bezel::theme::Appearance::Light, cx);
         Host::install(Runtime::load(), cx);
     });
-    let window = cx.add_window(|_, cx| Files::new(tree.0.clone(), cx));
+    let window = cx.add_window(|_, cx| Files::new(tree.path().to_path_buf(), cx));
     window
         .update(cx, |files, _, cx| {
-            files.reveal(Some(tree.0.join("src/ui/view.rs")), cx);
-            assert!(files.expanded.contains(&tree.0.join("src")));
-            assert!(files.expanded.contains(&tree.0.join("src/ui")));
+            files.reveal(Some(tree.path().join("src/ui/view.rs")), cx);
+            assert!(files.expanded.contains(&tree.path().join("src")));
+            assert!(files.expanded.contains(&tree.path().join("src/ui")));
         })
         .unwrap();
     let visual = gpui::VisualTestContext::from_window(window.into(), cx);
@@ -45,13 +35,13 @@ fn file_tree_renders_and_reveals_selected_file(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn command_f_toggles_filter_and_clears_it_on_close(cx: &mut gpui::TestAppContext) {
-    let tree = Tree::new();
+    let tree = tree();
     cx.update(|cx| {
         Theme::install(bezel::theme::Appearance::Light, cx);
         Host::install(Runtime::load(), cx);
         cx.bind_keys([gpui::KeyBinding::new("cmd-f", ToggleFilter, None)]);
     });
-    let window = cx.add_window(|_, cx| Files::new(tree.0.clone(), cx));
+    let window = cx.add_window(|_, cx| Files::new(tree.path().to_path_buf(), cx));
     window
         .update(cx, |files, window, cx| {
             assert!(!files.filter_open);

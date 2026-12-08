@@ -131,15 +131,7 @@ pub fn session(record: &str) -> (&'static str, String) {
 /// What is on it: a tool set per surface. The tools reach the runtime by
 /// [`mcp::rail`], which [`crate::tools`] answers.
 fn server() -> Server {
-    Server::new()
-        .mount(&tools::article::TOOLS)
-        .mount(&tools::canvas::TOOLS)
-        .mount(&tools::design::TOOLS)
-        .mount(&tools::board::TOOLS)
-        .mount(&tools::table::TOOLS)
-        .mount(&tools::project::TOOLS)
-        .mount(&tools::session::TOOLS)
-        .mount(&tools::workspace::TOOLS)
+    Server::with_entry_tools()
         .mount_switched(
             tools::browser::looking(),
             BROWSER_RESOURCE,

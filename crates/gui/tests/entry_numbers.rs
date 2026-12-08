@@ -2,28 +2,11 @@ use artifact::{
     entry,
     kind::Kind,
     table::{ColType, Column, Home},
+    testing::Scratch,
 };
 use protocol::{articles::Handler as _, tables::Handler as _};
 use runtime::Runtime;
 use serde_json::json;
-
-struct Scratch(std::path::PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Self {
-        let path =
-            std::env::temp_dir().join(format!("cydonia-entry-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 #[test]
 fn app_and_agent_catalog_share_article_and_table_numbers() {
@@ -31,9 +14,9 @@ fn app_and_agent_catalog_share_article_and_table_numbers() {
     let mut runtime = Runtime::load();
     let article = runtime
         .articles()
-        .create(scratch.0.clone(), String::new(), String::new())
+        .create(scratch.path().to_path_buf(), String::new(), String::new())
         .unwrap();
-    let home = Home::Project(scratch.0.clone());
+    let home = Home::Project(scratch.path().to_path_buf());
     let table = runtime
         .create_table(
             home.clone(),
@@ -54,7 +37,7 @@ fn app_and_agent_catalog_share_article_and_table_numbers() {
             vec![row.as_object().unwrap().clone()],
         )
         .unwrap();
-    let catalog = entry::list(&scratch.0).unwrap();
+    let catalog = entry::list(scratch.path()).unwrap();
     let found = catalog
         .iter()
         .find(|entry| entry.kind == Kind::Article)
@@ -65,9 +48,11 @@ fn app_and_agent_catalog_share_article_and_table_numbers() {
         .find(|entry| entry.kind == Kind::Table)
         .unwrap();
     assert_eq!(Some(found.number), table.number);
-    let content = entry::read(&scratch.0, found).unwrap();
+    let content = entry::read(scratch.path(), found).unwrap();
     assert_eq!(content["rows"][0][0], "hello");
-    runtime.articles().remove(scratch.0.clone(), article.id);
+    runtime
+        .articles()
+        .remove(scratch.path().to_path_buf(), article.id);
     runtime.settle_writes();
-    assert_eq!(entry::list(&scratch.0).unwrap().len(), 1);
+    assert_eq!(entry::list(scratch.path()).unwrap().len(), 1);
 }

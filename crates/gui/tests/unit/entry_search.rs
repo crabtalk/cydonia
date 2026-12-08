@@ -5,7 +5,10 @@ use crate::{
         link::mention,
     },
 };
-use artifact::project::{Project as _, fs};
+use artifact::{
+    project::{Project as _, fs},
+    testing::Scratch,
+};
 use bezel::gpui::{self, AppContext as _};
 
 #[test]
@@ -27,7 +30,8 @@ fn a_long_line_is_cut_ahead_of_the_match_and_says_so() {
 #[gpui::test]
 fn local_references_keep_the_canvas_project_and_heading(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
-        let dir = std::env::temp_dir().join(format!("cydonia-entry-picker-{}", std::process::id()));
+        let scratch = Scratch::new("entry-picker");
+        let dir = scratch.path().to_path_buf();
         let other = dir.join("other");
         let home = dir.join("home");
         std::fs::create_dir_all(&other).unwrap();

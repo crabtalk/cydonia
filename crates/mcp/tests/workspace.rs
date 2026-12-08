@@ -1,7 +1,8 @@
 //! What the window is showing, as `workspace_focus` answers it.
 
-use crate::common::{Rail, Scratch, said};
+use crate::common::{Rail, Scratch};
 use artifact::kind::Kind;
+use cydonia_mcp::testing::said;
 use protocol::window::Shown;
 use serde_json::json;
 

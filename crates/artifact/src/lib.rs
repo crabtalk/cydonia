@@ -47,5 +47,7 @@ pub mod session;
 pub mod space;
 pub mod stamp;
 pub mod table;
+#[cfg(feature = "test-support")]
+pub mod testing;
 pub mod text;
 pub mod web;

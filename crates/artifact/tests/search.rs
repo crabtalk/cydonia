@@ -1,10 +1,10 @@
-use crate::common::Scratch;
 use cydonia_artifact::{
     board::Board,
     kind::Kind,
     project::Project as _,
     search::{self, Block, Match, Query},
     session::record::Record,
+    testing::Scratch,
 };
 use std::sync::mpsc;
 

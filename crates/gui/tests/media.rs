@@ -1,16 +1,11 @@
 //! Pictures a message carries: kept by their bytes, written as a line, read
 //! back out, and scaled for the agent.
 
+use artifact::testing::Scratch;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use cydonia_gui::model::media::{line, store};
 use runtime::attachment::{LONG_EDGE, attached, encode};
 use std::path::PathBuf;
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("cydonia-media-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    dir
-}
 
 /// A project path is free to hold a space, and the line still reads back as
 /// the picture it was written for.
@@ -30,18 +25,19 @@ fn a_url_is_not_attached() {
 /// The same bytes kept twice are the one file.
 #[test]
 fn the_same_bytes_are_one_file() {
-    let dir = scratch("store");
+    let scratch = Scratch::new("store");
+    let dir = scratch.path().join("project");
     let first = store(&dir, b"picture", "png").expect("kept");
     let second = store(&dir, b"picture", "png").expect("kept again");
     assert_eq!(first, second);
     assert_eq!(std::fs::read_dir(&dir).expect("the directory").count(), 1);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A picture past the long edge is scaled down on the way to the agent.
 #[test]
 fn a_large_picture_is_scaled_down() {
-    let dir = scratch("encode");
+    let scratch = Scratch::new("encode");
+    let dir = scratch.path().join("project");
     std::fs::create_dir_all(&dir).expect("the directory");
     let path = dir.join("wide.png");
     image::RgbImage::new(LONG_EDGE * 2, 100)
@@ -52,7 +48,6 @@ fn a_large_picture_is_scaled_down() {
     let bytes = STANDARD.decode(data).expect("base64");
     let picture = image::load_from_memory(&bytes).expect("decoded");
     assert_eq!(picture.width(), LONG_EDGE);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

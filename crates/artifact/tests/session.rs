@@ -3,7 +3,7 @@ use cydonia_artifact::{
     session::{chat::ChatItem, mode::Mode, record::Record},
 };
 
-use crate::common::Scratch;
+use cydonia_artifact::testing::Scratch;
 
 #[test]
 fn message_times_survive_round_trip_and_legacy_records_stay_readable() {

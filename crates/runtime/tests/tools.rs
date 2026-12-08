@@ -2,15 +2,10 @@ use artifact::{
     kind::Kind,
     project::{Project as _, fs},
     session::{chat::ChatItem, record::Record},
+    testing::Scratch,
 };
 use cydonia_runtime::Runtime;
-use mcp::{
-    Server,
-    proto::Request,
-    rail,
-    tool::{Outcome, Trouble},
-    tools,
-};
+use mcp::{Server, proto::Request, rail, testing::refused, tool::Outcome, tools};
 use protocol::{project, projects::Handler as _, sessions::Handler as _};
 use serde_json::json;
 use std::{
@@ -20,8 +15,8 @@ use std::{
 
 #[test]
 fn the_tools_see_the_runtimes_projects_and_a_window_call_with_no_window_is_refused() {
-    let dir = std::env::temp_dir().join(format!("cydonia-tools-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let scratch = Scratch::new("tools");
+    let dir = scratch.path().to_path_buf();
     let mut runtime = Runtime::load();
     runtime.serve_tools();
     assert!(!rail::is_open(&dir));
@@ -44,16 +39,15 @@ fn the_tools_see_the_runtimes_projects_and_a_window_call_with_no_window_is_refus
 
     runtime.close_project(dir.clone());
     assert!(!rail::is_open(&dir));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A scratch project with one session filed on disk, held open by a runtime
 /// that answers the tools under a config directory of its own, whose
-/// `settings.toml` is `settings`; the session the runtime holds for it, and
-/// its number.
-fn filed(name: &str, settings: &str) -> (Runtime, PathBuf, u64, u64) {
-    let dir = std::env::temp_dir().join(format!("cydonia-send-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+/// `settings.toml` is `settings`: the scratch, the runtime, the project, the
+/// session the runtime holds for it, and its number.
+fn filed(name: &str, settings: &str) -> (Scratch, Runtime, PathBuf, u64, u64) {
+    let scratch = Scratch::new(name);
+    let dir = scratch.path().to_path_buf();
     let config = dir.join("config");
     std::fs::create_dir_all(config.join("cydonia")).unwrap();
     std::fs::write(config.join("cydonia/settings.toml"), settings).unwrap();
@@ -74,7 +68,7 @@ fn filed(name: &str, settings: &str) -> (Runtime, PathBuf, u64, u64) {
     runtime.serve_tools();
     runtime.open_project(project.clone());
     let session = runtime.by_record(&record.id).expect("held on open");
-    (runtime, project, session, number)
+    (scratch, runtime, project, session, number)
 }
 
 /// What `session_send` answers for session `number` of `project`, `runtime`
@@ -103,17 +97,9 @@ fn session_send(runtime: &mut Runtime, project: &Path, args: serde_json::Value) 
     call.join().unwrap()
 }
 
-fn refused(outcome: Outcome) {
-    match outcome {
-        Err(Trouble::Refused(_)) => {}
-        Err(Trouble::Invalid(why)) => panic!("invalid, not refused: {why}"),
-        Ok(answer) => panic!("it worked: {}", answer.text),
-    }
-}
-
 #[test]
 fn a_send_to_a_session_the_runtime_does_not_hold_is_refused() {
-    let (mut runtime, project, session, number) = filed("unheld", "");
+    let (_scratch, mut runtime, project, session, number) = filed("unheld", "");
     runtime.remove(session);
 
     refused(send(&mut runtime, &project, number));
@@ -123,7 +109,7 @@ fn a_send_to_a_session_the_runtime_does_not_hold_is_refused() {
 
 #[test]
 fn a_send_with_sessions_off_is_refused_and_nothing_is_queued() {
-    let (mut runtime, project, id, number) =
+    let (_scratch, mut runtime, project, id, number) =
         filed("sessions-off", "[features]\nsessions = false\n");
 
     refused(send(&mut runtime, &project, number));
@@ -141,7 +127,7 @@ fn a_send_with_sessions_off_is_refused_and_nothing_is_queued() {
 
 #[test]
 fn a_start_with_no_window_opens_a_session_in_the_runtime_and_announces_it() {
-    let (mut runtime, project, _, _) = filed(
+    let (_scratch, mut runtime, project, _, _) = filed(
         "start",
         "[[agents]]\nname = \"test\"\ncommand = \"/bin/false\"\n",
     );
@@ -166,7 +152,7 @@ fn a_start_with_no_window_opens_a_session_in_the_runtime_and_announces_it() {
 
 #[test]
 fn a_start_in_a_project_the_runtime_does_not_hold_is_refused() {
-    let (mut runtime, project, _, _) = filed(
+    let (_scratch, mut runtime, project, _, _) = filed(
         "start-unheld",
         "[[agents]]\nname = \"test\"\ncommand = \"/bin/false\"\n",
     );

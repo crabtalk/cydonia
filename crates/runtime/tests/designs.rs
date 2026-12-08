@@ -1,64 +1,36 @@
 use artifact::{
     design::{Cell, Design},
-    project::{Project as _, fs},
+    project::Project as _,
+    testing::Scratch,
 };
 use cydonia_runtime::Runtime;
 use protocol::{design::Event, designs::Handler as _, projects::Handler as _};
-use std::{
-    path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
-};
-
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "cydonia-designs-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-
-    fn store(&self) -> fs::Project {
-        fs::Project::new(&self.0)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 fn held(runtime: &mut Runtime, scratch: &Scratch, id: &str) -> Design {
     runtime
         .designs()
-        .read(scratch.0.clone(), id.into())
+        .read(scratch.path().to_path_buf(), id.into())
         .expect("held")
         .into()
 }
 
 #[test]
 fn opening_a_project_lists_its_designs_and_a_write_is_emitted_and_saved() {
-    let scratch = Scratch::new();
+    let scratch = Scratch::new("designs");
     let made = scratch.store().create_design("Settings").unwrap();
     let mut runtime = Runtime::load();
-    runtime.open_project(scratch.0.clone());
+    runtime.open_project(scratch.path().to_path_buf());
     let listed = runtime.take().designs;
     let [Event::Listed(shelf)] = listed.as_slice() else {
         panic!("{listed:?}");
     };
     assert_eq!(shelf.designs[0].id, made.id);
 
-    assert!(
-        runtime
-            .designs()
-            .label(scratch.0.clone(), made.id.clone(), vec!["Review Me".into()])
-    );
+    assert!(runtime.designs().label(
+        scratch.path().to_path_buf(),
+        made.id.clone(),
+        vec!["Review Me".into()]
+    ));
     let events = runtime.take().designs;
     let [Event::Changed { design, .. }] = events.as_slice() else {
         panic!("{events:?}");
@@ -75,10 +47,10 @@ fn opening_a_project_lists_its_designs_and_a_write_is_emitted_and_saved() {
 /// read once its page is written, and removing it takes the directory too.
 #[test]
 fn an_artboard_is_added_with_its_directory_and_removed_with_it() {
-    let scratch = Scratch::new();
+    let scratch = Scratch::new("designs");
     let mut runtime = Runtime::load();
-    runtime.open_project(scratch.0.clone());
-    let path = scratch.0.clone();
+    runtime.open_project(scratch.path().to_path_buf());
+    let path = scratch.path().to_path_buf();
     let made = runtime
         .designs()
         .create(path.clone(), "Settings".into())
@@ -147,12 +119,12 @@ fn an_artboard_is_added_with_its_directory_and_removed_with_it() {
 
 #[test]
 fn a_write_over_another_writers_save_lands_on_top_of_it() {
-    let scratch = Scratch::new();
+    let scratch = Scratch::new("designs");
     let mut runtime = Runtime::load();
-    runtime.open_project(scratch.0.clone());
+    runtime.open_project(scratch.path().to_path_buf());
     let made = runtime
         .designs()
-        .create(scratch.0.clone(), "Settings".into())
+        .create(scratch.path().to_path_buf(), "Settings".into())
         .unwrap();
     runtime.settle_writes();
     runtime.take();
@@ -164,7 +136,7 @@ fn a_write_over_another_writers_save_lands_on_top_of_it() {
     assert!(
         runtime
             .designs()
-            .rename(scratch.0.clone(), made.id.clone(), "Mine".into())
+            .rename(scratch.path().to_path_buf(), made.id.clone(), "Mine".into())
     );
     runtime.settle_writes();
 
@@ -184,7 +156,7 @@ fn a_write_over_another_writers_save_lands_on_top_of_it() {
 /// revisions of those shown.
 #[test]
 fn a_reload_reads_the_revisions_of_the_shown_designs_it_names() {
-    let scratch = Scratch::new();
+    let scratch = Scratch::new("designs");
     let store = scratch.store();
     let designs = ["First", "Second", "Closed"].map(|title| {
         let mut design = store.create_design(title).unwrap();
@@ -194,11 +166,11 @@ fn a_reload_reads_the_revisions_of_the_shown_designs_it_names() {
         (design.id, file)
     });
     let mut runtime = Runtime::load();
-    runtime.open_project(scratch.0.clone());
+    runtime.open_project(scratch.path().to_path_buf());
     let shown = vec![designs[0].0.clone(), designs[1].0.clone()];
     runtime
         .designs()
-        .reload(scratch.0.clone(), None, shown.clone());
+        .reload(scratch.path().to_path_buf(), None, shown.clone());
     runtime.settle_writes();
     let revision = |runtime: &mut Runtime, at: usize| {
         let design = held(runtime, &scratch, &designs[at].0);
@@ -218,14 +190,14 @@ fn a_reload_reads_the_revisions_of_the_shown_designs_it_names() {
         .map(|at| {
             designs[at]
                 .1
-                .strip_prefix(scratch.0.join(".cydonia"))
+                .strip_prefix(scratch.path().join(".cydonia"))
                 .unwrap()
                 .to_path_buf()
         })
         .to_vec();
     runtime
         .designs()
-        .reload(scratch.0.clone(), Some(changed), shown);
+        .reload(scratch.path().to_path_buf(), Some(changed), shown);
     runtime.settle_writes();
 
     assert_ne!(revision(&mut runtime, 0), first);

@@ -5,6 +5,7 @@ use crate::{
         pictures::{Assets, Pictures},
     },
 };
+use artifact::testing::Scratch;
 use bezel::gpui::{self, App, Context, Entity, TestAppContext, WeakEntity, prelude::*, px};
 use std::path::Path;
 
@@ -20,8 +21,8 @@ fn height(path: &Path, cx: &mut App) -> Option<u32> {
 
 #[gpui::test]
 fn image_nodes_share_the_same_file_watch(cx: &mut TestAppContext) {
-    let path =
-        std::env::temp_dir().join(format!("cydonia-image-watch-{}.png", uuid::Uuid::now_v7()));
+    let scratch = Scratch::new("image-watch");
+    let path = scratch.path().join("picture.png");
     let _changes = cx.update(|cx| changes::open(&path, cx));
     let first = cx.update(|cx| Picture::open(path.clone(), WeakEntity::new_invalid(), cx));
     let alias = path
@@ -35,8 +36,8 @@ fn image_nodes_share_the_same_file_watch(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_saved_picture_reloads(cx: &mut TestAppContext) {
-    let dir = std::env::temp_dir().join(format!("cydonia-pictures-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let scratch = Scratch::new("pictures");
+    let dir = scratch.path().to_path_buf();
     let file = dir.join("picture.png");
     write(&file, 10);
     let changed = cx.update(|cx| changes::open(&file, cx));
@@ -72,7 +73,8 @@ impl gpui::Render for Page {
 
 #[gpui::test]
 fn a_saved_picture_repaints_in_the_editor(cx: &mut TestAppContext) {
-    let dir = std::env::temp_dir().join(format!("cydonia-editor-{}", std::process::id()));
+    let scratch = Scratch::new("editor");
+    let dir = scratch.path().to_path_buf();
     std::fs::create_dir_all(dir.join("assets")).unwrap();
     let file = dir.join("assets/picture.png");
     write(&file, 10);
@@ -136,8 +138,8 @@ fn a_saved_picture_repaints_in_the_editor(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_picture_saved_between_documents_reloads(cx: &mut TestAppContext) {
-    let dir = std::env::temp_dir().join(format!("cydonia-between-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let scratch = Scratch::new("between");
+    let dir = scratch.path().to_path_buf();
     let file = dir.join("picture.png");
     write(&file, 10);
     let initial = cx.update(|cx| changes::open(&file, cx));
@@ -173,11 +175,8 @@ fn a_picture_saved_between_documents_reloads(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn deleted_and_recreated_picture_discards_cached_decode_errors(cx: &mut TestAppContext) {
-    let dir = std::env::temp_dir().join(format!(
-        "cydonia-recreated-picture-{}",
-        uuid::Uuid::now_v7()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
+    let scratch = Scratch::new("recreated-picture");
+    let dir = scratch.path().to_path_buf();
     let file = dir.join("picture.png");
     write(&file, 10);
     let changed = cx.update(|cx| changes::open(&file, cx));
@@ -205,5 +204,4 @@ fn deleted_and_recreated_picture_discards_cached_decode_errors(cx: &mut TestAppC
     cx.update(|cx| changes::publish(&changed, cx));
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| height(&file, cx)), Some(40));
-    std::fs::remove_dir_all(dir).unwrap();
 }

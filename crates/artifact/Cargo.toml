@@ -32,6 +32,8 @@ store = [
     "dep:url",
     "dep:zip",
 ]
+# Fixtures for tests, in this crate and those built on it.
+test-support = ["store", "dep:tempfile"]
 
 [dependencies]
 anyhow.workspace = true
@@ -52,12 +54,14 @@ sha2 = { workspace = true, optional = true }
 similar = { workspace = true, optional = true }
 thiserror.workspace = true
 manifest = { workspace = true, optional = true, features = ["cargo"] }
+tempfile = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
 toml_edit = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 zip = { workspace = true, optional = true }
 
 [dev-dependencies]
+artifact = { workspace = true, features = ["test-support"] }
 zip = { workspace = true, features = ["deflate"] }
 
 [[test]]

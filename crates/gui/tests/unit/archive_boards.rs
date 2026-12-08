@@ -1,11 +1,14 @@
 use super::*;
-use artifact::project::{Project as _, fs};
+use artifact::{
+    project::{Project as _, fs},
+    testing::Scratch,
+};
 #[gpui::test]
 fn archived_boards_keep_their_cards(cx: &mut gpui::TestAppContext) {
     use crate::model::{settings::Settings, state};
     cx.update(|cx| bezel::theme::Theme::install(bezel::theme::Appearance::Light, cx));
-    let path = std::env::temp_dir().join(format!("cydonia-archive-board-{}", std::process::id()));
-    std::fs::create_dir_all(&path).unwrap();
+    let scratch = Scratch::new("archive-board");
+    let path = scratch.path().to_path_buf();
     let store = fs::Project::new(&path);
     let mut board = store
         .create_board("Archive", "ARC", artifact::board::View::Lanes)
@@ -20,15 +23,14 @@ fn archived_boards_keep_their_cards(cx: &mut gpui::TestAppContext) {
         let project = &workspace.projects[0];
         assert_eq!(project.boards[0].board.read(cx).columns[0].cards.len(), 1);
     });
-    std::fs::remove_dir_all(path).unwrap();
 }
 
 #[gpui::test]
 fn archived_article_releases_its_editor_and_reopens_from_disk(cx: &mut gpui::TestAppContext) {
     use crate::model::{settings::Settings, state};
     cx.update(|cx| bezel::theme::Theme::install(bezel::theme::Appearance::Light, cx));
-    let path = std::env::temp_dir().join(format!("cydonia-archive-article-{}", std::process::id()));
-    std::fs::create_dir_all(&path).unwrap();
+    let scratch = Scratch::new("archive-article");
+    let path = scratch.path().to_path_buf();
     let workspace = cx.new(|cx| Workspace::new(Settings::default(), state::State::default(), cx));
     let made = fs::Project::new(&path)
         .create_article("Durable article text")
@@ -61,5 +63,4 @@ fn archived_article_releases_its_editor_and_reopens_from_disk(cx: &mut gpui::Tes
                 .contains("Durable article text")
         );
     });
-    std::fs::remove_dir_all(path).unwrap();
 }

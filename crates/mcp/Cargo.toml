@@ -11,6 +11,10 @@ keywords = ["mcp", "agents", "tools", "cydonia"]
 categories = ["development-tools"]
 autotests = false
 
+[features]
+# Fixtures for tests, in this crate and those built on it.
+test-support = ["artifact/test-support"]
+
 [dependencies]
 anyhow.workspace = true
 artifact = { workspace = true, features = ["store"] }
@@ -26,6 +30,7 @@ uuid = { workspace = true, features = ["v4"] }
 
 
 [dev-dependencies]
+mcp = { workspace = true, features = ["test-support"] }
 image.workspace = true
 sha2.workspace = true
 

@@ -1,38 +1,10 @@
 use artifact::{
     canvas::{Canvas, Document, Edit},
-    project::{Project as _, fs},
+    project::Project as _,
+    testing::Scratch,
 };
 use cydonia_runtime::Runtime;
 use protocol::{canvas::Event, canvases::Handler as _, projects::Handler as _};
-use std::{
-    path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
-};
-
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "cydonia-canvases-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-
-    fn store(&self) -> fs::Project {
-        fs::Project::new(&self.0)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 fn document(text: &str) -> Document {
     Document::parse(&format!(
@@ -47,10 +19,14 @@ fn text(canvas: &Canvas) -> Option<&str> {
 
 /// A runtime holding `scratch` open with one canvas, its events taken.
 fn canvas(runtime: &mut Runtime, scratch: &Scratch) -> Canvas {
-    runtime.open_project(scratch.0.clone());
+    runtime.open_project(scratch.path().to_path_buf());
     let made = runtime
         .canvases()
-        .create(scratch.0.clone(), "Map".into(), document("first"))
+        .create(
+            scratch.path().to_path_buf(),
+            "Map".into(),
+            document("first"),
+        )
         .unwrap();
     runtime.settle_writes();
     runtime.take();
@@ -59,13 +35,13 @@ fn canvas(runtime: &mut Runtime, scratch: &Scratch) -> Canvas {
 
 #[test]
 fn opening_a_project_lists_its_canvases_and_a_save_is_emitted_and_saved() {
-    let scratch = Scratch::new();
+    let scratch = Scratch::new("canvases");
     scratch
         .store()
         .create_canvas("Map", &document("first"))
         .unwrap();
     let mut runtime = Runtime::load();
-    runtime.open_project(scratch.0.clone());
+    runtime.open_project(scratch.path().to_path_buf());
     let listed = runtime.take().canvases;
     let [Event::Listed(shelf)] = listed.as_slice() else {
         panic!("{listed:?}");
@@ -75,7 +51,7 @@ fn opening_a_project_lists_its_canvases_and_a_save_is_emitted_and_saved() {
     let saved = runtime
         .canvases()
         .save(
-            scratch.0.clone(),
+            scratch.path().to_path_buf(),
             held.id.clone(),
             document("second"),
             held.version.clone().unwrap(),
@@ -95,10 +71,10 @@ fn opening_a_project_lists_its_canvases_and_a_save_is_emitted_and_saved() {
 
 #[test]
 fn a_write_from_a_version_not_held_is_refused_and_changes_nothing() {
-    let scratch = Scratch::new();
+    let scratch = Scratch::new("canvases");
     let mut runtime = Runtime::load();
     let made = canvas(&mut runtime, &scratch);
-    let path = scratch.0.clone();
+    let path = scratch.path().to_path_buf();
     let stale = "not a version".to_owned();
 
     let saved =
@@ -136,10 +112,10 @@ fn a_write_from_a_version_not_held_is_refused_and_changes_nothing() {
 /// disk keeps theirs; an edit is made again on top of theirs.
 #[test]
 fn another_writers_save_refuses_a_document_and_takes_an_edit_on_top() {
-    let scratch = Scratch::new();
+    let scratch = Scratch::new("canvases");
     let mut runtime = Runtime::load();
     let made = canvas(&mut runtime, &scratch);
-    let path = scratch.0.clone();
+    let path = scratch.path().to_path_buf();
     let other = scratch.store();
     let theirs = |text: &str| {
         let mut theirs = other.canvas(&made.id).unwrap();

@@ -20,6 +20,7 @@ serde_json.workspace = true
 serde_yaml_ng.workspace = true
 sha2.workspace = true
 skills.workspace = true
+tempfile.workspace = true
 
 [[test]]
 name = "tests"

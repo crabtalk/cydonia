@@ -1,26 +1,23 @@
 #[path = "../build/bundle.rs"]
 mod build;
 
-use std::{fs, path::PathBuf};
+use std::fs;
+use tempfile::TempDir;
 
-struct Scratch(PathBuf);
+struct Scratch(TempDir);
 
 impl Scratch {
     fn new(name: &str) -> Self {
-        let path =
-            std::env::temp_dir().join(format!("cydonia-resources-{name}-{}", std::process::id()));
-        fs::create_dir_all(&path).unwrap();
-        Self(path)
+        Self(
+            tempfile::Builder::new()
+                .prefix(&format!("cydonia-resources-{name}-"))
+                .tempdir()
+                .unwrap(),
+        )
     }
 
     fn resource(&self, folder: &str, content: &str) {
-        fs::write(self.0.join(format!("{folder}.md")), content).unwrap();
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        fs::write(self.0.path().join(format!("{folder}.md")), content).unwrap();
     }
 }
 
@@ -35,11 +32,11 @@ fn new_folders_are_discovered_with_yaml_metadata_and_stable_order() {
         "a-first",
         "---\nname: a-first\ndescription: 'Quoted: description'\n---\nKeep \\\"literal\\\" text.\n",
     );
-    let generated = build::generate(&scratch.0).unwrap();
+    let generated = build::generate(scratch.0.path()).unwrap();
     assert!(generated.find("a-first").unwrap() < generated.find("z-last").unwrap());
     assert!(generated.contains("A folded description."));
     assert!(generated.contains("Quoted: description"));
-    assert_eq!(generated, build::generate(&scratch.0).unwrap());
+    assert_eq!(generated, build::generate(scratch.0.path()).unwrap());
 }
 
 #[test]
@@ -53,6 +50,6 @@ fn invalid_metadata_fails_the_build() {
         "---\nname: example\ndescription: Example\n---\n",
     ] {
         scratch.resource("example", content);
-        assert!(build::generate(&scratch.0).is_err(), "{content}");
+        assert!(build::generate(scratch.0.path()).is_err(), "{content}");
     }
 }

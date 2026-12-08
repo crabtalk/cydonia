@@ -1,8 +1,6 @@
 //! A client and a server joined by a memory wire, each side's attachment on a
 //! tokio task.
 
-#![allow(dead_code)]
-
 use cupola::{Client, Server, memory::Wire};
 use tokio::task::JoinHandle;
 

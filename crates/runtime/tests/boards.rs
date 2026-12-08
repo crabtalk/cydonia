@@ -1,6 +1,7 @@
 use artifact::{
     board::{Board, Page, View},
-    project::{Project as _, fs},
+    project::Project as _,
+    testing::Scratch,
 };
 use cydonia_runtime::Runtime;
 use protocol::{
@@ -8,48 +9,24 @@ use protocol::{
     boards::Handler as _,
     projects::Handler as _,
 };
-use std::{
-    path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
-};
-
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "cydonia-boards-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-
-    fn store(&self) -> fs::Project {
-        fs::Project::new(&self.0)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 /// A runtime holding `scratch` open, with a board keyed `key` and one lane,
 /// and the events so far taken.
 fn board(runtime: &mut Runtime, scratch: &Scratch, key: &str) -> (Board, String) {
     let made: Board = runtime
         .boards()
-        .create(scratch.0.clone(), key.into(), key.into(), View::Lanes)
+        .create(
+            scratch.path().to_path_buf(),
+            key.into(),
+            key.into(),
+            View::Lanes,
+        )
         .expect("a board")
         .into();
     let lane = runtime
         .boards()
         .add_column(
-            scratch.0.clone(),
+            scratch.path().to_path_buf(),
             made.id.clone(),
             "Todo".into(),
             None,
@@ -63,7 +40,7 @@ fn board(runtime: &mut Runtime, scratch: &Scratch, key: &str) -> (Board, String)
 fn held(runtime: &mut Runtime, scratch: &Scratch, id: &str) -> Board {
     runtime
         .boards()
-        .list(scratch.0.clone())
+        .list(scratch.path().to_path_buf())
         .unwrap()
         .into_iter()
         .map(Board::from)
@@ -81,13 +58,13 @@ fn texts(board: &Board) -> Vec<(Option<u64>, String)> {
 
 #[test]
 fn opening_a_project_lists_its_boards_and_a_write_is_emitted_and_saved() {
-    let scratch = Scratch::new();
+    let scratch = Scratch::new("boards");
     scratch
         .store()
         .create_board("Roadmap", "ROAD", View::Lanes)
         .unwrap();
     let mut runtime = Runtime::load();
-    runtime.open_project(scratch.0.clone());
+    runtime.open_project(scratch.path().to_path_buf());
     let listed = runtime.take().boards;
     let [Event::Listed(shelf)] = listed.as_slice() else {
         panic!("{listed:?}");
@@ -97,12 +74,18 @@ fn opening_a_project_lists_its_boards_and_a_write_is_emitted_and_saved() {
 
     let lane = runtime
         .boards()
-        .add_column(scratch.0.clone(), id.clone(), "Todo".into(), None, false)
+        .add_column(
+            scratch.path().to_path_buf(),
+            id.clone(),
+            "Todo".into(),
+            None,
+            false,
+        )
         .unwrap();
     let card = runtime
         .boards()
         .add_card(
-            scratch.0.clone(),
+            scratch.path().to_path_buf(),
             id.clone(),
             lane,
             "Ship it".into(),
@@ -132,9 +115,9 @@ fn opening_a_project_lists_its_boards_and_a_write_is_emitted_and_saved() {
 
 #[test]
 fn a_write_over_another_writers_save_lands_on_top_of_it() {
-    let scratch = Scratch::new();
+    let scratch = Scratch::new("boards");
     let mut runtime = Runtime::load();
-    runtime.open_project(scratch.0.clone());
+    runtime.open_project(scratch.path().to_path_buf());
     let (made, lane) = board(&mut runtime, &scratch, "PLAN");
     runtime.settle_writes();
 
@@ -146,7 +129,7 @@ fn a_write_over_another_writers_save_lands_on_top_of_it() {
     runtime
         .boards()
         .add_card(
-            scratch.0.clone(),
+            scratch.path().to_path_buf(),
             made.id.clone(),
             lane,
             "mine".into(),
@@ -168,14 +151,14 @@ fn a_write_over_another_writers_save_lands_on_top_of_it() {
 
 #[test]
 fn a_draft_over_a_page_that_changed_since_is_refused() {
-    let scratch = Scratch::new();
+    let scratch = Scratch::new("boards");
     let mut runtime = Runtime::load();
-    runtime.open_project(scratch.0.clone());
+    runtime.open_project(scratch.path().to_path_buf());
     let (made, lane) = board(&mut runtime, &scratch, "ROAD");
     let card = runtime
         .boards()
         .add_card(
-            scratch.0.clone(),
+            scratch.path().to_path_buf(),
             made.id.clone(),
             lane,
             "first".into(),
@@ -186,7 +169,7 @@ fn a_draft_over_a_page_that_changed_since_is_refused() {
     let page = Page::Card(card.clone());
 
     let stale = runtime.boards().rewrite_page(
-        scratch.0.clone(),
+        scratch.path().to_path_buf(),
         made.id.clone(),
         page.clone(),
         "something else".into(),
@@ -194,7 +177,7 @@ fn a_draft_over_a_page_that_changed_since_is_refused() {
     );
     assert!(stale.is_err());
     let empty = runtime.boards().rewrite_page(
-        scratch.0.clone(),
+        scratch.path().to_path_buf(),
         made.id.clone(),
         page.clone(),
         "first".into(),
@@ -203,7 +186,7 @@ fn a_draft_over_a_page_that_changed_since_is_refused() {
     assert!(empty.is_err());
     assert_eq!(
         runtime.boards().rewrite_page(
-            scratch.0.clone(),
+            scratch.path().to_path_buf(),
             made.id.clone(),
             page,
             "first".into(),
@@ -217,16 +200,16 @@ fn a_draft_over_a_page_that_changed_since_is_refused() {
 
 #[test]
 fn a_key_is_one_boards_and_rekeying_renames_the_cards_waiting_on_it() {
-    let scratch = Scratch::new();
+    let scratch = Scratch::new("boards");
     let mut runtime = Runtime::load();
-    runtime.open_project(scratch.0.clone());
+    runtime.open_project(scratch.path().to_path_buf());
     let (road, road_lane) = board(&mut runtime, &scratch, "ROAD");
     let (dev, dev_lane) = board(&mut runtime, &scratch, "DEV");
     assert!(
         runtime
             .boards()
             .create(
-                scratch.0.clone(),
+                scratch.path().to_path_buf(),
                 "Again".into(),
                 "road".into(),
                 View::Lanes
@@ -236,7 +219,7 @@ fn a_key_is_one_boards_and_rekeying_renames_the_cards_waiting_on_it() {
     let blocker = runtime
         .boards()
         .add_card(
-            scratch.0.clone(),
+            scratch.path().to_path_buf(),
             road.id.clone(),
             road_lane,
             "blocker".into(),
@@ -247,7 +230,7 @@ fn a_key_is_one_boards_and_rekeying_renames_the_cards_waiting_on_it() {
     let waiter = runtime
         .boards()
         .add_card(
-            scratch.0.clone(),
+            scratch.path().to_path_buf(),
             dev.id.clone(),
             dev_lane,
             "waiter".into(),
@@ -258,7 +241,7 @@ fn a_key_is_one_boards_and_rekeying_renames_the_cards_waiting_on_it() {
 
     assert_eq!(
         runtime.boards().set_blockers(
-            scratch.0.clone(),
+            scratch.path().to_path_buf(),
             dev.id.clone(),
             waiter.clone(),
             vec!["ROAD-9".into()]
@@ -267,7 +250,7 @@ fn a_key_is_one_boards_and_rekeying_renames_the_cards_waiting_on_it() {
     );
     assert_eq!(
         runtime.boards().set_blockers(
-            scratch.0.clone(),
+            scratch.path().to_path_buf(),
             dev.id.clone(),
             waiter.clone(),
             vec!["ROAD-1".into()]
@@ -280,7 +263,7 @@ fn a_key_is_one_boards_and_rekeying_renames_the_cards_waiting_on_it() {
     runtime
         .boards()
         .rename(
-            scratch.0.clone(),
+            scratch.path().to_path_buf(),
             road.id.clone(),
             "Plans".into(),
             Some("PLAN".into()),
@@ -292,7 +275,7 @@ fn a_key_is_one_boards_and_rekeying_renames_the_cards_waiting_on_it() {
     assert!(
         runtime
             .boards()
-            .remove_card(scratch.0.clone(), road.id.clone(), blocker)
+            .remove_card(scratch.path().to_path_buf(), road.id.clone(), blocker)
     );
     let dev_now = held(&mut runtime, &scratch, &dev.id);
     assert!(dev_now.card(&waiter).unwrap().blocked_by.is_empty());
@@ -300,16 +283,16 @@ fn a_key_is_one_boards_and_rekeying_renames_the_cards_waiting_on_it() {
 
 #[test]
 fn a_board_another_writer_made_arrives_on_a_read() {
-    let scratch = Scratch::new();
+    let scratch = Scratch::new("boards");
     let mut runtime = Runtime::load();
-    runtime.open_project(scratch.0.clone());
+    runtime.open_project(scratch.path().to_path_buf());
     runtime.take();
     let made = scratch
         .store()
         .create_board("Elsewhere", "ELSE", View::Lanes)
         .unwrap();
 
-    runtime.boards().reload(scratch.0.clone(), None);
+    runtime.boards().reload(scratch.path().to_path_buf(), None);
     runtime.settle_writes();
     let events = runtime.take().boards;
     let [Event::Listed(shelf)] = events.as_slice() else {
@@ -325,9 +308,9 @@ fn a_board_another_writer_made_arrives_on_a_read() {
 
 #[test]
 fn a_board_another_writer_saves_is_read_again_by_the_runtime_alone() {
-    let scratch = Scratch::new();
+    let scratch = Scratch::new("boards");
     let mut runtime = Runtime::load();
-    runtime.open_project(scratch.0.clone());
+    runtime.open_project(scratch.path().to_path_buf());
     let (made, lane) = board(&mut runtime, &scratch, "WATCH");
     runtime.settle_writes();
 
@@ -359,14 +342,14 @@ fn a_board_another_writer_saves_is_read_again_by_the_runtime_alone() {
 
 #[test]
 fn a_draft_over_another_writers_rewrite_is_refused_and_left_unsaved() {
-    let scratch = Scratch::new();
+    let scratch = Scratch::new("boards");
     let mut runtime = Runtime::load();
-    runtime.open_project(scratch.0.clone());
+    runtime.open_project(scratch.path().to_path_buf());
     let (made, lane) = board(&mut runtime, &scratch, "DRAFT");
     let card = runtime
         .boards()
         .add_card(
-            scratch.0.clone(),
+            scratch.path().to_path_buf(),
             made.id.clone(),
             lane,
             "first".into(),
@@ -383,7 +366,7 @@ fn a_draft_over_another_writers_rewrite_is_refused_and_left_unsaved() {
     other.save_board(&mut theirs).unwrap();
 
     let sent = runtime.boards().rewrite_page(
-        scratch.0.clone(),
+        scratch.path().to_path_buf(),
         made.id.clone(),
         Page::Card(card.clone()),
         "first".into(),

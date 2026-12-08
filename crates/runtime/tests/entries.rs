@@ -1,4 +1,5 @@
-use crate::common::{Rail, Scratch, refused, said};
+use crate::common::{Rail, Scratch};
+use mcp::testing::{refused, said};
 use serde_json::json;
 
 /// A number means something only next to the project it was issued in, and

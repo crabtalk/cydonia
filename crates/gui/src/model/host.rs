@@ -173,6 +173,17 @@ impl Host {
         });
     }
 
+    /// Block until this machine's runtime has written and answered all it
+    /// was asked, then apply what it made, as a poll does.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn settle(cx: &mut App) {
+        let runtime = &cx.global::<Self>().runtime;
+        runtime.settle_writes();
+        runtime.settle_tables();
+        runtime.settle_files();
+        Self::run(cx, Runtime::poll);
+    }
+
     /// Run `f` on the runtime; its sessions' changes reach the sessions
     /// showing them before this returns, and the other services' events wait
     /// for [`Self::take_projects`] and its siblings.

@@ -7,27 +7,12 @@ use crate::model::{
 use artifact::{
     kind::Kind,
     project::{Project as _, fs},
+    testing::Scratch,
 };
 use bezel::{
     gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, size},
     ui::AppExt as _,
 };
-
-struct Scratch(std::path::PathBuf);
-impl Scratch {
-    fn new(name: &str) -> Self {
-        let path =
-            std::env::temp_dir().join(format!("cydonia-drawer-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 struct Host(Entity<Cydonia>);
 impl Render for Host {
@@ -62,7 +47,7 @@ fn open(
     VisualTestContext,
 ) {
     let scratch = Scratch::new(name);
-    let store = fs::Project::new(&scratch.0);
+    let store = fs::Project::new(scratch.path());
     let mut board = store
         .create_board("Work", "DEV", artifact::board::View::Lanes)
         .unwrap();
@@ -93,7 +78,7 @@ fn open(
             cx.new(|cx| Cydonia::new(Settings::default(), state::State::default(), window, cx));
         root.update(cx, |root, cx| {
             let member = root.workspace.update(cx, |workspace, cx| {
-                workspace.open_project(scratch.0.clone(), cx);
+                workspace.open_project(scratch.path().to_path_buf(), cx);
                 let project = workspace.projects[0].id;
                 workspace.active = Some(0);
                 Entry {
@@ -125,12 +110,7 @@ fn open(
 }
 
 fn settle(cx: &mut VisualTestContext) {
-    cx.update(|_, cx| {
-        cx.global::<crate::model::host::Host>()
-            .runtime
-            .settle_writes()
-    });
-    cx.update(|_, cx| crate::model::host::Host::run(cx, runtime::Runtime::poll));
+    cx.update(|_, cx| crate::model::host::Host::settle(cx));
     // Deliver layout follow-up frames; hover/caret animations may keep scheduling.
     for _ in 0..4 {
         cx.run_until_parked();
@@ -181,7 +161,7 @@ fn draft_text(root: &Entity<Cydonia>, cx: &mut VisualTestContext) -> String {
 }
 
 fn saved_text(scratch: &Scratch, member: &Entry, card: &str) -> Option<String> {
-    fs::Project::new(&scratch.0)
+    fs::Project::new(scratch.path())
         .board(&member.id)
         .unwrap()
         .card(card)
@@ -324,7 +304,7 @@ fn switching_and_closing_save_at_once(cx: &mut TestAppContext) {
 fn save_preserves_agent_metadata_and_rejects_conflicting_text(cx: &mut TestAppContext) {
     let (scratch, root, member, cards, mut cx) = open("conflict", cx);
     type_card(&root, "My draft", &mut cx);
-    let store = fs::Project::new(&scratch.0);
+    let store = fs::Project::new(scratch.path());
     let mut board = store.board(&member.id).unwrap();
     board.set_card_busy(&cards[0], true);
     board.card_mut(&cards[0]).unwrap().session = Some("agent-session".into());
@@ -340,7 +320,11 @@ fn save_preserves_agent_metadata_and_rejects_conflicting_text(cx: &mut TestAppCo
 
     // The agent's rewrite reaches the runtime while the draft is open.
     cx.update(|_, cx| {
-        let (path, board, card) = (scratch.0.clone(), member.id.clone(), cards[0].clone());
+        let (path, board, card) = (
+            scratch.path().to_path_buf(),
+            member.id.clone(),
+            cards[0].clone(),
+        );
         crate::model::host::Host::run(cx, |runtime| {
             use protocol::boards::Handler as _;
             runtime
@@ -407,7 +391,7 @@ fn emptied_cards_are_kept_and_never_saved(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_removed_card_keeps_its_text_accessible(cx: &mut TestAppContext) {
     let (scratch, root, member, cards, mut cx) = open("removed", cx);
-    let store = fs::Project::new(&scratch.0);
+    let store = fs::Project::new(scratch.path());
     let mut board = store.board(&member.id).unwrap();
     board.remove_card(&cards[0]);
     store.save_board(&mut board).unwrap();
@@ -802,7 +786,7 @@ fn list_window_tracks_group_folding_and_search(cx: &mut TestAppContext) {
 fn list_rows_open_drawer_and_group_controls_stay_independent(cx: &mut TestAppContext) {
     let (scratch, root, member, cards, mut cx) = open("list-controls", cx);
     // On disk as well: a save reads the board back.
-    let store = fs::Project::new(&scratch.0);
+    let store = fs::Project::new(scratch.path());
     let mut board = store.board(&member.id).unwrap();
     board.view = View::List;
     store.save_board(&mut board).unwrap();

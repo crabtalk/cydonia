@@ -1,14 +1,17 @@
 use cydonia_skills::{Frontmatter, Harness, Scope};
 use std::{fs, path::PathBuf};
+use tempfile::TempDir;
 
 /// A scratch directory standing in for the home directory and a project.
-struct Scratch(PathBuf);
+struct Scratch(TempDir);
 
 impl Scratch {
     fn new(name: &str) -> Self {
-        let path =
-            std::env::temp_dir().join(format!("cydonia-skills-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
+        let dir = tempfile::Builder::new()
+            .prefix(&format!("cydonia-skills-{name}-"))
+            .tempdir()
+            .unwrap();
+        let path = dir.path();
         fs::create_dir_all(path.join("home")).unwrap();
         fs::create_dir_all(path.join("project/.git")).unwrap();
         // Safety: nextest runs each test in a process of its own.
@@ -19,27 +22,21 @@ impl Scratch {
             std::env::set_var("GEMINI_CLI_HOME", path.join("home"));
             std::env::set_var("PI_CODING_AGENT_DIR", path.join("home/.pi/agent"));
         }
-        Self(path)
+        Self(dir)
     }
 
     fn skill(&self, root: &str, dir: &str, source: &str) {
-        let dir = self.0.join(root).join(dir);
+        let dir = self.0.path().join(root).join(dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("SKILL.md"), source).unwrap();
     }
 
     fn project(&self) -> PathBuf {
-        self.0.join("project")
+        self.0.path().join("project")
     }
 
     fn read(&self, path: &str) -> String {
-        fs::read_to_string(self.0.join(path)).unwrap_or_default()
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        fs::read_to_string(self.0.path().join(path)).unwrap_or_default()
     }
 }
 
@@ -101,7 +98,7 @@ fn claude_switches_through_skill_overrides() {
         "---\nname: deploy\n---\n",
     );
     fs::write(
-        scratch.0.join("project/.claude/settings.json"),
+        scratch.0.path().join("project/.claude/settings.json"),
         "{\"skillOverrides\": {\"deploy\": \"off\"}}",
     )
     .unwrap();
@@ -122,7 +119,7 @@ fn claude_switches_through_skill_overrides() {
     assert!(!Harness::Claude.scan(&project)[0].enabled);
 
     // With nothing below saying `off`, on drops the entry.
-    fs::write(scratch.0.join("project/.claude/settings.json"), "{}").unwrap();
+    fs::write(scratch.0.path().join("project/.claude/settings.json"), "{}").unwrap();
     skill.set_enabled(true).unwrap();
     assert!(Harness::Claude.scan(&project)[0].enabled);
     assert!(
@@ -136,9 +133,9 @@ fn claude_switches_through_skill_overrides() {
 fn codex_switches_through_skills_config() {
     let scratch = Scratch::new("codex-switch");
     scratch.skill("home/.agents/skills", "lint", "---\nname: lint\n---\n");
-    fs::create_dir_all(scratch.0.join("home/.codex")).unwrap();
+    fs::create_dir_all(scratch.0.path().join("home/.codex")).unwrap();
     fs::write(
-        scratch.0.join("home/.codex/config.toml"),
+        scratch.0.path().join("home/.codex/config.toml"),
         "# mine\nmodel = \"o3\"\n",
     )
     .unwrap();
@@ -164,7 +161,7 @@ fn codex_switches_through_skills_config() {
 fn claude_lists_the_skills_of_plugins_that_load() {
     let scratch = Scratch::new("claude-plugins");
     let plugin = |root: &str, name: &str, manifest: &str| {
-        let dir = scratch.0.join(root).join(name);
+        let dir = scratch.0.path().join(root).join(name);
         fs::create_dir_all(dir.join(".claude-plugin")).unwrap();
         fs::write(dir.join(".claude-plugin/plugin.json"), manifest).unwrap();
     };
@@ -178,6 +175,7 @@ fn claude_lists_the_skills_of_plugins_that_load() {
     fs::write(
         scratch
             .0
+            .path()
             .join("home/.claude/plugins/cache/market/tools/1.0.0/.orphaned_at"),
         "",
     )
@@ -220,7 +218,7 @@ fn claude_lists_the_skills_of_plugins_that_load() {
         "---\nname: ship\n---\n",
     );
     fs::write(
-        scratch.0.join("project/.claude/settings.json"),
+        scratch.0.path().join("project/.claude/settings.json"),
         "{\"enabledPlugins\": {\"tools@market\": true, \"kit@skills-dir\": true}}",
     )
     .unwrap();
@@ -251,7 +249,11 @@ fn claude_lists_the_skills_of_plugins_that_load() {
 fn an_unreadable_settings_file_is_never_written() {
     let scratch = Scratch::new("unreadable");
     scratch.skill("home/.claude/skills", "mine", "---\nname: mine\n---\n");
-    fs::write(scratch.0.join("home/.claude/settings.json"), "{ // mine\n}").unwrap();
+    fs::write(
+        scratch.0.path().join("home/.claude/settings.json"),
+        "{ // mine\n}",
+    )
+    .unwrap();
     let skill = Harness::Claude.scan(&[]).remove(0);
     assert!(skill.set_enabled(false).is_err());
     assert_eq!(scratch.read("home/.claude/settings.json"), "{ // mine\n}");
@@ -266,9 +268,9 @@ fn gemini_switches_through_skills_disabled() {
         "shared",
         "---\nname: shared\n---\n",
     );
-    fs::create_dir_all(scratch.0.join("project/.gemini")).unwrap();
+    fs::create_dir_all(scratch.0.path().join("project/.gemini")).unwrap();
     fs::write(
-        scratch.0.join("home/.gemini/settings.json"),
+        scratch.0.path().join("home/.gemini/settings.json"),
         "{\"skills\": {\"disabled\": [\"shared\"]}}",
     )
     .unwrap();
@@ -340,9 +342,9 @@ fn opencode_switches_through_skill_permissions() {
         "internal-docs",
         "---\nname: internal-docs\n---\n",
     );
-    fs::create_dir_all(scratch.0.join("home/.config/opencode")).unwrap();
+    fs::create_dir_all(scratch.0.path().join("home/.config/opencode")).unwrap();
     fs::write(
-        scratch.0.join("home/.config/opencode/opencode.json"),
+        scratch.0.path().join("home/.config/opencode/opencode.json"),
         "{\"model\": \"x\", \"permission\": {\"skill\": {\"internal-*\": \"deny\"}}}",
     )
     .unwrap();

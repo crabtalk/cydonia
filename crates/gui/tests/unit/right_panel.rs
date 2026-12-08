@@ -3,13 +3,13 @@
 
 use super::*;
 use crate::model::{settings::Settings, state, workspace::Opening};
-use artifact::kind::Kind;
+use artifact::{kind::Kind, testing::Scratch};
 use bezel::gpui;
 
 #[cfg(not(target_os = "linux"))]
 #[gpui::test]
 fn agent_browser_reveals_a_closed_panel_and_activates_its_tab(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("agent-browser");
+    let scratch = Scratch::config_home("agent-browser");
     let path = scratch.project("one");
     cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
     let window = cx.add_window(|window, cx| {
@@ -46,36 +46,9 @@ fn agent_browser_reveals_a_closed_panel_and_activates_its_tab(cx: &mut gpui::Tes
         .unwrap();
 }
 
-/// A scratch project, and a config directory beside it that the test's writes
-/// land in — see the same guard in `tests/unit/open_entries.rs`.
-struct Scratch(std::path::PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Self {
-        let root =
-            std::env::temp_dir().join(format!("cydonia-panel-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("config")).unwrap();
-        unsafe { std::env::set_var("XDG_CONFIG_HOME", root.join("config")) };
-        Self(root)
-    }
-
-    fn project(&self, name: &str) -> std::path::PathBuf {
-        let path = self.0.join(name);
-        std::fs::create_dir_all(&path).unwrap();
-        path
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 #[gpui::test]
 fn an_article_and_a_board_in_one_project_share_its_panel(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("shared");
+    let scratch = Scratch::config_home("shared");
     let path = scratch.project("one");
     cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
     let window = cx.add_window(|window, cx| {
@@ -121,7 +94,7 @@ fn an_article_and_a_board_in_one_project_share_its_panel(cx: &mut gpui::TestAppC
 
 #[gpui::test]
 fn a_second_project_gets_a_panel_of_its_own(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("second");
+    let scratch = Scratch::config_home("second");
     let (one, two) = (scratch.project("one"), scratch.project("two"));
     cx.update(|cx| {
         Theme::install(bezel::theme::Appearance::Light, cx);

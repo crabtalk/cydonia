@@ -1,8 +1,11 @@
 //! What an agent can do to the rail: put a directory on it, making the
 //! directory where there is none, and take one off again.
 
-use crate::common::{Rail, Scratch, refused, said};
-use cydonia_mcp::rail::Change;
+use crate::common::{Rail, Scratch};
+use cydonia_mcp::{
+    rail::Change,
+    testing::{refused, said},
+};
 use serde_json::json;
 
 /// The whole of what `project_open` does itself: a directory that was not there

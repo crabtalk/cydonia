@@ -1,5 +1,8 @@
-use crate::common::{Scratch, Served, invalid, refused, said};
-use mcp::tools;
+use crate::common::{Scratch, Served};
+use mcp::{
+    testing::{invalid, refused, said},
+    tools,
+};
 use serde_json::{Value, json};
 use std::sync::{Arc, atomic::AtomicBool};
 

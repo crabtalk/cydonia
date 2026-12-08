@@ -1,20 +1,11 @@
 use crate::model::disk::{Disk, Files as _};
-use std::{path::PathBuf, sync::mpsc, time::Duration};
-
-struct Directory(PathBuf);
-impl Drop for Directory {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use artifact::testing::Scratch;
+use std::{sync::mpsc, time::Duration};
 
 #[test]
 fn directory_watch_survives_atomic_save_deletion_and_recreation() {
-    let dir = Directory(
-        std::env::temp_dir().join(format!("cydonia-file-watch-{}", uuid::Uuid::now_v7())),
-    );
-    std::fs::create_dir_all(&dir.0).unwrap();
-    let path = dir.0.join("note.md");
+    let dir = Scratch::new("file-watch");
+    let path = dir.path().join("note.md");
     std::fs::write(&path, "first").unwrap();
     let (tx, rx) = mpsc::channel();
     let _watch = Disk
@@ -25,7 +16,7 @@ fn directory_watch_survives_atomic_save_deletion_and_recreation() {
             }),
         )
         .unwrap();
-    let replacement = dir.0.join("replacement.md");
+    let replacement = dir.path().join("replacement.md");
     std::fs::write(&replacement, "second").unwrap();
     std::fs::rename(&replacement, &path).unwrap();
     rx.recv_timeout(Duration::from_secs(5)).unwrap();

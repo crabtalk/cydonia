@@ -2,17 +2,14 @@ use crate::model::{
     host::Host, project::Project, settings::Settings, state::State, table::Table,
     workspace::Workspace,
 };
-use artifact::table::{ColType, Column, Home};
+use artifact::{
+    table::{ColType, Column, Home},
+    testing::Scratch,
+};
 use bezel::gpui::{self, AppContext as _};
 use futures::FutureExt as _;
 use protocol::{table::Write, tables::Handler as _};
-use std::path::{Path, PathBuf};
-
-fn directory(case: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!("cydonia-tables-{case}-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&path).unwrap();
-    path
-}
+use std::path::Path;
 
 /// Make table `name` in the project at `path` through the runtime, with a
 /// text column `Name` and one empty row.
@@ -40,7 +37,8 @@ fn table(cx: &mut gpui::TestAppContext, path: &Path, name: &str) -> String {
 
 #[gpui::test]
 fn table_pages_survive_selecting_another_table(cx: &mut gpui::TestAppContext) {
-    let path = directory("pages");
+    let path_scratch = Scratch::new("pages");
+    let path = path_scratch.path().to_path_buf();
     let workspace = cx.new(|cx| Workspace::new(Settings::default(), State::default(), cx));
     let first = table(cx, &path, "First");
     let second = table(cx, &path, "Second");
@@ -74,8 +72,10 @@ fn table_pages_survive_selecting_another_table(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn table_archive_targets_its_project(cx: &mut gpui::TestAppContext) {
-    let first = directory("first");
-    let second = directory("second");
+    let first_scratch = Scratch::new("first");
+    let first = first_scratch.path().to_path_buf();
+    let second_scratch = Scratch::new("second");
+    let second = second_scratch.path().to_path_buf();
     let mut settings = Settings::default();
     settings.features.tables = true;
     let workspace = cx.new(|cx| Workspace::new(settings, State::default(), cx));
@@ -121,8 +121,10 @@ fn table_archive_targets_its_project(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn editing_a_table_keeps_other_projects_and_loaded_pages_intact(cx: &mut gpui::TestAppContext) {
-    let first = directory("write-first");
-    let second = directory("write-second");
+    let first_scratch = Scratch::new("write-first");
+    let first = first_scratch.path().to_path_buf();
+    let second_scratch = Scratch::new("write-second");
+    let second = second_scratch.path().to_path_buf();
     let mut settings = Settings::default();
     settings.features.tables = true;
     let workspace = cx.new(|cx| Workspace::new(settings, State::default(), cx));

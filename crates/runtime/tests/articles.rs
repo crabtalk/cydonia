@@ -1,9 +1,10 @@
-use crate::common::{Rail, Scratch, Served, refused, said, structured, with};
+use crate::common::{Rail, Scratch, Served, with};
 use artifact::{
     article::comments::{Comment, Comments},
     project::{Project as _, fs},
 };
 use futures::FutureExt as _;
+use mcp::testing::{refused, said, structured};
 use protocol::{
     article::{Cover, Edit, Event},
     articles::Handler as _,

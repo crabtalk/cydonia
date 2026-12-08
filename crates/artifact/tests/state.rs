@@ -1,5 +1,4 @@
-use crate::common::Scratch;
-use cydonia_artifact::{entry::Registry, kind::Kind};
+use cydonia_artifact::{entry::Registry, kind::Kind, testing::Scratch};
 
 #[test]
 fn entries_db_becomes_state_db_with_its_numbers() {

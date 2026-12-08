@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::view::window::root::Cydonia;
-use artifact::project::fs;
+use artifact::{project::fs, testing::Scratch};
 use bezel::{
     gpui::{Context, Entity, IntoElement, Window, div, prelude::*, px},
     theme::Theme,
@@ -11,8 +11,8 @@ use bezel::{
 #[gpui::test]
 fn workspace_search_keeps_results_beyond_the_palette_limit(cx: &mut gpui::TestAppContext) {
     use artifact::project::Project as _;
-    let root = std::env::temp_dir().join(format!("cydonia-applied-search-{}", std::process::id()));
-    std::fs::create_dir_all(&root).unwrap();
+    let scratch = Scratch::new("applied-search");
+    let root = scratch.path().to_path_buf();
     let store = fs::Project::new(&root);
     let found: Vec<Found> = (0..crate::view::modals::palette::SHOWN + 1)
         .map(|ix| {
@@ -104,7 +104,6 @@ fn workspace_search_keeps_results_beyond_the_palette_limit(cx: &mut gpui::TestAp
             assert!(this.list(cx).rows() == before);
         })
         .unwrap();
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 struct SearchControls(Entity<Cydonia>);
@@ -140,9 +139,8 @@ impl gpui::Render for SearchControls {
 fn applied_board_search_has_visible_working_exit_controls(cx: &mut gpui::TestAppContext) {
     use artifact::project::Project as _;
     use bezel::gpui::{Modifiers, MouseButton, VisualTestContext, size};
-    let dir = std::env::temp_dir().join(format!("cydonia-search-exit-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let scratch = Scratch::new("search-exit");
+    let dir = scratch.path().to_path_buf();
     fs::Project::new(&dir)
         .create_board("Work", "WORK", artifact::board::View::Lanes)
         .unwrap();

@@ -1,9 +1,9 @@
 //! What an article says on the wire.
 
-use crate::common::Scratch;
 use cydonia_artifact::{
     article::{self, Article},
     stamp,
+    testing::Scratch,
 };
 use std::{
     fs,

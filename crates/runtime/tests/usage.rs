@@ -1,17 +1,13 @@
+use artifact::testing::Scratch;
 use cydonia_runtime::usage::{self, Logs};
 use protocol::project::Tokens;
 
-fn scratch(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("cydonia-usage-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir.canonicalize().unwrap()
-}
-
 #[test]
 fn spend_comes_from_the_agents_logs() {
-    let project = scratch("project");
-    let home = scratch("home");
+    let project_scratch = Scratch::new("project");
+    let project = project_scratch.path().canonicalize().unwrap();
+    let home_scratch = Scratch::new("home");
+    let home = home_scratch.path().canonicalize().unwrap();
     let today = chrono::Local::now().date_naive();
     let at = chrono::Utc::now().to_rfc3339();
 

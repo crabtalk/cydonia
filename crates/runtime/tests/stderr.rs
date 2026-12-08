@@ -2,27 +2,14 @@
 //! the block is headed with, and what is dropped when it will not all fit.
 
 use artifact::session::chat::{ChatItem, nothing_said};
-use protocol::{
-    agent::Agent,
-    session::{command_line, trim_front},
-};
-use std::collections::BTreeMap;
+use cydonia_runtime::testing::agent;
+use protocol::session::{command_line, trim_front};
 
 /// A block of whatever the agent process wrote to its stderr.
 fn process(output: &str) -> ChatItem {
     ChatItem::Process {
         command: "claude-agent-acp".into(),
         output: output.into(),
-    }
-}
-
-fn agent(command: &str, args: &[&str]) -> Agent {
-    Agent {
-        name: "test".into(),
-        id: None,
-        command: command.into(),
-        args: args.iter().map(|a| (*a).to_owned()).collect(),
-        env: BTreeMap::new(),
     }
 }
 

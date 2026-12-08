@@ -1,12 +1,12 @@
 //! Sessions opened under an article: filed with every other session, named
 //! by the article they are under, and carried or removed with it.
 
-use crate::common::Scratch;
 use cydonia_artifact::{
     article, entry,
     kind::Kind,
     project::{Project as _, fs},
     session::record::Record,
+    testing::Scratch,
 };
 
 fn under(store: &fs::Project, article: &str) -> String {

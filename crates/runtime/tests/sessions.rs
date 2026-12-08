@@ -1,50 +1,29 @@
 use artifact::{
     project::{Project as _, fs},
     session::{chat::ChatItem, mode::Mode, record::Record},
+    testing::Scratch,
 };
 use cydonia_acp::proto::StopReason;
-use cydonia_runtime::{Runtime, agent::acp};
+use cydonia_runtime::{Runtime, agent::acp, testing::agent};
 use protocol::{
-    agent::Agent,
     choices::Choices,
     session::{Connection, Event, Opening, State},
     sessions::Handler as _,
 };
 use std::{
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    path::Path,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "cydonia-session-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-
-    fn state(&self) -> State {
-        State::restore(
-            1,
-            self.0.clone(),
-            agent("/bin/false", &[]),
-            record(),
-            Choices::default(),
-        )
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+/// A session's state restored under `scratch`, for an agent that never runs.
+fn state(scratch: &Scratch) -> State {
+    State::restore(
+        1,
+        scratch.path().to_path_buf(),
+        agent("/bin/false", &[]),
+        record(),
+        Choices::default(),
+    )
 }
 
 fn record() -> Record {
@@ -53,16 +32,6 @@ fn record() -> Record {
         "updated": 1, "items": []
     }))
     .unwrap()
-}
-
-fn agent(command: &str, args: &[&str]) -> Agent {
-    Agent {
-        name: "test".into(),
-        id: None,
-        command: command.into(),
-        args: args.iter().map(|arg| (*arg).into()).collect(),
-        env: Default::default(),
-    }
 }
 
 fn update(value: serde_json::Value) -> Event {
@@ -117,9 +86,9 @@ async fn started(file: &Path) {
 
 #[test]
 fn background_events_do_not_move_an_older_session_above_a_new_one() {
-    let scratch = Scratch::new();
-    let mut older = scratch.state();
-    let mut newer = scratch.state();
+    let scratch = Scratch::new("session");
+    let mut older = state(&scratch);
+    let mut newer = state(&scratch);
     newer.updated = SystemTime::now();
     let before = older.touched();
     for event in [
@@ -145,8 +114,8 @@ fn background_events_do_not_move_an_older_session_above_a_new_one() {
 
 #[test]
 fn agent_events_preserve_user_submission_order() {
-    let scratch = Scratch::new();
-    let mut state = scratch.state();
+    let scratch = Scratch::new("session");
+    let mut state = state(&scratch);
     for event in [
         update(
             serde_json::json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "hello"}}),
@@ -171,11 +140,16 @@ fn agent_events_preserve_user_submission_order() {
 
 #[test]
 fn queued_submission_updates_order_immediately_and_survives_restore() {
-    let scratch = Scratch::new();
+    let scratch = Scratch::new("session");
     let mut runtime = Runtime::load();
     let mut held = record();
     held.items.push(ChatItem::User("previous prompt".into()));
-    let id = runtime.restore(scratch.0.clone(), agent("/bin/false", &[]), Ok(held), None);
+    let id = runtime.restore(
+        scratch.path().to_path_buf(),
+        agent("/bin/false", &[]),
+        Ok(held),
+        None,
+    );
     runtime.send(id, "next prompt".into());
     let state = runtime.session(id).unwrap();
     assert!(state.touched() > 1000);
@@ -185,9 +159,9 @@ fn queued_submission_updates_order_immediately_and_survives_restore() {
     assert_eq!(ended.updated, state.updated);
     let touched = state.touched();
     runtime.settle_writes();
-    let stored = fs::Project::new(&scratch.0).sessions().pop().unwrap();
+    let stored = fs::Project::new(scratch.path()).sessions().pop().unwrap();
     let restored = runtime.restore(
-        scratch.0.clone(),
+        scratch.path().to_path_buf(),
         agent("/bin/false", &[]),
         Err(stored),
         None,
@@ -200,10 +174,10 @@ fn queued_submission_updates_order_immediately_and_survives_restore() {
 
 #[test]
 fn archived_sessions_ignore_events_and_queued_prompts() {
-    let scratch = Scratch::new();
+    let scratch = Scratch::new("session");
     let mut runtime = Runtime::load();
     let id = runtime.restore(
-        scratch.0.clone(),
+        scratch.path().to_path_buf(),
         agent("/bin/false", &[]),
         Ok(record()),
         None,
@@ -222,12 +196,12 @@ fn archived_sessions_ignore_events_and_queued_prompts() {
 
 #[test]
 fn cancelling_startup_terminates_an_agent_stuck_in_initialize() {
-    let scratch = Scratch::new();
-    let pid = scratch.0.join("pid");
+    let scratch = Scratch::new("session");
+    let pid = scratch.path().join("pid");
     let script = format!("echo $$ > '{}'; exec sleep 60", pid.display());
     let mut runtime = Runtime::load();
     let entry = agent("/bin/sh", &["-c", &script]);
-    let id = runtime.restore(scratch.0.clone(), entry, Ok(record()), None);
+    let id = runtime.restore(scratch.path().to_path_buf(), entry, Ok(record()), None);
     runtime.resume(id);
     acp::runtime().block_on(async {
         started(&pid).await;
@@ -255,12 +229,12 @@ for line in sys.stdin:
         result = {}
     print(json.dumps({'jsonrpc': '2.0', 'id': req['id'], 'result': result}), flush=True)
 "#;
-    let scratch = Scratch::new();
-    let pid = scratch.0.join("pid");
+    let scratch = Scratch::new("session");
+    let pid = scratch.path().join("pid");
     let pid_arg = pid.display().to_string();
     let mut runtime = Runtime::load();
     let entry = agent("/usr/bin/python3", &["-u", "-c", AGENT, &pid_arg]);
-    let id = runtime.restore(scratch.0.clone(), entry, Ok(record()), None);
+    let id = runtime.restore(scratch.path().to_path_buf(), entry, Ok(record()), None);
     runtime.resume(id);
     acp::runtime().block_on(async {
         poll_until(&mut runtime, |runtime| runtime.session(id).unwrap().live()).await;
@@ -288,16 +262,21 @@ for line in sys.stdin:
 
 #[test]
 fn archived_history_unloads_and_metadata_edits_preserve_the_disk_transcript() {
-    let scratch = Scratch::new();
+    let scratch = Scratch::new("session");
     let mut held = record();
     held.items.push(ChatItem::User("Keep this message".into()));
     held.items.push(ChatItem::Agent("And this response".into()));
     held.draft = "unfinished draft".into();
     held.closed = true;
-    let store = fs::Project::new(&scratch.0);
+    let store = fs::Project::new(scratch.path());
     store.save_session(&held).unwrap();
     let mut runtime = Runtime::load();
-    let id = runtime.restore(scratch.0.clone(), agent("/bin/false", &[]), Ok(held), None);
+    let id = runtime.restore(
+        scratch.path().to_path_buf(),
+        agent("/bin/false", &[]),
+        Ok(held),
+        None,
+    );
     runtime.unload_history(id, false);
     let state = runtime.session(id).unwrap();
     assert!(state.history_unloaded);
@@ -319,14 +298,19 @@ fn archived_history_unloads_and_metadata_edits_preserve_the_disk_transcript() {
 
 #[test]
 fn missing_archive_cannot_be_overwritten_with_an_empty_transcript() {
-    let scratch = Scratch::new();
+    let scratch = Scratch::new("session");
     let mut held = record();
     held.items.push(ChatItem::User("Persisted message".into()));
     held.closed = true;
-    let store = fs::Project::new(&scratch.0);
+    let store = fs::Project::new(scratch.path());
     store.save_session(&held).unwrap();
     let mut runtime = Runtime::load();
-    let id = runtime.restore(scratch.0.clone(), agent("/bin/false", &[]), Ok(held), None);
+    let id = runtime.restore(
+        scratch.path().to_path_buf(),
+        agent("/bin/false", &[]),
+        Ok(held),
+        None,
+    );
     runtime.unload_history(id, false);
     store.remove_session("test").unwrap();
     assert!(!runtime.load_history(id));
@@ -340,11 +324,11 @@ fn missing_archive_cannot_be_overwritten_with_an_empty_transcript() {
 /// from the start, with no file under it.
 #[test]
 fn minting_a_record_writes_the_session() {
-    let scratch = Scratch::new();
+    let scratch = Scratch::new("session");
     let mut runtime = Runtime::load();
     let id = runtime.open(Opening {
         entry: agent("/bin/false", &[]),
-        cwd: scratch.0.clone(),
+        cwd: scratch.path().to_path_buf(),
         mode: Mode::Gui,
         preferences: Choices::default(),
         seed: None,
@@ -356,7 +340,7 @@ fn minting_a_record_writes_the_session() {
     assert!(state.filed().is_none());
     let record = runtime.mint_record(id).unwrap();
     assert!(runtime.session(id).unwrap().filed().is_some());
-    let store = fs::Project::new(&scratch.0);
+    let store = fs::Project::new(scratch.path());
     assert!(store.session(&record).is_some());
     let catalog = artifact::entry::catalog(&store).unwrap();
     assert!(
@@ -367,11 +351,11 @@ fn minting_a_record_writes_the_session() {
 
 #[test]
 fn terminal_runs_have_navigation_keys_but_never_mint_or_write_conversations() {
-    let scratch = Scratch::new();
+    let scratch = Scratch::new("session");
     let mut runtime = Runtime::load();
     let id = runtime.open(Opening {
         entry: agent("", &[]),
-        cwd: scratch.0.clone(),
+        cwd: scratch.path().to_path_buf(),
         mode: Mode::Terminal,
         preferences: Choices::default(),
         seed: None,
@@ -392,5 +376,5 @@ fn terminal_runs_have_navigation_keys_but_never_mint_or_write_conversations() {
     assert!(state.filed().is_none());
     assert!(state.number.is_none());
     assert_eq!(state.navigation_key().as_deref(), Some(key.as_str()));
-    assert!(!scratch.0.join(".cydonia").exists());
+    assert!(!scratch.path().join(".cydonia").exists());
 }

@@ -1,9 +1,12 @@
 //! A board is worked through the names a person would say, and what a tool
 //! writes is on the disk the app reads back.
 
-use crate::common::{Rail, Scratch, invalid, refused, said, structured};
+use crate::common::{Rail, Scratch};
 use artifact::project::Project as _;
-use mcp::proto::Request;
+use mcp::{
+    proto::Request,
+    testing::{invalid, refused, said, structured},
+};
 use serde_json::json;
 
 /// The three ways a board arrives in a sentence, all of them the same board.

@@ -1,7 +1,8 @@
-use artifact::session::chat::ChatItem;
+use artifact::{session::chat::ChatItem, testing::Scratch};
 use cydonia_runtime::{
     Runtime,
     agent::acp::{self, Event, Launch, Session},
+    testing::agent,
 };
 use protocol::sessions::Handler as _;
 use std::time::Duration;
@@ -34,16 +35,6 @@ for line in sys.stdin:
     print(json.dumps({'jsonrpc': '2.0', 'id': req['id'], 'result': result}), flush=True)
 "#;
 
-fn agent() -> protocol::agent::Agent {
-    protocol::agent::Agent {
-        name: "fake".into(),
-        id: None,
-        command: "/usr/bin/python3".into(),
-        args: vec!["-u".into(), "-c".into(), AGENT.into()],
-        env: Default::default(),
-    }
-}
-
 async fn answer(events: &mut acp::Events) -> String {
     tokio::time::timeout(Duration::from_secs(10), async {
         let mut text = String::new();
@@ -75,7 +66,7 @@ fn fork_context_is_sent_once_and_completed_forks_resume_without_reimporting() {
         ]);
         let (tx, mut events) = acp::channel();
         let session = Session::spawn(
-            &agent(),
+            &agent("/usr/bin/python3", &["-u", "-c", AGENT]),
             Launch {
                 history: Some(history.clone()),
                 history_pending: true,
@@ -102,7 +93,7 @@ fn fork_context_is_sent_once_and_completed_forks_resume_without_reimporting() {
 
         let (tx, mut events) = acp::channel();
         let loaded = Session::spawn(
-            &agent(),
+            &agent("/usr/bin/python3", &["-u", "-c", AGENT]),
             Launch {
                 previous: Some("fork".into()),
                 history: Some(history),
@@ -146,7 +137,7 @@ fn unsent_fork_reimports_after_loading_and_missing_agent_state_uses_saved_histor
         for (previous, pending, loaded) in [("fork", true, true), ("gone", false, false)] {
             let (tx, mut events) = acp::channel();
             let session = Session::spawn(
-                &agent(),
+                &agent("/usr/bin/python3", &["-u", "-c", AGENT]),
                 Launch {
                     previous: Some(previous.into()),
                     history: Some(acp::history(&[ChatItem::Agent("preserved context".into())])),
@@ -170,30 +161,35 @@ fn an_empty_fork_is_saved_with_its_draft_before_any_prompt() {
         project::{Project as _, fs::Project},
         session::record::Record,
     };
-    let path = std::env::temp_dir().join(format!(
-        "cydonia-fork-{}-{}",
-        std::process::id(),
-        artifact::stamp::now()
-    ));
-    std::fs::create_dir_all(&path).unwrap();
+    let scratch = Scratch::new("fork");
+    let path = scratch.path().to_path_buf();
     let record: Record = serde_json::from_value(serde_json::json!({
         "id": "source", "agent": "fake", "title": "Original", "name": null,
         "updated": 1, "items": [{"User": "editable prompt"}]
     }))
     .unwrap();
     let mut runtime = Runtime::load();
-    let source = runtime.restore(path.clone(), agent(), Ok(record), None);
+    let source = runtime.restore(
+        path.clone(),
+        agent("/usr/bin/python3", &["-u", "-c", AGENT]),
+        Ok(record),
+        None,
+    );
     runtime.fork(source, 0).unwrap();
     let records = Project::new(&path).sessions();
     assert_eq!(records.len(), 1);
     let saved = records.into_iter().next().unwrap();
     assert_ne!(saved.id, "source");
     let saved = Project::new(&path).session(&saved.id).unwrap();
-    let restored = runtime.restore(path.clone(), agent(), Ok(saved), None);
+    let restored = runtime.restore(
+        path.clone(),
+        agent("/usr/bin/python3", &["-u", "-c", AGENT]),
+        Ok(saved),
+        None,
+    );
     let restored = runtime.session(restored).unwrap();
     assert!(restored.items.is_empty());
     assert_eq!(restored.draft, "editable prompt");
     assert!(restored.fork.is_some());
     assert_eq!(restored.replay, Some(0));
-    std::fs::remove_dir_all(path).unwrap();
 }

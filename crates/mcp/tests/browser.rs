@@ -3,6 +3,7 @@ use cydonia_mcp::{
     Server,
     proto::Request,
     rail::{self, PageTarget},
+    testing::{invalid, said},
     tools,
 };
 use protocol::window::{Act, Artboard, Image, Level, Page, Target};
@@ -147,7 +148,7 @@ fn debugging_tools_route_expressions_selectors_and_console_filters() {
     for (name, mut arguments, _) in cases {
         arguments["tab"] = json!(7);
         assert_eq!(
-            crate::common::said(server.call(name, arguments, Some(scratch.path()))),
+            said(server.call(name, arguments, Some(scratch.path()))),
             "debug result"
         );
     }
@@ -171,7 +172,7 @@ fn debugging_tools_reject_ambiguous_targets_and_invalid_filters() {
         ("browser_console", json!({"levels": "error"})),
         ("browser_evaluate", json!({"script": "\n "})),
     ] {
-        assert!(!crate::common::invalid(server.call(name, arguments, None)).is_empty());
+        assert!(!invalid(server.call(name, arguments, None)).is_empty());
     }
 }
 
@@ -207,7 +208,7 @@ fn page_tools_route_canvas_references_and_keep_tab_targets_exclusive() {
         Ok(())
     });
     assert_eq!(
-        crate::common::said(server.call(
+        said(server.call(
             "browser_screenshot",
             json!({"canvas": named, "node": "preview"}),
             Some(&project),
@@ -219,10 +220,7 @@ fn page_tools_route_canvas_references_and_keep_tab_targets_exclusive() {
         json!({"node": "preview"}),
         json!({"canvas": named, "node": "preview", "tab": 42}),
     ] {
-        assert!(
-            !crate::common::invalid(server.call("browser_read", arguments, Some(&project)))
-                .is_empty()
-        );
+        assert!(!invalid(server.call("browser_read", arguments, Some(&project))).is_empty());
     }
 }
 
@@ -255,7 +253,7 @@ fn design_artboards_route_to_browser_commands_and_exclude_other_targets() {
         Ok(())
     });
     assert_eq!(
-        crate::common::said(server.call(
+        said(server.call(
             "browser_inspect",
             json!({"design": named, "artboard": "preview", "selector": "#title"}),
             Some(&project),
@@ -268,9 +266,6 @@ fn design_artboards_route_to_browser_commands_and_exclude_other_targets() {
         json!({"design": named, "artboard": "preview", "tab": 42}),
         json!({"design": named, "artboard": "preview", "canvas": "#5", "node": "frame"}),
     ] {
-        assert!(
-            !crate::common::invalid(server.call("browser_read", arguments, Some(&project)))
-                .is_empty()
-        );
+        assert!(!invalid(server.call("browser_read", arguments, Some(&project))).is_empty());
     }
 }

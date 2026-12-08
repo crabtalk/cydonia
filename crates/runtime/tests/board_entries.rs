@@ -1,6 +1,7 @@
 //! A board among a project's entries: its reference and its labels.
 
-use crate::common::{Scratch, refused, said};
+use crate::common::Scratch;
+use mcp::testing::{refused, said};
 use serde_json::json;
 
 #[test]

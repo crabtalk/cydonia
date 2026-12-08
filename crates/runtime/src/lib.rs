@@ -53,6 +53,8 @@ pub mod settings;
 mod shelves;
 mod tables;
 mod terminals;
+#[cfg(feature = "test-support")]
+pub mod testing;
 pub mod tools;
 pub mod usage;
 pub mod watch;

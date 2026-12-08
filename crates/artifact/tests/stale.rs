@@ -1,8 +1,7 @@
 //! A save based on a read the backend has since moved past is refused, on
 //! every backend, and a fresh read saves.
 
-use crate::common::Scratch;
-use cydonia_artifact::{error::Error, project::Project};
+use cydonia_artifact::{error::Error, project::Project, testing::Scratch};
 
 fn two_writers(store: &impl Project) {
     let made = store

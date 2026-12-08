@@ -2,7 +2,10 @@ use crate::{
     model::{host::Host, settings::Settings, state},
     view::{sidebar::Row, table::Cell, window::root::Cydonia},
 };
-use artifact::table::{ColType, Column, Home};
+use artifact::{
+    table::{ColType, Column, Home},
+    testing::Scratch,
+};
 use bezel::{
     gpui,
     theme::{Appearance, Theme},
@@ -13,7 +16,8 @@ use protocol::tables::Handler as _;
 fn failed_table_edits_reopen_the_draft_and_failed_archives_keep_the_tab(
     cx: &mut gpui::TestAppContext,
 ) {
-    let path = std::env::temp_dir().join(format!("cydonia-table-editing-{}", uuid::Uuid::new_v4()));
+    let scratch = Scratch::new("table-editing");
+    let path = scratch.path().to_path_buf();
     std::fs::create_dir_all(path.join("config")).unwrap();
     unsafe {
         std::env::set_var("XDG_CONFIG_HOME", path.join("config"));
@@ -208,5 +212,4 @@ fn failed_table_edits_reopen_the_draft_and_failed_archives_keep_the_tab(
             assert!(root.workspace.read(cx).projects.is_empty());
         })
         .unwrap();
-    std::fs::remove_dir_all(path).unwrap();
 }

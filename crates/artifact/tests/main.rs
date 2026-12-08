@@ -7,7 +7,6 @@ mod board;
 mod canvas;
 mod canvas_web;
 mod comments;
-mod common;
 mod design;
 mod entry;
 mod id;

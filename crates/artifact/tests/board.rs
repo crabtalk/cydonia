@@ -1,10 +1,10 @@
 //! A board comes back addressable, stays that way between reads, and is only
 //! ever changed by something with a name.
 
-use crate::common::Scratch;
 use cydonia_artifact::{
     board::{Board, Card, Column, View},
     project::Project as _,
+    testing::Scratch,
 };
 use std::{collections::HashSet, fs};
 

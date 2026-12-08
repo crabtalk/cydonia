@@ -60,8 +60,13 @@ uuid.workspace = true
 # `crate::view::settings::Section::listed`. Off, so what ships does not carry
 # it; `make bundle FEATURES=developer` is a release-profile bundle that does.
 developer = []
+# Fixtures for tests, in this crate and those built on it.
+test-support = ["runtime/test-support"]
 
 [dev-dependencies]
+artifact = { workspace = true, features = ["store", "test-support"] }
+gui = { workspace = true, features = ["test-support"] }
+runtime = { workspace = true, features = ["test-support"] }
 rusqlite.workspace = true
 syntax = { workspace = true, features = ["rust"] }
 gpui = { workspace = true, features = ["test-support"] }

@@ -1,7 +1,8 @@
 //! An article is written, found by the name it was given, and read back off
 //! the disk the app reads.
 
-use crate::common::{Scratch, invalid, refused, said, structured};
+use crate::common::Scratch;
+use mcp::testing::{invalid, refused, said, structured};
 use serde_json::json;
 
 #[test]

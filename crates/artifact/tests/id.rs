@@ -3,7 +3,7 @@
 use cydonia_artifact::{project::Project as _, session::record::Record};
 use std::fs;
 
-use crate::common::Scratch;
+use cydonia_artifact::testing::Scratch;
 
 #[test]
 fn a_new_board_is_named_when_it_is_made() {

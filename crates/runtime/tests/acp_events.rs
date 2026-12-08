@@ -1,3 +1,4 @@
+use artifact::testing::Scratch;
 use cydonia_acp::{
     Client as _,
     proto::{
@@ -82,7 +83,8 @@ fn file_requests_are_served_without_the_ui_pump() {
         let (client, protocol) = acp_events::channel();
         let (tx, _events) = acp::channel();
         let _bridge = Bridge::spawn(protocol, tx);
-        let path = std::env::temp_dir().join(format!("cydonia-acp-{}", uuid::Uuid::now_v7()));
+        let scratch = Scratch::new("acp");
+        let path = scratch.path().join("file.txt");
         client
             .write_text_file(WriteTextFileRequest {
                 session_id: "session".into(),

@@ -1,7 +1,8 @@
 //! A card moved to another lane, another board, or a board in another
 //! project.
 
-use crate::common::{Rail, Scratch, Served, refused, said};
+use crate::common::{Rail, Scratch, Served};
+use mcp::testing::{refused, said};
 use serde_json::json;
 
 /// Put a board with two lanes in a project, and answer its key.

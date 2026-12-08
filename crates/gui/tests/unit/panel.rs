@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::disk::{self, Files as _};
+use artifact::testing::Scratch;
 use bezel::theme::Appearance;
 use std::sync::Arc;
 
@@ -108,7 +109,8 @@ fn launcher_and_popover_render(cx: &mut gpui::TestAppContext) {
 fn dirty_tab_close_requires_a_decision_and_keeps_failed_saves(cx: &mut gpui::TestAppContext) {
     let files = held(cx);
     cx.update(|cx| Theme::install(Appearance::Dark, cx));
-    let path = std::env::temp_dir().join(format!("cydonia-panel-save-{}.txt", std::process::id()));
+    let scratch = Scratch::new("panel-save");
+    let path = scratch.path().join("save.txt");
     files.write(&path, "original".as_bytes());
     let window = cx.add_window(|window, cx| Panel::new(std::env::temp_dir(), window, cx));
     window
@@ -147,7 +149,8 @@ fn file_save_shortcut_works_in_the_panel(cx: &mut gpui::TestAppContext) {
         Theme::install(Appearance::Dark, cx);
         crate::view::keymap::bind_all(&crate::model::settings::Shortcuts::default(), cx);
     });
-    let path = std::env::temp_dir().join(format!("cydonia-panel-key-{}.txt", std::process::id()));
+    let scratch = Scratch::new("panel-key");
+    let path = scratch.path().join("key.txt");
     files.write(&path, "original".as_bytes());
     let window = cx.add_window(|window, cx| Panel::new(std::env::temp_dir(), window, cx));
     window
@@ -268,8 +271,8 @@ fn toggling_files_collapses_and_reopens_the_same_browser(cx: &mut gpui::TestAppC
 fn language_status_reopens_install_prompt_in_file_panel(cx: &mut gpui::TestAppContext) {
     let files = held(cx);
     cx.update(|cx| Theme::install(Appearance::Dark, cx));
-    let path =
-        std::env::temp_dir().join(format!("cydonia-grammar-panel-{}.toml", std::process::id()));
+    let scratch = Scratch::new("grammar-panel");
+    let path = scratch.path().join("Cargo.toml");
     files.write(
         &path,
         "[package]\nname = \"example\"\n".repeat(100).as_bytes(),
@@ -434,7 +437,8 @@ fn a_file_opened_in_the_panel_takes_the_editing_keys(cx: &mut gpui::TestAppConte
         Theme::install(Appearance::Dark, cx);
         crate::view::keymap::bind_all(&crate::model::settings::Shortcuts::default(), cx);
     });
-    let path = std::env::temp_dir().join(format!("cydonia-panel-keys-{}.rs", std::process::id()));
+    let scratch = Scratch::new("panel-keys");
+    let path = scratch.path().join("keys.rs");
     files.write(&path, "abc\ndef\n".as_bytes());
     let window = cx.add_window(|window, cx| Panel::new(std::env::temp_dir(), window, cx));
     window

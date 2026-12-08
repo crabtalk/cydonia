@@ -4,7 +4,7 @@ use crate::{
     proto::{self, Client, Era, Error, Request, Response, Status},
     resources,
     tasks::{self, Tasks},
-    tool,
+    tool, tools,
 };
 use serde_json::{Value, json};
 use std::{
@@ -73,6 +73,21 @@ impl Server {
     pub const NAME: &'static str = "cydonia";
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A server with the tool sets that work a project and its entries:
+    /// articles, canvases, designs, boards, tables, projects, sessions and the
+    /// workspace.
+    pub fn with_entry_tools() -> Self {
+        Self::new()
+            .mount(&tools::article::TOOLS)
+            .mount(&tools::canvas::TOOLS)
+            .mount(&tools::design::TOOLS)
+            .mount(&tools::board::TOOLS)
+            .mount(&tools::table::TOOLS)
+            .mount(&tools::project::TOOLS)
+            .mount(&tools::session::TOOLS)
+            .mount(&tools::workspace::TOOLS)
     }
 
     /// Take the write switch from whoever owns it. Without this a server is

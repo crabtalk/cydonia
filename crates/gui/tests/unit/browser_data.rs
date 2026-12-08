@@ -1,4 +1,5 @@
 use super::*;
+use artifact::testing::Scratch;
 
 fn saved(active: usize) -> SavedPanel {
     SavedPanel {
@@ -76,9 +77,8 @@ fn clearing_closes_live_and_pending_browser_tabs(cx: &mut gpui::TestAppContext) 
 #[gpui::test]
 fn clearing_removes_browsers_from_background_projects_and_disk(cx: &mut gpui::TestAppContext) {
     use crate::model::{settings::Settings, state};
-    let scratch =
-        std::env::temp_dir().join(format!("cydonia-clear-browser-{}", std::process::id()));
-    std::fs::create_dir_all(&scratch).unwrap();
+    let scratch_scratch = Scratch::new("clear-browser");
+    let scratch = scratch_scratch.path().to_path_buf();
     unsafe {
         std::env::set_var("XDG_CONFIG_HOME", &scratch);
     }
@@ -129,5 +129,4 @@ fn clearing_removes_browsers_from_background_projects_and_disk(cx: &mut gpui::Te
     assert!(
         matches!(&unopened.tabs[1], SavedTab::File { draft: Some((_, text)), .. } if text == "edited")
     );
-    std::fs::remove_dir_all(scratch).unwrap();
 }

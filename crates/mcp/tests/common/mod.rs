@@ -1,40 +1,30 @@
 //! A scratch project, and a server over it, torn down when the test ends.
 
-// Every test binary compiles this module whole and reaches for a part of it, so
-// what one of them leaves alone is not dead.
-#![allow(dead_code)]
-
-use artifact::project;
 use cydonia_mcp::{
     Server,
     rail::{self, Change, Request},
-    tool::{Outcome, Trouble},
-    tools,
 };
 use protocol::window::Shown;
 use std::{
-    fs,
+    ops::Deref,
     path::{Path, PathBuf},
     sync::Mutex,
 };
 
-pub struct Scratch(PathBuf);
+/// A [`artifact::testing::Scratch`] the tools can be served over.
+pub struct Scratch(artifact::testing::Scratch);
+
+impl Deref for Scratch {
+    type Target = artifact::testing::Scratch;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
 
 impl Scratch {
     pub fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("cydonia-mcp-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.0
-    }
-
-    /// The store under it, which is what the app writes through too.
-    pub fn store(&self) -> project::fs::Project {
-        project::fs::Project::new(&self.0)
+        Self(artifact::testing::Scratch::new(name))
     }
 
     /// Put a board in it, the way the app's own store does.
@@ -59,24 +49,9 @@ impl Scratch {
     /// held one shut would make every other test about the switch.
     pub fn server(&self) -> Server {
         Rail::also(self.path());
-        Server::new()
-            .mount(&tools::article::TOOLS)
-            .mount(&tools::canvas::TOOLS)
-            .mount(&tools::design::TOOLS)
-            .mount(&tools::board::TOOLS)
-            .mount(&tools::table::TOOLS)
-            .mount(&tools::project::TOOLS)
-            .mount(&tools::session::TOOLS)
-            .mount(&tools::workspace::TOOLS)
-            .deletes(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
-                true,
-            )))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        Server::with_entry_tools().deletes(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+            true,
+        )))
     }
 }
 
@@ -173,43 +148,5 @@ impl Rail {
             .unwrap()
             .iter()
             .any(|(to, sent)| to == session && sent == message)
-    }
-}
-
-/// What a call that worked said.
-pub fn said(outcome: Outcome) -> String {
-    match outcome {
-        Ok(answer) => answer.text,
-        Err(Trouble::Refused(why)) => panic!("refused: {why}"),
-        Err(Trouble::Invalid(why)) => panic!("invalid: {why}"),
-    }
-}
-
-/// What a call that was told no said. The distinction from [`invalid`] is the
-/// point: one reaches the model as a result it can act on, the other as a
-/// protocol error it cannot.
-pub fn refused(outcome: Outcome) -> String {
-    match outcome {
-        Err(Trouble::Refused(why)) => why,
-        Err(Trouble::Invalid(why)) => panic!("invalid, not refused: {why}"),
-        Ok(answer) => panic!("it worked: {}", answer.text),
-    }
-}
-
-/// What a call answered beside its words — the `data` a tool puts structured
-/// results in.
-pub fn structured(outcome: Outcome) -> serde_json::Value {
-    match outcome {
-        Ok(answer) => answer.data.expect("the call answered with data"),
-        Err(Trouble::Refused(why)) => panic!("refused: {why}"),
-        Err(Trouble::Invalid(why)) => panic!("invalid: {why}"),
-    }
-}
-
-pub fn invalid(outcome: Outcome) -> String {
-    match outcome {
-        Err(Trouble::Invalid(why)) => why,
-        Err(Trouble::Refused(why)) => panic!("refused, not invalid: {why}"),
-        Ok(answer) => panic!("it worked: {}", answer.text),
     }
 }
