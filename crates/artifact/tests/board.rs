@@ -1,12 +1,10 @@
 //! A board comes back addressable, stays that way between reads, and is only
 //! ever changed by something with a name.
 
-mod common;
-
-use common::Scratch;
 use cydonia_artifact::{
     board::{Board, Card, Column, View},
     project::Project as _,
+    testing::Scratch,
 };
 use std::{collections::HashSet, fs};
 
@@ -382,6 +380,7 @@ fn unnamed(name: &str, cards: usize) -> Column {
             blocked_by: Vec::new(),
             blocks: Vec::new(),
             version: None,
+            properties: String::new(),
         })
         .collect();
     column

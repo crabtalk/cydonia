@@ -1,6 +1,6 @@
 use crate::view::kit::web::console::{ConsoleLog, LOG_LIMIT};
 use browser::{ConsoleLevel, ConsoleMessage};
-use mcp::rail::Level;
+use protocol::window::Level;
 
 #[test]
 fn filters_preserve_ids_and_advance_the_cursor_past_unmatched_messages() {

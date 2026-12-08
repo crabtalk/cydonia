@@ -22,7 +22,7 @@ use bezel::{
     },
 };
 use browser::{DataStore, WebView, WebViewEvent};
-use mcp::rail::Level;
+use protocol::window::Level;
 use std::collections::HashMap;
 
 /// Claimed on the address field, so `enter` loads what it holds.

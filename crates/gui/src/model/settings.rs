@@ -1,23 +1,17 @@
 //! Auto-generated settings — written with defaults on first run, read on
 //! launch. Editable, but never requires user maintenance.
 
-use crate::model::watch;
 use anyhow::{Context, Result};
 use artifact::kind::Kind;
 use bezel::{
     theme::{TextStyle, appearance::AppearanceMode},
     ui::color::SystemColor,
 };
-use cydonia_acp::agents::{self, program::Program};
+use cydonia_acp::agents;
+use protocol::agent::Agent;
+use runtime::{settings, watch};
 use serde::{Deserialize, Serialize};
-use skills::Harness;
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-};
-
-/// What the file is called inside [`dir`].
-const FILE: &str = "settings.toml";
+use std::{collections::BTreeMap, path::PathBuf};
 
 /// What the body size may be set to, in points: the ladder's smallest measured
 /// role to Title3's. Applied when settings are read as well as by the control.
@@ -51,13 +45,10 @@ pub const SEARCH_ENGINES: [(&str, &str); 4] = [
     ("Kagi", "https://kagi.com/search?q=%s"),
 ];
 
-/// The launchers that resolve a package name on every run.
-const RUNNERS: [&str; 3] = ["npx", "bunx", "pnpx"];
-
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Settings {
-    /// How long a project's `.cydonia/` has to go quiet before the watch
-    /// re-reads it, in milliseconds — see [`crate::model::watch`]. A bare key,
+    /// How long after a change in a watched directory it is read again, in
+    /// milliseconds — see [`runtime::watch`]. A bare key,
     /// so it is declared above `features`: one written after that table would
     /// belong to it.
     ///
@@ -113,10 +104,6 @@ pub struct Settings {
     /// table below — `[[agents]]` is the one that follows.
     #[serde(default)]
     pub features: Features,
-    /// The tool server this app answers on. A table, so it sits between the
-    /// two that are already here and never above a bare key.
-    #[serde(default)]
-    pub mcp: Mcp,
     /// `[browser]`: the in-app browser.
     #[serde(default)]
     pub browser: Browsing,
@@ -491,7 +478,7 @@ impl Default for Appearance {
             wide_pages: false,
             outline: true,
             comments: CommentDisplay::default(),
-            board_view: artifact::board::View::List,
+            board_view: settings::BOARD_VIEW,
             indent_project_rows: true,
             extended_sidebar: false,
             spaces_in_sidebar: false,
@@ -663,62 +650,6 @@ impl Shortcuts {
     }
 }
 
-/// Cydonia as an MCP server: the tools an agent reaches a project's boards
-/// through.
-///
-/// On by default, and still opens nothing until `sessions` is on — the only
-/// caller is an agent, and that switch is what decides whether any run. This
-/// one is for saying no to the port while still running them.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Mcp {
-    pub serve: bool,
-    /// Whether the tools that change a project are offered at all. Off is a
-    /// server an agent can read a board through and not touch it — the tools
-    /// are left out of the list rather than refused on the call, because a
-    /// tool an agent can see is one it will spend a turn trying.
-    pub write: bool,
-    /// Whether the tools that take an entry off the disk are offered at all.
-    ///
-    /// Apart from [`Self::write`] and read after it: an agent that may edit a
-    /// project is the ordinary case, and one that may empty it is not. A
-    /// deletion leaves nothing to read back, which is the whole of why it is
-    /// its own switch.
-    pub delete: bool,
-}
-
-/// Each setter writes its key to the file, then changes the field; a failed
-/// write leaves both as they were.
-impl Mcp {
-    pub fn set_serve(&mut self, on: bool) -> Result<()> {
-        set_key("mcp", "serve", on)?;
-        self.serve = on;
-        Ok(())
-    }
-
-    pub fn set_write(&mut self, on: bool) -> Result<()> {
-        set_key("mcp", "write", on)?;
-        self.write = on;
-        Ok(())
-    }
-
-    pub fn set_delete(&mut self, on: bool) -> Result<()> {
-        set_key("mcp", "delete", on)?;
-        self.delete = on;
-        Ok(())
-    }
-}
-
-impl Default for Mcp {
-    fn default() -> Self {
-        Self {
-            serve: true,
-            write: false,
-            delete: false,
-        }
-    }
-}
-
 /// The in-app browser's preferences. Installed as a global by the workspace, so
 /// a tab reads them without one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -728,11 +659,6 @@ pub struct Browsing {
     pub home: String,
     /// Where a search from the address field goes: `%s` is the query.
     pub search: String,
-    /// Whether agents are offered the browser tools that read pages.
-    pub agents_read: bool,
-    /// Whether agents are offered the browser tools that click and type.
-    /// Needs [`Self::agents_read`].
-    pub agents_act: bool,
     /// Hosts agents may not read or act on, a subdomain included with its
     /// host. Checked against the tab's address when a tool call arrives.
     pub agents_blocked: Vec<String>,
@@ -758,18 +684,6 @@ impl Browsing {
         Ok(())
     }
 
-    pub fn set_agents_read(&mut self, on: bool) -> Result<()> {
-        set_key("browser", "agents_read", on)?;
-        self.agents_read = on;
-        Ok(())
-    }
-
-    pub fn set_agents_act(&mut self, on: bool) -> Result<()> {
-        set_key("browser", "agents_act", on)?;
-        self.agents_act = on;
-        Ok(())
-    }
-
     pub fn set_agents_blocked(&mut self, hosts: Vec<String>) -> Result<()> {
         let list: toml_edit::Array = hosts.iter().map(String::as_str).collect();
         set_key("browser", "agents_blocked", list)?;
@@ -789,8 +703,6 @@ impl Default for Browsing {
         Self {
             home: "https://duckduckgo.com".to_owned(),
             search: SEARCH_ENGINES[0].1.to_owned(),
-            agents_read: true,
-            agents_act: true,
             agents_blocked: Vec::new(),
             keep_signed_in: true,
         }
@@ -996,21 +908,6 @@ impl Feature {
     }
 }
 
-/// One launchable ACP agent: `command args...` spawned over stdio.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Agent {
-    pub name: String,
-    /// The registry agent this was installed from, when it came from there.
-    /// A hand-written entry has none, and is never touched by the installer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub id: Option<String>,
-    pub command: String,
-    #[serde(default)]
-    pub args: Vec<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub env: BTreeMap<String, String>,
-}
-
 /// And the watch's bounce, which the watch itself owns.
 fn watch_bounce() -> u64 {
     watch::BOUNCE
@@ -1040,73 +937,6 @@ fn drawer_composer() -> bool {
     true
 }
 
-impl Agent {
-    /// An entry for each program whose own CLI speaks ACP and is where
-    /// `lookup` says, among those no entry in `held` already names: the
-    /// command found, under the program's first registry id. Found on every
-    /// load and never written to `settings.toml`.
-    pub fn found(held: &[Agent], lookup: impl Fn(Program) -> Option<PathBuf>) -> Vec<Agent> {
-        Program::ALL
-            .into_iter()
-            .filter(|program| !held.iter().any(|agent| agent.program() == Some(*program)))
-            .filter_map(|program| {
-                let (_, args) = program.native()?;
-                let command = lookup(program)?;
-                Some(Agent {
-                    name: program.title().to_owned(),
-                    id: program.registry_ids().first().map(|id| (*id).to_owned()),
-                    command: command.to_string_lossy().into_owned(),
-                    args: args.iter().map(|arg| (*arg).to_owned()).collect(),
-                    env: BTreeMap::new(),
-                })
-            })
-            .collect()
-    }
-
-    pub fn program(&self) -> Option<Program> {
-        Program::ALL
-            .into_iter()
-            .find(|program| match self.id.as_deref() {
-                Some(id) => program.registry_ids().contains(&id),
-                None => {
-                    program.recognizes_command(Path::new(&self.command))
-                        || self
-                            .args
-                            .iter()
-                            .any(|arg| Some(agents::package_name(arg)) == program.package())
-                }
-            })
-    }
-
-    pub fn harness(&self) -> Option<Harness> {
-        self.program()
-            .and_then(|program| Harness::try_from(program).ok())
-    }
-
-    /// What an agent identity names it by: its registry id, or its name for a
-    /// hand-written entry.
-    pub fn reference(&self) -> &str {
-        self.id.as_deref().unwrap_or(&self.name)
-    }
-
-    /// Whether every npm package this entry names carries an exact version.
-    /// `npx pkg@latest` resolves against the registry on every launch, which is
-    /// a different program each time.
-    pub fn pinned(&self) -> bool {
-        if !RUNNERS.contains(&self.command.as_str()) {
-            return true;
-        }
-        self.args
-            .iter()
-            .filter(|arg| !arg.starts_with('-'))
-            .all(|spec| {
-                let name = agents::package_name(spec);
-                spec.len() > name.len()
-                    && spec[name.len() + 1..].starts_with(|c: char| c.is_ascii_digit())
-            })
-    }
-}
-
 impl Settings {
     /// What becomes of a pasted picture — see [`crate::model::media`].
     pub fn pasting(&self) -> crate::model::media::Pasting {
@@ -1130,7 +960,6 @@ impl Default for Settings {
             appearance: Appearance::default(),
             shortcuts: Shortcuts::default(),
             features: Features::default(),
-            mcp: Mcp::default(),
             browser: Browsing::default(),
             open_with: OpenWith::default(),
             // Nothing agreed to yet, which is what makes the first install of
@@ -1150,53 +979,19 @@ impl Default for Settings {
     }
 }
 
-/// Where installed agents are put — `$XDG_DATA_HOME/cydonia`, defaulting to
-/// `~/.local/share/cydonia`. Programs, not preferences, so they do not belong
-/// beside the files a person edits.
-pub fn data_dir() -> Result<PathBuf> {
-    artifact::backup::data_dir()
-}
-
-/// Cydonia's config directory: `$XDG_CONFIG_HOME/cydonia`, defaulting to
-/// `~/.config/cydonia` — on macOS too, so a hand-edited settings.toml sits
-/// where its neighbours do rather than in Application Support. Under a test,
-/// a directory of the test process's own — see [`artifact::backup`].
-pub fn dir() -> Result<PathBuf> {
-    artifact::backup::config_dir()
-}
-
 /// The settings the app runs with: [`read`], and an agent for each program
 /// whose own CLI on the `PATH` speaks ACP and no entry names — see
 /// [`Agent::found`].
 pub fn load() -> Result<Settings> {
     let mut settings = read()?;
-    let found = Agent::found(&settings.agents, Program::on_path);
-    settings.agents.extend(found);
+    settings.agents = settings::agents(settings.agents);
     Ok(settings)
-}
-
-/// What the TOML file at `path` holds, or the default for one that is missing
-/// or does not read.
-pub(crate) fn read_toml<T: serde::de::DeserializeOwned + Default>(path: Option<PathBuf>) -> T {
-    path.and_then(|path| std::fs::read_to_string(path).ok())
-        .and_then(|body| toml::from_str(&body).ok())
-        .unwrap_or_default()
-}
-
-/// `value` as TOML at `path`, written whole — see [`artifact::fs::save`].
-pub(crate) fn write_toml(path: &std::path::Path, value: &impl Serialize) -> Result<()> {
-    Ok(artifact::fs::save(path, toml::to_string_pretty(value)?)?)
-}
-
-/// `~/.config/cydonia/settings.toml`.
-pub(crate) fn path() -> Result<PathBuf> {
-    Ok(dir()?.join(FILE))
 }
 
 /// `settings.toml` as written, made with the defaults where there is none.
 pub fn read() -> Result<Settings> {
-    let dir = dir()?;
-    let path = dir.join(FILE);
+    let dir = runtime::config::dir()?;
+    let path = settings::path()?;
     if !path.exists() {
         let settings = Settings::default();
         std::fs::create_dir_all(&dir)?;
@@ -1210,52 +1005,9 @@ pub fn read() -> Result<Settings> {
     let content = std::fs::read_to_string(&path)?;
     let mut settings: Settings = toml::from_str(&content)
         .with_context(|| format!("invalid settings: {}", path.display()))?;
-    // A floating tag is a different program on every launch. The line stays in
-    // the file, where it can be read and fixed; it just never launches.
-    settings.agents.retain(Agent::pinned);
     settings.appearance.normalize();
     settings.features.normalize();
     Ok(settings)
-}
-
-/// Where this build keeps the settings document.
-type Here = OnDisk;
-
-/// The settings document, edited in place.
-trait Document {
-    /// Hand the document to `change`, and keep the result when `change` says
-    /// there is something to keep.
-    fn edit(change: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<bool>) -> Result<()>;
-}
-
-/// `settings.toml` in the config directory, edited with `toml_edit` so the
-/// comments in it survive.
-struct OnDisk;
-
-impl Document for OnDisk {
-    fn edit(change: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<bool>) -> Result<()> {
-        let path = path()?;
-        let body = std::fs::read_to_string(&path).unwrap_or_default();
-        let mut doc: toml_edit::DocumentMut =
-            body.parse().context("settings.toml is not valid toml")?;
-        if !change(&mut doc)? {
-            return Ok(());
-        }
-        std::fs::write(&path, doc.to_string())?;
-        Ok(())
-    }
-}
-
-/// One named table of the document, made if it is not there. Put in explicitly
-/// rather than sprung from the index, because a table that arrives that way is
-/// implicit and prints no header of its own.
-fn table<'a>(doc: &'a mut toml_edit::DocumentMut, name: &str) -> Result<&'a mut toml_edit::Table> {
-    let item = doc[name].or_insert(toml_edit::table());
-    let Some(held) = item.as_table_mut() else {
-        anyhow::bail!("`{name}` in settings.toml is not a table");
-    };
-    held.set_implicit(false);
-    Ok(held)
 }
 
 /// `[open_with]`: one [`Opener`] for the file view's Open button, one for a
@@ -1321,8 +1073,8 @@ impl Opener {
 
 /// Write one of `[open_with]`'s tables whole.
 pub fn set_opener(opens: Opens, opener: &Opener) -> Result<()> {
-    Here::edit(|doc| {
-        let open_with = table(doc, "open_with")?;
+    settings::edit(|doc| {
+        let open_with = settings::table(doc, "open_with")?;
         let item = open_with[opens.key()].or_insert(toml_edit::table());
         let Some(held) = item.as_table_mut() else {
             anyhow::bail!(
@@ -1352,14 +1104,14 @@ pub fn set_opener(opens: Opens, opener: &Opener) -> Result<()> {
 /// any of them can move in a frame. Key by key through [`table`] all the same,
 /// so a comment somebody wrote beside one of them survives the write.
 pub fn set_appearance(appearance: &Appearance) -> Result<()> {
-    Here::edit(|doc| {
+    settings::edit(|doc| {
         write_appearance(doc, appearance)?;
         Ok(true)
     })
 }
 
 fn write_appearance(doc: &mut toml_edit::DocumentMut, appearance: &Appearance) -> Result<()> {
-    let held = table(doc, "appearance")?;
+    let held = settings::table(doc, "appearance")?;
     held["mode"] = toml_edit::value(match appearance.mode {
         AppearanceMode::System => "system",
         AppearanceMode::Light => "light",
@@ -1445,8 +1197,8 @@ fn write_appearance(doc: &mut toml_edit::DocumentMut, appearance: &Appearance) -
 
 /// Switch a feature on or off in the file.
 pub fn set_feature(feature: Feature, on: bool) -> Result<()> {
-    Here::edit(|doc| {
-        let features = table(doc, "features")?;
+    settings::edit(|doc| {
+        let features = settings::table(doc, "features")?;
         let held = match feature.in_panel() {
             true => {
                 let Some(panel) = features["panel"]
@@ -1471,8 +1223,8 @@ pub fn set_feature(feature: Feature, on: bool) -> Result<()> {
 /// table says what differs, and a command sitting on its default differs in
 /// nothing.
 pub fn set_shortcut(key: &str, chord: Option<&str>) -> Result<()> {
-    Here::edit(|doc| {
-        let held = table(doc, "shortcuts")?;
+    settings::edit(|doc| {
+        let held = settings::table(doc, "shortcuts")?;
         match chord {
             Some(chord) => held[key] = toml_edit::value(chord),
             None => {
@@ -1485,8 +1237,8 @@ pub fn set_shortcut(key: &str, chord: Option<&str>) -> Result<()> {
 
 /// Enable Emacs word shortcuts without replacing the platform defaults.
 pub fn set_emacs_shortcuts(on: bool) -> Result<()> {
-    Here::edit(|doc| {
-        let held = table(doc, "shortcuts")?;
+    settings::edit(|doc| {
+        let held = settings::table(doc, "shortcuts")?;
         if on {
             held["emacs"] = toml_edit::value(true);
         } else {
@@ -1499,8 +1251,8 @@ pub fn set_emacs_shortcuts(on: bool) -> Result<()> {
 /// One key of one table, written to the file.
 fn set_key(table_name: &str, key: &str, value: impl Into<toml_edit::Value>) -> Result<()> {
     let value = value.into();
-    Here::edit(|doc| {
-        table(doc, table_name)?[key] = toml_edit::value(value);
+    settings::edit(|doc| {
+        settings::table(doc, table_name)?[key] = toml_edit::value(value);
         Ok(true)
     })
 }
@@ -1508,7 +1260,7 @@ fn set_key(table_name: &str, key: &str, value: impl Into<toml_edit::Value>) -> R
 /// One key at the file's root, written to the file.
 fn set_root_key(key: &str, value: impl Into<toml_edit::Value>) -> Result<()> {
     let value = value.into();
-    Here::edit(|doc| {
+    settings::edit(|doc| {
         doc[key] = toml_edit::value(value);
         Ok(true)
     })
@@ -1552,8 +1304,8 @@ pub fn set_paste_images_in_source(on: bool) -> Result<()> {
 /// Write down that this agent's source was agreed to. Called before the
 /// install runs.
 pub fn trust_agent(id: &str, mark: &str) -> Result<()> {
-    Here::edit(|doc| {
-        let held = table(doc, "trusted_agents")?;
+    settings::edit(|doc| {
+        let held = settings::table(doc, "trusted_agents")?;
         if held.get(id).and_then(|held| held.as_str()) == Some(mark) {
             return Ok(false);
         }
@@ -1568,7 +1320,7 @@ pub fn trust_agent(id: &str, mark: &str) -> Result<()> {
 /// launching that package is replaced too. A replaced entry keeps its own
 /// `name`.
 pub fn put_agent(agent: &Agent, supersedes: Option<&str>) -> Result<()> {
-    Here::edit(|doc| {
+    settings::edit(|doc| {
         // A freshly generated file serialises no agents as `agents = []`, which
         // toml_edit will not convert to an array of tables.
         if doc
@@ -1639,7 +1391,7 @@ pub fn put_agent(agent: &Agent, supersedes: Option<&str>) -> Result<()> {
 
 /// Drop the entry installed from registry agent `id`.
 pub fn remove_agent(id: &str) -> Result<()> {
-    Here::edit(|doc| {
+    settings::edit(|doc| {
         let Some(agents) = doc
             .get_mut("agents")
             .and_then(|a| a.as_array_of_tables_mut())

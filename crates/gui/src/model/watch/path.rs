@@ -1,10 +1,10 @@
 use crate::model::{
     disk::{Files, Stamp},
-    watch,
     workspace::Workspace,
 };
 use bezel::gpui::{App, AppContext as _, Context, Entity, Global, Task, WeakEntity};
 use futures::{StreamExt as _, channel::mpsc};
+use runtime::watch;
 use std::{collections::HashMap, path::PathBuf};
 
 #[derive(Default)]

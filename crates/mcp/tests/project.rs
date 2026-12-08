@@ -1,10 +1,11 @@
 //! What an agent can do to the rail: put a directory on it, making the
 //! directory where there is none, and take one off again.
 
-mod common;
-
-use common::{Rail, Scratch, refused, said};
-use cydonia_mcp::rail::Change;
+use crate::common::{Rail, Scratch};
+use cydonia_mcp::{
+    rail::Change,
+    testing::{refused, said},
+};
 use serde_json::json;
 
 /// The whole of what `project_open` does itself: a directory that was not there
@@ -57,10 +58,7 @@ fn a_file_is_not_a_project() {
     assert!(file.is_file());
     assert!(!rail.asked().iter().any(|change| match change {
         Change::Open(path) | Change::Close(path) => path == &file,
-        Change::Send { .. }
-        | Change::Rename { .. }
-        | Change::Label { .. }
-        | Change::Cancel { .. } => false,
+        Change::Rename { .. } | Change::Label { .. } | Change::Cancel { .. } => false,
     }));
 }
 

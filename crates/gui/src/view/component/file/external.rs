@@ -415,7 +415,7 @@ impl Desktop for Elsewhere {
         let find = {
             let pathext = std::env::var("PATHEXT").unwrap_or_default();
             move |program: &str| {
-                crate::agent::path::resolve(program, &path, &pathext, |p| p.is_file())
+                runtime::agent::path::resolve(program, &path, &pathext, |p| p.is_file())
             }
         };
         #[cfg(not(windows))]

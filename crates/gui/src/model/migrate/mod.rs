@@ -51,7 +51,7 @@ pub fn run() {
 /// Copy a file in the config directory into `version`'s backup, unless that
 /// backup already holds it. Best effort.
 pub(crate) fn keep(version: &str, path: &std::path::Path) {
-    if let Ok(dir) = super::settings::dir()
+    if let Ok(dir) = runtime::config::dir()
         && let Ok(file) = path.strip_prefix(&dir)
     {
         let _ = artifact::backup::keep_config(version, &file.to_string_lossy());

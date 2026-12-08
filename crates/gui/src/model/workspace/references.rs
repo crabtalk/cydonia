@@ -102,6 +102,37 @@ impl Workspace {
         home: Option<ProjectId>,
         cx: &App,
     ) -> Result<Resolved, String> {
+        let (mut resolved, within) = self.entry_from(text, home, cx)?;
+        resolved.part = match (within, &resolved.showing) {
+            (None, _) => resolved.part,
+            (Some(Within::Span(turns)), Showing::Session(_)) => Some(Part::Turns(turns)),
+            (Some(within), Showing::Article(id)) => {
+                let article = self
+                    .project(resolved.project)
+                    .and_then(|project| project.articles.iter().find(|article| &article.id == id));
+                let disk = article.map(|article| article.disk(cx)).unwrap_or_default();
+                Some(Part::Passage(passage(disk, within, text)?))
+            }
+            (Some(_), _) => unreachable!("refused by `reference::fits`"),
+        };
+        Ok(resolved)
+    }
+
+    /// [`Self::resolve`] with the part of an article or a session it names
+    /// left out. Reads no article's text.
+    pub fn resolve_entry(&self, text: &str, cx: &App) -> Result<Resolved, String> {
+        self.entry_from(text, None, cx)
+            .map(|(resolved, _)| resolved)
+    }
+
+    /// The entry a reference names, with a card's part, and the part of an
+    /// article or a session it names.
+    fn entry_from<'a>(
+        &self,
+        text: &'a str,
+        home: Option<ProjectId>,
+        cx: &App,
+    ) -> Result<(Resolved, Option<Within<'a>>), String> {
         let Some(reference) = reference::parse(text) else {
             return Err(format!("{text} is not a reference"));
         };
@@ -114,7 +145,9 @@ impl Workspace {
         };
         let (number, within) = match reference.target {
             Target::Entry { number, within } => (number, within),
-            Target::Card { key, handle } => return card(project, key, handle, text, cx),
+            Target::Card { key, handle } => {
+                return Ok((card(project, key, handle, text, cx)?, None));
+            }
         };
         let Some(Facts { showing, title, .. }) = project
             .entries(cx)
@@ -128,24 +161,15 @@ impl Workspace {
         };
         let kind = showing.kind();
         reference::fits(text, kind, within).map_err(|e| e.to_string())?;
-        let part = match (within, &showing) {
-            (None, _) => None,
-            (Some(Within::Span(turns)), Showing::Session(_)) => Some(Part::Turns(turns)),
-            (Some(within), Showing::Article(id)) => {
-                let article = project.articles.iter().find(|article| &article.id == id);
-                let disk = article.map(|article| article.disk()).unwrap_or_default();
-                Some(Part::Passage(passage(disk, within, text)?))
-            }
-            (Some(_), _) => unreachable!("refused by `reference::fits`"),
-        };
-        Ok(Resolved {
+        let resolved = Resolved {
             project: project.id,
             showing,
             kind,
             number,
-            part,
+            part: None,
             title,
-        })
+        };
+        Ok((resolved, within))
     }
 
     /// The board holding the card `text` names, `text` being a card

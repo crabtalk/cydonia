@@ -1,11 +1,14 @@
 use crate::{
-    model::{project::Project, settings::Settings, state::State, workspace::Workspace},
+    model::{host::Host, settings::Settings, state::State, workspace::Workspace},
     view::kit::{
         entry_search::{self, Hit},
         link::mention,
     },
 };
-use artifact::project::{Project as _, fs};
+use artifact::{
+    project::{Project as _, fs},
+    testing::Scratch,
+};
 use bezel::gpui::{self, AppContext as _};
 
 #[test]
@@ -27,7 +30,8 @@ fn a_long_line_is_cut_ahead_of_the_match_and_says_so() {
 #[gpui::test]
 fn local_references_keep_the_canvas_project_and_heading(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| {
-        let dir = std::env::temp_dir().join(format!("cydonia-entry-picker-{}", std::process::id()));
+        let scratch = Scratch::new("entry-picker");
+        let dir = scratch.path().to_path_buf();
         let other = dir.join("other");
         let home = dir.join("home");
         std::fs::create_dir_all(&other).unwrap();
@@ -39,10 +43,13 @@ fn local_references_keep_the_canvas_project_and_heading(cx: &mut gpui::TestAppCo
         let workspace = cx.new(|cx| Workspace::new(Settings::default(), State::default(), cx));
         workspace.update(cx, |workspace, cx| {
             for path in [&other, &home] {
-                let project = Project::new(workspace.intern(path), path.clone(), cx);
-                workspace.projects.push(project);
+                workspace.open_project(path.clone(), cx);
             }
             workspace.active = Some(0);
+            // The heading is read off the article's text, fetched and landed.
+            workspace.projects[1].articles[0].disk(cx);
+            cx.global::<Host>().runtime.settle_writes();
+            workspace.run_projects(cx, |_| ());
             let entries = mention::read(workspace, cx);
             cx.set_global(entries);
             let project = &workspace.projects[1];

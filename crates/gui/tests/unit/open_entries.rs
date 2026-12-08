@@ -9,7 +9,6 @@
 use super::*;
 use crate::{
     model::{
-        identity::Identity,
         settings::Settings,
         state,
         workspace::{Opening, Showing, Slot, Workspace},
@@ -19,37 +18,12 @@ use crate::{
         window::root::NewSession,
     },
 };
-use artifact::{kind::Kind, space::Side};
+use artifact::{kind::Kind, space::Side, testing::Scratch};
 use bezel::{
     gpui,
     ui::surface::{Backdrop, BackdropKind},
 };
-
-/// A scratch project, and a config directory beside it that the test's writes
-/// land in — see the same guard in `tests/unit/spaces.rs`.
-struct Scratch(std::path::PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("cydonia-open-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("config")).unwrap();
-        unsafe { std::env::set_var("XDG_CONFIG_HOME", root.join("config")) };
-        Self(root)
-    }
-
-    fn project(&self, name: &str) -> std::path::PathBuf {
-        let path = self.0.join(name);
-        std::fs::create_dir_all(&path).unwrap();
-        path
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use runtime::identity::Identity;
 
 #[gpui::test]
 fn a_selected_light_sidebar_row_paints_its_fill_inside_the_row(cx: &mut gpui::TestAppContext) {
@@ -102,7 +76,7 @@ fn a_selected_light_sidebar_row_paints_its_fill_inside_the_row(cx: &mut gpui::Te
 
 #[gpui::test]
 fn expanded_sidebar_grows_only_when_an_entry_has_details(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("sidebar-details");
+    let scratch = Scratch::config_home("sidebar-details");
     cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
     let window = cx.add_window(|window, cx| {
         let mut settings = Settings::default();
@@ -164,7 +138,7 @@ fn expanded_sidebar_grows_only_when_an_entry_has_details(cx: &mut gpui::TestAppC
 /// whichever pane the focus was in.
 #[gpui::test]
 fn opening_an_entry_outside_the_space_lands_on_it(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("outside");
+    let scratch = Scratch::config_home("outside");
     cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
     let window = cx.add_window(|window, cx| {
         Cydonia::new(Settings::default(), state::State::default(), window, cx)
@@ -221,7 +195,7 @@ fn opening_an_entry_outside_the_space_lands_on_it(cx: &mut gpui::TestAppContext)
 /// Newly created entries join the focused stack without adding strip tabs.
 #[gpui::test]
 fn making_entries_inside_a_space_lands_in_the_focused_pane(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("making");
+    let scratch = Scratch::config_home("making");
     cx.update(|cx| {
         Theme::install(bezel::theme::Appearance::Light, cx);
     });
@@ -274,7 +248,7 @@ fn making_entries_inside_a_space_lands_in_the_focused_pane(cx: &mut gpui::TestAp
 
 #[gpui::test]
 fn making_entries_outside_a_space_opens_strip_tabs(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("making-outside");
+    let scratch = Scratch::config_home("making-outside");
     cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
     let window = cx.add_window(|window, cx| {
         Cydonia::new(Settings::default(), state::State::default(), window, cx)
@@ -308,7 +282,7 @@ fn making_entries_outside_a_space_opens_strip_tabs(cx: &mut gpui::TestAppContext
 /// pane's stack, though it has no file yet to be named in the arrangement by.
 #[gpui::test]
 fn starting_a_session_inside_a_space_lands_in_the_focused_pane(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("session");
+    let scratch = Scratch::config_home("session");
     cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
     let window = cx.add_window(|window, cx| {
         Cydonia::new(Settings::default(), state::State::default(), window, cx)
@@ -318,7 +292,7 @@ fn starting_a_session_inside_a_space_lands_in_the_focused_pane(cx: &mut gpui::Te
         .update(cx, |root, window, cx| {
             let (a, b) = root.workspace.update(cx, |workspace, cx| {
                 workspace.settings.features.sessions = true;
-                workspace.settings.agents = vec![crate::model::settings::Agent {
+                workspace.settings.agents = vec![protocol::agent::Agent {
                     name: "test".into(),
                     id: Some("test-acp".into()),
                     command: String::new(),
@@ -370,7 +344,7 @@ fn starting_a_session_inside_a_space_lands_in_the_focused_pane(cx: &mut gpui::Te
 /// place is what opening it goes to — see [`Cydonia::enter_member`].
 #[gpui::test]
 fn opening_an_entry_a_space_holds_enters_the_space(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("enter");
+    let scratch = Scratch::config_home("enter");
     cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
     let window = cx.add_window(|window, cx| {
         Cydonia::new(Settings::default(), state::State::default(), window, cx)
@@ -438,7 +412,7 @@ fn opening_an_entry_a_space_holds_enters_the_space(cx: &mut gpui::TestAppContext
 /// picked — because the sync runs over the leaves in order.
 #[gpui::test]
 fn syncing_the_composers_leaves_the_focus_where_it_was(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("sync-composer");
+    let scratch = Scratch::config_home("sync-composer");
     cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
     let mut settings = Settings::default();
     settings.features.sessions = true;
@@ -453,29 +427,30 @@ fn syncing_the_composers_leaves_the_focus_where_it_was(cx: &mut gpui::TestAppCon
                 let board = workspace.board_member(0, 0).expect("a member");
 
                 let path = workspace.projects[0].path.clone();
-                let mut chat = crate::model::session::ChatSession::restore(
-                    7,
+                let chat = crate::model::project::HeldSession::restore(
                     path,
-                    crate::model::settings::Agent {
+                    protocol::agent::Agent {
                         name: "test".into(),
                         id: None,
                         command: String::new(),
                         args: Vec::new(),
                         env: Default::default(),
                     },
-                    serde_json::from_value(serde_json::json!({
+                    Ok(serde_json::from_value(serde_json::json!({
                         "id": "test", "agent": "test", "title": "", "name": null,
-                        "updated": 1, "items": []
+                        "updated": 1, "items": [],
+                        // A draft to write in, which is what the sync does to
+                        // the field and what the field reports as a change.
+                        "draft": "half a thought"
                     }))
-                    .expect("a record"),
-                );
-                // A draft to write in, which is what the sync does to the
-                // field and what the field reports as a change.
-                chat.draft = "half a thought".into();
-                workspace.projects[0]
-                    .sessions
-                    .push(crate::model::project::HeldSession::new(chat, cx));
-                let session = workspace.member_of_session(7, cx).expect("a member");
+                    .expect("a record")),
+                    None,
+                    cx,
+                )
+                .expect("held");
+                let id = chat.id;
+                workspace.projects[0].sessions.push(chat);
+                let session = workspace.member_of_session(id, cx).expect("a member");
                 (board, session)
             });
 
@@ -516,7 +491,7 @@ fn syncing_the_composers_leaves_the_focus_where_it_was(cx: &mut gpui::TestAppCon
 /// that agent, in its workspace, made only once it lands.
 #[gpui::test]
 fn an_agent_lands_as_a_session_started_as_it(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("agent");
+    let scratch = Scratch::config_home("agent");
     cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
     let window = cx.add_window(|window, cx| {
         Cydonia::new(Settings::default(), state::State::default(), window, cx)
@@ -527,7 +502,7 @@ fn an_agent_lands_as_a_session_started_as_it(cx: &mut gpui::TestAppContext) {
             let project = scratch.project("one");
             let id = root.workspace.update(cx, |workspace, cx| {
                 workspace.settings.features.sessions = true;
-                workspace.settings.agents = vec![crate::model::settings::Agent {
+                workspace.settings.agents = vec![protocol::agent::Agent {
                     name: "test".into(),
                     id: Some("test-acp".into()),
                     command: String::new(),
@@ -554,7 +529,7 @@ fn an_agent_lands_as_a_session_started_as_it(cx: &mut gpui::TestAppContext) {
 /// An archived entry leaves the sidebar's list; the library is what lists it.
 #[gpui::test]
 fn an_archived_entry_leaves_the_sidebar(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("archived");
+    let scratch = Scratch::config_home("archived");
     cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
     let window = cx.add_window(|window, cx| {
         Cydonia::new(Settings::default(), state::State::default(), window, cx)
@@ -584,7 +559,7 @@ fn an_archived_entry_leaves_the_sidebar(cx: &mut gpui::TestAppContext) {
 /// takes the tab off.
 #[gpui::test]
 fn the_library_is_a_tab_of_the_strip(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("library");
+    let scratch = Scratch::config_home("library");
     cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
     let window = cx.add_window(|window, cx| {
         Cydonia::new(Settings::default(), state::State::default(), window, cx)
@@ -622,7 +597,7 @@ fn the_library_is_a_tab_of_the_strip(cx: &mut gpui::TestAppContext) {
 /// chords that act on the focused pane reach it.
 #[gpui::test]
 fn the_focus_landing_in_a_pane_makes_it_the_focused_one(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("focus-in");
+    let scratch = Scratch::config_home("focus-in");
     cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
     let window = cx.add_window(|window, cx| {
         Cydonia::new(Settings::default(), state::State::default(), window, cx)
@@ -681,7 +656,7 @@ fn the_focus_landing_in_a_pane_makes_it_the_focused_one(cx: &mut gpui::TestAppCo
 /// with none there it starts nothing.
 #[gpui::test]
 fn an_article_session_starts_as_its_projects_agent(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("article-agent");
+    let scratch = Scratch::config_home("article-agent");
     cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
     let window = cx.add_window(|window, cx| {
         Cydonia::new(Settings::default(), state::State::default(), window, cx)
@@ -692,7 +667,7 @@ fn an_article_session_starts_as_its_projects_agent(cx: &mut gpui::TestAppContext
             root.workspace.update(cx, |workspace, cx| {
                 workspace.settings.features.sessions = true;
                 workspace.settings.features.article_threads = true;
-                workspace.settings.agents = vec![crate::model::settings::Agent {
+                workspace.settings.agents = vec![protocol::agent::Agent {
                     name: "test".into(),
                     id: Some("test-acp".into()),
                     command: String::new(),
@@ -700,7 +675,7 @@ fn an_article_session_starts_as_its_projects_agent(cx: &mut gpui::TestAppContext
                     env: Default::default(),
                 }];
                 workspace.open_project(project.clone(), cx);
-                let at = workspace.create_article().expect("an article");
+                let at = workspace.create_article(cx).expect("an article");
                 let path = workspace.projects[0].articles[at].path.clone();
 
                 assert!(workspace.article_wants_agent(&path, cx));
@@ -723,7 +698,7 @@ fn an_article_session_starts_as_its_projects_agent(cx: &mut gpui::TestAppContext
 /// in the project in front.
 #[gpui::test]
 fn a_new_session_starts_as_the_front_projects_agent(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("front-agent");
+    let scratch = Scratch::config_home("front-agent");
     cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
     let window = cx.add_window(|window, cx| {
         Cydonia::new(Settings::default(), state::State::default(), window, cx)
@@ -765,7 +740,7 @@ fn a_new_session_starts_as_the_front_projects_agent(cx: &mut gpui::TestAppContex
 /// A project is agentless until an agent works in it.
 #[gpui::test]
 fn a_project_is_agentless_until_an_agent_works_in_it(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("agentless");
+    let scratch = Scratch::config_home("agentless");
     cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
     let window = cx.add_window(|window, cx| {
         Cydonia::new(Settings::default(), state::State::default(), window, cx)

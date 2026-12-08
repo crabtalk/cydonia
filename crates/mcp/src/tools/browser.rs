@@ -1,14 +1,15 @@
 //! Tools for pages in browser tabs and canvas web frames.
 //!
-//! Every call waits for the window: the page lives there and only answers on
-//! the thread it is drawn on. See [`rail::browse`].
+//! Every call waits for a window: the page lives there. See
+//! [`rail::browse`].
 
 use crate::{
-    rail::{self, Act, Level, PageTarget, Target},
+    rail::{self, PageTarget},
     tool::{Arg, Args, Outcome, Tool, Trouble},
     tools::{self, canvas, design},
 };
 use artifact::kind::Kind;
+use protocol::window::{Act, Artboard, Level, Target};
 use serde_json::{Value, json};
 
 const TAB: Arg = Arg {
@@ -266,11 +267,11 @@ fn ask(args: &Args<'_>, act: Act) -> Outcome {
             }
             (
                 project,
-                PageTarget::Frame {
+                PageTarget::Artboard(Artboard::Frame {
                     canvas,
                     number,
                     node: node.to_owned(),
-                },
+                }),
             )
         }
         (None, None, Some(_), Some(_))
@@ -283,11 +284,11 @@ fn ask(args: &Args<'_>, act: Act) -> Outcome {
             }
             (
                 project,
-                PageTarget::Design {
+                PageTarget::Artboard(Artboard::Design {
                     design: entry.id,
                     number: entry.number,
                     artboard: artboard.to_owned(),
-                },
+                }),
             )
         }
         _ => {

@@ -1,10 +1,12 @@
 //! Sending a prompt to another session through the rail.
 
-mod common;
-
+use crate::common::{Rail, Scratch};
 use artifact::{kind::Kind, session::mode::Mode};
-use common::{Rail, Scratch, refused, said, structured};
-use cydonia_mcp::rail::{self, Change, Request, Settled, Started};
+use cydonia_mcp::{
+    rail::{self, Change, Request},
+    testing::{refused, said, structured},
+};
+use protocol::session::{Settled, Started};
 use serde_json::json;
 
 #[test]
@@ -26,10 +28,7 @@ fn a_session_is_sent_to_by_its_reference() {
         Some(scratch.path()),
     ));
 
-    assert!(rail.was_asked(Change::Send {
-        session: record,
-        message: "foo".to_owned(),
-    }));
+    assert!(rail.was_sent(&record, "foo"));
 }
 
 #[test]
@@ -51,7 +50,7 @@ fn an_entry_that_is_not_a_session_is_refused() {
 fn no_session_starts_one_on_the_named_agent() {
     let scratch = Scratch::new("session-start");
     let server = scratch.server();
-    cydonia_mcp::rail::set_agents(vec![
+    Rail::agents(vec![
         cydonia_mcp::rail::Agent {
             name: "Reviewer".to_owned(),
             id: Some("reviewer-id".to_owned()),
@@ -73,7 +72,7 @@ fn no_session_starts_one_on_the_named_agent() {
     ]);
 
     let project = scratch.path().canonicalize().unwrap();
-    rail::install(move |request| {
+    Rail::answering(move |request| {
         let Request::Start(start) = request else {
             panic!("expected a session start");
         };
@@ -87,6 +86,7 @@ fn no_session_starts_one_on_the_named_agent() {
                 number: Some(17),
             }))
             .unwrap();
+        Ok(())
     });
     let call = serde_json::from_value(json!({
         "jsonrpc": "2.0",
@@ -133,36 +133,11 @@ fn no_session_starts_one_on_the_named_agent() {
     assert!(choices.contains("Codex (installed program)"));
 }
 
-/// A session filed in `scratch` holding `said`, a question and its answer
-/// per pair. Answers its reference.
-fn filed(scratch: &Scratch, said: &[(&str, &str)]) -> String {
-    use artifact::project::Project as _;
-    let store = scratch.store();
-    let record = store.create_session().unwrap();
-    let items: Vec<_> = said
-        .iter()
-        .flat_map(|(asked, answered)| [json!({ "User": asked }), json!({ "Agent": answered })])
-        .collect();
-    let filed: artifact::session::record::Record = serde_json::from_value(json!({
-        "id": record, "agent": "claude", "title": "Talk", "name": null,
-        "updated": 0, "items": items,
-    }))
-    .unwrap();
-    store.save_session(&filed).unwrap();
-    format!(
-        "#{}",
-        artifact::entry::number(scratch.path(), Kind::Session, &record).unwrap()
-    )
-}
-
 #[test]
 fn a_run_of_turns_is_read_by_reference() {
     let scratch = Scratch::new("session-read");
     let server = scratch.server();
-    let at = filed(
-        &scratch,
-        &[("one", "a"), ("two", "b"), ("three", "c"), ("four", "d")],
-    );
+    let at = scratch.file_session(&[("one", "a"), ("two", "b"), ("three", "c"), ("four", "d")]);
 
     let read = said(server.call(
         "session_read",
@@ -185,10 +160,7 @@ fn a_run_of_turns_is_read_by_reference() {
 fn without_turns_the_latest_are_read() {
     let scratch = Scratch::new("session-read-latest");
     let server = scratch.server();
-    let at = filed(
-        &scratch,
-        &[("one", "a"), ("two", "b"), ("three", "c"), ("four", "d")],
-    );
+    let at = scratch.file_session(&[("one", "a"), ("two", "b"), ("three", "c"), ("four", "d")]);
 
     let read = said(server.call(
         "session_read",
@@ -204,7 +176,7 @@ fn without_turns_the_latest_are_read() {
 fn a_turn_past_the_end_is_refused() {
     let scratch = Scratch::new("session-read-past");
     let server = scratch.server();
-    let at = filed(&scratch, &[("one", "a")]);
+    let at = scratch.file_session(&[("one", "a")]);
 
     let why = refused(server.call(
         "session_read",
@@ -215,64 +187,14 @@ fn a_turn_past_the_end_is_refused() {
     assert!(why.contains("has 1 turns"), "{why}");
 }
 
-#[test]
-fn a_search_answers_turn_references() {
-    let scratch = Scratch::new("session-search");
-    let server = scratch.server();
-    let first = filed(
-        &scratch,
-        &[("where is the parser", "in artifact"), ("thanks", "ok")],
-    );
-    let second = filed(&scratch, &[("hello", "hi"), ("PARSER again", "yes")]);
-
-    let hits = said(server.call(
-        "session_search",
-        json!({ "query": "parser" }),
-        Some(scratch.path()),
-    ));
-
-    assert!(
-        hits.contains(&format!("{first}:1 Talk — where is the parser")),
-        "{hits}"
-    );
-    assert!(
-        hits.contains(&format!("{second}:2 Talk — PARSER again")),
-        "{hits}"
-    );
-    assert!(!hits.contains(&format!("{first}:2")), "{hits}");
-
-    let one = said(server.call(
-        "session_search",
-        json!({ "query": "parser", "session": second }),
-        Some(scratch.path()),
-    ));
-    assert!(!one.contains(&first), "{one}");
-}
-
-/// A query is found however the file had to escape it.
-#[test]
-fn a_query_with_quotes_is_found() {
-    let scratch = Scratch::new("session-search-quotes");
-    let server = scratch.server();
-    let at = filed(&scratch, &[(r#"say "hi" to C:\temp"#, "ok")]);
-
-    let hits = said(server.call(
-        "session_search",
-        json!({ "query": r#""HI" to c:\"# }),
-        Some(scratch.path()),
-    ));
-
-    assert!(hits.contains(&format!("{at}:1")), "{hits}");
-}
-
 /// A message from a session is signed with a chip of the turn that sent it.
 #[test]
 fn a_message_from_a_session_is_signed_with_its_turn() {
     let scratch = Scratch::new("session-send-signed");
     let server = scratch.server();
     let rail = Rail;
-    let from = filed(&scratch, &[("one", "a"), ("two", "b")]);
-    let to = filed(&scratch, &[("hello", "hi")]);
+    let from = scratch.file_session(&[("one", "a"), ("two", "b")]);
+    let to = scratch.file_session(&[("hello", "hi")]);
     let caller = artifact::entry::Registry::open(scratch.path())
         .unwrap()
         .resolve(Kind::Session, from[1..].parse().unwrap())
@@ -293,13 +215,13 @@ fn a_message_from_a_session_is_signed_with_its_turn() {
 
     let project = scratch.path().file_name().unwrap().to_string_lossy();
     let link = format!("cydonia://{project}{from}:2");
-    assert!(rail.was_asked(Change::Send {
-        session: target,
-        message: format!(
+    assert!(rail.was_sent(
+        &target,
+        &format!(
             "from [{link}]({link} \"chip\"), which can wait on this turn and read your last \
              message in it as your answer\n\nfoo"
         ),
-    }));
+    ));
 }
 
 /// The record id a session reference such as `#4` names in `scratch`.
@@ -315,9 +237,9 @@ fn record_of(scratch: &Scratch, reference: &str) -> String {
 fn a_wait_answers_the_last_message_of_the_turn_the_session_settled_on() {
     let scratch = Scratch::new("session-wait");
     let server = scratch.server();
-    let to = filed(&scratch, &[("one", "a"), ("two", "b")]);
+    let to = scratch.file_session(&[("one", "a"), ("two", "b")]);
     let record = record_of(&scratch, &to);
-    rail::install(move |request| {
+    Rail::answering(move |request| {
         let Request::Wait(wait) = request else {
             panic!("expected a wait");
         };
@@ -329,6 +251,7 @@ fn a_wait_answers_the_last_message_of_the_turn_the_session_settled_on() {
                 notice: None,
             }))
             .unwrap();
+        Ok(())
     });
 
     let answer = said(server.call(
@@ -345,11 +268,12 @@ fn a_wait_past_its_timeout_says_the_session_is_still_working() {
     static HELD: std::sync::Mutex<Vec<rail::Wait>> = std::sync::Mutex::new(Vec::new());
     let scratch = Scratch::new("session-wait-timeout");
     let server = scratch.server();
-    let to = filed(&scratch, &[("one", "a")]);
-    rail::install(|request| {
+    let to = scratch.file_session(&[("one", "a")]);
+    Rail::answering(|request| {
         if let Request::Wait(wait) = request {
             HELD.lock().unwrap().push(wait);
         }
+        Ok(())
     });
 
     let answer = said(server.call(
@@ -365,7 +289,7 @@ fn a_wait_past_its_timeout_says_the_session_is_still_working() {
 fn a_session_cannot_wait_on_itself() {
     let scratch = Scratch::new("session-wait-self");
     let server = scratch.server();
-    let to = filed(&scratch, &[("one", "a")]);
+    let to = scratch.file_session(&[("one", "a")]);
     let record = record_of(&scratch, &to);
 
     let why = refused(server.call_from(
@@ -481,14 +405,14 @@ fn a_named_terminal_agent_requests_a_run_with_the_initial_prompt_in_its_workspac
     let scratch = Scratch::new("native-agent-start");
     let other = Scratch::new("native-agent-other");
     let server = scratch.server();
-    cydonia_mcp::rail::set_agents(vec![cydonia_mcp::rail::Agent {
+    Rail::agents(vec![cydonia_mcp::rail::Agent {
         name: "Native Claude".into(),
         id: Some("named-agent-id".into()),
-        workspace: Some(scratch.path().into()),
+        workspace: Some(scratch.path().canonicalize().unwrap()),
         mode: Mode::Terminal,
     }]);
     let project = scratch.path().canonicalize().unwrap();
-    rail::install(move |request| {
+    Rail::answering(move |request| {
         let Request::Start(start) = request else {
             panic!("expected a terminal run");
         };
@@ -502,6 +426,7 @@ fn a_named_terminal_agent_requests_a_run_with_the_initial_prompt_in_its_workspac
                 number: None,
             }))
             .unwrap();
+        Ok(())
     });
     let response = structured(server.call(
         "session_send",
@@ -535,10 +460,7 @@ fn messages_to_old_terminal_records_are_refused_without_claiming_delivery() {
         Some(scratch.path()),
     ));
     assert!(response.contains("native CLI"), "{response}");
-    assert!(!rail.was_asked(Change::Send {
-        session: id,
-        message: "fix it".into()
-    }));
+    assert!(!rail.was_sent(&id, "fix it"));
 }
 
 /// A request under the stateless revision, from a client that declares the
@@ -572,10 +494,14 @@ static WAITS: std::sync::Mutex<Vec<rail::Wait>> = std::sync::Mutex::new(Vec::new
 static CHANGES: std::sync::Mutex<Vec<Change>> = std::sync::Mutex::new(Vec::new());
 
 fn holding_waits() {
-    rail::install(|request| match request {
-        Request::Wait(wait) => WAITS.lock().unwrap().push(wait),
-        Request::Change(change) => CHANGES.lock().unwrap().push(change),
-        Request::Start(_) => panic!("nothing starts here"),
+    Rail::answering(|request| {
+        match request {
+            Request::Wait(wait) => WAITS.lock().unwrap().push(wait),
+            Request::Change(change) => CHANGES.lock().unwrap().push(change),
+            Request::Start(_) => panic!("nothing starts here"),
+            _ => {}
+        }
+        Ok(())
     });
 }
 
@@ -602,7 +528,7 @@ fn polled(
 fn a_message_to_a_session_is_a_task_that_ends_with_its_turn() {
     let scratch = Scratch::new("session-task");
     let server = scratch.server();
-    let to = filed(&scratch, &[("one", "a")]);
+    let to = scratch.file_session(&[("one", "a")]);
     let record = record_of(&scratch, &to);
     holding_waits();
 
@@ -645,7 +571,7 @@ fn a_message_to_a_session_is_a_task_that_ends_with_its_turn() {
 fn cancelling_a_session_task_cancels_its_turn() {
     let scratch = Scratch::new("session-task-cancel");
     let server = scratch.server();
-    let to = filed(&scratch, &[("one", "a")]);
+    let to = scratch.file_session(&[("one", "a")]);
     let record = record_of(&scratch, &to);
     holding_waits();
 
@@ -685,7 +611,7 @@ fn cancelling_a_session_task_cancels_its_turn() {
 fn only_a_client_on_the_extension_gets_tasks() {
     let scratch = Scratch::new("session-task-none");
     let server = scratch.server();
-    let to = filed(&scratch, &[("one", "a")]);
+    let to = scratch.file_session(&[("one", "a")]);
     holding_waits();
 
     let sent = current(

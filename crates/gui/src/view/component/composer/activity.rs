@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    model::session::{ChatSession, Connection},
+    model::session::ChatSession,
     view::{
         component::transcript,
         kit::{orb, text::elapsed},
@@ -8,6 +8,7 @@ use crate::{
 };
 use artifact::session::chat::{ChatItem, ToolStatus};
 use bezel::agent::orbs::OrbState;
+use protocol::session::Connection;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, PartialEq)]

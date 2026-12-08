@@ -1,36 +1,257 @@
-//! The articles a project holds, and the two surfaces each one opens.
+//! The articles a project holds, and the two surfaces each one opens. Every
+//! write is a `protocol::articles` call on the runtime; the articles change on
+//! the events it makes.
 //!
 //! A continuation of [`Workspace`]'s one `impl`, which is why it opens on
 //! `use super::*`: these methods work on the same struct and reach the same
 //! names as the rest of it.
 use super::*;
+use crate::model::host::Host;
 use artifact::{article::properties::CommentDisplay, kind::Kind};
+use editor::DocumentEvent;
+use protocol::{
+    article::{Change, Cover, Event},
+    articles::Handler as _,
+    editors,
+};
 
 impl Workspace {
     /// A fresh document in the active project, opened as it lands — an empty
     /// article has nothing to look at but the caret.
     pub fn new_article(&mut self, cx: &mut Context<Self>) -> Option<usize> {
-        let ix = self.create_article()?;
+        let ix = self.create_article(cx)?;
         self.open_article(self.active?, ix, cx);
         Some(ix)
     }
 
     /// A fresh document in the active project, not opened — what a space's
     /// pane takes as a tab without leaving the space.
-    pub fn create_article(&mut self) -> Option<usize> {
+    pub fn create_article(&mut self, cx: &mut Context<Self>) -> Option<usize> {
         let project = self.active?;
-        let article = article::create(&self.projects[project].path)?;
-        // Where a re-read would put it: the list is newest first, and a new one
-        // appended would sit at the bottom until the next load moved it.
-        self.projects[project].articles.insert(0, article);
-        Some(0)
+        let path = self.projects.get(project)?.path.clone();
+        let made = self
+            .run_projects(cx, |runtime| {
+                runtime
+                    .articles()
+                    .create(path, String::new(), String::new())
+            })
+            .ok()?;
+        self.projects.get(project)?.article_ix(&made.id)
+    }
+
+    /// Serve the runtime's `editors` from this window: an agent's change to an
+    /// article open here is made in its document.
+    pub(super) fn serve_editors(&self, cx: &mut Context<Self>) {
+        let mut asks = Host::serve::<editors::Service>(cx);
+        cx.spawn(async move |workspace, cx| {
+            while let Some((request, reply)) = asks.next().await {
+                let answer = workspace.update(cx, |workspace, cx| match request {
+                    editors::Request::edit {
+                        project,
+                        article,
+                        change,
+                    } => editors::Response::edit(
+                        workspace.edit_article(&project, &article, &change, cx),
+                    ),
+                    editors::Request::Snapshot => editors::Response::Snapshot(()),
+                });
+                let Ok(answer) = answer else {
+                    return;
+                };
+                let _ = reply.send(Ok(answer));
+            }
+        })
+        .detach();
+    }
+
+    /// Make `change` in the document of article `id` of the project at
+    /// `project`, where it is open.
+    fn edit_article(
+        &mut self,
+        project: &Path,
+        id: &str,
+        change: &Change,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let project = self.ids.intern(project);
+        let article = self
+            .project_ix(project)
+            .and_then(|ix| {
+                let open = &self.projects[ix];
+                open.articles.get(open.article_ix(id)?)
+            })
+            .ok_or_else(|| "the article is not open in this window".to_owned())?;
+        article.apply(change, cx)
+    }
+
+    /// Apply an `articles` event to the project it is about.
+    pub(super) fn apply_article(&mut self, event: Event, cx: &mut Context<Self>) {
+        let id = self.ids.intern(event.project());
+        let Some(ix) = self.project_ix(id) else {
+            return;
+        };
+        if let Event::Moved {
+            article,
+            to,
+            landed,
+            ..
+        } = event
+        {
+            self.moved_article(ix, article, &to, landed, cx);
+            return;
+        }
+        let open = &mut self.projects[ix];
+        match event {
+            Event::Listed(shelf) => {
+                let selected = open
+                    .article
+                    .and_then(|ix| open.articles.get(ix))
+                    .map(|article| article.id.clone());
+                let mut held: HashMap<String, Article> = open
+                    .articles
+                    .drain(..)
+                    .map(|article| (article.id.clone(), article))
+                    .collect();
+                open.articles = shelf
+                    .articles
+                    .into_iter()
+                    .map(|fresh| match held.remove(&fresh.id) {
+                        Some(mut kept) => {
+                            kept.adopt(fresh, cx);
+                            kept
+                        }
+                        None => Article::new(&shelf.project, fresh),
+                    })
+                    .collect();
+                // One whose move has not been answered stays until it is.
+                open.articles
+                    .extend(held.into_values().filter(|article| article.moving));
+                open.article = selected.and_then(|id| open.article_ix(&id));
+            }
+            Event::Changed { project, article } => match open.article_ix(&article.id) {
+                Some(at) => open.articles[at].adopt(article, cx),
+                None => {
+                    open.articles.insert(0, Article::new(&project, article));
+                    open.article = open.article.map(|at| at + 1);
+                }
+            },
+            Event::Read { article, .. } => {
+                if let Some(at) = open.article_ix(&article.id) {
+                    open.articles[at].adopt(article, cx);
+                }
+            }
+            Event::Removed { article, .. } => {
+                let Some(at) = open.article_ix(&article) else {
+                    return;
+                };
+                open.articles.remove(at);
+                open.article = open
+                    .article
+                    .filter(|open| *open != at)
+                    .map(|open| if open > at { open - 1 } else { open });
+            }
+            Event::Edited {
+                article,
+                change,
+                markdown,
+                ..
+            } => {
+                let Some(at) = open.article_ix(&article) else {
+                    return;
+                };
+                if open.articles[at].apply(&change, cx).is_err() {
+                    open.articles[at].stale = Some(markdown);
+                }
+            }
+            Event::Diverged {
+                article, markdown, ..
+            } => {
+                let Some(at) = open.article_ix(&article) else {
+                    return;
+                };
+                open.articles[at].stale = Some(markdown);
+            }
+            Event::Commented {
+                article, comments, ..
+            } => {
+                let Some(at) = open.article_ix(&article) else {
+                    return;
+                };
+                open.articles[at].take_comments(comments, cx);
+            }
+            Event::Fetched {
+                article,
+                ticket,
+                markdown,
+                ..
+            } => {
+                let Some(at) = open.article_ix(&article) else {
+                    return;
+                };
+                open.articles[at].fetched(ticket, markdown, cx);
+            }
+            Event::Moved { .. } | Event::Covered { .. } => {}
+        }
+        cx.notify();
+    }
+
+    /// Take the runtime's answer to a move of article `id` out of project
+    /// `from`: where it landed, the article leaves `from`'s list for its place
+    /// in the project at `to`, keeping its document, and its tab and panes
+    /// point there.
+    fn moved_article(
+        &mut self,
+        from: usize,
+        id: String,
+        to: &Path,
+        landed: Result<String, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(at) = self.projects[from].article_ix(&id) else {
+            return;
+        };
+        self.projects[from].articles[at].moving = false;
+        let Ok(landed) = landed else {
+            return;
+        };
+        let source = &mut self.projects[from];
+        let mut article = source.articles.remove(at);
+        source.article = source
+            .article
+            .filter(|open| *open != at)
+            .map(|open| if open > at { open - 1 } else { open });
+        // Its sessions went with it, and are held where it landed.
+        self.drop_article_sessions(from, &id, cx);
+        let target = self.ids.intern(to);
+        if let Some(there) = self.project_ix(target)
+            && let Some(ix) = self.projects[there].article_ix(&landed)
+        {
+            let arrived = &mut self.projects[there].articles[ix];
+            article.repoint(arrived, cx);
+            *arrived = article;
+        }
+        let from = self.projects[from].id;
+        self.repoint_tab(
+            &Member::new(from, Kind::Article, id),
+            Member::new(target, Kind::Article, landed),
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// The directory of the project the article at `path` is in, and its id.
+    fn article_key(&self, path: &Path) -> Option<(PathBuf, String)> {
+        let (ix, article) = self.article_at(path)?;
+        Some((self.projects[ix].path.clone(), article.id.clone()))
     }
 
     pub fn archive_article(&mut self, path: &Path, archived: bool, cx: &mut Context<Self>) {
-        let Some(article) = self.article_at_mut(path) else {
+        let Some((project, id)) = self.article_key(path) else {
             return;
         };
-        article.archive(archived);
+        self.run_projects(cx, |runtime| {
+            runtime.articles().archive(project, id, archived)
+        });
         self.prune_archived(cx);
         cx.notify();
     }
@@ -67,6 +288,7 @@ impl Workspace {
         let id = self.projects[project].articles[ix].id.clone();
         self.active = Some(project);
         self.remember(project, Kind::Article, id, cx);
+        self.run_projects(cx, |_| ());
         cx.notify();
     }
 
@@ -79,21 +301,20 @@ impl Workspace {
             .and_then(|open| open.articles.get_mut(ix))
         {
             article.open(cx);
+            self.run_projects(cx, |_| ());
         }
     }
 
-    /// Move an article, its folder and assets with it, into another open
-    /// project. Its buffer is written first, so what moves is what is on
-    /// screen. Both projects are read again afterwards.
+    /// Move an article, its folder, assets and sessions with it, into another
+    /// open project, once its edits are written. It stays where it is until
+    /// the runtime's [`Event::Moved`] lands.
     pub fn move_article(&mut self, from: usize, ix: usize, to: usize, cx: &mut Context<Self>) {
         if from == to {
             return;
         }
-        let (Some(source), Some((target, target_path))) = (
-            self.projects.get(from).map(|open| open.id),
-            self.projects
-                .get(to)
-                .map(|open| (open.id, open.path.clone())),
+        let (Some(source), Some(target)) = (
+            self.projects.get(from).map(|open| open.path.clone()),
+            self.projects.get(to).map(|open| open.path.clone()),
         ) else {
             return;
         };
@@ -105,22 +326,19 @@ impl Workspace {
             return;
         };
         article.write(cx);
-        let content = article.path.clone();
+        article.moving = true;
         let id = article.id.clone();
-        let Ok(arrived) = artifact::article::move_to(&content, &target_path) else {
-            return;
-        };
-        // Its sessions went with it, and are held where it landed.
-        self.drop_article_sessions(from, &id, cx);
-        let landed = artifact::article::id_of(&arrived);
-        let carried = artifact::project::Project::sessions(&self.projects[to].store());
-        for stored in carried {
-            if stored.article.as_deref() == Some(landed.as_str()) {
-                self.restore_record(to, stored, cx);
-            }
+        let asked = self.run_projects(cx, |runtime| {
+            runtime.articles().move_to(source, id.clone(), target)
+        });
+        if !asked
+            && let Some(article) = self
+                .projects
+                .get_mut(from)
+                .and_then(|open| open.article_ix(&id).map(|ix| &mut open.articles[ix]))
+        {
+            article.moving = false;
         }
-        self.reload_project(source, cx);
-        self.reload_project(target, cx);
     }
 
     /// Let go of the sessions opened under article `id` in the project at
@@ -132,28 +350,21 @@ impl Workspace {
         }
     }
 
-    /// Drop the article: the file goes with it.
+    /// Drop the article: its files go with it.
     pub fn delete_article(&mut self, project: usize, ix: usize, cx: &mut Context<Self>) {
-        let Some(project) = self.projects.get_mut(project) else {
+        let Some((path, id)) = self
+            .projects
+            .get(project)
+            .and_then(|open| Some((open.path.clone(), open.articles.get(ix)?.id.clone())))
+        else {
             return;
         };
-        if ix >= project.articles.len() {
-            return;
-        }
-        let gone = project.articles.remove(ix);
-        gone.remove();
-        project
-            .sessions
-            .retain(|held| held.chat.read(cx).article.as_deref() != Some(gone.id.as_str()));
-        project.article = project
-            .article
-            .filter(|open| *open != ix)
-            .map(|open| if open > ix { open - 1 } else { open });
-        cx.notify();
+        self.drop_article_sessions(project, &id, cx);
+        self.run_projects(cx, |runtime| runtime.articles().remove(path, id));
     }
 
-    /// Take the file over the buffer, for an article the watch found had moved
-    /// underneath one — what the pane's notice offers. See [`Article::revert`].
+    /// Take what another writer left over the document — what the pane's
+    /// notice offers. See [`Article::revert`].
     pub fn revert_article(&mut self, path: &Path, cx: &mut Context<Self>) {
         let Some(article) = self.article_at_mut(path) else {
             return;
@@ -162,8 +373,8 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Keep the buffer instead, and write it over what landed — the other half
-    /// of the same notice. See [`Article::keep`].
+    /// Keep the document instead, and have it written over what landed — the
+    /// other half of the same notice. See [`Article::keep`].
     pub fn keep_article(&mut self, path: &Path, cx: &mut Context<Self>) {
         let Some(article) = self.article_at_mut(path) else {
             return;
@@ -177,34 +388,54 @@ impl Workspace {
         project.articles.get(project.article?)
     }
 
-    /// Put a cover on one article, or take it off — see [`Article::set_cover`].
+    /// Put the picture at `source` over one article, or take its cover off for
+    /// `None`.
     pub fn set_cover(&mut self, on: &Path, source: Option<&Path>, cx: &mut Context<Self>) {
-        if let Some(article) = self.article_at_mut(on) {
-            article.set_cover(source);
-            cx.notify();
-        }
+        let cover = source.map(|source| Cover::Picture(source.to_path_buf()));
+        self.cover(on, cover, cx);
     }
 
-    /// Set one page across the pane, or back in the column — see
-    /// [`Article::set_full_width`].
+    /// Cut one article a new cover — see [`Article::shuffled_cover`].
+    pub fn shuffle_cover(&mut self, on: &Path, cx: &mut Context<Self>) {
+        let Some((_, article)) = self.article_at(on) else {
+            return;
+        };
+        let cover = article.shuffled_cover();
+        self.cover(on, Some(cover), cx);
+    }
+
+    /// Put `cover` over the article at `on`, or take its cover off for `None`.
+    fn cover(&mut self, on: &Path, cover: Option<Cover>, cx: &mut Context<Self>) {
+        let Some((project, id)) = self.article_key(on) else {
+            return;
+        };
+        let _ = self.run_projects(cx, |runtime| {
+            runtime.articles().set_cover(project, id, cover)
+        });
+    }
+
+    /// Set one page across the pane, or back in the column; `None` hands it
+    /// back to the reader's default.
     pub fn set_full_width(&mut self, on: &Path, wide: Option<bool>, cx: &mut Context<Self>) {
-        if let Some(article) = self.article_at_mut(on) {
-            article.set_full_width(wide);
-            cx.notify();
+        if let Some((project, id)) = self.article_key(on) {
+            self.run_projects(cx, |runtime| {
+                runtime.articles().set_full_width(project, id, wide)
+            });
         }
     }
 
-    /// Set how one page's margin shows its comments — see
-    /// [`Article::set_comment_display`].
+    /// Set how one page's margin shows its comments; `None` hands it back to
+    /// the reader's default.
     pub fn set_comment_display(
         &mut self,
         on: &Path,
         display: Option<CommentDisplay>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(article) = self.article_at_mut(on) {
-            article.set_comment_display(display);
-            cx.notify();
+        if let Some((project, id)) = self.article_key(on) {
+            self.run_projects(cx, |runtime| {
+                runtime.articles().set_comment_display(project, id, display)
+            });
         }
     }
 
@@ -228,6 +459,7 @@ impl Workspace {
     pub fn resolve_comment(&mut self, on: &Path, id: u64, resolved: bool, cx: &mut Context<Self>) {
         if let Some(article) = self.article_at_mut(on) {
             article.resolve_comment(id, resolved, cx);
+            self.run_projects(cx, |_| ());
             cx.notify();
         }
     }
@@ -236,6 +468,7 @@ impl Workspace {
     pub fn ask_on_comment(&mut self, on: &Path, id: u64, question: String, cx: &mut Context<Self>) {
         if let Some(article) = self.article_at_mut(on) {
             article.ask_on_comment(id, question, cx);
+            self.run_projects(cx, |_| ());
             cx.notify();
         }
     }
@@ -243,20 +476,12 @@ impl Workspace {
     pub fn delete_comment(&mut self, on: &Path, id: u64, cx: &mut Context<Self>) {
         if let Some(article) = self.article_at_mut(on) {
             article.delete_comment(id, cx);
+            self.run_projects(cx, |_| ());
             cx.notify();
         }
     }
 
-    /// Cut one article a new cover — see [`Article::shuffle_cover`].
-    pub fn shuffle_cover(&mut self, on: &Path, cx: &mut Context<Self>) {
-        if let Some(article) = self.article_at_mut(on) {
-            article.shuffle_cover();
-            cx.notify();
-        }
-    }
-
-    /// The title or the content changed. Found by the entity because an article
-    /// has two surfaces and either can be the one that moved.
+    /// The title changed. Found by the field's entity.
     pub fn write_article(&mut self, changed: EntityId, cx: &mut Context<Self>) {
         let found = self.projects.iter_mut().find_map(|project| {
             project.articles.iter_mut().find(|article| {
@@ -264,10 +489,6 @@ impl Workspace {
                     .field
                     .as_ref()
                     .is_some_and(|field| field.entity_id() == changed)
-                    || article
-                        .document
-                        .as_ref()
-                        .is_some_and(|document| document.entity_id() == changed)
             })
         });
         let Some(article) = found else {
@@ -275,8 +496,36 @@ impl Workspace {
         };
         let id = article.id.clone();
         let written = article.write(cx);
+        if written {
+            self.run_projects(cx, |_| ());
+        }
         if self.keep_edited(Kind::Article, &id) || written {
             cx.notify();
         }
+    }
+
+    /// The document changed: send the runtime its edits. Found by the
+    /// document's entity.
+    pub fn send_article(
+        &mut self,
+        changed: EntityId,
+        event: &DocumentEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let found = self.projects.iter_mut().find_map(|project| {
+            project.articles.iter_mut().find(|article| {
+                article
+                    .document
+                    .as_ref()
+                    .is_some_and(|document| document.entity_id() == changed)
+            })
+        });
+        let Some(article) = found else {
+            return;
+        };
+        let id = article.id.clone();
+        article.send(event, cx);
+        self.keep_edited(Kind::Article, &id);
+        cx.notify();
     }
 }

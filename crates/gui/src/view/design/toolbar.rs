@@ -68,14 +68,8 @@ impl ViewportButton {
                 window,
                 cx,
                 move |workspace, entry, cx| {
-                    workspace.edit_design(
-                        entry,
-                        |design| {
-                            design.viewport = preset;
-                            Ok(())
-                        },
-                        cx,
-                    )
+                    workspace.set_design_viewport(entry, preset, cx);
+                    Ok(())
                 },
                 |_, (), _| {},
             );

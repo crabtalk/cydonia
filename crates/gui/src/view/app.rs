@@ -57,9 +57,7 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.commit(cx) {
-            return;
-        }
+        self.commit(cx);
         self.enter_member(Member::app(id), opening, window, cx);
         cx.notify();
     }
@@ -81,9 +79,7 @@ impl Cydonia {
         if !self.workspace.read(cx).settings.developer_mode {
             return;
         }
-        if !self.commit(cx) {
-            return;
-        }
+        self.commit(cx);
         self.close_menu(cx);
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: false,
@@ -338,9 +334,7 @@ impl AppView {
             call => {
                 let declared = manifest.is_some_and(|manifest| manifest.calls(calls::TABLES));
                 Task::ready(match (declared, &self.program) {
-                    (true, Some(program)) => {
-                        program.update(cx, |program, _| program.table_call(call))
-                    }
+                    (true, Some(program)) => Program::table_call(program, call, cx),
                     (true, None) => Answer::Error("The app is gone".into()),
                     (false, _) => Answer::Error(format!(
                         "The app's manifest does not declare `{}` among its calls",

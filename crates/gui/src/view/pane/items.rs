@@ -64,7 +64,7 @@ impl Tab {
             if let Some(source) = workspace.design_entity(&design).cloned()
                 && let Some(project) = workspace.project(design.project)
             {
-                let store = project.store();
+                let store = project.store.clone();
                 let root = self.root.clone();
                 let workspace = self.workspace.clone();
                 let source_view =

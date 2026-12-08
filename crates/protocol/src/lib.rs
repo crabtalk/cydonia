@@ -1,0 +1,706 @@
+//! Cydonia's contract with a machine: the services its runtime answers, and
+//! the state and events they carry. Builds without the runtime, a store or an
+//! async runtime, so any client of a machine can link it.
+
+use agent::{Agent, Interactive};
+use article::Cover;
+use artifact::{
+    article::{comments::Comments, properties::CommentDisplay},
+    board::{Landed, View},
+    canvas::Document,
+    design::{Artboard as Sheet, Cell},
+    kind::Kind,
+    session::{record::Record, summary::Summary},
+    table::{
+        ColType, Column, ColumnFormat, Home, Table,
+        rows::{self, Edit, Revision, Rows},
+    },
+    web::Viewport,
+};
+use board::{Held, Shelf};
+use choices::{Choices, Offers};
+use cydonia_acp_proto::SessionConfigOptionValue;
+use file::Change;
+use project::Project;
+use serde_json::{Map, Value};
+use session::{Opening, Settled, State};
+use skills::{Harness, Skill};
+use std::path::PathBuf;
+use table::{Listing, Sort};
+use window::{Act, Artboard, Page, Served, Shown};
+
+/// The protocol version a client and a machine exchange when one attaches.
+/// Any change to a service's requests, responses, events or snapshot changes
+/// it.
+pub const VERSION: u32 = 23;
+
+pub mod agent;
+pub mod article;
+pub mod board;
+pub mod canvas;
+pub mod choices;
+pub mod design;
+pub mod file;
+pub mod project;
+pub mod session;
+pub mod table;
+pub mod window;
+
+cupola::service! {
+    /// The sessions a machine runs and the agents they talk to.
+    pub service sessions {
+        const NAME = "sessions";
+        type Event = session::Change;
+        type Snapshot = Vec<State>;
+        /// Open a session; answers its id. One shown in the transcript is
+        /// filed and gets an agent at once; a terminal run is started through
+        /// [`terminals`], refused where no window serves it.
+        fn open(opening: Opening) -> u64;
+        /// Hold a filed session, idle. Its transcript is read when the record
+        /// is given, and left on disk otherwise.
+        fn restore(
+            cwd: PathBuf,
+            entry: Agent,
+            stored: Result<Record, Summary>,
+            identity: Option<(String, Choices)>
+        ) -> u64;
+        /// A new session holding `source`'s turns before `before`.
+        fn fork(source: u64, before: usize) -> Option<u64>;
+        /// Let a session go, and its agent with it. Its file stays.
+        fn remove(session: u64);
+        /// Let a session go and delete its file and its choices, after every
+        /// write already asked for.
+        fn delete(session: u64);
+        /// Run the session as `identity`, with its choices.
+        fn adopt(session: u64, identity: String, preferences: Choices);
+        /// Read the transcript back off disk; `false` where it would not read.
+        fn load_history(session: u64) -> bool;
+        /// Leave an archived session's transcript on disk, where what is on
+        /// disk is what it holds. `saving` is a draft write on its way.
+        fn unload_history(session: u64, saving: bool);
+        /// The id the session is filed under, minted and written now if it has
+        /// none.
+        fn mint_record(session: u64) -> Option<String>;
+        /// Give the session a written file, even before its first prompt.
+        fn retain(session: u64) -> Option<String>;
+        /// Save a conversation after its first prompt or fork.
+        fn flush(session: u64);
+        fn set_draft(session: u64, draft: String);
+        /// Write the draft.
+        fn save_draft(session: u64);
+        /// Cut the transcript back to before the user message at `at`, and
+        /// answer that message.
+        fn rewind(session: u64, at: usize) -> Option<String>;
+        /// Point the session at an agent again.
+        fn resume(session: u64);
+        /// Archive: close the connection and keep the transcript.
+        fn close(session: u64);
+        fn unarchive(session: u64);
+        /// Send now, or queue for whenever there is an agent to send it to.
+        fn send(session: u64, content: String);
+        /// The turn the session ended on, once nothing is in flight or queued.
+        fn settled(session: u64) -> Option<Settled>;
+        /// Cancel the turn in flight.
+        fn cancel(session: u64);
+        /// What the agent offers the session, and what it is on.
+        fn offered(session: u64) -> Offers;
+        /// Switch the agent's mode; answers whether the agent offers it.
+        /// `default` keeps an offered mode as the project's default for the
+        /// session's agent too.
+        fn set_mode(session: u64, mode: String, default: bool) -> bool;
+        /// Set a config option; answers whether the agent offers it.
+        /// `default` keeps an offered value as the project's default for the
+        /// session's agent too.
+        fn set_config(
+            session: u64,
+            config: String,
+            value: SessionConfigOptionValue,
+            default: bool
+        ) -> bool;
+        /// Say something in the session's transcript.
+        fn notice(session: u64, failed: bool, text: String);
+        /// Answer the pending permission request with this option.
+        fn respond_permission(session: u64, option: String);
+        /// Take back the `ix`th waiting prompt, and answer it.
+        fn unqueue(session: u64, ix: usize) -> Option<String>;
+        fn rename(session: u64, name: Option<String>);
+        /// The agent's rename of its own session.
+        fn retitle(session: u64, title: String);
+        fn label(session: u64, labels: Vec<String>);
+        /// Point the session at the program it runs now.
+        fn set_entry(session: u64, entry: Agent);
+        /// Whether a terminal run's process failed.
+        fn terminal(session: u64, failed: bool);
+    }
+}
+
+cupola::service! {
+    /// The projects a machine holds open: their stores, the numbers their
+    /// entries are referred to by, the labels those entries carry, searches
+    /// across them and the tokens their agents spent.
+    pub service projects {
+        const NAME = "projects";
+        type Event = project::Event;
+        type Snapshot = Vec<Project>;
+        /// Open the project at `path`; answers it. Its filed sessions are
+        /// held, idle, each announced after the project. A path to a
+        /// directory already open answers that project and opens nothing.
+        fn open_project(path: PathBuf) -> Project;
+        /// Write the welcome project at `path` where no directory is there,
+        /// on the runtime's writer, then open it as `open_project` does.
+        /// Where it could not be written, nothing opens.
+        fn open_welcome(path: PathBuf);
+        /// Close the project opened at `path`, or at another path to its
+        /// directory.
+        fn close_project(path: PathBuf);
+        /// The project-wide number entry `id` of `kind` is referred to by,
+        /// issued on first ask. `None` where the project's registry cannot be
+        /// read or written.
+        fn number(project: PathBuf, kind: Kind, id: String) -> Option<u64>;
+        /// Give the entry exactly `labels`, normalised. A session is named by
+        /// the record it is filed under.
+        fn label_entry(project: PathBuf, kind: Kind, id: String, labels: Vec<String>);
+        /// Rename label `from` to `to` on every entry of every open project.
+        /// Onto a label already in use, the two become one.
+        fn rename_label(from: String, to: String);
+        /// Take label `name` off every entry of every open project.
+        fn delete_label(name: String);
+        /// Every article, board, session, canvas and design of the open
+        /// projects holding `query`, a literal matched ignoring case, each
+        /// once: answered from the runtime's files thread with
+        /// [`project::Event::Found`] carrying `ticket`. What the runtime
+        /// holds of an entry is searched as it holds it, the rest off disk.
+        fn search(query: String, ticket: u64);
+        /// The tokens Claude Code and Codex spent in the open projects'
+        /// directories over the `days` up to today, read from each project's
+        /// index of their logs: answered from the runtime's files thread with
+        /// [`project::Event::Usage`] carrying `ticket`. With `refresh`, the
+        /// logs are read for what was appended since the index last read
+        /// them.
+        fn usage(days: u32, refresh: bool, ticket: u64);
+    }
+}
+
+cupola::service! {
+    /// The tables of a machine's projects and of its apps: their stores,
+    /// their pages, every edit to them and their exports. A store is named
+    /// by its [`Home`]; a table by its key, its display name or, in a
+    /// project, its reference (`#12`). Every write but `write_table` answers
+    /// after it is committed and puts [`table::Event::Written`] in the
+    /// outbox, or [`table::Event::Removed`] for `remove_table`. A home with no table
+    /// database lists no tables and refuses every other call but
+    /// `create_table`, which makes the database. The snapshot lists the open
+    /// projects' tables alone.
+    pub service tables {
+        const NAME = "tables";
+        type Event = table::Event;
+        type Snapshot = Vec<Listing>;
+        /// The tables, last written first.
+        fn list_tables(home: Home) -> Result<Vec<Table>, String>;
+        /// Make a table. `key` is derived from `name` where it is `None`.
+        fn create_table(
+            home: Home,
+            name: String,
+            key: Option<String>,
+            columns: Vec<Column>
+        ) -> Result<Table, String>;
+        /// Ask for a page of `limit` rows from `offset`, ordered on `sort` or
+        /// the table's own order. Answered later with
+        /// [`table::Event::Paged`] carrying `ticket`; pages are read in the
+        /// order they were asked for.
+        fn read_page(
+            home: Home,
+            table: String,
+            sort: Option<Sort>,
+            offset: i64,
+            limit: i64,
+            ticket: u64
+        );
+        /// A page of rows, read now.
+        fn page(
+            home: Home,
+            table: String,
+            sort: Option<Sort>,
+            offset: i64,
+            limit: i64
+        ) -> Result<rows::Page, String>;
+        /// Run one read-only `SELECT`.
+        fn query(home: Home, sql: String) -> Result<Rows, String>;
+        /// Give the table another display name; its key stays.
+        fn rename_table(home: Home, table: String, name: String) -> Result<Table, String>;
+        fn archive_table(home: Home, table: String, archived: bool) -> Result<(), String>;
+        /// Delete the table and its rows; answers the key it had.
+        fn remove_table(home: Home, table: String) -> Result<String, String>;
+        /// Write cells in one transaction. A `revision` other than the
+        /// table's now refuses the whole batch.
+        fn write_cells(
+            home: Home,
+            table: String,
+            edits: Vec<Edit>,
+            revision: Option<Revision>
+        ) -> Result<(), String>;
+        /// Append rows by column name; answers their row ids in order.
+        fn insert_rows(
+            home: Home,
+            table: String,
+            rows: Vec<Map<String, Value>>
+        ) -> Result<Vec<i64>, String>;
+        /// Append `count` empty rows; answers their row ids in order.
+        fn add_rows(home: Home, table: String, count: i64) -> Result<Vec<i64>, String>;
+        fn delete_rows(home: Home, table: String, rowids: Vec<i64>) -> Result<(), String>;
+        /// Delete every row whose `column` holds `value`.
+        fn delete_where(
+            home: Home,
+            table: String,
+            column: String,
+            value: Value
+        ) -> Result<(), String>;
+        /// Put `row` after `after` or before `before`. A `revision` other
+        /// than the table's now refuses it.
+        fn move_row(
+            home: Home,
+            table: String,
+            row: i64,
+            after: Option<i64>,
+            before: Option<i64>,
+            revision: Revision
+        ) -> Result<(), String>;
+        /// Add `column` holding `kind`, or rename or retype the column it
+        /// names; answers the columns after.
+        fn write_column(
+            home: Home,
+            table: String,
+            column: String,
+            kind: Option<ColType>,
+            rename: Option<String>
+        ) -> Result<Vec<Column>, String>;
+        /// Delete a column and its values; answers the columns after.
+        fn delete_column(home: Home, table: String, column: String) -> Result<Vec<Column>, String>;
+        /// Add an option to a select column, or rename `previous` and every
+        /// cell holding it.
+        fn write_option(
+            home: Home,
+            table: String,
+            column: String,
+            previous: Option<String>,
+            name: String
+        ) -> Result<(), String>;
+        fn set_column_width(home: Home, table: String, column: String, width: u32) -> Result<(), String>;
+        fn set_column_format(
+            home: Home,
+            table: String,
+            column: String,
+            format: ColumnFormat
+        ) -> Result<(), String>;
+        /// Put `column` after `after` or before `before`.
+        fn move_column(
+            home: Home,
+            table: String,
+            column: String,
+            after: Option<String>,
+            before: Option<String>
+        ) -> Result<(), String>;
+        /// Make `write` on the tables thread, after every read and write asked
+        /// before it. Answered later with [`table::Event::Written`] carrying
+        /// `ticket` in its answer, or [`table::Event::Refused`].
+        fn write_table(home: Home, table: String, write: table::Write, ticket: u64);
+        /// Write the table as an `.xlsx` at `to`, ordered on `sort`.
+        /// Answered later with [`table::Event::Exported`].
+        fn export_table(home: Home, table: String, sort: Option<Sort>, to: PathBuf);
+    }
+}
+
+cupola::service! {
+    /// The boards of the projects a machine holds, and every write to them
+    /// and their cards. A board is named by its id, a column and a card by
+    /// theirs. A call on a board the project does not hold changes nothing,
+    /// and answers `false`, `None` or a refusal where it answers at all.
+    pub service boards {
+        const NAME = "boards";
+        type Event = board::Event;
+        type Snapshot = Vec<Shelf>;
+        /// The boards of the project at `project`, most recently written
+        /// first. A directory not open is read as it is on disk.
+        fn list(project: PathBuf) -> Result<Vec<Held>, String>;
+        /// Make a board, keyed `key` where that is free among the project's
+        /// boards, or by a key derived from `name` where `key` is blank.
+        fn create(project: PathBuf, name: String, key: String, view: View) -> Result<Held, String>;
+        /// Name the board `name`, and key it `key` where given: every card
+        /// naming one of its cards names it again under the new key.
+        fn rename(project: PathBuf, board: String, name: String, key: Option<String>) -> Result<(), String>;
+        fn describe(project: PathBuf, board: String, description: String) -> bool;
+        /// Give the board exactly `labels`, normalised.
+        fn label(project: PathBuf, board: String, labels: Vec<String>) -> bool;
+        fn archive(project: PathBuf, board: String, archived: bool) -> bool;
+        fn set_view(project: PathBuf, board: String, view: View) -> bool;
+        /// Delete the board and its cards, and take them off the lists of
+        /// every card naming one.
+        fn remove(project: PathBuf, board: String) -> bool;
+        /// Add a column at the end, or beside `beside` (after it where
+        /// `after`); answers its id.
+        fn add_column(
+            project: PathBuf,
+            board: String,
+            name: String,
+            beside: Option<String>,
+            after: bool
+        ) -> Option<String>;
+        fn rename_column(project: PathBuf, board: String, column: String, name: String) -> bool;
+        /// Put the column in front of `before`, or at the end.
+        fn move_column(project: PathBuf, board: String, column: String, before: Option<String>) -> bool;
+        fn fold_column(project: PathBuf, board: String, column: String, collapsed: bool) -> bool;
+        /// Drop an empty column; a column holding cards is refused.
+        fn remove_column(project: PathBuf, board: String, column: String) -> bool;
+        /// Add a card at the end of the column, or at its head; answers its
+        /// id. `session` is recorded as the session that last held it.
+        fn add_card(
+            project: PathBuf,
+            board: String,
+            column: String,
+            text: String,
+            head: bool,
+            session: Option<String>
+        ) -> Option<String>;
+        fn rewrite_card(project: PathBuf, board: String, card: String, text: String) -> bool;
+        /// Give `page` exactly `text`, where what it says now is `base` or
+        /// `text`. Refused, in words, where it changed since, where the card
+        /// is gone, and for an empty card.
+        fn rewrite_page(project: PathBuf, board: String, page: artifact::board::Page, base: String, text: String) -> Result<(), String>;
+        /// Tag the card busy or not; `session`, where given, is recorded as
+        /// the session that last held it.
+        fn set_busy(project: PathBuf, board: String, card: String, busy: bool, session: Option<String>) -> bool;
+        /// Record `session` as the session that last held the card.
+        fn hold(project: PathBuf, board: String, card: String, session: String) -> bool;
+        /// Move the card into `column` of its board, in front of `before` or
+        /// at the end.
+        fn move_card(project: PathBuf, board: String, card: String, column: String, before: Option<String>) -> bool;
+        /// Carry the card to board `to_board` of the project at `to_project`,
+        /// with its files, under a handle of that board's; every card naming
+        /// it names it there. Lands in `column`, else in the column of the
+        /// name it left, else in the first.
+        fn carry_card(
+            project: PathBuf,
+            board: String,
+            card: String,
+            to_project: PathBuf,
+            to_board: String,
+            column: Option<String>
+        ) -> Result<Landed, String>;
+        /// Take the card off its board, and off the lists of every card
+        /// naming it.
+        fn remove_card(project: PathBuf, board: String, card: String) -> bool;
+        /// Give the card exactly `blockers` to wait on, each a reference as
+        /// its project writes it, and name it back on each; answers the list
+        /// as written. Refused with the first reference that names no card.
+        fn set_blockers(project: PathBuf, board: String, card: String, blockers: Vec<String>) -> Result<Vec<String>, String>;
+        /// Read the boards `boards` of the project again off disk, or every
+        /// one where `None`, once the writes asked for before have landed.
+        fn reload(project: PathBuf, boards: Option<Vec<String>>);
+    }
+}
+
+cupola::service! {
+    /// What the directories of a machine's projects hold beyond `.cydonia/`:
+    /// their repositories' changes and patches, their file trees and the
+    /// changes made under them, and the skills the agents read. Each read runs
+    /// off the caller's thread and answers later with the [`file::Event`]
+    /// carrying its `ticket`, in the order the reads were asked for. Its
+    /// snapshot is the directories watched.
+    pub service files {
+        const NAME = "files";
+        type Event = file::Event;
+        type Snapshot = Vec<PathBuf>;
+        /// The repository holding `cwd`, and its changes.
+        fn status(cwd: PathBuf, ticket: u64);
+        /// The patch of `change` in the repository at `root`, and with
+        /// `sources` the file on each side of it.
+        fn diff(root: PathBuf, change: Change, sources: bool, ticket: u64);
+        /// The tree under `root`: the rows of `root` and of each directory in
+        /// `expanded`, or with a `query` every row whose name holds it,
+        /// ignoring case.
+        fn tree(root: PathBuf, expanded: Vec<PathBuf>, query: String, ticket: u64);
+        /// Report what changes under `root`, outside its `.cydonia/`, as
+        /// [`file::Event::Changed`] until as many `unwatch` calls as `watch`
+        /// calls are made.
+        fn watch(root: PathBuf);
+        fn unwatch(root: PathBuf);
+        /// The skills each of `harnesses` reads, over `projects`.
+        fn skills(harnesses: Vec<Harness>, projects: Vec<PathBuf>, ticket: u64);
+        /// Switch `skill` on or off in its agent's own settings, on the
+        /// runtime's writer. Its files are left as they are.
+        fn switch_skill(skill: Skill, on: bool, ticket: u64);
+    }
+}
+
+cupola::service! {
+    /// The canvases of the projects a machine holds, and every write to them.
+    /// A canvas is named by its id. A call on a canvas the project does not
+    /// hold changes nothing, and answers `false`, `None` or a refusal.
+    pub service canvases {
+        const NAME = "canvases";
+        type Event = canvas::Event;
+        type Snapshot = Vec<canvas::Shelf>;
+        /// The canvases of the project at `project`, most recently written
+        /// first. A directory not open is read as it is on disk.
+        fn list(project: PathBuf) -> Result<Vec<canvas::Held>, String>;
+        fn read(project: PathBuf, canvas: String) -> Option<canvas::Held>;
+        /// Make a canvas holding `document`.
+        fn create(project: PathBuf, title: String, document: Document) -> Result<canvas::Held, String>;
+        /// Make a canvas of the `.canvas` file at `source`, with the files
+        /// its nodes name, on the runtime's writer; answers later with the
+        /// [`canvas::Event::Imported`] carrying `ticket`.
+        fn import(project: PathBuf, source: PathBuf, ticket: u64);
+        /// Give the canvas `document`, where `version` is the canvas's
+        /// version. A save another writer's change on disk refuses arrives as
+        /// [`canvas::Event::Refused`].
+        fn save(project: PathBuf, canvas: String, document: Document, version: String) -> Result<canvas::Held, String>;
+        /// Apply `edit` to the canvas, where `version` is the canvas's
+        /// version. Refused, in words, for a graph `edit` would leave
+        /// invalid. Over another writer's change on disk, made again on the
+        /// canvas as disk holds it.
+        fn edit(project: PathBuf, canvas: String, edit: artifact::canvas::Edit, version: String) -> Result<canvas::Held, String>;
+        fn rename(project: PathBuf, canvas: String, title: String) -> bool;
+        /// Give the canvas exactly `labels`, normalised.
+        fn label(project: PathBuf, canvas: String, labels: Vec<String>) -> bool;
+        fn archive(project: PathBuf, canvas: String, archived: bool) -> bool;
+        /// Delete the canvas and its files.
+        fn remove(project: PathBuf, canvas: String) -> bool;
+        /// Read the project's canvases again off disk, once the writes asked
+        /// for before have landed.
+        fn reload(project: PathBuf);
+    }
+}
+
+cupola::service! {
+    /// The designs of the projects a machine holds, their artboards, and
+    /// every write to them. A design is named by its id, an artboard by its.
+    /// A call on a design the project does not hold changes nothing, and
+    /// answers `false` or a refusal. A write over another writer's change on
+    /// disk is made again on the design as disk holds it.
+    pub service designs {
+        const NAME = "designs";
+        type Event = design::Event;
+        type Snapshot = Vec<design::Shelf>;
+        /// The designs of the project at `project`, most recently written
+        /// first. A directory not open is read as it is on disk.
+        fn list(project: PathBuf) -> Result<Vec<design::Held>, String>;
+        fn read(project: PathBuf, design: String) -> Option<design::Held>;
+        fn create(project: PathBuf, title: String) -> Result<design::Held, String>;
+        fn rename(project: PathBuf, design: String, title: String) -> bool;
+        /// Give the design exactly `labels`, normalised.
+        fn label(project: PathBuf, design: String, labels: Vec<String>) -> bool;
+        fn archive(project: PathBuf, design: String, archived: bool) -> bool;
+        fn set_viewport(project: PathBuf, design: String, viewport: Viewport) -> bool;
+        /// Put each artboard named at its cell, in order, as
+        /// [`artifact::design::Design::place`] does.
+        fn place(project: PathBuf, design: String, cells: Vec<(String, Cell)>) -> bool;
+        /// Add an empty artboard, its directory made now, at `cell` or after
+        /// the last artboard in its row; answers it.
+        fn add_artboard(project: PathBuf, design: String, title: String, cell: Option<Cell>) -> Result<Sheet, String>;
+        /// Call the artboard `title`, trimmed; an empty title is refused.
+        fn rename_artboard(project: PathBuf, design: String, artboard: String, title: String) -> Result<(), String>;
+        /// Take the artboard out of the design, and its directory with its
+        /// files.
+        fn remove_artboard(project: PathBuf, design: String, artboard: String) -> Result<(), String>;
+        /// Delete the design and its artboards' files.
+        fn remove(project: PathBuf, design: String) -> bool;
+        /// Read the revisions of the design's artboards now.
+        fn load_revisions(project: PathBuf, design: String) -> bool;
+        /// Read the project's designs again off disk, once the writes asked
+        /// for before have landed: those `paths` under `.cydonia/` name, or
+        /// every one for `None`. The artboards' revisions are read for each
+        /// read of `shown`.
+        fn reload(project: PathBuf, paths: Option<Vec<PathBuf>>, shown: Vec<String>);
+    }
+}
+
+cupola::service! {
+    /// The articles of the projects a machine holds, and every write to them:
+    /// their markdown, comments, properties and covers. An article is named
+    /// by its id. A call on an article the project does not hold changes
+    /// nothing, and answers `false` or a refusal.
+    ///
+    /// One window holds an article open at a time, and sends the runtime each
+    /// edit its document makes, numbered by revision. The runtime keeps its
+    /// copy in step and writes the file once edits pause. Another writer's
+    /// change to the markdown is the window's to make in its document: an
+    /// agent's arrives through [`editors`], one on disk as
+    /// [`article::Event::Edited`].
+    pub service articles {
+        const NAME = "articles";
+        type Event = article::Event;
+        type Snapshot = Vec<article::Shelf>;
+        /// The articles of the project at `project`, most recently written
+        /// first. A directory not open is read as it is on disk.
+        fn list(project: PathBuf) -> Result<Vec<article::Held>, String>;
+        /// The markdown, as the window holding it open last sent it, else as
+        /// it is on disk.
+        fn read(project: PathBuf, article: String) -> Result<String, String>;
+        /// The markdown, as `read` answers it, read on the runtime's writer
+        /// after the writes asked for before; answers later with the
+        /// [`article::Event::Fetched`] carrying `ticket`.
+        fn fetch(project: PathBuf, article: String, ticket: u64);
+        /// Make an article holding `markdown`, called `title`.
+        fn create(project: PathBuf, title: String, markdown: String) -> Result<article::Held, String>;
+        /// Hold the article open in a window, its markdown `markdown` at
+        /// `revision`, in place of any copy held before. `fetched` is the
+        /// markdown a `fetch` answered that the window's document was made
+        /// of, `None` where `markdown` is the window's own. Where no copy was
+        /// held and disk no longer holds `fetched`, the change since arrives
+        /// as another writer's: [`article::Event::Edited`], or `Diverged`.
+        fn open(
+            project: PathBuf,
+            article: String,
+            revision: u64,
+            markdown: String,
+            fetched: Option<String>
+        ) -> bool;
+        /// Make `edits`, which the window's document made at `revision`, in
+        /// order, each in the text the one before it left. `false`, with
+        /// nothing made, where the copy is at another revision or the article
+        /// is not held open: the window opens it again.
+        fn edit(project: PathBuf, article: String, revision: u64, edits: Vec<article::Edit>) -> bool;
+        /// Let the article go, once its edits are written.
+        fn close(project: PathBuf, article: String);
+        /// Write the article's comments, their ranges into the markdown the
+        /// window holding it open last sent. Comments filed since by another
+        /// writer, and answers given on them, are kept.
+        fn save_comments(project: PathBuf, article: String, comments: Comments) -> bool;
+        /// File `note` against the one occurrence of `quote`; answers the
+        /// comment's id. `turn` links back to the turn that filed it.
+        fn comment(
+            project: PathBuf,
+            article: String,
+            quote: String,
+            note: String,
+            turn: Option<String>
+        ) -> Result<u64, String>;
+        /// Answer on comment `comment`'s thread, as an agent.
+        fn reply(
+            project: PathBuf,
+            article: String,
+            comment: u64,
+            answer: String,
+            turn: Option<String>
+        ) -> Result<(), String>;
+        fn rename(project: PathBuf, article: String, title: String) -> bool;
+        /// Give the article exactly `labels`, normalised.
+        fn label(project: PathBuf, article: String, labels: Vec<String>) -> bool;
+        fn archive(project: PathBuf, article: String, archived: bool) -> bool;
+        /// `None` takes the key out of the file.
+        fn set_full_width(project: PathBuf, article: String, wide: Option<bool>) -> bool;
+        /// `None` takes the key out of the file.
+        fn set_comment_display(
+            project: PathBuf,
+            article: String,
+            display: Option<CommentDisplay>
+        ) -> bool;
+        /// Put `cover` over the article in place of the one it has, or take
+        /// that off for `None`, on the runtime's writer after the writes
+        /// asked for before; answered with [`article::Event::Covered`].
+        /// `false`, with nothing asked, where the project does not hold it.
+        fn set_cover(project: PathBuf, article: String, cover: Option<Cover>) -> bool;
+        /// Carry the article, with its files and its sessions, to the project
+        /// at `to` on the runtime's writer, once its edits are written;
+        /// answered with [`article::Event::Moved`]. `false`, with nothing
+        /// asked, where the project does not hold it, `to` is no directory or
+        /// a move of it is not yet answered. A copy held open stays open and
+        /// takes every call meanwhile; a write asked for after the move lands
+        /// where the article went. Once answered, the copy is held under the
+        /// id the article has in `to`, and still answers to the one it had.
+        fn move_to(project: PathBuf, article: String, to: PathBuf) -> bool;
+        /// Delete the article, its files and its sessions.
+        fn remove(project: PathBuf, article: String) -> bool;
+        /// Read the project's articles again off disk, once the writes asked
+        /// for before have landed.
+        fn reload(project: PathBuf);
+    }
+}
+
+cupola::service! {
+    /// The browser tabs of a window's projects. A window answers it; the
+    /// runtime calls it.
+    pub service browser {
+        const NAME = "browser";
+        type Event = ();
+        type Snapshot = ();
+        /// Do `act` in browser tab `tab` of the project at `project`: the
+        /// project's front tab where `tab` is `None`, or a new one for
+        /// [`Act::Open`].
+        fn act(project: PathBuf, tab: Option<u64>, act: Act) -> Result<Page, String>;
+    }
+}
+
+cupola::service! {
+    /// The live pages of a window's canvases and designs. A window answers
+    /// it; the runtime calls it.
+    pub service artboards {
+        const NAME = "artboards";
+        type Event = ();
+        type Snapshot = ();
+        /// Do `act` on `artboard` of the project at `project`.
+        fn act(project: PathBuf, artboard: Artboard, act: Act) -> Result<Page, String>;
+    }
+}
+
+cupola::service! {
+    /// The articles a window holds open. A window answers it; the runtime
+    /// calls it.
+    pub service editors {
+        const NAME = "editors";
+        type Event = ();
+        type Snapshot = ();
+        /// Make `change` in the document of article `article` of the project
+        /// at `project`, as an edit of its own: undone like one typed.
+        fn edit(project: PathBuf, article: String, change: article::Change) -> Result<(), String>;
+    }
+}
+
+cupola::service! {
+    /// The terminals a window runs sessions in. A window answers it; the
+    /// runtime calls it.
+    pub service terminals {
+        const NAME = "terminals";
+        type Event = ();
+        type Snapshot = ();
+        /// Run terminal session `session` in the session's directory, as
+        /// `launch` says. Whether its process fails comes back through
+        /// [`sessions`]' `terminal`.
+        fn start(session: u64, launch: Option<Interactive>);
+    }
+}
+
+cupola::service! {
+    /// What a window has in front of its user. A window answers it; the
+    /// runtime calls it.
+    pub service focus {
+        const NAME = "focus";
+        type Event = ();
+        type Snapshot = ();
+        /// The entries on screen, in the order the window lays them out.
+        /// Empty when the window is on a chat, or has nothing open.
+        fn shown() -> Vec<Shown>;
+        /// Bring the project at `project` to the front, opening it where it
+        /// is not open.
+        fn front(project: PathBuf);
+    }
+}
+
+cupola::service! {
+    /// The controllers attached to a machine. A controller answers the
+    /// window services it attached serving over the connection it attached
+    /// on, and is detached when that connection ends. A window service's call
+    /// goes to the controller serving it that was active most recently.
+    pub service windows {
+        const NAME = "windows";
+        type Event = ();
+        type Snapshot = ();
+        /// Attach as the most recently active controller, serving `serves`;
+        /// answers its id.
+        fn attach(serves: Vec<Served>) -> u64;
+        /// Make the controller the most recently active: its window is the
+        /// one in front.
+        fn activate(controller: u64);
+        fn detach(controller: u64);
+    }
+}

@@ -1,0 +1,23 @@
+[package]
+name = "cydonia-protocol"
+description = "Cydonia's contract: the services a machine answers, and the state and events they carry"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords = ["acp", "agents"]
+
+[lib]
+name = "cydonia_protocol"
+
+[dependencies]
+artifact.workspace = true
+cupola.workspace = true
+cydonia-acp-agents.workspace = true
+cydonia-acp-proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+skills.workspace = true

@@ -4,6 +4,7 @@
 //! `static` slice and mounting one costs nothing at all — see
 //! [`crate::Server::mount`].
 
+use protocol::window::{Image, Page};
 use serde_json::Value;
 use std::path::Path;
 
@@ -62,6 +63,15 @@ pub struct Answer {
     pub turn: Option<Turn>,
 }
 
+impl From<Page> for Answer {
+    fn from(page: Page) -> Self {
+        Self {
+            images: page.images,
+            ..Self::said(page.text)
+        }
+    }
+}
+
 impl Answer {
     pub fn said(text: impl Into<String>) -> Self {
         Self {
@@ -90,12 +100,6 @@ pub struct Turn {
     pub session: String,
     /// Its entry number in its project.
     pub number: u64,
-}
-
-pub struct Image {
-    /// Base64-encoded image bytes.
-    pub data: String,
-    pub mime_type: String,
 }
 
 /// The two ways a call does not work, which are not the same thing to whoever

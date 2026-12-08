@@ -17,27 +17,37 @@
 //! Nothing here reaches for gpui, and that is the rule the crate exists to
 //! hold: a shape a client reads must not carry anything about a window.
 
+#[cfg(feature = "store")]
 pub mod app;
 pub mod archive;
 pub mod article;
+#[cfg(feature = "store")]
 pub mod backup;
 pub mod board;
 pub mod canvas;
 pub mod comment;
 pub mod design;
+#[cfg(feature = "store")]
 pub mod document;
+#[cfg(feature = "store")]
 pub mod entry;
 pub mod error;
+#[cfg(feature = "store")]
 pub mod fs;
 pub mod id;
 pub mod kind;
 pub mod label;
+#[cfg(feature = "store")]
 pub mod project;
 pub mod reference;
+#[cfg(feature = "store")]
 pub mod search;
 pub mod session;
+#[cfg(feature = "store")]
 pub mod space;
 pub mod stamp;
 pub mod table;
+#[cfg(feature = "test-support")]
+pub mod testing;
 pub mod text;
 pub mod web;

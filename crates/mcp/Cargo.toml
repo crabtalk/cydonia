@@ -9,10 +9,16 @@ repository.workspace = true
 homepage.workspace = true
 keywords = ["mcp", "agents", "tools", "cydonia"]
 categories = ["development-tools"]
+autotests = false
+
+[features]
+# Fixtures for tests, in this crate and those built on it.
+test-support = ["artifact/test-support"]
 
 [dependencies]
 anyhow.workspace = true
-artifact.workspace = true
+artifact = { workspace = true, features = ["store"] }
+protocol.workspace = true
 axum.workspace = true
 chrono.workspace = true
 serde.workspace = true
@@ -24,5 +30,10 @@ uuid = { workspace = true, features = ["v4"] }
 
 
 [dev-dependencies]
+mcp = { workspace = true, features = ["test-support"] }
 image.workspace = true
 sha2.workspace = true
+
+[[test]]
+name = "tests"
+path = "tests/main.rs"

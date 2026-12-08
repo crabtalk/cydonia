@@ -1,22 +1,25 @@
 //! Agent tools for project tables.
 
 use crate::{
+    rail,
     tool::{Answer, Arg, Args, Outcome, Tool, Trouble},
     tools::{self, PROJECT},
 };
 use artifact::{
     kind::Kind,
     reference,
-    table::{
-        ColType, Column,
-        rows::Edit,
-        store::{Data, Home},
-    },
+    table::{ColType, Column, Home, rows::Edit},
+};
+use protocol::{
+    table::Sort,
+    tables::{Request, Response},
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 
 const MAX_ROWS: i64 = 1000;
+/// What a table or a page carries for a window, left out of the answers.
+const WINDOW_ONLY: [&str; 2] = ["column_layout", "revision"];
 const TABLE: Arg = Arg {
     name: "table",
     about: "The table: its project reference (#12), SQL key, or display name.",
@@ -212,12 +215,29 @@ fn decode<T: DeserializeOwned>(args: &Args<'_>, arg: Arg) -> Result<T, Trouble> 
         .map_err(|e| Trouble::Invalid(format!("{}: {e}", arg.name)))
 }
 
-fn refused(error: anyhow::Error) -> Trouble {
-    Trouble::Refused(error.to_string())
+/// What the runtime answers `request` with, as `pick` reads it.
+fn ask<T>(
+    request: Request,
+    pick: impl FnOnce(Response) -> Option<Result<T, String>>,
+) -> Result<T, Trouble> {
+    pick(rail::table(request)?)
+        .unwrap_or_else(|| Err("the cydonia runtime answered another call".to_owned()))
+        .map_err(Trouble::Refused)
 }
 
 fn answer(value: impl Serialize) -> Outcome {
-    let value = serde_json::to_value(value).map_err(|e| Trouble::Refused(e.to_string()))?;
+    let mut value = serde_json::to_value(value).map_err(|e| Trouble::Refused(e.to_string()))?;
+    let held = match &mut value {
+        Value::Array(items) => items.iter_mut().collect(),
+        value => vec![value],
+    };
+    for held in held {
+        if let Value::Object(fields) = held {
+            for field in WINDOW_ONLY {
+                fields.remove(field);
+            }
+        }
+    }
     Ok(Answer::said(serde_json::to_string_pretty(&value).unwrap_or_default()).with(value))
 }
 
@@ -239,32 +259,38 @@ fn home(args: &Args<'_>) -> Result<(Home, Option<String>), Trouble> {
     ))
 }
 
-fn existing(args: &Args<'_>) -> Result<(Data, String), Trouble> {
-    let (home, named) = home(args)?;
-    let data = Data::attach(&home)
-        .ok_or_else(|| Trouble::Refused("this project has no table database".into()))?;
-    let named = named.ok_or_else(|| Trouble::Invalid("table is required".into()))?;
-    let key = data.resolve(&named).map_err(refused)?;
-    Ok((data, key))
+/// The project and the table a call names.
+fn named(args: &Args<'_>) -> Result<(Home, String), Trouble> {
+    let (home, table) = home(args)?;
+    let table = table.ok_or_else(|| Trouble::Invalid("table is required".into()))?;
+    Ok((home, table))
 }
 
 fn list(args: Args<'_>) -> Outcome {
     let (home, _) = home(&args)?;
-    match Data::attach(&home) {
-        Some(data) => answer(data.list().map_err(refused)?),
-        None => answer(Vec::<Value>::new()),
-    }
+    answer(ask(
+        Request::list_tables { home },
+        |response| match response {
+            Response::list_tables(tables) => Some(tables),
+            _ => None,
+        },
+    )?)
 }
 
 fn create(args: Args<'_>) -> Outcome {
-    let name = args.text(NAME)?;
+    let name = args.text(NAME)?.to_owned();
     let columns: Vec<Column> = decode(&args, COLUMNS)?;
     let (home, _) = home(&args)?;
-    let mut data = Data::open(&home).map_err(refused)?;
-    answer(
-        data.create(name, args.maybe(KEY), &columns, None)
-            .map_err(refused)?,
-    )
+    let request = Request::create_table {
+        home,
+        name,
+        key: args.maybe(KEY).map(str::to_owned),
+        columns,
+    };
+    answer(ask(request, |response| match response {
+        Response::create_table(table) => Some(table),
+        _ => None,
+    })?)
 }
 
 fn read(args: Args<'_>) -> Outcome {
@@ -283,83 +309,130 @@ fn read(args: Args<'_>) -> Outcome {
             "limit must be 1..1000 and offset must be nonnegative".into(),
         ));
     }
-    let (data, key) = existing(&args)?;
-    answer(
-        data.read(
-            &key,
-            args.maybe(SORT),
-            args.boolean(DESC, false)?,
-            limit,
-            offset,
-        )
-        .map_err(refused)?,
-    )
+    let descending = args.boolean(DESC, false)?;
+    let (home, table) = named(&args)?;
+    let request = Request::page {
+        home,
+        table,
+        sort: args.maybe(SORT).map(|column| Sort {
+            column: column.to_owned(),
+            descending,
+        }),
+        offset,
+        limit,
+    };
+    answer(ask(request, |response| match response {
+        Response::page(page) => Some(page),
+        _ => None,
+    })?)
 }
 
 fn query(args: Args<'_>) -> Outcome {
     let sql = args.text(SQL)?.trim().trim_end_matches(';');
     let (home, _) = home(&args)?;
-    let data = Data::attach(&home)
-        .ok_or_else(|| Trouble::Refused("this project has no table database".into()))?;
-    answer(
-        data.query(&format!("SELECT * FROM ({sql}) LIMIT {MAX_ROWS}"))
-            .map_err(refused)?,
-    )
+    let request = Request::query {
+        home,
+        sql: format!("SELECT * FROM ({sql}) LIMIT {MAX_ROWS}"),
+    };
+    answer(ask(request, |response| match response {
+        Response::query(rows) => Some(rows),
+        _ => None,
+    })?)
 }
 
 fn rename(args: Args<'_>) -> Outcome {
-    let (mut data, key) = existing(&args)?;
-    answer(
-        data.update(&key, Some(args.text(NAME)?), None)
-            .map_err(refused)?,
-    )
+    let (home, table) = named(&args)?;
+    let name = args.text(NAME)?.to_owned();
+    let request = Request::rename_table { home, table, name };
+    answer(ask(request, |response| match response {
+        Response::rename_table(table) => Some(table),
+        _ => None,
+    })?)
 }
 
 fn write_column(args: Args<'_>) -> Outcome {
     let kind: Option<ColType> = args.value(TYPE).map(|_| decode(&args, TYPE)).transpose()?;
-    let (mut data, key) = existing(&args)?;
-    let columns = data
-        .write_column(&key, args.text(COLUMN)?, kind, args.maybe(RENAME))
-        .map_err(refused)?;
-    data.touch(&key).map_err(refused)?;
-    answer(columns)
+    let (home, table) = named(&args)?;
+    let request = Request::write_column {
+        home,
+        table,
+        column: args.text(COLUMN)?.to_owned(),
+        kind,
+        rename: args.maybe(RENAME).map(str::to_owned),
+    };
+    answer(ask(request, |response| match response {
+        Response::write_column(columns) => Some(columns),
+        _ => None,
+    })?)
 }
 
 fn insert(args: Args<'_>) -> Outcome {
     let rows: Vec<Map<String, Value>> = decode(&args, ROWS)?;
-    let (mut data, key) = existing(&args)?;
-    let ids = data.insert(&key, &rows).map_err(refused)?;
-    data.touch(&key).map_err(refused)?;
+    let (home, table) = named(&args)?;
+    let ids = ask(
+        Request::insert_rows { home, table, rows },
+        |response| match response {
+            Response::insert_rows(ids) => Some(ids),
+            _ => None,
+        },
+    )?;
     answer(json!({"rowids":ids}))
 }
 
 fn write_cells(args: Args<'_>) -> Outcome {
     let edits: Vec<Edit> = decode(&args, EDITS)?;
-    let (mut data, key) = existing(&args)?;
-    data.write_cells(&key, &edits).map_err(refused)?;
-    data.touch(&key).map_err(refused)?;
-    answer(json!({"updated": edits.len()}))
+    let updated = edits.len();
+    let (home, table) = named(&args)?;
+    let request = Request::write_cells {
+        home,
+        table,
+        edits,
+        revision: None,
+    };
+    ask(request, |response| match response {
+        Response::write_cells(done) => Some(done),
+        _ => None,
+    })?;
+    answer(json!({"updated": updated}))
 }
 
 fn delete_rows(args: Args<'_>) -> Outcome {
-    let ids: Vec<i64> = decode(&args, ROWIDS)?;
-    let (mut data, key) = existing(&args)?;
-    data.delete_rows(&key, &ids).map_err(refused)?;
-    data.touch(&key).map_err(refused)?;
-    answer(json!({"deleted":ids.len()}))
+    let rowids: Vec<i64> = decode(&args, ROWIDS)?;
+    let deleted = rowids.len();
+    let (home, table) = named(&args)?;
+    let request = Request::delete_rows {
+        home,
+        table,
+        rowids,
+    };
+    ask(request, |response| match response {
+        Response::delete_rows(done) => Some(done),
+        _ => None,
+    })?;
+    answer(json!({"deleted":deleted}))
 }
 
 fn delete_column(args: Args<'_>) -> Outcome {
-    let (mut data, key) = existing(&args)?;
-    let columns = data
-        .drop_column(&key, args.text(COLUMN)?)
-        .map_err(refused)?;
-    data.touch(&key).map_err(refused)?;
-    answer(columns)
+    let (home, table) = named(&args)?;
+    let request = Request::delete_column {
+        home,
+        table,
+        column: args.text(COLUMN)?.to_owned(),
+    };
+    answer(ask(request, |response| match response {
+        Response::delete_column(columns) => Some(columns),
+        _ => None,
+    })?)
 }
 
 fn remove(args: Args<'_>) -> Outcome {
-    let (mut data, key) = existing(&args)?;
-    data.remove(&key).map_err(refused)?;
+    let (home, table) = named(&args)?;
+    let key = ask(
+        Request::remove_table { home, table },
+        |response| match response {
+            Response::remove_table(key) => Some(key),
+            _ => None,
+        },
+    )?;
     answer(json!({"deleted":key}))
 }

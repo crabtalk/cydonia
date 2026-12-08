@@ -1,8 +1,9 @@
 use crate::{Harness, Switch};
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 /// Whose a skill is: every project's on this machine, or one project's.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Scope {
     Personal,
     /// The project's directory, which the root is in or above.
@@ -10,7 +11,7 @@ pub enum Scope {
 }
 
 /// One skill an agent reads, as a scan found it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Skill {
     pub harness: Harness,
     /// The frontmatter's `name`, else the directory's.

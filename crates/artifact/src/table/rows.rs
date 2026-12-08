@@ -5,14 +5,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// A `SELECT`'s answer: the column names once, then the rows.
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Rows {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<Value>>,
 }
 
 /// A snapshot token is valid only for the Data connection that issued it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Revision {
     pub(crate) connection: u64,
     pub(crate) changes: u64,
@@ -21,9 +21,8 @@ pub struct Revision {
 }
 
 /// One window of a table, with everything a grid needs to draw it.
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Page {
-    #[serde(skip)]
     pub revision: Revision,
     pub key: String,
     pub name: String,
@@ -36,7 +35,7 @@ pub struct Page {
     pub rows: Vec<Row>,
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Row {
     pub rowid: i64,
     /// In `columns` order.
@@ -45,7 +44,7 @@ pub struct Row {
 
 /// One cell to write. A pasted block and a single edit are the same thing at
 /// different lengths, so there is one shape for both.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Edit {
     pub rowid: i64,
     pub column: String,

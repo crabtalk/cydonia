@@ -2,13 +2,12 @@
 //!
 //! No index: a search walks the text it is handed. [`run`] searches what a
 //! caller already holds in memory; `disk` reads a project off its
-//! `.cydonia/`, open in the app or not.
+//! `.cydonia/`.
 //!
 //! Matches stream over a channel as they are found, in no particular order,
 //! and a search stops early once the receiver is dropped.
 
 use crate::{
-    article::Article,
     board::Board,
     canvas::Canvas,
     design::Design,
@@ -17,7 +16,7 @@ use crate::{
     session::{chat::ChatItem, record::Record},
 };
 use regex::bytes::{Regex, RegexBuilder};
-use std::{ops::Range, sync::mpsc::Sender};
+use std::{collections::HashSet, ops::Range, sync::mpsc::Sender};
 
 /// What a search looks for: a literal or a regular expression,
 /// case-insensitive either way.
@@ -122,9 +121,10 @@ pub trait Searchable {
     fn blocks(&self, each: &mut dyn FnMut(Block, &str));
 }
 
-/// An article with its markdown, which [`Article`] does not carry.
+/// An article's title and markdown.
 pub struct Document<'a> {
-    pub article: &'a Article,
+    pub id: &'a str,
+    pub title: &'a str,
     pub markdown: &'a str,
 }
 
@@ -132,12 +132,12 @@ impl Searchable for Document<'_> {
     fn item(&self) -> Item {
         Item {
             kind: Kind::Article,
-            id: self.article.id.clone(),
+            id: self.id.to_owned(),
         }
     }
 
     fn blocks(&self, each: &mut dyn FnMut(Block, &str)) {
-        each(Block::Title, &self.article.title);
+        each(Block::Title, self.title);
         for (ix, line) in self.markdown.lines().enumerate() {
             each(Block::Line(ix), line);
         }
@@ -261,9 +261,15 @@ pub fn run(sources: &[&(dyn Searchable + Sync)], query: &Query, found: &Sender<M
 
 /// Search a project off its `.cydonia/`.
 ///
-/// Only items of the given kinds are read. Reads only: nothing a read of the
-/// project would write back is written.
-pub fn disk(project: &fs::Project, kinds: &[Kind], query: &Query, found: &Sender<Match>) {
+/// Only items of the given kinds are read, and none in `held`. Reads only:
+/// nothing a read of the project would write back is written.
+pub fn disk(
+    project: &fs::Project,
+    kinds: &[Kind],
+    held: &HashSet<Item>,
+    query: &Query,
+    found: &Sender<Match>,
+) {
     // Sessions are JSON, so the query is looked for as JSON writes it.
     let escaped = serde_json::to_string(query.text()).unwrap_or_default();
     let in_json = literal(&escaped[1..escaped.len() - 1]);
@@ -300,7 +306,13 @@ pub fn disk(project: &fs::Project, kinds: &[Kind], query: &Query, found: &Sender
                 .map(|(id, path)| (Kind::Design, id, path)),
         );
     }
-    files.retain(|(kind, ..)| kinds.contains(kind));
+    files.retain(|(kind, id, _)| {
+        kinds.contains(kind)
+            && !held.contains(&Item {
+                kind: *kind,
+                id: id.clone(),
+            })
+    });
     parallel(&files, |(kind, id, path)| {
         if *kind == Kind::Board {
             // A directory of files; parsed whole.
@@ -340,7 +352,8 @@ pub fn disk(project: &fs::Project, kinds: &[Kind], query: &Query, found: &Sender
                 }
                 one(
                     &Document {
-                        article: &article,
+                        id: &article.id,
+                        title: &article.title,
                         markdown: &markdown,
                     },
                     query,

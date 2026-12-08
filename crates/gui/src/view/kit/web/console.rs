@@ -2,7 +2,7 @@
 use browser::ConsoleLevel;
 use browser::ConsoleMessage;
 #[cfg(not(target_os = "linux"))]
-use mcp::rail::Level;
+use protocol::window::Level;
 use std::collections::VecDeque;
 #[cfg(not(target_os = "linux"))]
 use std::fmt::Write as _;

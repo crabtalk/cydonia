@@ -3,15 +3,7 @@
 //! written until Save.
 
 use crate::{
-    model::{
-        identity::{
-            Avatar, Identity,
-            launch::{Creation, Interactive},
-        },
-        session_preferences::{self, Choices, OfferCache},
-        settings,
-        workspace::Workspace,
-    },
+    model::{host::Host, workspace::Workspace},
     view::{
         kit::{
             dialog::{answers, dialog},
@@ -40,6 +32,17 @@ use bezel::{
     },
 };
 use cydonia_acp::proto::SessionConfigOptionValue;
+use protocol::{
+    agent::{Agent, Interactive},
+    choices::Choices,
+};
+use runtime::{
+    identity::{
+        Avatar, Identity,
+        launch::{Creation, Launch as _},
+    },
+    preferences as session_preferences,
+};
 use std::path::PathBuf;
 
 /// Claimed on the name field, so `enter` saves.
@@ -70,7 +73,7 @@ pub(crate) struct AgentModal {
     workspaces: Vec<PathBuf>,
     workspace: Entity<Combobox>,
     /// The installed programs, index for index with `program`'s rows.
-    programs: Vec<settings::Agent>,
+    programs: Vec<Agent>,
     program: Entity<Combobox>,
     creation: Entity<Combobox>,
     terminal_command: Entity<TextField>,
@@ -99,9 +102,7 @@ impl Cydonia {
         if !self.workspace.read(cx).settings.features.sessions {
             return;
         }
-        if !self.commit(cx) {
-            return;
-        }
+        self.commit(cx);
         self.close_menu(cx);
         let workspace = self.workspace.clone();
         let root = cx.entity().downgrade();
@@ -286,7 +287,12 @@ impl AgentModal {
             cx.notify();
             return;
         };
-        let offers = OfferCache::get(cx, &self.draft.workspace, agent).with(&self.draft.choices);
+        let offers = cx
+            .global::<Host>()
+            .runtime
+            .offers
+            .get(&self.draft.workspace, agent)
+            .with(&self.draft.choices);
         let mut events = Vec::new();
         self.switches = Switch::of(&offers)
             .into_iter()

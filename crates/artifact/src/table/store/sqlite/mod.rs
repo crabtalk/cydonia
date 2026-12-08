@@ -5,7 +5,7 @@ use crate::{
     kind::Kind,
     project::fs,
     reference, stamp,
-    table::{self, ColType, Column, Table, store::Home},
+    table::{self, ColType, Column, Home, Table},
 };
 use anyhow::{Result, anyhow, bail};
 use rusqlite::{Connection, OpenFlags, Row as SqlRow, types::ValueRef};

@@ -5,33 +5,29 @@
 //! in it is spawned with as its `cwd`, and what [`crate::model::state`]
 //! persists.
 
-use crate::{
-    data::{Data, Home, Table as TableRecord},
-    model::{
-        article::{self, Article},
-        canvas::Canvas,
-        session::ChatSession,
-        table::Table,
-        watch::Watch,
-        workspace::{Entry, Showing, Workspace},
-    },
+use crate::model::{
+    article::Article,
+    canvas::Canvas,
+    host::Host,
+    session::ChatSession,
+    table::Table,
+    workspace::{Entry, Showing, Workspace},
 };
 use artifact::{
     board::Board,
     canvas::Canvas as CanvasRecord,
     design::Design,
     kind::Kind,
-    project::{Project as _, fs::Touched},
+    project::fs::Touched,
+    table::{Home, Table as TableRecord},
     text,
 };
 use bezel::gpui::{App, AppContext as _, Context, Entity};
-use std::{
-    cell::RefCell,
-    cmp::Reverse,
-    collections::{BTreeSet, HashMap},
-    path::{Path, PathBuf},
-    rc::Rc,
+use protocol::{
+    articles::Handler as _, boards::Handler as _, canvases::Handler as _, designs::Handler as _,
+    sessions::Handler as _, tables::Handler as _,
 };
+use std::{collections::HashMap, path::PathBuf};
 
 mod id;
 pub use id::{ProjectId, ProjectIds};
@@ -80,11 +76,24 @@ pub struct HeldSession {
 }
 
 impl HeldSession {
-    pub fn new(chat: ChatSession, cx: &mut App) -> Self {
-        Self {
-            id: chat.id,
-            chat: cx.new(|_| chat),
-        }
+    /// Hold session `id`, as the window shows it.
+    pub fn show(id: u64, cx: &mut App) -> Option<Self> {
+        let chat = crate::model::host::Host::show(cx, id)?;
+        Some(Self { id, chat })
+    }
+
+    /// Hold a filed session, idle — see [`runtime::Runtime::restore`].
+    pub fn restore(
+        cwd: PathBuf,
+        entry: protocol::agent::Agent,
+        stored: Result<artifact::session::record::Record, artifact::session::summary::Summary>,
+        identity: Option<(String, protocol::choices::Choices)>,
+        cx: &mut App,
+    ) -> Option<Self> {
+        let id = crate::model::host::Host::run(cx, |runtime| {
+            runtime.restore(cwd, entry, stored, identity)
+        });
+        Self::show(id, cx)
     }
 }
 
@@ -109,10 +118,10 @@ pub struct HeldCanvas {
 }
 
 impl HeldCanvas {
-    pub fn new(record: CanvasRecord, store: artifact::project::fs::Project, cx: &mut App) -> Self {
+    pub fn new(record: CanvasRecord, project: PathBuf, cx: &mut App) -> Self {
         Self {
             id: record.id.clone(),
-            canvas: cx.new(|cx| Canvas::new(record, store, cx)),
+            canvas: cx.new(|cx| Canvas::new(record, project, cx)),
         }
     }
 }
@@ -124,68 +133,29 @@ pub struct HeldTable {
 }
 
 impl HeldTable {
-    pub fn new(record: TableRecord, data: Rc<RefCell<Data>>, cx: &mut App) -> Self {
+    pub fn new(record: TableRecord, project: PathBuf, cx: &mut App) -> Self {
         Self {
             key: record.key.clone(),
-            table: cx.new(|_| Table::new(record, data)),
+            table: cx.new(|_| Table::new(record, project)),
         }
     }
 }
 
-/// Which kinds a run of watched paths names, each read again whole except
-/// boards, which are read by id where the paths name them.
-struct Reread {
-    articles: bool,
-    canvases: bool,
-    designs: bool,
-    data: bool,
-    /// `Some(None)` reads every board.
-    boards: Option<Option<BTreeSet<String>>>,
-}
-
-impl Reread {
-    fn of(paths: Option<&[PathBuf]>) -> Self {
-        let mut reread = Self {
-            articles: false,
-            canvases: false,
-            designs: false,
-            data: false,
-            boards: None,
-        };
-        let everything = Self {
-            articles: true,
-            canvases: true,
-            designs: true,
-            data: true,
-            boards: Some(None),
-        };
-        let Some(paths) = paths else {
-            return everything;
-        };
-        for path in paths {
-            match Touched::of(path) {
-                Touched::Articles => reread.articles = true,
-                Touched::Canvases => reread.canvases = true,
-                Touched::Designs => reread.designs = true,
-                Touched::Data => reread.data = true,
-                Touched::Boards => reread.boards = Some(None),
-                Touched::Board(id) => match &mut reread.boards {
-                    Some(Some(ids)) => {
-                        ids.insert(id);
-                    }
-                    Some(None) => {}
-                    None => reread.boards = Some(Some(BTreeSet::from([id]))),
-                },
-                Touched::Everything => return everything,
-            }
-        }
-        reread
-    }
+/// Whether a run of changed paths names the tables, which the window reads
+/// itself.
+fn tables_touched(paths: &[PathBuf]) -> bool {
+    paths
+        .iter()
+        .any(|path| matches!(Touched::of(path), Touched::Data | Touched::Everything))
 }
 
 pub struct Project {
     pub id: ProjectId,
     pub path: PathBuf,
+    /// What the sidebar and the tabs call it — [`protocol::project::Project`].
+    pub name: String,
+    /// The runtime's store for it — [`runtime::Runtime::store`].
+    pub store: artifact::project::fs::Project,
     pub sessions: Vec<HeldSession>,
     pub active: Option<u64>,
     pub boards: Vec<HeldBoard>,
@@ -198,7 +168,6 @@ pub struct Project {
     pub design: Option<usize>,
     /// Which article the article pane shows.
     pub article: Option<usize>,
-    pub data: Option<Rc<RefCell<Data>>>,
     pub tables: Vec<HeldTable>,
     pub table: Option<usize>,
     /// Whether the sidebar shows what is under this project's heading.
@@ -206,37 +175,28 @@ pub struct Project {
     /// The one label the sidebar lists this project's entries by, or every
     /// entry. Runtime only: a relaunch lists them all.
     pub label: Option<String>,
-    /// The watch on this project's `.cydonia/`, once it is up. Held here so
-    /// closing the project drops it, which is what takes the watch down.
-    pub watch: Option<Watch>,
 }
 
 impl Project {
-    pub fn new(id: ProjectId, path: PathBuf, cx: &mut App) -> Self {
-        let store = artifact::project::fs::Project::new(&path);
+    /// The window's hold on `project`, which the runtime opened with `store`.
+    pub fn new(
+        id: ProjectId,
+        project: protocol::project::Project,
+        store: artifact::project::fs::Project,
+        cx: &mut App,
+    ) -> Self {
+        let protocol::project::Project { path, name } = project;
         let mut this = Self {
             id,
-            boards: store
-                .boards()
-                .into_iter()
-                .map(|board| HeldBoard::new(board, cx))
-                .collect(),
-            articles: article::list(&path),
-            canvases: store
-                .canvases()
-                .into_iter()
-                .map(|record| HeldCanvas::new(record, store.clone(), cx))
-                .collect(),
+            boards: Vec::new(),
+            articles: Vec::new(),
+            canvases: Vec::new(),
             canvas: None,
-            designs: store
-                .designs()
-                .into_iter()
-                .map(|record| HeldDesign::new(record, cx))
-                .collect(),
+            designs: Vec::new(),
             design: None,
-            data: Data::attach(&Home::Project(path.clone()))
-                .map(|data| Rc::new(RefCell::new(data))),
             path,
+            name,
+            store,
             sessions: Vec::new(),
             active: None,
             board: None,
@@ -245,7 +205,6 @@ impl Project {
             table: None,
             expanded: true,
             label: None,
-            watch: None,
         };
         this.reload_tables(cx);
         this
@@ -264,239 +223,52 @@ impl Project {
         Some(self.boards.get(ix)?.board.read(cx))
     }
 
-    /// Re-read what `paths` name — see [`Touched`] — and merge it into what
-    /// is held. `None` re-reads everything. Answers whether a board or the
-    /// list of tables moved.
-    pub fn reload(
-        &mut self,
-        paths: Option<&[PathBuf]>,
-        shown: &[Entry],
-        cx: &mut Context<Workspace>,
-    ) -> bool {
-        let reread = Reread::of(paths);
-        // The store can appear long after the project was opened, and an agent
-        // making one is exactly the case this watch is here for.
-        if reread.data && self.data.is_none() {
-            self.data = Data::attach(&Home::Project(self.path.clone()))
-                .map(|data| Rc::new(RefCell::new(data)));
-        }
-        if reread.articles {
-            self.reload_articles(cx);
-        }
-        if reread.canvases {
-            self.reload_canvases(cx);
-        }
-        if reread.designs {
-            self.reload_designs(paths, shown, cx);
-        }
-        let boards = match reread.boards {
-            Some(None) => self.reload_boards(cx),
-            Some(Some(ids)) => self.reload_named_boards(&ids, cx),
-            None => false,
-        };
+    /// Re-read everything off disk and merge it into what is held; articles,
+    /// boards, canvases and designs are read again by the runtime, and arrive
+    /// as its events, the artboards' revisions read for the designs in
+    /// `shown`.
+    /// Answers whether the list of tables moved.
+    pub fn reload(&mut self, shown: &[Entry], cx: &mut Context<Workspace>) -> bool {
+        let path = self.path.clone();
+        let shown = shown
+            .iter()
+            .filter(|entry| entry.project == self.id)
+            .map(|entry| entry.id.clone())
+            .collect();
+        Host::run(cx, |runtime| {
+            runtime.articles().reload(path.clone());
+            runtime.canvases().reload(path.clone());
+            runtime.designs().reload(path.clone(), None, shown);
+            runtime.boards().reload(path, None);
+        });
         let before = self.shape();
-        if reread.data {
+        self.reload_tables(cx);
+        before != self.shape()
+    }
+
+    /// Re-read the tables where `paths` name them — see [`Touched`] — as the
+    /// runtime's [`protocol::project::Event::Changed`] lists them. Answers
+    /// whether the list of tables moved.
+    pub fn changed(&mut self, paths: &[PathBuf], cx: &mut Context<Workspace>) -> bool {
+        let before = self.shape();
+        if tables_touched(paths) {
             self.reload_tables(cx);
         }
-        boards || before != self.shape()
+        before != self.shape()
     }
 
     fn shape(&self) -> Vec<String> {
         self.tables.iter().map(|table| table.key.clone()).collect()
     }
 
-    /// Re-list the articles and merge the re-read into what is open.
-    ///
-    /// Held by path across the merge, not by index, and for the reason
-    /// [`Self::reload_tables`] holds by key: the list is ordered by when each
-    /// was last written, so one article changing can move every other one.
-    fn reload_articles(&mut self, cx: &mut Context<Workspace>) {
-        let open = self.open_article().map(Path::to_path_buf);
-        let mut held: HashMap<PathBuf, Article> = self
-            .articles
-            .drain(..)
-            .map(|article| (article.path.clone(), article))
-            .collect();
-        self.articles = article::list(&self.path)
-            .into_iter()
-            .map(|fresh| match held.remove(&fresh.path) {
-                // Already on screen — the document under it and its undo
-                // history stay where they are.
-                Some(mut article) => {
-                    article.adopt(&fresh, cx);
-                    article
-                }
-                None => fresh,
-            })
-            .collect();
-        self.article = open.and_then(|path| self.articles.iter().position(|at| at.path == path));
-    }
-
-    /// The file the article pane is showing, if it is showing one.
-    fn open_article(&self) -> Option<&Path> {
-        let article = self.articles.get(self.article?)?;
-        Some(&article.path)
-    }
-
-    /// The same, for boards. Nothing here is a live surface, so the merge is
-    /// only about not disturbing a board the re-read did not change — see
-    /// [`Board::adopt`], whose answer is carried out of here.
-    fn reload_boards(&mut self, cx: &mut App) -> bool {
-        let open = self
-            .board
-            .and_then(|ix| self.boards.get(ix))
-            .map(|held| held.id.clone());
-        let mut held: HashMap<String, HeldBoard> = self
-            .boards
-            .drain(..)
-            .map(|held| (held.id.clone(), held))
-            .collect();
-        let mut moved = false;
-        let fresh = self.store().boards();
-        self.boards = fresh
-            .into_iter()
-            .map(|fresh| match held.remove(&fresh.id) {
-                // The entity stays, so every view drawing the board keeps
-                // drawing it: what changes is what it holds.
-                Some(kept) => {
-                    kept.board.update(cx, |board, cx| {
-                        if board.adopt(fresh) {
-                            moved = true;
-                            cx.notify();
-                        }
-                    });
-                    kept
-                }
-                None => HeldBoard::new(fresh, cx),
-            })
-            .collect();
-        self.board = open.and_then(|id| self.boards.iter().position(|at| at.id == id));
-        moved
-    }
-
-    /// [`Self::reload_boards`] for the boards `ids` alone, read one at a
-    /// time. A board that needs its key or ids minted is minted by the whole
-    /// read, which this falls back to.
-    fn reload_named_boards(&mut self, ids: &BTreeSet<String>, cx: &mut App) -> bool {
-        let store = self.store();
-        let fresh: Vec<(&String, Option<Board>)> =
-            ids.iter().map(|id| (id, store.board(id))).collect();
-        let unsettled = fresh.iter().any(|(_, board)| {
-            board
-                .as_ref()
-                .is_some_and(|board| board.key.is_empty() || board.clone().mint_ids())
-        });
-        if unsettled {
-            return self.reload_boards(cx);
-        }
-        let open = self
-            .board
-            .and_then(|ix| self.boards.get(ix))
-            .map(|held| held.id.clone());
-        let mut moved = false;
-        for (id, board) in fresh {
-            let held = self.boards.iter().position(|held| &held.id == id);
-            match (held, board) {
-                (Some(ix), Some(fresh)) => self.boards[ix].board.update(cx, |board, cx| {
-                    if board.adopt(fresh) {
-                        moved = true;
-                        cx.notify();
-                    }
-                }),
-                (Some(ix), None) => {
-                    self.boards.remove(ix);
-                }
-                (None, Some(fresh)) => self.boards.push(HeldBoard::new(fresh, cx)),
-                (None, None) => {}
-            }
-        }
-        self.boards
-            .sort_by_key(|held| Reverse(held.board.read(cx).touched));
-        self.board = open.and_then(|id| self.boards.iter().position(|at| at.id == id));
-        moved
-    }
-
-    fn reload_canvases(&mut self, cx: &mut App) {
-        let open = self
-            .canvas
-            .and_then(|ix| self.canvases.get(ix))
-            .map(|held| held.id.clone());
-        let mut held: HashMap<String, HeldCanvas> = self
-            .canvases
-            .drain(..)
-            .map(|held| (held.id.clone(), held))
-            .collect();
-        let store = self.store();
-        self.canvases = store
-            .canvases()
-            .into_iter()
-            .map(|record| match held.remove(&record.id) {
-                Some(kept) => {
-                    kept.canvas
-                        .update(cx, |canvas, cx| canvas.adopt(record, cx));
-                    kept
-                }
-                None => HeldCanvas::new(record, store.clone(), cx),
-            })
-            .collect();
-        self.canvas = open.and_then(|id| self.canvas_ix(&id));
-    }
-
-    fn reload_designs(&mut self, paths: Option<&[PathBuf]>, shown: &[Entry], cx: &mut App) {
-        let open = self
-            .design
-            .and_then(|ix| self.designs.get(ix))
-            .map(|held| held.id.clone());
-        let mut held: HashMap<String, HeldDesign> = self
-            .designs
-            .drain(..)
-            .map(|held| (held.id.clone(), held))
-            .collect();
-        let store = self.store();
-        self.designs = store
-            .designs()
-            .into_iter()
-            .map(|mut record| match held.remove(&record.id) {
-                Some(kept) => {
-                    let dir = Path::new(artifact::design::DIR).join(&record.id);
-                    let touched = paths.is_none_or(|paths| {
-                        paths
-                            .iter()
-                            .any(|path| path.starts_with(&dir) || dir.starts_with(path))
-                    });
-                    let previous = kept.design.read(cx);
-                    if touched || previous.version != record.version {
-                        if shown
-                            .iter()
-                            .any(|entry| entry.project == self.id && entry.id == record.id)
-                        {
-                            store.load_design_revisions(&mut record);
-                        }
-                        kept.design.update(cx, |held, cx| {
-                            if *held != record {
-                                *held = record;
-                                cx.notify();
-                            }
-                        });
-                    }
-                    kept
-                }
-                None => HeldDesign::new(record, cx),
-            })
-            .collect();
-        self.design = open.and_then(|id| self.design_ix(&id));
-    }
-
     pub fn reload_tables(&mut self, cx: &mut App) {
-        let Some(data) = self.data.clone() else {
-            return;
-        };
-        let records = match data.borrow().list() {
+        let path = self.path.clone();
+        let records = match Host::run(cx, |runtime| runtime.list_tables(Home::Project(path))) {
             Ok(records) => records,
             Err(error) => {
                 for held in &self.tables {
                     held.table.update(cx, |table, cx| {
-                        table.error = Some(error.to_string());
+                        table.error = Some(error.clone());
                         cx.notify();
                     });
                 }
@@ -519,7 +291,7 @@ impl Project {
                     held.table.update(cx, |table, cx| table.adopt(record, cx));
                     held
                 }
-                None => HeldTable::new(record, data.clone(), cx),
+                None => HeldTable::new(record, self.path.clone(), cx),
             })
             .collect();
         self.table = open.and_then(|key| self.table_ix(&key));
@@ -529,20 +301,6 @@ impl Project {
         if let Some(held) = self.tables.get(ix) {
             held.table.update(cx, |table, cx| table.load(cx));
         }
-    }
-
-    /// Where this project's work is kept — see [`artifact::project::fs::Project`].
-    pub fn store(&self) -> artifact::project::fs::Project {
-        artifact::project::fs::Project::new(&self.path)
-    }
-
-    /// The tab's label: the directory's own name, or the whole path when it
-    /// has none (`/`).
-    pub fn name(&self) -> String {
-        self.path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| self.path.display().to_string())
     }
 
     pub fn session<'a>(&self, id: u64, cx: &'a App) -> Option<&'a ChatSession> {
@@ -736,7 +494,7 @@ impl Project {
                         .unwrap_or_default(),
                 }
             }
-            Kind::Article => self.articles[ix].preview().to_owned(),
+            Kind::Article => self.articles[ix].preview(cx).to_owned(),
             Kind::Table => String::new(),
             Kind::Design => self.designs[ix]
                 .design
@@ -814,7 +572,3 @@ mod archive_tests;
 #[cfg(test)]
 #[path = "../../../tests/unit/tables.rs"]
 mod table_tests;
-
-#[cfg(test)]
-#[path = "../../../tests/unit/design_reload.rs"]
-mod design_reload_tests;

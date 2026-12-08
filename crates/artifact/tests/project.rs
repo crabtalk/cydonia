@@ -1,12 +1,10 @@
 //! Articles and numbers through the backend trait, over the filesystem backend.
 
-mod common;
-
-use common::Scratch;
 use cydonia_artifact::{
     article::properties::{CommentDisplay, Properties},
     kind::Kind,
     project::Project as _,
+    testing::Scratch,
 };
 use std::fs;
 

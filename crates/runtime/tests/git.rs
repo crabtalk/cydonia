@@ -1,0 +1,269 @@
+//! Git's status and patches as the runtime reads them, in temporary
+//! repositories.
+
+use cydonia_runtime::{git, testing::Repo};
+use protocol::file::Area;
+use std::{path::Path, process::Command};
+
+#[test]
+fn partially_staged_file_keeps_both_versions() {
+    let repo = Repo::new();
+    repo.write("file", "original\n");
+    repo.commit();
+    repo.write("file", "staged\n");
+    repo.git(&["add", "file"]);
+    repo.write("file", "working\n");
+    let files = repo.files();
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0].area, Area::Staged);
+    assert_eq!(files[1].area, Area::Unstaged);
+    assert!(
+        repo.diff(&files[0], false)
+            .patch
+            .contains("-original\n+staged")
+    );
+    assert!(
+        repo.diff(&files[1], false)
+            .patch
+            .contains("-staged\n+working")
+    );
+}
+
+#[test]
+fn unborn_repo_supports_staged_and_untracked_files() {
+    let repo = Repo::new();
+    repo.write("staged", "first\n");
+    repo.git(&["add", "staged"]);
+    repo.write("untracked", "no newline");
+    let files = repo.files();
+    assert_eq!(files.len(), 2);
+    assert!(repo.diff(&files[0], false).patch.contains("+first"));
+    assert_eq!(files[1].area, Area::Untracked);
+    assert!(
+        repo.diff(&files[1], false)
+            .patch
+            .contains("+no newline\n\\ No newline at end of file")
+    );
+}
+
+#[test]
+fn renames_preserve_both_paths_and_deletions_render() {
+    let repo = Repo::new();
+    repo.write("old name", "unchanged\n");
+    repo.write("deleted", "gone\n");
+    repo.commit();
+    repo.git(&["mv", "old name", "new name"]);
+    std::fs::remove_file(repo.path().join("deleted")).unwrap();
+    let files = repo.files();
+    let renamed = files.iter().find(|file| file.status == 'R').unwrap();
+    assert_eq!(renamed.original.as_deref(), Some(Path::new("old name")));
+    assert_eq!(renamed.path, Path::new("new name"));
+    assert!(
+        repo.diff(renamed, false)
+            .patch
+            .contains("rename to new name")
+    );
+    let deleted = files.iter().find(|file| file.status == 'D').unwrap();
+    assert!(repo.diff(deleted, false).patch.contains("-gone"));
+}
+
+#[test]
+fn paths_are_literal_and_nested_sessions_resolve_the_root() {
+    let repo = Repo::new();
+    repo.write("*.txt", "literal\n");
+    repo.write("other.txt", "other\n");
+    repo.commit();
+    repo.write("*.txt", "only this\n");
+    repo.write("other.txt", "not this\n");
+    std::fs::create_dir(repo.path().join("nested")).unwrap();
+    let status = git::status(&repo.path().join("nested")).unwrap().unwrap();
+    assert_eq!(
+        status.root.canonicalize().unwrap(),
+        repo.path().canonicalize().unwrap()
+    );
+    let file = status
+        .files
+        .iter()
+        .find(|file| file.path == Path::new("*.txt"))
+        .unwrap();
+    let patch = repo.diff(file, false).patch;
+    assert!(patch.contains("+only this"));
+    assert!(!patch.contains("not this"));
+}
+
+#[test]
+fn non_repository_clean_ignored_and_binary_states() {
+    let repo = Repo::new();
+    repo.write(".gitignore", "ignored\n");
+    repo.commit();
+    repo.write("ignored", "hidden");
+    assert!(repo.files().is_empty());
+    repo.write("binary", [0, 1, 2]);
+    assert!(
+        repo.diff(&repo.files()[0], false)
+            .patch
+            .contains("Binary files")
+    );
+    repo.commit();
+    repo.write("binary", [0, 3, 4]);
+    assert!(
+        repo.diff(&repo.files()[0], false)
+            .patch
+            .contains("Binary files")
+    );
+    let plain = repo.path().join("plain");
+    std::fs::create_dir(&plain).unwrap();
+    std::fs::remove_dir_all(repo.path().join(".git")).unwrap();
+    assert!(git::status(&plain).unwrap().is_none());
+}
+
+#[test]
+fn linked_worktree_is_its_own_repository() {
+    let repo = Repo::new();
+    repo.write("file", "base\n");
+    repo.commit();
+    let worktree = repo.path().join("linked");
+    repo.git(&[
+        "worktree",
+        "add",
+        "-b",
+        "linked",
+        worktree.to_str().unwrap(),
+    ]);
+    std::fs::write(worktree.join("file"), "linked change\n").unwrap();
+    let status = git::status(&worktree).unwrap().unwrap();
+    assert_eq!(
+        status.root.canonicalize().unwrap(),
+        worktree.canonicalize().unwrap()
+    );
+    assert!(
+        git::diff(&status.root, &status.files[0], false)
+            .unwrap()
+            .patch
+            .contains("+linked change")
+    );
+}
+
+#[test]
+fn previews_are_bounded() {
+    let repo = Repo::new();
+    repo.write("large", "base\n");
+    repo.commit();
+    repo.write("large", "changed line\n".repeat(100_000));
+    let patch = repo.diff(&repo.files()[0], false).patch;
+    assert!(patch.contains("Preview truncated"));
+    assert!(patch.len() < 1_050_000);
+}
+
+#[cfg(unix)]
+#[test]
+fn unusual_paths_and_symlinks_are_not_followed() {
+    use std::{
+        ffi::OsString,
+        os::unix::{ffi::OsStringExt, fs::symlink},
+    };
+    let repo = Repo::new();
+    let name = OsString::from_vec(b"line\nwith-tab\t".to_vec());
+    std::fs::write(repo.path().join(&name), "odd\n").unwrap();
+    symlink("missing-target", repo.path().join("link")).unwrap();
+    let files = repo.files();
+    assert_eq!(files.len(), 2);
+    assert!(files.iter().any(|file| file.path.as_os_str() == name));
+    let link = files
+        .iter()
+        .find(|file| file.path == Path::new("link"))
+        .unwrap();
+    assert!(repo.diff(link, false).patch.contains("+missing-target"));
+}
+
+#[test]
+fn merge_conflicts_appear_once_as_unmerged() {
+    let repo = Repo::new();
+    repo.write("file", "base\n");
+    repo.commit();
+    repo.git(&["checkout", "-b", "side"]);
+    repo.write("file", "side\n");
+    repo.commit();
+    repo.git(&["checkout", "main"]);
+    repo.write("file", "main\n");
+    repo.commit();
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo.path())
+        .args(["-c", "core.hooksPath=/dev/null", "merge", "side"])
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let index = std::fs::read(repo.path().join(".git/index")).unwrap();
+    let files = repo.files();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].status, 'U');
+    assert_eq!(files[0].area, Area::Unstaged);
+    assert!(repo.diff(&files[0], false).patch.contains("<<<<<<< HEAD"));
+    assert_eq!(
+        std::fs::read(repo.path().join(".git/index")).unwrap(),
+        index
+    );
+}
+
+#[test]
+fn untracked_patch_is_applicable_and_empty_files_have_metadata() {
+    use std::io::Write as _;
+    let repo = Repo::new();
+    repo.write("new file", "new text\n");
+    let patch = repo.diff(&repo.files()[0], false).patch;
+    std::fs::remove_file(repo.path().join("new file")).unwrap();
+    let mut apply = Command::new("git")
+        .arg("-C")
+        .arg(repo.path())
+        .args(["apply", "--check", "-"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    apply
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(patch.as_bytes())
+        .unwrap();
+    assert!(apply.wait().unwrap().success());
+    repo.write("empty", "");
+    let patch = repo.diff(&repo.files()[0], false).patch;
+    assert!(patch.contains("new file mode"));
+    assert!(!patch.contains("@@"));
+}
+
+#[cfg(unix)]
+#[test]
+fn porcelain_preserves_non_utf8_paths_and_rename_record_boundaries() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let files = git::parse_status(b"R  new-\xff\0old-\xff\0?? next\0").unwrap();
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0].path.as_os_str().as_bytes(), b"new-\xff");
+    assert_eq!(
+        files[0].original.as_ref().unwrap().as_os_str().as_bytes(),
+        b"old-\xff"
+    );
+    assert_eq!(files[1].path, Path::new("next"));
+}
+
+#[test]
+fn sources_are_read_from_head_index_and_working_tree() {
+    let repo = Repo::new();
+    repo.write("file.rs", "head\n");
+    repo.commit();
+    repo.write("file.rs", "index\n");
+    repo.git(&["add", "file.rs"]);
+    repo.write("file.rs", "working\n");
+    let files = repo.files();
+    let staged = git::diff(repo.path(), &files[0], true).unwrap();
+    assert_eq!(staged.old.as_deref(), Some("head\n"));
+    assert_eq!(staged.new.as_deref(), Some("index\n"));
+    let unstaged = git::diff(repo.path(), &files[1], true).unwrap();
+    assert_eq!(unstaged.old.as_deref(), Some("index\n"));
+    assert_eq!(unstaged.new.as_deref(), Some("working\n"));
+    let bare = git::diff(repo.path(), &files[1], false).unwrap();
+    assert_eq!((bare.old, bare.new), (None, None));
+}

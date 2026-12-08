@@ -1,6 +1,5 @@
 use super::*;
 use crate::model::{
-    project::Project,
     settings::Settings,
     state,
     workspace::{Entry, Opening},
@@ -8,27 +7,12 @@ use crate::model::{
 use artifact::{
     kind::Kind,
     project::{Project as _, fs},
+    testing::Scratch,
 };
 use bezel::{
     gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, size},
     ui::AppExt as _,
 };
-
-struct Scratch(std::path::PathBuf);
-impl Scratch {
-    fn new(name: &str) -> Self {
-        let path =
-            std::env::temp_dir().join(format!("cydonia-drawer-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 struct Host(Entity<Cydonia>);
 impl Render for Host {
@@ -63,7 +47,7 @@ fn open(
     VisualTestContext,
 ) {
     let scratch = Scratch::new(name);
-    let store = fs::Project::new(&scratch.0);
+    let store = fs::Project::new(scratch.path());
     let mut board = store
         .create_board("Work", "DEV", artifact::board::View::Lanes)
         .unwrap();
@@ -94,10 +78,8 @@ fn open(
             cx.new(|cx| Cydonia::new(Settings::default(), state::State::default(), window, cx));
         root.update(cx, |root, cx| {
             let member = root.workspace.update(cx, |workspace, cx| {
-                let project = workspace.intern(&scratch.0);
-                workspace
-                    .projects
-                    .push(Project::new(project, scratch.0.clone(), cx));
+                workspace.open_project(scratch.path().to_path_buf(), cx);
+                let project = workspace.projects[0].id;
                 workspace.active = Some(0);
                 Entry {
                     project,
@@ -128,6 +110,7 @@ fn open(
 }
 
 fn settle(cx: &mut VisualTestContext) {
+    cx.update(|_, cx| crate::model::host::Host::settle(cx));
     // Deliver layout follow-up frames; hover/caret animations may keep scheduling.
     for _ in 0..4 {
         cx.run_until_parked();
@@ -135,6 +118,18 @@ fn settle(cx: &mut VisualTestContext) {
             return;
         }
     }
+}
+
+/// Read the project's boards again off disk, as the watch does when another
+/// writer saves one.
+fn reread(root: &Entity<Cydonia>, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| {
+        root.read(cx).workspace.clone().update(cx, |workspace, cx| {
+            let id = workspace.projects[0].id;
+            workspace.reload_project(id, cx);
+        })
+    });
+    settle(cx);
 }
 
 /// Replace the open card's text the way a person would: select all, type.
@@ -166,7 +161,7 @@ fn draft_text(root: &Entity<Cydonia>, cx: &mut VisualTestContext) -> String {
 }
 
 fn saved_text(scratch: &Scratch, member: &Entry, card: &str) -> Option<String> {
-    fs::Project::new(&scratch.0)
+    fs::Project::new(scratch.path())
         .board(&member.id)
         .unwrap()
         .card(card)
@@ -306,26 +301,24 @@ fn switching_and_closing_save_at_once(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn save_preserves_agent_metadata_and_rejects_conflicting_text(cx: &mut TestAppContext) {
+fn a_draft_over_an_agents_rewrite_is_kept_until_discarded(cx: &mut TestAppContext) {
     let (scratch, root, member, cards, mut cx) = open("conflict", cx);
-    type_card(&root, "My draft", &mut cx);
-    let store = fs::Project::new(&scratch.0);
-    let mut board = store.board(&member.id).unwrap();
-    board.set_card_busy(&cards[0], true);
-    board.card_mut(&cards[0]).unwrap().session = Some("agent-session".into());
-    store.save_board(&mut board).unwrap();
     type_card(&root, "Mine", &mut cx);
-    let saved = store.board(&member.id).unwrap();
-    assert_eq!(saved.card(&cards[0]).unwrap().text.trim_end(), "Mine");
-    assert!(saved.card(&cards[0]).unwrap().busy);
-    assert_eq!(
-        saved.card(&cards[0]).unwrap().session.as_deref(),
-        Some("agent-session")
-    );
 
-    let mut board = store.board(&member.id).unwrap();
-    board.rewrite_card(&cards[0], "Agent rewrite");
-    store.save_board(&mut board).unwrap();
+    // The agent's rewrite reaches the runtime while the draft is open.
+    cx.update(|_, cx| {
+        let (path, board, card) = (
+            scratch.path().to_path_buf(),
+            member.id.clone(),
+            cards[0].clone(),
+        );
+        crate::model::host::Host::run(cx, |runtime| {
+            use protocol::boards::Handler as _;
+            runtime
+                .boards()
+                .rewrite_card(path, board, card, "Agent rewrite".into())
+        });
+    });
     type_card(&root, "New draft", &mut cx);
     assert!(cx.update(|_, cx| view(&root, cx).read(cx).draft().unwrap().error.is_some()));
     assert_eq!(draft_text(&root, &mut cx), "New draft");
@@ -385,7 +378,7 @@ fn emptied_cards_are_kept_and_never_saved(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_removed_card_keeps_its_text_accessible(cx: &mut TestAppContext) {
     let (scratch, root, member, cards, mut cx) = open("removed", cx);
-    let store = fs::Project::new(&scratch.0);
+    let store = fs::Project::new(scratch.path());
     let mut board = store.board(&member.id).unwrap();
     board.remove_card(&cards[0]);
     store.save_board(&mut board).unwrap();
@@ -780,10 +773,11 @@ fn list_window_tracks_group_folding_and_search(cx: &mut TestAppContext) {
 fn list_rows_open_drawer_and_group_controls_stay_independent(cx: &mut TestAppContext) {
     let (scratch, root, member, cards, mut cx) = open("list-controls", cx);
     // On disk as well: a save reads the board back.
-    let store = fs::Project::new(&scratch.0);
+    let store = fs::Project::new(scratch.path());
     let mut board = store.board(&member.id).unwrap();
     board.view = View::List;
     store.save_board(&mut board).unwrap();
+    reread(&root, &mut cx);
     cx.update(|window, cx| {
         root.update(cx, |root, cx| {
             root.close_drawer(None, window, cx);
@@ -889,31 +883,33 @@ fn list_drawer_reveals_lower_rows_and_restores_scroll(cx: &mut TestAppContext) {
 #[gpui::test]
 fn busy_orb_opens_its_session_without_opening_the_card(cx: &mut TestAppContext) {
     let (_scratch, root, _, cards, mut cx) = open("busy-orb", cx);
-    cx.update(|window, cx| {
+    let held = cx.update(|window, cx| {
         root.update(cx, |root, cx| {
             root.close_drawer(None, window, cx);
-            root.workspace.update(cx, |workspace, cx| {
+            let held = root.workspace.update(cx, |workspace, cx| {
                 workspace.settings.features.sessions = true;
                 let project = &mut workspace.projects[0];
-                let chat = ChatSession::restore(
-                    77,
+                let chat = crate::model::project::HeldSession::restore(
                     project.path.clone(),
-                    crate::model::settings::Agent {
+                    protocol::agent::Agent {
                         name: "test".into(),
                         id: None,
                         command: String::new(),
                         args: Vec::new(),
                         env: Default::default(),
                     },
-                    serde_json::from_value(serde_json::json!({
+                    Ok(serde_json::from_value(serde_json::json!({
                         "id": "orb-session", "agent": "test", "title": "Polish boards",
                         "name": null, "updated": 1, "items": []
                     }))
-                    .unwrap(),
-                );
-                project
-                    .sessions
-                    .push(crate::model::project::HeldSession::new(chat, cx));
+                    .unwrap()),
+                    None,
+                    cx,
+                )
+                .expect("held");
+                let id = chat.id;
+                project.sessions.push(chat);
+                id
             });
             root.workspace.read(cx).projects[0].boards[0]
                 .board
@@ -936,7 +932,7 @@ fn busy_orb_opens_its_session_without_opening_the_card(cx: &mut TestAppContext) 
             )
             .unwrap();
             assert!(!idle.busy);
-            assert_eq!(idle.session, Some((77, "Polish boards".into())));
+            assert_eq!(idle.session, Some((held, "Polish boards".into())));
             root.workspace.read(cx).projects[0].boards[0]
                 .board
                 .clone()
@@ -956,15 +952,16 @@ fn busy_orb_opens_its_session_without_opening_the_card(cx: &mut TestAppContext) 
             )
             .unwrap();
             assert!(working.busy);
-            assert_eq!(working.session, Some((77, "Polish boards".into())));
+            assert_eq!(working.session, Some((held, "Polish boards".into())));
             cx.notify();
-        });
+            held
+        })
     });
     settle(&mut cx);
     click("card-busy-orb", &mut cx);
     cx.update(|_, cx| {
         let root = root.read(cx);
-        assert_eq!(root.workspace.read(cx).projects[0].active, Some(77));
+        assert_eq!(root.workspace.read(cx).projects[0].active, Some(held));
         assert_eq!(root.showing(cx), Some(Kind::Session));
         assert!(root.leaf().unwrap().read(cx).drawer.is_none());
     });
@@ -983,7 +980,7 @@ fn list_cards_drop_into_a_collapsed_group_without_unfolding(cx: &mut TestAppCont
             root.update(cx, |root, cx| {
                 root.close_drawer(None, window, cx);
                 let project = &root.workspace.read(cx).projects[0];
-                let (store, board) = (project.store(), project.boards[0].board.clone());
+                let (store, board) = (project.store.clone(), project.boards[0].board.clone());
                 let target = board.update(cx, |board, cx| {
                     cx.notify();
                     board.view = View::List;
@@ -999,7 +996,7 @@ fn list_cards_drop_into_a_collapsed_group_without_unfolding(cx: &mut TestAppCont
                 target
             })
         });
-        settle(&mut cx);
+        reread(&root, &mut cx);
         // Under the tab's title row.
         let top = crate::view::window::root::CARD_ROW_HEIGHT;
         let source = point(

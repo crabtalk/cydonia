@@ -1,12 +1,12 @@
-use cydonia_artifact::table::{
-    ColType, Column,
-    rows::Edit,
-    store::{Data, Home},
+use cydonia_artifact::{
+    table::{ColType, Column, Home, rows::Edit, store::Data},
+    testing::Scratch,
 };
 
 #[test]
 fn manual_order_survives_schema_changes_and_does_not_follow_reused_row_ids() {
-    let path = std::env::temp_dir().join(format!("cydonia-row-order-{}", std::process::id()));
+    let scratch = Scratch::new("row-order");
+    let path = scratch.path().to_path_buf();
     let mut data = Data::open(&Home::App(path.clone())).unwrap();
     let column = Column {
         name: "Name".into(),
@@ -34,19 +34,12 @@ fn manual_order_survives_schema_changes_and_does_not_follow_reused_row_ids() {
     data.write("DELETE FROM moved WHERE _rowid_ = 3; INSERT INTO moved DEFAULT VALUES")
         .unwrap();
     assert_eq!(order(&data), ids);
-    std::fs::remove_dir_all(path).unwrap();
 }
 
 #[test]
 fn an_external_table_can_be_archived_without_metadata() {
-    let path = std::env::temp_dir().join(format!(
-        "cydonia-external-table-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let scratch = Scratch::new("external-table");
+    let path = scratch.path().to_path_buf();
     let mut data = Data::open(&Home::App(path.clone())).unwrap();
     let connection = rusqlite::Connection::open(path.join("data.db")).unwrap();
     connection
@@ -57,19 +50,12 @@ fn an_external_table_can_be_archived_without_metadata() {
     data.archive("external", false).unwrap();
     assert!(!data.list().unwrap()[0].archived);
     assert!(data.archive("missing", true).is_err());
-    std::fs::remove_dir_all(path).unwrap();
 }
 
 #[test]
 fn writing_a_missing_row_rejects_the_whole_batch() {
-    let path = std::env::temp_dir().join(format!(
-        "cydonia-missing-row-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let scratch = Scratch::new("missing-row");
+    let path = scratch.path().to_path_buf();
     let mut data = Data::open(&Home::App(path.clone())).unwrap();
     let key = data
         .create(
@@ -103,12 +89,12 @@ fn writing_a_missing_row_rejects_the_whole_batch() {
         .is_err()
     );
     assert!(data.read(&key, None, false, 10, 0).unwrap().rows[0].cells[0].is_null());
-    std::fs::remove_dir_all(path).unwrap();
 }
 
 #[test]
 fn retyping_preserves_tables_with_the_scratch_name() {
-    let path = std::env::temp_dir().join(format!("cydonia-rebuild-{}", std::process::id()));
+    let path_scratch = Scratch::new("rebuild");
+    let path = path_scratch.path().to_path_buf();
     let mut data = Data::open(&Home::App(path.clone())).unwrap();
     let columns = [Column {
         name: "Name".into(),
@@ -136,12 +122,12 @@ fn retyping_preserves_tables_with_the_scratch_name() {
         "Keep"
     );
     assert_eq!(data.list().unwrap().len(), 2);
-    std::fs::remove_dir_all(path).unwrap();
 }
 
 #[test]
 fn retyping_preserves_external_schema_and_rolls_back_failures() {
-    let path = std::env::temp_dir().join(format!("cydonia-schema-{}", std::process::id()));
+    let scratch = Scratch::new("schema");
+    let path = scratch.path().to_path_buf();
     let mut data = Data::open(&Home::App(path.clone())).unwrap();
     let connection = rusqlite::Connection::open(path.join("data.db")).unwrap();
     connection.execute_batch("CREATE TABLE external (name TEXT NOT NULL UNIQUE DEFAULT 'kept', amount TEXT CHECK(amount <> 'bad'), calculated TEXT GENERATED ALWAYS AS (name || amount) VIRTUAL); CREATE INDEX external_amount ON external(amount); CREATE TABLE audit(value TEXT); CREATE TRIGGER external_changed AFTER UPDATE ON external BEGIN INSERT INTO audit VALUES(new.name); END; INSERT INTO external(name, amount) VALUES('first', '12')").unwrap();
@@ -204,12 +190,12 @@ fn retyping_preserves_external_schema_and_rolls_back_failures() {
             .len(),
         2
     );
-    std::fs::remove_dir_all(path).unwrap();
 }
 
 #[test]
 fn failed_retyping_preserves_schema_data_and_column_name() {
-    let path = std::env::temp_dir().join(format!("cydonia-schema-rollback-{}", std::process::id()));
+    let scratch = Scratch::new("schema-rollback");
+    let path = scratch.path().to_path_buf();
     let mut data = Data::open(&Home::App(path.clone())).unwrap();
     let connection = rusqlite::Connection::open(path.join("data.db")).unwrap();
     connection.execute_batch("CREATE TABLE external (name TEXT UNIQUE); INSERT INTO external VALUES('01'), ('1'); CREATE INDEX external_name ON external(name)").unwrap();
@@ -231,12 +217,12 @@ fn failed_retyping_preserves_schema_data_and_column_name() {
             .unwrap(),
         1
     );
-    std::fs::remove_dir_all(path).unwrap();
 }
 
 #[test]
 fn checked_edits_reject_reused_ids_after_raw_writes_and_reopening() {
-    let path = std::env::temp_dir().join(format!("cydonia-row-conflict-{}", std::process::id()));
+    let scratch = Scratch::new("row-conflict");
+    let path = scratch.path().to_path_buf();
     let home = Home::App(path.clone());
     let mut data = Data::open(&home).unwrap();
     data.create(
@@ -290,12 +276,12 @@ fn checked_edits_reject_reused_ids_after_raw_writes_and_reopening() {
         Some(page.revision),
     )
     .unwrap();
-    std::fs::remove_dir_all(path).unwrap();
 }
 
 #[test]
 fn rowid_named_columns_keep_reads_edits_deletes_and_retyping_usable() {
-    let path = std::env::temp_dir().join(format!("cydonia-rowid-alias-{}", std::process::id()));
+    let scratch = Scratch::new("rowid-alias");
+    let path = scratch.path().to_path_buf();
     let mut data = Data::open(&Home::App(path.clone())).unwrap();
     for alias in ["rowid", "_rowid_", "OID"] {
         let key = data
@@ -341,12 +327,12 @@ fn rowid_named_columns_keep_reads_edits_deletes_and_retyping_usable() {
         data.delete_rows(&key, &[id]).unwrap();
         assert!(data.read(&key, None, false, 10, 0).unwrap().rows.is_empty());
     }
-    std::fs::remove_dir_all(path).unwrap();
 }
 
 #[test]
 fn schema_changes_cannot_shadow_every_row_identifier() {
-    let path = std::env::temp_dir().join(format!("cydonia-rowid-guard-{}", std::process::id()));
+    let scratch = Scratch::new("rowid-guard");
+    let path = scratch.path().to_path_buf();
     let mut data = Data::open(&Home::App(path.clone())).unwrap();
     let columns: Vec<_> = ["rowid", "_rowid_", "Name"]
         .into_iter()
@@ -389,7 +375,6 @@ fn schema_changes_cannot_shadow_every_row_identifier() {
         data.read("generated", None, false, 10, 0).unwrap().rows[0].cells[0],
         "kept"
     );
-    std::fs::remove_dir_all(path).unwrap();
 }
 
 /// A table exports as a workbook whose sheet holds the table as shown: the
@@ -399,8 +384,8 @@ fn schema_changes_cannot_shadow_every_row_identifier() {
 fn a_table_exports_as_a_typed_workbook() {
     use cydonia_artifact::table::ColumnFormat;
     use std::io::Read as _;
-    let path = std::env::temp_dir().join(format!("cydonia-xlsx-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&path);
+    let scratch = Scratch::new("xlsx");
+    let path = scratch.path().to_path_buf();
     let mut data = Data::open(&Home::App(path.clone())).unwrap();
     let column = |name: &str, kind| Column {
         name: name.into(),
@@ -467,13 +452,12 @@ fn a_table_exports_as_a_typed_workbook() {
     assert!(sheet.contains("<hyperlink"), "{sheet}");
     assert!(sheet.contains("<dataValidation"), "{sheet}");
     assert!(sheet.contains("<pane"), "{sheet}");
-    std::fs::remove_dir_all(path).unwrap();
 }
 
 #[test]
 fn a_select_column_offers_the_values_its_cells_hold() {
-    let path = std::env::temp_dir().join(format!("cydonia-select-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&path);
+    let scratch = Scratch::new("select");
+    let path = scratch.path().to_path_buf();
     let mut data = Data::open(&Home::App(path.clone())).unwrap();
     let key = data
         .create(
@@ -510,5 +494,33 @@ fn a_select_column_offers_the_values_its_cells_hold() {
     assert_eq!(options(&data), ["Workspace", "Agent"]);
     let page = data.read(&key, None, false, 10, 0).unwrap();
     assert!(page.rows.iter().all(|row| row.cells[0] != "Agents"));
-    std::fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
+fn table_reference_survives_key_changes_and_is_retired_on_delete() {
+    let scratch = Scratch::new("table-entry");
+    let path = scratch.path().to_path_buf();
+    let home = Home::Project(path.clone());
+    let mut data = Data::open(&home).unwrap();
+    let columns = [Column {
+        name: "text".into(),
+        kind: ColType::Text,
+    }];
+    let first = data.create("Notes", Some("notes"), &columns, None).unwrap();
+    let reference = format!("#{}", first.number.unwrap());
+    let renamed = data
+        .update(&reference, Some("Final"), Some("final_notes"))
+        .unwrap();
+    assert_eq!(first.number, renamed.number);
+    drop(data);
+    let mut data = Data::open(&home).unwrap();
+    assert_eq!(data.list().unwrap()[0].number, first.number);
+    assert!(data.read(&reference, None, false, 200, 0).is_ok());
+    data.remove(&reference).unwrap();
+    let replacement = data
+        .create("Final", Some("final_notes"), &columns, None)
+        .unwrap();
+    assert_ne!(replacement.number, first.number);
+    assert!(data.read(&reference, None, false, 200, 0).is_err());
+    drop(data);
 }

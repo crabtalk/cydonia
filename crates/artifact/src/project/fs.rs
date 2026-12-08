@@ -17,10 +17,7 @@ use crate::{
     document, entry, id,
     kind::Kind,
     project::{self, Project as _, layout},
-    session::{
-        record::Record,
-        summary::{self, Summary},
-    },
+    session::{index, record::Record, summary::Summary},
     stamp,
 };
 use anyhow::Result;
@@ -176,8 +173,7 @@ impl Project {
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_default();
-                let mut card = layout::parse_card(&id, &text, &properties);
-                card.version = Some(card_version(&text, &properties));
+                let card = layout::parse_card(&id, &text, &properties);
                 touched = touched.max(document::touched(&path));
                 cards.push(card);
             }
@@ -353,14 +349,14 @@ impl Project {
             let held = read_card_files(&path);
             let held_properties = held.as_ref().map_or("", |(_, properties)| properties);
             let properties = layout::card_properties(card, held_properties);
-            let written = card_version(&card.text, properties.as_deref().unwrap_or(""));
+            let written = layout::card_version(&card.text, properties.as_deref().unwrap_or(""));
             if card.version.as_deref() == Some(written.as_str()) {
                 continue;
             }
             if let Some(seen) = &card.version
                 && held
                     .as_ref()
-                    .map(|(text, properties)| card_version(text, properties))
+                    .map(|(text, properties)| layout::card_version(text, properties))
                     .as_ref()
                     != Some(seen)
             {
@@ -429,8 +425,9 @@ impl Project {
             .iter_mut()
             .flat_map(|column| &mut column.cards)
         {
-            if let Some((.., written)) = writes.iter().find(|(id, ..)| *id == card.id) {
+            if let Some((.., properties, written)) = writes.iter().find(|(id, ..)| *id == card.id) {
                 card.version = Some(written.clone());
+                card.properties = properties.clone().unwrap_or_default();
             }
         }
         board.touched = stamp::now();
@@ -539,6 +536,16 @@ impl Project {
 
     pub fn design_dir(&self, id: &str) -> Result<PathBuf> {
         Ok(self.cydonia().join(design::DIR).join(component(id)?))
+    }
+
+    /// Make the directory of a new artboard of design `design`, whose file
+    /// must be written; answers the artboard's id.
+    pub fn reserve_artboard(&self, design: &str) -> super::Result<String> {
+        let dir = self.design_dir(design)?;
+        if !dir.join(design::FILE).is_file() {
+            return Err(crate::error::Error::Stale);
+        }
+        Ok(reserve_directory(&dir)?)
     }
 
     pub fn canvas_file(&self, id: &str) -> Result<PathBuf> {
@@ -732,7 +739,7 @@ impl super::Project for Project {
         let Ok(entries) = std::fs::read_dir(self.sessions_dir()) else {
             return Vec::new();
         };
-        let mut index = summary::Index::open(self).ok();
+        let mut index = index::Index::open(self).ok();
         let mut files = HashSet::new();
         let mut fresh = Vec::new();
         let mut found: Vec<Summary> = entries
@@ -741,7 +748,7 @@ impl super::Project for Project {
             .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
             .filter_map(|path| {
                 let file = path.file_name()?.to_string_lossy().into_owned();
-                let stamp = summary::Stamp::of(&path)?;
+                let stamp = index::Stamp::of(&path)?;
                 files.insert(file.clone());
                 if let Some(summary) = index.as_ref().and_then(|index| index.get(&file, stamp)) {
                     return Some(summary);
@@ -848,10 +855,10 @@ impl super::Project for Project {
                 return Err(crate::error::Error::Stale);
             }
         }
-        canvas.labels = crate::label::normalize_all(&canvas.labels);
-        let body = canvas.to_string();
+        let mut sealed = canvas.clone();
+        let body = sealed.seal();
         crate::fs::save(&file, &body)?;
-        canvas.version = Some(project::version(body.as_bytes()));
+        *canvas = sealed;
         canvas.touched = stamp::of(&file);
         Ok(())
     }
@@ -917,10 +924,10 @@ impl super::Project for Project {
         {
             return Err(crate::error::Error::Stale);
         }
-        design.labels = crate::label::normalize_all(&design.labels);
-        let source = toml::to_string(design).map_err(anyhow::Error::from)?;
+        let mut sealed = design.clone();
+        let source = sealed.seal()?;
         crate::fs::save(&file, &source)?;
-        design.version = Some(project::version(source.as_bytes()));
+        *design = sealed;
         design.touched = stamp::of(&file);
         Ok(())
     }
@@ -933,10 +940,7 @@ impl super::Project for Project {
 
     fn add_design_artboard(&self, design: &mut Design, title: &str) -> super::Result<Artboard> {
         let dir = self.design_dir(&design.id)?;
-        if !dir.join(design::FILE).is_file() {
-            return Err(crate::error::Error::Stale);
-        }
-        let id = reserve_directory(&dir)?;
+        let id = self.reserve_artboard(&design.id)?;
         let artboard = Artboard::new(id, title);
         design.artboards.push(artboard.clone());
         if let Err(error) = self.save_design(design) {
@@ -1263,11 +1267,6 @@ fn read_card_files(content: &Path) -> Option<(String, String)> {
     let text = std::fs::read_to_string(content).ok()?;
     let properties = std::fs::read_to_string(document::properties(content)).unwrap_or_default();
     Some((text, properties))
-}
-
-/// What a card's two files hold, as one version.
-fn card_version(text: &str, properties: &str) -> String {
-    project::version(format!("{text}\0{properties}").as_bytes())
 }
 
 /// A board id no directory or flat file under `dir` is using.

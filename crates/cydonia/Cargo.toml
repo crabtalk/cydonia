@@ -19,6 +19,7 @@ path = "bin/main.rs"
 anyhow.workspace = true
 bezel = { workspace = true, features = ["platform"] }
 gui.workspace = true
+runtime.workspace = true
 
 [build-dependencies]
 embed-resource = "3"

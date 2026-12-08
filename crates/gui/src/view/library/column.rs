@@ -90,7 +90,7 @@ impl Library {
             .project
             .as_ref()
             .and_then(|project| workspace.project(*project))
-            .map(|open| SharedString::from(format!("Project: {}", open.name())));
+            .map(|open| SharedString::from(format!("Project: {}", open.name.clone())));
         let agent = library
             .agent
             .as_ref()

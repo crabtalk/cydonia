@@ -8,48 +8,13 @@
 
 use super::*;
 use crate::model::{
+    host::Host,
     settings::Settings,
     spaces::Shelf,
     state,
     workspace::{Member, Showing},
 };
-use artifact::{kind::Kind, project::Project as _, space::Side};
-
-/// A scratch project or two, torn down when the test ends — and a config
-/// directory beside them that the test's writes land in.
-///
-/// [`Workspace::save`] writes `state.toml` under [`crate::model::settings::dir`]
-/// for real, and spaces are kept beside it. Without somewhere else to put them
-/// a test rewrites the project list of whoever ran it, with scratch paths that
-/// are about to be deleted — and the app they open next lists nothing.
-struct Scratch(std::path::PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Self {
-        let root =
-            std::env::temp_dir().join(format!("cydonia-spaces-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("config")).unwrap();
-        // Before any workspace exists, so nothing has saved yet. Sound here
-        // because nextest gives each test its own process and this runs before
-        // the app spawns a thread.
-        unsafe { std::env::set_var("XDG_CONFIG_HOME", root.join("config")) };
-        Self(root)
-    }
-
-    /// A project directory under it — the thing a project *is*.
-    fn project(&self, name: &str) -> std::path::PathBuf {
-        let path = self.0.join(name);
-        std::fs::create_dir_all(&path).unwrap();
-        path
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+use artifact::{kind::Kind, project::Project as _, space::Side, testing::Scratch};
 
 /// A workspace on one scratch project holding two boards, and the members that
 /// name them.
@@ -73,26 +38,26 @@ fn two_boards(
 
 #[gpui::test]
 fn terminal_run_tabs_use_runtime_keys_without_saved_conversations(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("terminal-run");
+    let scratch = Scratch::config_home("terminal-run");
     let (workspace, _, _) = two_boards(&scratch, cx);
-    let (id, buffer, member, identity_id) = workspace.update(cx, |workspace, cx| {
-        let identity = crate::model::identity::Identity::new(
-            "Terminal",
-            workspace.projects[0].path.clone(),
-            "custom",
-            Default::default(),
-        );
+    let (id, member, identity_id) = workspace.update(cx, |workspace, cx| {
+        let identity = <runtime::identity::Shelf as runtime::identity::Store>::create(
+            runtime::identity::Identity::new(
+                "Terminal",
+                workspace.projects[0].path.clone(),
+                "custom",
+                Default::default(),
+            ),
+        )
+        .unwrap();
         workspace.settings.features.sessions = true;
-        workspace
-            .settings
-            .agents
-            .push(crate::model::settings::Agent {
-                name: "custom".into(),
-                id: None,
-                command: "".into(),
-                args: Vec::new(),
-                env: Default::default(),
-            });
+        workspace.settings.agents.push(protocol::agent::Agent {
+            name: "custom".into(),
+            id: None,
+            command: "".into(),
+            args: Vec::new(),
+            env: Default::default(),
+        });
         let identity_id = identity.id.clone();
         workspace.identities.push(identity);
         let id = workspace
@@ -114,9 +79,12 @@ fn terminal_run_tabs_use_runtime_keys_without_saved_conversations(cx: &mut gpui:
         workspace.open_tab(member.clone(), crate::model::workspace::Opening::Kept, cx);
         assert_eq!(workspace.tab_strip().last(), Some(&member));
         assert!(workspace.retain_active_session(id, cx).is_none());
-        assert!(workspace.projects[0].store().sessions().is_empty());
-        let buffer = workspace.session(id, cx).unwrap().terminal.clone().unwrap();
-        (id, buffer, member, identity_id)
+        assert!(workspace.projects[0].store.sessions().is_empty());
+        (id, member, identity_id)
+    });
+    cx.run_until_parked();
+    let buffer = workspace.read_with(cx, |workspace, cx| {
+        workspace.session(id, cx).unwrap().terminal.clone().unwrap()
     });
     buffer.update(cx, |buffer, cx| {
         buffer.state = crate::model::terminal::State::Exited {
@@ -142,7 +110,7 @@ fn terminal_run_tabs_use_runtime_keys_without_saved_conversations(cx: &mut gpui:
 /// names it `space-1`.
 #[gpui::test]
 fn the_first_drag_mints_a_space(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("first");
+    let scratch = Scratch::config_home("first");
     let (workspace, a, b) = two_boards(&scratch, cx);
 
     workspace.update(cx, |workspace, cx| {
@@ -159,7 +127,7 @@ fn the_first_drag_mints_a_space(cx: &mut gpui::TestAppContext) {
 /// another.
 #[gpui::test]
 fn later_drags_land_in_the_same_space(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("same");
+    let scratch = Scratch::config_home("same");
     let (workspace, a, b) = two_boards(&scratch, cx);
 
     workspace.update(cx, |workspace, cx| {
@@ -181,7 +149,7 @@ fn later_drags_land_in_the_same_space(cx: &mut gpui::TestAppContext) {
 /// from several, so it belongs to none of them.
 #[gpui::test]
 fn a_space_is_written_beside_the_config(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("written");
+    let scratch = Scratch::config_home("written");
     let (workspace, a, b) = two_boards(&scratch, cx);
 
     let id = workspace.update(cx, |workspace, cx| {
@@ -192,7 +160,7 @@ fn a_space_is_written_beside_the_config(cx: &mut gpui::TestAppContext) {
     let read = Shelf::read(&id).expect("on disk");
     assert_eq!(read.entries().len(), 2);
     assert!(
-        !scratch.0.join("one/.cydonia/spaces").exists(),
+        !scratch.path().join("one/.cydonia/spaces").exists(),
         "and nothing is written into the project"
     );
 }
@@ -202,7 +170,7 @@ fn a_space_is_written_beside_the_config(cx: &mut gpui::TestAppContext) {
 /// `/private/var`.
 #[gpui::test]
 fn a_project_is_found_by_the_path_it_resolves_to(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("settled");
+    let scratch = Scratch::config_home("settled");
     let (workspace, _, _) = two_boards(&scratch, cx);
     let opened = scratch.project("one");
     let settled = opened.canonicalize().unwrap();
@@ -211,7 +179,7 @@ fn a_project_is_found_by_the_path_it_resolves_to(cx: &mut gpui::TestAppContext) 
         let id = workspace.projects[0].id;
         assert_eq!(workspace.intern(&opened), id);
         assert_eq!(workspace.intern(&settled), id);
-        let other = workspace.intern(&scratch.0.join("other"));
+        let other = workspace.intern(&scratch.path().join("other"));
         assert_ne!(other, id);
         assert_eq!(workspace.project_ix(other), None);
     });
@@ -221,7 +189,7 @@ fn a_project_is_found_by_the_path_it_resolves_to(cx: &mut gpui::TestAppContext) 
 /// pane on one repository beside a pane on another.
 #[gpui::test]
 fn a_space_can_span_projects(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("across");
+    let scratch = Scratch::config_home("across");
     cx.update(|cx| bezel::theme::Theme::install(bezel::theme::Appearance::Light, cx));
     let workspace = cx.new(|cx| Workspace::new(Settings::default(), state::State::default(), cx));
 
@@ -256,7 +224,7 @@ fn a_space_can_span_projects(cx: &mut gpui::TestAppContext) {
 /// an empty one rather than as somebody else's entry.
 #[gpui::test]
 fn a_member_in_a_shut_project_resolves_to_nothing(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("shut");
+    let scratch = Scratch::config_home("shut");
     let (workspace, a, _) = two_boards(&scratch, cx);
 
     workspace.update(cx, |workspace, cx| {
@@ -276,7 +244,7 @@ fn a_member_in_a_shut_project_resolves_to_nothing(cx: &mut gpui::TestAppContext)
 /// space is left, not deleted.
 #[gpui::test]
 fn opening_another_entry_leaves_the_space(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("leave");
+    let scratch = Scratch::config_home("leave");
     let (workspace, a, b) = two_boards(&scratch, cx);
 
     workspace.update(cx, |workspace, cx| {
@@ -297,7 +265,7 @@ fn opening_another_entry_leaves_the_space(cx: &mut gpui::TestAppContext) {
 /// a single pane — which is no arrangement, so it goes.
 #[gpui::test]
 fn an_entry_belongs_to_one_space(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("exclusive");
+    let scratch = Scratch::config_home("exclusive");
     let (workspace, a, b) = two_boards(&scratch, cx);
 
     workspace.update(cx, |workspace, cx| {
@@ -323,7 +291,7 @@ fn an_entry_belongs_to_one_space(cx: &mut gpui::TestAppContext) {
 /// would have been alone in it.
 #[gpui::test]
 fn closing_down_to_one_pane_closes_the_space(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("close-last");
+    let scratch = Scratch::config_home("close-last");
     let (workspace, a, b) = two_boards(&scratch, cx);
 
     let id = workspace.update(cx, |workspace, cx| {
@@ -348,7 +316,7 @@ fn closing_down_to_one_pane_closes_the_space(cx: &mut gpui::TestAppContext) {
 /// Moving a pane exchanges it with the one across the seam and is written back.
 #[gpui::test]
 fn moving_a_pane_swaps_it_and_is_written(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("move-pane");
+    let scratch = Scratch::config_home("move-pane");
     let (workspace, a, b) = two_boards(&scratch, cx);
 
     let id = workspace.update(cx, |workspace, cx| {
@@ -380,7 +348,7 @@ fn moving_a_pane_swaps_it_and_is_written(cx: &mut gpui::TestAppContext) {
 /// some other space by the end of it.
 #[gpui::test]
 fn a_space_is_dropped_by_the_id_it_was_named_with(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("archive");
+    let scratch = Scratch::config_home("archive");
     let (workspace, a, b) = two_boards(&scratch, cx);
 
     let id = workspace.update(cx, |workspace, cx| {
@@ -410,7 +378,7 @@ fn a_space_is_dropped_by_the_id_it_was_named_with(cx: &mut gpui::TestAppContext)
 /// entry in two at once — which the sidebar then lists twice, once under each.
 #[gpui::test]
 fn the_pane_dropped_on_leaves_the_space_that_held_it(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("exclusive");
+    let scratch = Scratch::config_home("exclusive");
     let (workspace, a, b) = two_boards(&scratch, cx);
     let c = workspace.update(cx, |workspace, cx| {
         workspace.new_board(0, "Third".into(), "THR", cx).ok();
@@ -442,7 +410,7 @@ fn the_pane_dropped_on_leaves_the_space_that_held_it(cx: &mut gpui::TestAppConte
 /// A renamed space keeps its name across a re-read.
 #[gpui::test]
 fn a_rename_is_written(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("rename");
+    let scratch = Scratch::config_home("rename");
     let (workspace, a, b) = two_boards(&scratch, cx);
 
     let id = workspace.update(cx, |workspace, cx| {
@@ -459,7 +427,7 @@ fn a_rename_is_written(cx: &mut gpui::TestAppContext) {
 /// thing that is not there.
 #[gpui::test]
 fn a_member_that_has_gone_is_pruned(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("prune");
+    let scratch = Scratch::config_home("prune");
     let (workspace, a, b) = two_boards(&scratch, cx);
 
     workspace.update(cx, |workspace, cx| {
@@ -478,7 +446,7 @@ fn a_member_that_has_gone_is_pruned(cx: &mut gpui::TestAppContext) {
 /// the space holding it is the one in front.
 #[gpui::test]
 fn an_entry_can_be_dropped_from_the_space_holding_it(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("dropped");
+    let scratch = Scratch::config_home("dropped");
     let (workspace, a, b) = two_boards(&scratch, cx);
 
     workspace.update(cx, |workspace, cx| {
@@ -501,7 +469,7 @@ fn an_entry_can_be_dropped_from_the_space_holding_it(cx: &mut gpui::TestAppConte
 /// closing one by hand follows.
 #[gpui::test]
 fn dropping_a_pane_down_to_one_drops_the_space(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("last");
+    let scratch = Scratch::config_home("last");
     let (workspace, a, b) = two_boards(&scratch, cx);
 
     workspace.update(cx, |workspace, cx| {
@@ -518,7 +486,7 @@ fn dropping_a_pane_down_to_one_drops_the_space(cx: &mut gpui::TestAppContext) {
 /// context, and a message must not throw it away.
 #[gpui::test]
 fn sending_into_a_pane_stays_in_the_space(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("send-in-space");
+    let scratch = Scratch::config_home("send-in-space");
     cx.update(|cx| bezel::theme::Theme::install(bezel::theme::Appearance::Light, cx));
     // `send` refuses and says so while sessions are off, and would never reach
     // the bookkeeping under test.
@@ -535,21 +503,18 @@ fn sending_into_a_pane_stays_in_the_space(cx: &mut gpui::TestAppContext) {
         // starts an agent, and what is under test is the bookkeeping `send`
         // does around one.
         let path = workspace.projects[0].path.clone();
-        workspace.projects[0]
-            .sessions
-            .push(crate::model::project::HeldSession::new(
-                resting_session(7, &path),
-                cx,
-            ));
-        workspace.projects[0].active = Some(7);
+        let held = resting_session(&path, cx);
+        let id = held.id;
+        workspace.projects[0].sessions.push(held);
+        workspace.projects[0].active = Some(id);
         let chat = workspace
-            .member_of(0, Showing::Session(7), cx)
+            .member_of(0, Showing::Session(id), cx)
             .expect("a member");
 
         workspace.arrange(&board, &chat, Side::Right, cx);
         assert!(workspace.active_space().is_some(), "arranged to start");
 
-        workspace.send(7, "ship it".into(), cx);
+        workspace.send(id, "ship it".into(), cx);
 
         assert!(
             workspace.active_space().is_some(),
@@ -561,24 +526,29 @@ fn sending_into_a_pane_stays_in_the_space(cx: &mut gpui::TestAppContext) {
 /// A session with a record and no agent behind it — and none it could start,
 /// since `send` resumes a session whose entry names a command and that would
 /// put a process behind a unit test.
-fn resting_session(id: u64, project: &std::path::Path) -> crate::model::session::ChatSession {
+fn resting_session(
+    project: &std::path::Path,
+    cx: &mut gpui::App,
+) -> crate::model::project::HeldSession {
     let record = serde_json::from_value(serde_json::json!({
         "id": "test", "agent": "test", "title": "", "name": null,
         "updated": 1, "items": []
     }))
     .expect("a record");
-    crate::model::session::ChatSession::restore(
-        id,
+    crate::model::project::HeldSession::restore(
         project.to_path_buf(),
-        crate::model::settings::Agent {
+        protocol::agent::Agent {
             name: "test".into(),
             id: None,
             command: String::new(),
             args: Vec::new(),
             env: Default::default(),
         },
-        record,
+        Ok(record),
+        None,
+        cx,
     )
+    .expect("held")
 }
 
 /// An entry moved to a tab of its own opens in the strip, and starts no
@@ -586,7 +556,7 @@ fn resting_session(id: u64, project: &std::path::Path) -> crate::model::session:
 #[gpui::test]
 fn a_tab_of_its_own_starts_no_space(cx: &mut gpui::TestAppContext) {
     use crate::model::workspace::Opening;
-    let scratch = Scratch::new("join-strip");
+    let scratch = Scratch::config_home("join-strip");
     let (workspace, a, b) = two_boards(&scratch, cx);
     workspace.update(cx, |workspace, cx| {
         workspace.open_tab(a.clone(), Opening::Kept, cx);
@@ -606,7 +576,7 @@ fn a_tab_of_its_own_starts_no_space(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_drop_off_the_edge_stacks_the_arrival(cx: &mut gpui::TestAppContext) {
     use crate::model::workspace::{Opening, Slot};
-    let scratch = Scratch::new("stack");
+    let scratch = Scratch::config_home("stack");
     let (workspace, a, b) = two_boards(&scratch, cx);
     workspace.update(cx, |workspace, cx| {
         workspace.open_tab(a.clone(), Opening::Kept, cx);
@@ -631,7 +601,7 @@ fn a_drop_off_the_edge_stacks_the_arrival(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_stacked_entry_splits_out_beside_its_pane(cx: &mut gpui::TestAppContext) {
     use crate::model::workspace::Opening;
-    let scratch = Scratch::new("split-out");
+    let scratch = Scratch::config_home("split-out");
     let (workspace, a, b) = two_boards(&scratch, cx);
     workspace.update(cx, |workspace, cx| {
         workspace.open_tab(a.clone(), Opening::Kept, cx);
@@ -649,11 +619,13 @@ fn a_stacked_entry_splits_out_beside_its_pane(cx: &mut gpui::TestAppContext) {
 /// document — which is what a drop onto a pane's bar or its edge used to do.
 #[gpui::test]
 fn a_pane_put_on_an_article_opens_it(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("article-pane");
+    let scratch = Scratch::config_home("article-pane");
     let path = scratch.project("one");
     // Written before the project is opened, so the article arrives the way one
     // read off disk at launch does: listed, and never opened.
-    crate::model::article::create(&path).expect("an article on disk");
+    artifact::project::fs::Project::new(&path)
+        .create_article("")
+        .expect("an article on disk");
 
     cx.update(|cx| bezel::theme::Theme::install(bezel::theme::Appearance::Light, cx));
     let workspace = cx.new(|cx| Workspace::new(Settings::default(), state::State::default(), cx));
@@ -675,6 +647,8 @@ fn a_pane_put_on_an_article_opens_it(cx: &mut gpui::TestAppContext) {
         workspace.arrange(&board, &article, Side::Right, cx);
         let id = workspace.projects[0].articles[0].id.clone();
         workspace.select_showing(0, Showing::Article(id), cx);
+        cx.global::<Host>().runtime.settle_writes();
+        workspace.run_projects(cx, |_| ());
 
         assert!(
             workspace
@@ -692,7 +666,7 @@ fn a_pane_put_on_an_article_opens_it(cx: &mut gpui::TestAppContext) {
 /// the window's, so it is written to `state.toml` rather than to any project.
 #[gpui::test]
 fn the_open_space_is_restored_at_launch(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("restore");
+    let scratch = Scratch::config_home("restore");
     let (workspace, a, b) = two_boards(&scratch, cx);
 
     let id = workspace.update(cx, |workspace, cx| {
@@ -717,7 +691,7 @@ fn the_open_space_is_restored_at_launch(cx: &mut gpui::TestAppContext) {
 /// launch lands on that entry, not back in the space.
 #[gpui::test]
 fn leaving_the_space_is_remembered(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("restore-left");
+    let scratch = Scratch::config_home("restore-left");
     let (workspace, a, b) = two_boards(&scratch, cx);
 
     workspace.update(cx, |workspace, cx| {
@@ -730,49 +704,11 @@ fn leaving_the_space_is_remembered(cx: &mut gpui::TestAppContext) {
     assert_eq!(state::restore().space, None);
 }
 
-/// A session that has had no turn has no file, and a space names its members
-/// by file. Dropping its sidebar row into an arrangement mints the file first.
-#[gpui::test]
-fn a_session_with_no_file_can_be_given_one_and_arranged(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("fresh-session");
-    cx.update(|cx| bezel::theme::Theme::install(bezel::theme::Appearance::Light, cx));
-    let mut settings = Settings::default();
-    settings.features.sessions = true;
-    let workspace = cx.new(|cx| Workspace::new(settings, state::State::default(), cx));
-
-    workspace.update(cx, |workspace, cx| {
-        workspace.open_project(scratch.project("one"), cx);
-        workspace.new_board(0, "First".into(), "ONE", cx).ok();
-        let board = workspace.board_member(0, 0).expect("a member");
-
-        let path = workspace.projects[0].path.clone();
-        let mut chat = resting_session(7, &path);
-        chat.record = None;
-        workspace.projects[0]
-            .sessions
-            .push(crate::model::project::HeldSession::new(chat, cx));
-
-        assert!(
-            workspace.member_of_session(7, cx).is_none(),
-            "nothing for a space to name yet",
-        );
-
-        workspace.retain_session(7, cx).expect("a file is minted");
-        let session = workspace
-            .member_of_session(7, cx)
-            .expect("and now it names one");
-
-        workspace.arrange(&board, &session, Side::Right, cx);
-        let space = workspace.active_space().expect("arranged");
-        assert!(space.contains(&session), "with the session in it");
-    });
-}
-
 /// Closing a pane in a space of two. The space goes with it — one pane left
 /// is no arrangement — and the window lands on the survivor.
 #[gpui::test]
 fn a_pane_closes(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("close-one-tab");
+    let scratch = Scratch::config_home("close-one-tab");
     let (workspace, a, b) = two_boards(&scratch, cx);
 
     workspace.update(cx, |workspace, cx| {
@@ -790,7 +726,7 @@ fn a_pane_closes(cx: &mut gpui::TestAppContext) {
 /// A project's fold is the reader's: making an entry in it leaves it folded.
 #[gpui::test]
 fn making_an_entry_leaves_the_project_folded(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("reveal");
+    let scratch = Scratch::config_home("reveal");
     cx.update(|cx| bezel::theme::Theme::install(bezel::theme::Appearance::Light, cx));
     let workspace = cx.new(|cx| Workspace::new(Settings::default(), state::State::default(), cx));
 
@@ -809,7 +745,7 @@ fn making_an_entry_leaves_the_project_folded(cx: &mut gpui::TestAppContext) {
 /// written and nothing else.
 #[gpui::test]
 fn a_space_keeps_the_place_it_was_dragged_to(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("reorder");
+    let scratch = Scratch::config_home("reorder");
     let (workspace, a, b) = two_boards(&scratch, cx);
 
     workspace.update(cx, |workspace, cx| {
@@ -857,7 +793,7 @@ fn a_space_keeps_the_place_it_was_dragged_to(cx: &mut gpui::TestAppContext) {
 /// `state.toml` is the fold the next launch starts with.
 #[gpui::test]
 fn a_space_fold_is_kept_like_a_project_fold(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("fold-space");
+    let scratch = Scratch::config_home("fold-space");
     let (workspace, a, b) = two_boards(&scratch, cx);
 
     let id = workspace.update(cx, |workspace, cx| {
@@ -881,7 +817,7 @@ fn a_space_fold_is_kept_like_a_project_fold(cx: &mut gpui::TestAppContext) {
 /// whichever board its project is pointed at.
 #[gpui::test]
 fn a_pane_answers_for_its_own_board(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("pane-board");
+    let scratch = Scratch::config_home("pane-board");
     cx.update(|cx| bezel::theme::Theme::install(bezel::theme::Appearance::Light, cx));
     let workspace = cx.new(|cx| Workspace::new(Settings::default(), state::State::default(), cx));
 
@@ -912,13 +848,9 @@ fn a_pane_answers_for_its_own_board(cx: &mut gpui::TestAppContext) {
             "and no pane falls back to the project's own",
         );
 
-        let column = workspace
-            .write_board(&on_a, cx, |board| board.add_column("Todo").id.clone())
-            .expect("the pane's board");
+        let column = workspace.new_column(&on_a, cx).expect("the pane's board");
         workspace
-            .write_board(&on_a, cx, |board| {
-                board.add_card(&column, "written in the left pane".into());
-            })
+            .add_card(&on_a, &column, "written in the left pane".into(), false, cx)
             .expect("the pane's board");
 
         assert_eq!(
@@ -939,59 +871,11 @@ fn a_pane_answers_for_its_own_board(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// Another writer saving a board between this window's read and its write —
-/// a terminal cydonia on the same project — keeps its change, and this
-/// window's edit lands on top of it.
-#[gpui::test]
-fn a_stale_board_write_lands_on_the_other_writers_board(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("stale-board");
-    cx.update(|cx| bezel::theme::Theme::install(bezel::theme::Appearance::Light, cx));
-    let workspace = cx.new(|cx| Workspace::new(Settings::default(), state::State::default(), cx));
-
-    workspace.update(cx, |workspace, cx| {
-        let path = scratch.project("one");
-        workspace.open_project(path.clone(), cx);
-        workspace.new_board(0, "Plans".into(), "PLAN", cx).ok();
-        let id = workspace.active_board(cx).expect("a board").id.clone();
-        let column = workspace
-            .write_board(&id, cx, |board| board.add_column("Todo").id.clone())
-            .expect("the board");
-
-        // The other writer, straight through the backend, unseen by the window.
-        let other = artifact::project::fs::Project::new(&path);
-        let mut theirs = other.board(&id).expect("on disk");
-        theirs.add_card(&column, "theirs".into());
-        other.save_board(&mut theirs).expect("their save");
-
-        workspace
-            .write_board(&id, cx, |board| {
-                board.add_card(&column, "mine".into());
-            })
-            .expect("the board");
-
-        let texts = |board: &Board| -> Vec<String> {
-            board
-                .column(&column)
-                .expect("the lane")
-                .cards
-                .iter()
-                .map(|card| card.text.clone())
-                .collect()
-        };
-        let saved = other.board(&id).expect("on disk");
-        assert_eq!(texts(&saved), ["theirs", "mine"]);
-        assert_eq!(
-            texts(workspace.active_board(cx).expect("held")),
-            ["theirs", "mine"]
-        );
-    });
-}
-
 /// A space is reached through its tab alone, so one `state.toml` holds no
 /// tab for gets one at launch.
 #[gpui::test]
 fn every_space_has_a_tab_after_a_relaunch(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("space-tab");
+    let scratch = Scratch::config_home("space-tab");
     let (workspace, a, b) = two_boards(&scratch, cx);
 
     let id = workspace.update(cx, |workspace, cx| {
@@ -1017,7 +901,7 @@ fn every_space_has_a_tab_after_a_relaunch(cx: &mut gpui::TestAppContext) {
 /// and a space left with one pane goes with it.
 #[gpui::test]
 fn archiving_an_entry_takes_it_out_of_its_space(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("archived");
+    let scratch = Scratch::config_home("archived");
     let (workspace, a, b) = two_boards(&scratch, cx);
 
     workspace.update(cx, |workspace, cx| {
@@ -1044,9 +928,9 @@ fn archiving_an_entry_takes_it_out_of_its_space(cx: &mut gpui::TestAppContext) {
 /// stops listing a loaded one, and its place in a space stays.
 #[gpui::test]
 fn a_loaded_app_keeps_its_place_with_developer_mode_off(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::new("app");
+    let scratch = Scratch::config_home("app");
     // SAFETY: as for the config directory above.
-    unsafe { std::env::set_var("XDG_DATA_HOME", scratch.0.join("data")) };
+    unsafe { std::env::set_var("XDG_DATA_HOME", scratch.path().join("data")) };
     artifact::app::Loaded {
         id: "hello".into(),
         path: scratch.project("hello"),
@@ -1083,7 +967,7 @@ fn a_loaded_app_keeps_its_place_with_developer_mode_off(cx: &mut gpui::TestAppCo
 #[gpui::test]
 fn a_preview_is_replaced_and_a_kept_tab_is_not(cx: &mut gpui::TestAppContext) {
     use crate::model::workspace::Opening;
-    let scratch = Scratch::new("tab-preview");
+    let scratch = Scratch::config_home("tab-preview");
     let (workspace, a, b) = two_boards(&scratch, cx);
     workspace.update(cx, |workspace, cx| {
         workspace.new_board(0, "Third".into(), "THREE", cx).ok();
@@ -1112,11 +996,11 @@ fn a_preview_is_replaced_and_a_kept_tab_is_not(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn an_edited_preview_is_kept(cx: &mut gpui::TestAppContext) {
     use crate::model::workspace::Opening;
-    let scratch = Scratch::new("tab-edited");
+    let scratch = Scratch::config_home("tab-edited");
     let (workspace, a, _) = two_boards(&scratch, cx);
     workspace.update(cx, |workspace, cx| {
         workspace.open_tab(a.clone(), Opening::Preview, cx);
-        workspace.write_board(a.id(), cx, |board| board.add_column("Doing").id.clone());
+        workspace.new_column(a.id(), cx);
         assert_eq!(workspace.preview_tab(), None);
     });
 }
@@ -1126,7 +1010,7 @@ fn an_edited_preview_is_kept(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn tabs_close_and_leave_for_a_space(cx: &mut gpui::TestAppContext) {
     use crate::model::workspace::Opening;
-    let scratch = Scratch::new("tab-close");
+    let scratch = Scratch::config_home("tab-close");
     let (workspace, a, b) = two_boards(&scratch, cx);
     workspace.update(cx, |workspace, cx| {
         workspace.open_tab(a.clone(), Opening::Kept, cx);
@@ -1150,7 +1034,7 @@ fn tabs_close_and_leave_for_a_space(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_space_is_a_tab_of_the_strip(cx: &mut gpui::TestAppContext) {
     use crate::model::workspace::{Opening, Slot};
-    let scratch = Scratch::new("space-tab");
+    let scratch = Scratch::config_home("space-tab");
     let (workspace, a, b) = two_boards(&scratch, cx);
     workspace.update(cx, |workspace, cx| {
         workspace.new_board(0, "Third".into(), "THR", cx).ok();

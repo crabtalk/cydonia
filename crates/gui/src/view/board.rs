@@ -11,7 +11,7 @@ use crate::{
         language::Grammars as _,
         project::ProjectId,
         session::ChatSession,
-        workspace::{Entry, Member, Opening, Workspace},
+        workspace::{BoardRefused, Entry, Member, Opening, Workspace},
     },
     view::{
         kit::{
@@ -230,7 +230,7 @@ fn card_base(
     card: &str,
 ) -> Option<std::path::PathBuf> {
     let open = workspace.projects.get(project)?;
-    Some(artifact::project::fs::Project::new(&open.path).card_dir(board, card))
+    Some(open.store.card_dir(board, card))
 }
 
 /// Render Markdown at the lane's text scale. Full reading uses the drawer.
@@ -837,6 +837,7 @@ pub(crate) struct BoardView {
     /// The open card's blocker picker.
     blockers: blockers::Blockers,
     _name: gpui::Subscription,
+    _refused: gpui::Subscription,
 }
 
 /// The session that last held a card, while it is still open.
@@ -1072,9 +1073,7 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.commit(cx) {
-            return;
-        }
+        self.commit(cx);
         let Some(member) = self.workspace.read(cx).board_member(project, ix) else {
             return;
         };
@@ -1139,9 +1138,7 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.commit(cx) {
-            return;
-        }
+        self.commit(cx);
         if let Some(on) = on {
             self.focus_pane(&on.clone(), window, cx);
         }
@@ -1155,10 +1152,8 @@ impl Cydonia {
     ///
     /// An empty card is not a card — committing nothing drops it rather than
     /// leaving a blank on the board.
-    pub(crate) fn commit(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.commit_cell(cx) {
-            return false;
-        }
+    pub(crate) fn commit(&mut self, cx: &mut Context<Self>) {
+        self.commit_cell(cx);
         self.rest_ribbon(cx);
         // Every pane with a field open, not only the focused one: the press
         // that leaves a card behind is often a press into another pane, and by
@@ -1166,7 +1161,6 @@ impl Cydonia {
         for view in self.board_views(cx) {
             view.update(cx, |view, cx| view.commit_edit(cx));
         }
-        true
     }
 
     /// Let go of an edit a re-read made meaningless, and keep one it did not.
@@ -1190,9 +1184,7 @@ impl Cydonia {
     }
 
     pub(crate) fn delete_card(&mut self, board: &str, card: &str, cx: &mut Context<Self>) {
-        if !self.commit(cx) {
-            return;
-        }
+        self.commit(cx);
         let (board, card) = (board.to_owned(), card.to_owned());
         self.workspace.update(cx, |workspace, cx| {
             workspace.remove_card(&board, &card, cx);
@@ -1204,9 +1196,7 @@ impl Cydonia {
     /// [`artifact::board::Board::remove_column`] — and asked about first, in
     /// [`crate::view::modals::confirm`].
     pub(crate) fn drop_column(&mut self, board: &str, id: &str, cx: &mut Context<Self>) {
-        if !self.commit(cx) {
-            return;
-        }
+        self.commit(cx);
         let (board, id) = (board.to_owned(), id.to_owned());
         self.workspace
             .update(cx, |workspace, cx| workspace.remove_column(&board, &id, cx));
@@ -1224,9 +1214,7 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.commit(cx) {
-            return;
-        }
+        self.commit(cx);
         if let Some(on) = on {
             self.focus_pane(on, window, cx);
         }
@@ -1398,6 +1386,9 @@ impl BoardView {
             }
             cx.notify();
         });
+        let refused = cx.subscribe(&workspace, |this, _, refused: &BoardRefused, cx| {
+            this.refused(refused, cx);
+        });
         Self {
             board,
             pane,
@@ -1420,6 +1411,7 @@ impl BoardView {
             watch: Watch::default(),
             blockers: blockers::Blockers::default(),
             _name: name,
+            _refused: refused,
         }
     }
 
@@ -1608,6 +1600,37 @@ impl BoardView {
                 }
                 Err(error) => draft.error = Some(error),
             }
+        }
+        cx.notify();
+    }
+
+    /// Mark every draft of this board whose text the board, as the refusing
+    /// writer left it, does not hold as not saved.
+    fn refused(&mut self, refused: &BoardRefused, cx: &mut Context<Self>) {
+        if refused.project != self.board.project || refused.board != self.board.id {
+            return;
+        }
+        let Some((project, at)) = self.located(cx) else {
+            return;
+        };
+        let held: Vec<Option<String>> = {
+            let workspace = self.workspace.read(cx);
+            let Some(board) = workspace.board_in(project, at, cx) else {
+                return;
+            };
+            self.drafts
+                .iter()
+                .map(|draft| board.page_text(&draft.page).map(str::to_owned))
+                .collect()
+        };
+        for (draft, held) in self.drafts.iter_mut().zip(held) {
+            if held.as_deref() == Some(draft.editor.read(cx).source().as_str()) {
+                continue;
+            }
+            draft.error = Some(match draft.page {
+                Page::Card(_) => "The card was changed elsewhere and your draft was not saved. Copy your draft before cancelling to reload it.",
+                Page::Description => "The description was changed elsewhere and your draft was not saved. Copy your draft before cancelling to reload it.",
+            }.into());
         }
         cx.notify();
     }
@@ -1834,21 +1857,12 @@ impl BoardView {
             Editing::Card(card) if text.is_empty() => {
                 workspace.remove_card(&id, card, cx);
             }
-            _ => {
-                workspace.write_board(&id, cx, |board| match &at {
-                    Editing::New(place, column) => {
-                        if !text.is_empty() {
-                            match place {
-                                Place::Top => board.prepend_card(column, text.clone()),
-                                Place::End => board.add_card(column, text.clone()),
-                            };
-                        }
-                    }
-                    Editing::Card(id) => {
-                        board.rewrite_card(id, &text);
-                    }
-                });
+            Editing::New(place, column) => {
+                if !text.is_empty() {
+                    workspace.add_card(&id, column, text, matches!(place, Place::Top), cx);
+                }
             }
+            Editing::Card(card) => workspace.rewrite_card(&id, card, text, cx),
         });
         cx.notify();
     }
@@ -2100,9 +2114,14 @@ impl BoardView {
     fn move_card_to(&mut self, board: &str, card: &str, column: &str, cx: &mut Context<Self>) {
         self.commit_edit(cx);
         self.workspace.update(cx, |workspace, cx| {
-            workspace.write_board(board, cx, |board| {
-                board.move_card_before(card, column, None)
-            });
+            if let Some((project, ix)) = workspace
+                .projects
+                .iter()
+                .enumerate()
+                .find_map(|(project, open)| Some((project, open.board_ix(board)?)))
+            {
+                workspace.move_card_within((project, ix), card, column, None, cx);
+            }
         });
         cx.notify();
     }

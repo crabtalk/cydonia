@@ -134,16 +134,8 @@ impl DesignView {
                     window,
                     cx,
                     move |workspace, entry, cx| {
-                        workspace.edit_design(
-                            entry,
-                            |design| {
-                                for (id, cell) in &dropped {
-                                    design.place(id, *cell);
-                                }
-                                Ok(())
-                            },
-                            cx,
-                        )
+                        workspace.place_artboards(entry, dropped, cx);
+                        Ok(())
                     },
                     |_, (), _| {},
                 );

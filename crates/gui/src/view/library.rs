@@ -469,9 +469,7 @@ impl Cydonia {
 
     /// Close the library's tab, and bring up the tab it hands the front to.
     pub(crate) fn close_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.commit(cx) {
-            return;
-        }
+        self.commit(cx);
         self.library = None;
         self.workspace
             .update(cx, |workspace, cx| workspace.close_library_tab(cx));
@@ -514,9 +512,7 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.commit(cx) {
-            return;
-        }
+        self.commit(cx);
         // The panes under it are not drawn, and a focus left in one reaches
         // none of the window's commands.
         let focus = library.read(cx).focus.clone();
@@ -569,7 +565,7 @@ impl Library {
             {
                 continue;
             }
-            let project = SharedString::from(open.name());
+            let project = SharedString::from(open.name.clone());
             for (ix, facts) in open.every(kind, cx).enumerate() {
                 let row = Row::Entry {
                     project: open.id,
@@ -637,7 +633,7 @@ impl Library {
                             .projects
                             .iter()
                             .find(|open| &open.path == path)
-                            .map(|open| open.name().into())
+                            .map(|open| open.name.clone().into())
                             .unwrap_or_default()
                     }
                 };
@@ -839,8 +835,9 @@ impl Library {
             ) {
                 continue;
             }
-            // Read for each in turn: a move takes the article out of its
-            // project's list, and every one after it shifts up a place.
+            // Read for each in turn: a move that has landed takes the article
+            // out of its project's list, and every one after it shifts up a
+            // place.
             if let Some((from, ix)) = row.located(self.workspace.read(cx))
                 && from != to
             {
@@ -1279,7 +1276,7 @@ impl Library {
         rows.extend(self.workspace.read(cx).projects.iter().map(|open| {
             let project = open.id;
             menu::row::<Self>(
-                MenuItem::action(open.name())
+                MenuItem::action(open.name.clone())
                     .with_icon(icons::files::Folder)
                     .checked(picked == Some(project)),
                 move |this, _, cx| this.library_project(Some(project), cx),
@@ -1297,7 +1294,7 @@ impl Library {
             .enumerate()
             .map(|(to, open)| {
                 menu::row::<Self>(
-                    MenuItem::action(open.name()).with_icon(icons::files::Folder),
+                    MenuItem::action(open.name.clone()).with_icon(icons::files::Folder),
                     move |this, _, cx| this.move_selected(to, cx),
                 )
             })

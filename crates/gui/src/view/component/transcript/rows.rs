@@ -1,11 +1,9 @@
 //! The transcript's list rows: one per block a turn is drawn as, so an update
 //! to one item lays out that item's row and leaves the rest of its turn alone.
 
-use crate::{
-    model::session::ChatSession,
-    view::component::transcript::{State, Turn, interim, turns},
-};
+use crate::view::component::transcript::{State, Turn, interim, turns};
 use artifact::session::chat::ChatItem;
+use protocol::session;
 use std::ops::Range;
 
 /// One row of the transcript's list, keyed by the item it starts at.
@@ -44,7 +42,7 @@ impl Rows {
     /// The rows `chat` is listed as, with the runs of work `state` holds open
     /// listed step by step. `running` draws the last turn as the one in
     /// flight while the session streams.
-    pub(super) fn of(chat: &ChatSession, state: &State, running: bool) -> Self {
+    pub(super) fn of(chat: &session::State, state: &State, running: bool) -> Self {
         let mut rows = Self {
             turns: turns(&chat.items),
             running: running && chat.streaming,

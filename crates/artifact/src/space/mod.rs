@@ -393,6 +393,32 @@ impl<T: Clone + PartialEq> Node<T> {
         }
     }
 
+    /// Put `to` wherever a pane holds `from`, in its place in the stack and
+    /// in front where `from` was. Answers whether a pane held it.
+    pub fn replace(&mut self, from: &T, to: &T) -> bool {
+        match self {
+            Self::Leaf {
+                entry, tabs, front, ..
+            } => {
+                let mut found = false;
+                for held in std::iter::once(entry).chain(tabs.iter_mut()).chain(front) {
+                    if held == from {
+                        *held = to.clone();
+                        found = true;
+                    }
+                }
+                found
+            }
+            Self::Split { children, .. } => {
+                let mut found = false;
+                for child in children {
+                    found |= child.replace(from, to);
+                }
+                found
+            }
+        }
+    }
+
     /// Whether some pane here shows this entry.
     pub fn contains(&self, entry: &T) -> bool {
         match self {
@@ -982,6 +1008,19 @@ impl<P: Clone + PartialEq> Space<P> {
 
     pub fn contains(&self, entry: &Member<P>) -> bool {
         self.tree.contains(entry)
+    }
+
+    /// Put `to` wherever `from` is: in its panes, as the zoomed pane and in
+    /// the order panes were used. Answers whether it was here.
+    pub fn replace(&mut self, from: &Member<P>, to: &Member<P>) -> bool {
+        let mut found = self.tree.replace(from, to);
+        for held in self.used.iter_mut().chain(&mut self.zoomed) {
+            if held == from {
+                *held = to.clone();
+                found = true;
+            }
+        }
+        found
     }
 
     /// Put an entry beside one already here — a drag from the sidebar onto a

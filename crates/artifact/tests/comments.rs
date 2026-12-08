@@ -1,6 +1,7 @@
 use cydonia_artifact::{
     article::comments::{self, Comment, Comments},
     document,
+    testing::Scratch,
 };
 
 fn held(text: &str, quote: &str) -> Comments {
@@ -71,8 +72,8 @@ fn refind_detaches_a_quote_that_is_gone() {
 
 #[test]
 fn document_write_carries_comments_beside_it() {
-    let dir = std::env::temp_dir().join(format!("cydonia-comments-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let scratch = Scratch::new("comments");
+    let dir = scratch.path().to_path_buf();
     let content = document::content(&dir);
     let old = "alpha beta gamma";
     std::fs::write(&content, old).unwrap();
@@ -83,14 +84,12 @@ fn document_write_carries_comments_beside_it() {
     let read = comments::read(&content);
     assert!(read.fits(new));
     assert_eq!(quoted(new, &read), "gamma");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
 fn a_file_edited_elsewhere_is_refound_on_read() {
-    let dir =
-        std::env::temp_dir().join(format!("cydonia-comments-elsewhere-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let scratch = Scratch::new("comments-elsewhere");
+    let dir = scratch.path().to_path_buf();
     let content = document::content(&dir);
     let old = "alpha beta gamma";
     std::fs::write(&content, old).unwrap();
@@ -101,7 +100,6 @@ fn a_file_edited_elsewhere_is_refound_on_read() {
     let mut read = comments::read(&content);
     read.carry(None, new);
     assert_eq!(quoted(new, &read), "beta");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

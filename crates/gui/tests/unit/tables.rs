@@ -1,89 +1,104 @@
-use crate::{
-    data::{ColType, Column, Data, Home},
-    model::{
-        project::{Project, ProjectIds},
-        settings::Settings,
-        state::State,
-        workspace::Workspace,
-    },
+use crate::model::{
+    host::Host, project::Project, settings::Settings, state::State, table::Table,
+    workspace::Workspace,
+};
+use artifact::{
+    table::{ColType, Column, Home},
+    testing::Scratch,
 };
 use bezel::gpui::{self, AppContext as _};
-use std::path::PathBuf;
+use futures::FutureExt as _;
+use protocol::{table::Write, tables::Handler as _};
+use std::path::Path;
 
-fn directory(case: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!("cydonia-tables-{case}-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&path).unwrap();
-    path
-}
-
-fn table(data: &mut Data, name: &str) -> String {
-    let key = data
-        .create(
-            name,
-            None,
-            &[Column {
-                name: "Name".into(),
-                kind: ColType::Text,
-            }],
-            None,
-        )
-        .unwrap()
-        .key;
-    data.add_rows(&key, 1).unwrap();
-    key
+/// Make table `name` in the project at `path` through the runtime, with a
+/// text column `Name` and one empty row.
+fn table(cx: &mut gpui::TestAppContext, path: &Path, name: &str) -> String {
+    cx.update(|cx| {
+        Host::run(cx, |runtime| {
+            let home = Home::Project(path.to_path_buf());
+            let key = runtime
+                .create_table(
+                    home.clone(),
+                    name.into(),
+                    None,
+                    vec![Column {
+                        name: "Name".into(),
+                        kind: ColType::Text,
+                    }],
+                )
+                .unwrap()
+                .key;
+            runtime.add_rows(home, key.clone(), 1).unwrap();
+            key
+        })
+    })
 }
 
 #[gpui::test]
 fn table_pages_survive_selecting_another_table(cx: &mut gpui::TestAppContext) {
-    cx.update(|cx| {
-        let path = directory("pages");
-        let mut data = Data::open(&Home::Project(path.clone())).unwrap();
-        let first = table(&mut data, "First");
-        let second = table(&mut data, "Second");
-        let mut project = Project::new(ProjectIds::default().intern(&path), path.clone(), cx);
+    let path_scratch = Scratch::new("pages");
+    let path = path_scratch.path().to_path_buf();
+    let workspace = cx.new(|cx| Workspace::new(Settings::default(), State::default(), cx));
+    let first = table(cx, &path, "First");
+    let second = table(cx, &path, "Second");
+    let (first, second) = workspace.update(cx, |workspace, cx| {
+        let mut project = Project::new(
+            workspace.intern(&path),
+            protocol::project::Project::new(path.clone()),
+            artifact::project::fs::Project::new(&path),
+            cx,
+        );
         project.table = project.table_ix(&first);
         project.load_table(project.table.unwrap(), cx);
         project.table = project.table_ix(&second);
         project.load_table(project.table.unwrap(), cx);
+        let held = |key: &str| project.tables[project.table_ix(key).unwrap()].table.clone();
+        let tables = (held(&first), held(&second));
+        workspace.projects.push(project);
+        tables
+    });
+    cx.update(|cx| cx.global::<Host>().runtime.settle_tables());
+    cx.run_until_parked();
+    cx.update(|cx| {
         assert!(
-            project.tables[project.table_ix(&first).unwrap()]
-                .table
-                .read(cx)
-                .page(0)
-                .is_some(),
+            first.read(cx).page(0).is_some(),
             "the first pane still needs its page"
         );
-        assert!(
-            project.tables[project.table_ix(&second).unwrap()]
-                .table
-                .read(cx)
-                .page(0)
-                .is_some()
-        );
-        std::fs::remove_dir_all(path).unwrap();
+        assert!(second.read(cx).page(0).is_some());
     });
+    std::fs::remove_dir_all(path).unwrap();
 }
 
 #[gpui::test]
 fn table_archive_targets_its_project(cx: &mut gpui::TestAppContext) {
-    let first = directory("first");
-    let second = directory("second");
-    for path in [&first, &second] {
-        table(
-            &mut Data::open(&Home::Project(path.clone())).unwrap(),
-            "Tasks",
-        );
-    }
+    let first_scratch = Scratch::new("first");
+    let first = first_scratch.path().to_path_buf();
+    let second_scratch = Scratch::new("second");
+    let second = second_scratch.path().to_path_buf();
     let mut settings = Settings::default();
     settings.features.tables = true;
     let workspace = cx.new(|cx| Workspace::new(settings, State::default(), cx));
-    workspace.update(cx, |workspace, cx| {
+    for path in [&first, &second] {
+        table(cx, path, "Tasks");
+    }
+    let archived = workspace.update(cx, |workspace, cx| {
         for path in [&first, &second] {
-            let project = Project::new(workspace.intern(path), path.clone(), cx);
+            let project = Project::new(
+                workspace.intern(path),
+                protocol::project::Project::new(path.clone()),
+                artifact::project::fs::Project::new(path),
+                cx,
+            );
             workspace.projects.push(project);
         }
         let entry = workspace.table_member(1, 0).unwrap().into_entry().unwrap();
-        workspace.archive_table(&entry, true, cx).unwrap();
+        workspace.archive_table(&entry, true, cx)
+    });
+    cx.update(|cx| cx.global::<Host>().runtime.settle_tables());
+    cx.run_until_parked();
+    assert_eq!(archived.now_or_never(), Some(Ok(())));
+    workspace.update(cx, |workspace, cx| {
         assert!(
             !workspace.projects[0].tables[0]
                 .table
@@ -106,30 +121,47 @@ fn table_archive_targets_its_project(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn editing_a_table_keeps_other_projects_and_loaded_pages_intact(cx: &mut gpui::TestAppContext) {
-    let first = directory("write-first");
-    let second = directory("write-second");
-    for path in [&first, &second] {
-        table(
-            &mut Data::open(&Home::Project(path.clone())).unwrap(),
-            "Tasks",
-        );
-    }
+    let first_scratch = Scratch::new("write-first");
+    let first = first_scratch.path().to_path_buf();
+    let second_scratch = Scratch::new("write-second");
+    let second = second_scratch.path().to_path_buf();
     let mut settings = Settings::default();
     settings.features.tables = true;
     let workspace = cx.new(|cx| Workspace::new(settings, State::default(), cx));
-    workspace.update(cx, |workspace, cx| {
+    for path in [&first, &second] {
+        table(cx, path, "Tasks");
+    }
+    let settle = |cx: &mut gpui::TestAppContext| {
+        for _ in 0..2 {
+            cx.update(|cx| cx.global::<Host>().runtime.settle_tables());
+            cx.run_until_parked();
+        }
+    };
+    let (entry, source) = workspace.update(cx, |workspace, cx| {
         for path in [&first, &second] {
-            let project = Project::new(workspace.intern(path), path.clone(), cx);
+            let project = Project::new(
+                workspace.intern(path),
+                protocol::project::Project::new(path.clone()),
+                artifact::project::fs::Project::new(path),
+                cx,
+            );
             project.load_table(0, cx);
             workspace.projects.push(project);
         }
         let entry = workspace.table_member(1, 0).unwrap().into_entry().unwrap();
         let source = workspace.table_entity(&entry).unwrap().clone();
-        workspace
-            .edit_table(&entry, cx, |table, cx| {
-                table.write_cell(1, "Name".into(), "Second project".into(), None, cx)
-            })
-            .unwrap();
+        drop(workspace.write_table(
+            &entry,
+            Write::Cells {
+                edits: vec![Table::cell_edit(1, "Name".into(), "Second project".into())],
+                revision: None,
+            },
+            cx,
+        ));
+        (entry, source)
+    });
+    settle(cx);
+    let renamed = workspace.update(cx, |workspace, cx| {
         assert_eq!(
             source.read(cx).page(0).unwrap().rows[0].cells[0],
             "Second project"
@@ -144,10 +176,13 @@ fn editing_a_table_keeps_other_projects_and_loaded_pages_intact(cx: &mut gpui::T
                 .cells[0]
                 .is_null()
         );
-        workspace
-            .rename_table(&entry, "Renamed".into(), cx)
-            .unwrap();
+        let renamed = workspace.rename_table(&entry, "Renamed".into(), cx);
         workspace.projects[1].reload_tables(cx);
+        renamed
+    });
+    settle(cx);
+    assert_eq!(renamed.now_or_never(), Some(Ok(())));
+    workspace.update(cx, |workspace, cx| {
         assert_eq!(*workspace.table_entity(&entry).unwrap(), source);
         assert_eq!(source.read(cx).page(0).unwrap().name, "Renamed");
         assert_eq!(

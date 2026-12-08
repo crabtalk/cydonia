@@ -1,11 +1,15 @@
 //! The projects on the rail: opening, ordering, closing, and the watch
-//! each one carries.
+//! each one carries. Which projects are open is the runtime's: opening and
+//! closing one are `projects` calls, and the rail follows their events.
 //!
 //! A continuation of [`Workspace`]'s one `impl`, which is why it opens on
 //! `use super::*`: these methods work on the same struct and reach the same
 //! names as the rest of it.
 use super::*;
+use crate::model::{host::Host, project::HeldSession};
 use artifact::kind::Kind;
+use protocol::{project, terminals};
+use runtime::{Runtime, welcome};
 
 impl Workspace {
     /// The projects on the rail, in the order the sidebar lists them.
@@ -13,62 +17,30 @@ impl Workspace {
         self.projects.iter().map(|open| open.path.clone()).collect()
     }
 
-    /// Take what the tools ask of the rail — see [`mcp::rail`], where the other
-    /// half of this is written.
-    ///
-    /// Installed once and drained here rather than acted on where it arrives: a
-    /// tool call lands on whichever thread the door is serving from, and a
-    /// project can only be opened where the app's own state is. The channel is
-    /// what carries it across.
-    pub(super) fn take_rail(&self, cx: &mut Context<Self>) {
-        let (asked, mut asks) = mpsc::unbounded();
-        rail::install(move |request| {
-            let _ = asked.unbounded_send(request);
+    /// Follow the projects the runtime opens and closes, and the sessions it
+    /// starts, between the workspace's own calls — those the MCP tools ask
+    /// for — and run the terminals and make the article edits it asks this
+    /// window for.
+    pub(super) fn follow_runtime(&self, cx: &mut Context<Self>) {
+        self.serve_editors(cx);
+        let workspace = cx.weak_entity();
+        Host::on_projects(cx, move |cx| {
+            let _ = workspace.update(cx, |workspace, cx| workspace.run_projects(cx, |_| ()));
         });
-        rail::set_open(self.paths());
-        rail::set_agents(self.rail_agents());
-        rail::set_board_view(self.board_view);
+        let mut asks = Host::serve::<terminals::Service>(cx);
         cx.spawn(async move |workspace, cx| {
-            while let Some(request) = asks.next().await {
-                let held = workspace
-                    .update(cx, |workspace, cx| {
-                        let change = match request {
-                            rail::Request::Change(change) => change,
-                            rail::Request::Start(start) => {
-                                let result = workspace.start_in(
-                                    &start.project,
-                                    &start.agent,
-                                    start.message,
-                                    cx,
-                                );
-                                let _ = start.reply.send(result);
-                                return;
-                            }
-                            rail::Request::Wait(wait) => {
-                                workspace.wait_on(wait, cx);
-                                return;
-                            }
-                        };
-                        match change {
-                            Change::Open(path) => workspace.open_project(path, cx),
-                            Change::Close(path) => workspace.close_project_at(&path, cx),
-                            Change::Send { session, message } => {
-                                workspace.send_to_record(&session, message, cx)
-                            }
-                            Change::Rename { session, title } => {
-                                workspace.retitle_record(&session, title, cx)
-                            }
-                            Change::Label { session, labels } => {
-                                workspace.label_record(&session, labels, cx)
-                            }
-                            Change::Cancel { session } => workspace.cancel_record(&session, cx),
-                        }
-                    })
-                    .is_ok();
-                // The workspace has gone, and there is no rail to move.
-                if !held {
+            while let Some((request, reply)) = asks.next().await {
+                let answer = workspace.update(cx, |workspace, cx| match request {
+                    terminals::Request::start { session, launch } => {
+                        workspace.run_terminal(session, launch, cx);
+                        terminals::Response::start(())
+                    }
+                    terminals::Request::Snapshot => terminals::Response::Snapshot(()),
+                });
+                let Ok(answer) = answer else {
                     return;
-                }
+                };
+                let _ = reply.send(Ok(answer));
             }
         })
         .detach();
@@ -77,21 +49,111 @@ impl Workspace {
     /// Put a project on the rail, or bring forward one already there.
     ///
     /// Whatever sessions it has on disk come back with it, and no more than
-    /// that: adding a project used to open one on the first configured agent,
-    /// which spawned a process — a download, on an `npx` line — for somebody
-    /// who had done nothing but name a folder. A session is opened where one is
-    /// asked for, and ⌘N is where.
+    /// that: a session is opened where one is asked for.
     pub fn open_project(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let id = self.ids.intern(&path);
+        if self.project_ix(id).is_none() {
+            self.run_projects(cx, |runtime| runtime.open_project(path));
+        }
         if let Some(ix) = self.project_ix(id) {
             self.select_project(ix, cx);
-            return;
         }
-        self.projects.push(Project::new(id, path, cx));
-        let ix = self.projects.len() - 1;
-        self.restore_sessions(ix, cx);
-        self.watch_project(ix, cx);
+    }
+
+    /// Run `f` on the runtime, then apply the projects', tables', articles',
+    /// boards', canvases' and designs' events and the sends it, and every call
+    /// before it, made.
+    pub(crate) fn run_projects<T>(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut Runtime) -> T,
+    ) -> T {
+        let value = Host::run(cx, f);
+        for event in Host::take_projects(cx) {
+            self.apply_project(event, cx);
+        }
+        for event in Host::take_tables(cx) {
+            self.apply_table(event, cx);
+        }
+        for event in Host::take_articles(cx) {
+            self.apply_article(event, cx);
+        }
+        for event in Host::take_boards(cx) {
+            self.apply_board(event, cx);
+        }
+        for event in Host::take_canvases(cx) {
+            self.apply_canvas(event, cx);
+        }
+        for event in Host::take_designs(cx) {
+            self.apply_design(event, cx);
+        }
+        for (id, content) in Host::take_sent(cx) {
+            self.sent(id, &content, cx);
+        }
+        self.land_on_welcome(cx);
+        value
+    }
+
+    /// Open the welcome project's landing article in a tab of its own, once
+    /// the project has opened.
+    fn land_on_welcome(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.welcome else {
+            return;
+        };
+        let Some(ix) = self.project_ix(id) else {
+            return;
+        };
+        self.welcome = None;
+        let landing = welcome::landing();
+        self.last.insert(
+            id,
+            state::Entry {
+                kind: Kind::Article,
+                id: landing.clone(),
+            },
+        );
+        self.open_tab(Member::new(id, Kind::Article, landing), Opening::Kept, cx);
         self.select_project(ix, cx);
+    }
+
+    fn apply_project(&mut self, event: project::Event, cx: &mut Context<Self>) {
+        match event {
+            project::Event::Opened(project) => {
+                let id = self.ids.intern(&project.path);
+                if self.project_ix(id).is_some() {
+                    return;
+                }
+                let store = cx.global::<Host>().runtime.store(&project.path);
+                self.projects.push(Project::new(id, project, store, cx));
+                cx.notify();
+            }
+            project::Event::Closed(path) => {
+                let id = self.ids.intern(&path);
+                if let Some(ix) = self.project_ix(id) {
+                    self.drop_project(ix, cx);
+                }
+            }
+            project::Event::Relabelled(relabel) => self.write_relabel(&relabel, cx),
+            project::Event::SessionHeld { project, session } => {
+                let project = self.ids.intern(&project);
+                if self.session_entity(session).is_some() {
+                    return;
+                }
+                let Some(ix) = self.project_ix(project) else {
+                    return;
+                };
+                let Some(held) = HeldSession::show(session, cx) else {
+                    return;
+                };
+                self.projects[ix].sessions.push(held);
+                cx.notify();
+            }
+            project::Event::Changed { project, paths } => {
+                let project = self.ids.intern(&project);
+                self.reload_changed_project(project, Some(&paths), cx);
+            }
+            project::Event::Found { .. } | project::Event::Usage { .. } => {}
+        }
     }
 
     pub fn select_project(&mut self, ix: usize, cx: &mut Context<Self>) {
@@ -157,21 +219,18 @@ impl Workspace {
         self.projects.iter().find(|open| open.id == project)
     }
 
-    /// Close whichever project is at `path`, if one is.
-    fn close_project_at(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let id = self.ids.intern(path);
-        let Some(ix) = self.project_ix(id) else {
+    /// Close the project listed at `ix`.
+    pub fn close_project(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(path) = self.projects.get(ix).map(|open| open.path.clone()) else {
             return;
         };
-        self.close_project(ix, cx);
+        self.run_projects(cx, |runtime| runtime.close_project(path));
     }
 
-    /// Drop the project: its sessions go with it, and each session's shutdown
-    /// sender goes with that — the agent processes die here.
-    pub fn close_project(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if ix >= self.projects.len() {
-            return;
-        }
+    /// Drop the project the runtime closed: its sessions go with it, and each
+    /// session's shutdown sender goes with that — the agent processes die
+    /// here.
+    fn drop_project(&mut self, ix: usize, cx: &mut Context<Self>) {
         let id = self.projects[ix].id;
         let gone: Vec<_> = self
             .tab_strip()
@@ -308,7 +367,8 @@ impl Workspace {
             let active = self.active == Some(ix);
             for held in &project.sessions {
                 if !(active && kind == Some(Kind::Session) && project.active == Some(held.id)) {
-                    held.chat.update(cx, |chat, _| chat.unload_history());
+                    let (id, saving) = (held.id, held.chat.read(cx).draft_save.is_some());
+                    crate::model::host::Host::run(cx, |runtime| runtime.unload_history(id, saving));
                 }
             }
             for (at, article) in project.articles.iter_mut().enumerate() {
@@ -323,34 +383,17 @@ impl Workspace {
         self.active.and_then(|ix| self.projects.get(ix))
     }
 
-    // ── watching ─────────────────────────────────────────────────────
+    // ── re-reading ───────────────────────────────────────────────────
 
-    /// Put a watch on the project at `ix`, so what an agent writes into it
-    /// shows up without anyone asking for it. Every way of opening a project
-    /// arrives here, and closing one drops the watch with the project.
-    pub(super) fn watch_project(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let Some((path, id)) = self
-            .projects
-            .get(ix)
-            .map(|open| (open.path.clone(), open.id))
-        else {
-            return;
-        };
-        let watch = Watch::open(path, id, cx);
-        if let Some(project) = self.projects.get_mut(ix) {
-            project.watch = Some(watch);
-        }
-    }
-
-    /// Re-read one project off disk and reconcile it. Addressed by id rather
-    /// than by index because the watch that calls this outlives any index it
-    /// could have been armed with — the rail is reorderable, and closing a
-    /// project shifts every one after it.
+    /// Re-read one project off disk and reconcile it.
     pub fn reload_project(&mut self, project: ProjectId, cx: &mut Context<Self>) {
         self.reload_changed_project(project, None, cx);
     }
 
-    pub fn reload_changed_project(
+    /// Re-read what `paths` name of what the window reads itself in one
+    /// project, as [`project::Event::Changed`] lists them, and reconcile it;
+    /// everything for `None`.
+    fn reload_changed_project(
         &mut self,
         project: ProjectId,
         paths: Option<&[PathBuf]>,
@@ -360,8 +403,14 @@ impl Workspace {
             return;
         };
         let before: Vec<_> = self.projects[ix].entries(cx).collect();
-        let shown = self.shown_designs();
-        if self.projects[ix].reload(paths, &shown, cx) {
+        let moved = match paths {
+            Some(paths) => self.projects[ix].changed(paths, cx),
+            None => {
+                let shown = self.shown_designs();
+                self.projects[ix].reload(&shown, cx)
+            }
+        };
+        if moved {
             cx.emit(Reloaded);
         }
         self.prune_archived(cx);
@@ -389,7 +438,7 @@ impl Workspace {
         let mut moved = false;
         let shown = self.shown_designs();
         for ix in 0..self.projects.len() {
-            moved |= self.projects[ix].reload(None, &shown, cx);
+            moved |= self.projects[ix].reload(&shown, cx);
         }
         if moved {
             cx.emit(Reloaded);

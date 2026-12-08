@@ -1,11 +1,9 @@
-use common::Scratch;
 use cydonia_artifact::{
     design::{Artboard, Cell, Design},
     project::Project,
+    testing::Scratch,
 };
 use std::path::Path;
-
-mod common;
 
 #[test]
 fn legacy_pages_load_as_artboards_without_review_status() {

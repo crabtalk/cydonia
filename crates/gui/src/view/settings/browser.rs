@@ -104,7 +104,7 @@ impl SettingsWindow {
     }
 
     fn agents_read_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let on = self.workspace.read(cx).settings.browser.agents_read;
+        let on = self.workspace.read(cx).mcp(cx).browser_read;
         self.switch_row(
             Switch::new(
                 "browser-agents-read",
@@ -125,7 +125,7 @@ impl SettingsWindow {
 
     /// Read only while [`Self::agents_read_row`] is on.
     fn agents_act_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let on = self.workspace.read(cx).settings.browser.agents_act;
+        let on = self.workspace.read(cx).mcp(cx).browser_act;
         self.switch_row(
             Switch::new(
                 "browser-agents-act",

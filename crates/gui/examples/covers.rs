@@ -54,7 +54,8 @@ fn main() {
 
 fn write_one(content: &Path) -> Option<u64> {
     let seed = cover::Seed::next(content, None);
-    let path = seed.path(content, "svg")?;
+    let path = artifact::article::cover::path(content, seed.0, "svg");
+    std::fs::create_dir_all(path.parent()?).ok()?;
     let svg = seed.svg();
     std::fs::write(&path, &svg).ok()?;
     Some(svg.len() as u64)

@@ -9,12 +9,13 @@ repository.workspace = true
 homepage.workspace = true
 keywords = ["acp", "agents", "gpui", "workspace"]
 categories = ["gui", "development-tools"]
+autotests = false
 
 [lib]
 name = "cydonia_gui"
 
 [dependencies]
-artifact.workspace = true
+artifact = { workspace = true, features = ["store"] }
 anyhow.workspace = true
 canvas = { workspace = true, default-features = true }
 base64.workspace = true
@@ -25,17 +26,19 @@ cydonia-acp = { workspace = true, features = ["agents", "client", "install"] }
 cydonia-acp-events.workspace = true
 chrono.workspace = true
 csv.workspace = true
+cupola.workspace = true
 dirs.workspace = true
 editor.workspace = true
 futures.workspace = true
 global-hotkey.workspace = true
 image.workspace = true
-markdown.workspace = true
+markdown = { workspace = true, features = ["mermaid"] }
 mcp.workspace = true
 notify.workspace = true
 portable-pty.workspace = true
 process-wrap.workspace = true
-rusqlite.workspace = true
+runtime.workspace = true
+protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -57,8 +60,14 @@ uuid.workspace = true
 # `crate::view::settings::Section::listed`. Off, so what ships does not carry
 # it; `make bundle FEATURES=developer` is a release-profile bundle that does.
 developer = []
+# Fixtures for tests, in this crate and those built on it.
+test-support = ["runtime/test-support"]
 
 [dev-dependencies]
+artifact = { workspace = true, features = ["store", "test-support"] }
+gui = { workspace = true, features = ["test-support"] }
+runtime = { workspace = true, features = ["test-support"] }
+rusqlite.workspace = true
 syntax = { workspace = true, features = ["rust"] }
 gpui = { workspace = true, features = ["test-support"] }
 
@@ -75,3 +84,7 @@ libc = "0.2"
 objc2 = "0.6.4"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSButton", "NSControl", "NSResponder", "NSView", "NSWindow", "objc2-core-foundation"] }
 raw-window-handle = "0.6.2"
+
+[[test]]
+name = "tests"
+path = "tests/main.rs"

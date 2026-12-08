@@ -1,8 +1,6 @@
 //! The door, over a real socket: what it refuses, and what it answers.
 
-mod common;
-
-use common::{Rail, Scratch};
+use crate::common::{Rail, Scratch};
 use cydonia_mcp::{Server, http, tools};
 use std::{
     io::{Read as _, Write as _},
@@ -39,10 +37,17 @@ fn a_notification_is_accepted_and_not_answered() {
 /// A call names its own project, and the door holds none.
 #[test]
 fn a_call_reaches_the_directory_it_names() {
+    use artifact::project::Project as _;
     let (scratch, _runtime, url) = door("directory");
-    scratch.store_create("Roadmap", "ROAD").expect("a board");
+    let store = scratch.store();
+    let made = store.create_article("x").expect("an article");
+    let mut properties = store.properties(&made.id);
+    properties.title = "Roadmap".to_owned();
+    store
+        .save_properties(&made.id, &properties)
+        .expect("a title");
     let call = format!(
-        r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"board_list","arguments":{{"project":"{}"}}}}}}"#,
+        r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"project_entries","arguments":{{"project":"{}"}}}}}}"#,
         scratch.path().display()
     );
     let answer = send(&url, &call, &[]);
@@ -66,7 +71,12 @@ fn door(name: &str) -> (Scratch, tokio::runtime::Runtime, String) {
     // is no binding to stand in for one.
     Rail::also(scratch.path());
     let runtime = tokio::runtime::Runtime::new().expect("a runtime");
-    let server = Arc::new(Server::new().mount(&tools::board::TOOLS));
+    let server = Arc::new(
+        Server::new()
+            .mount(&tools::board::TOOLS)
+            .mount(&tools::article::TOOLS)
+            .mount(&tools::project::TOOLS),
+    );
     let door = runtime
         .block_on(http::open_at(0, server))
         .expect("a free port");
@@ -154,15 +164,29 @@ fn a_bound_caller_is_never_asked_for_its_project() {
     let scratch = Scratch::new("bound");
     Rail::also(scratch.path());
     let runtime = tokio::runtime::Runtime::new().expect("a runtime");
-    let server = Arc::new(Server::new().mount(&tools::article::TOOLS));
+    let server = Arc::new(
+        Server::new()
+            .mount(&tools::article::TOOLS)
+            .mount(&tools::project::TOOLS),
+    );
     let door = runtime
         .block_on(http::open_at(0, server))
         .expect("a free port");
     let bound = http::encoded(scratch.path());
     let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
 
-    let told = listed(&send(door.url(), list, &[(http::PROJECT, &bound)]));
-    let loose = listed(&send(door.url(), list, &[]));
+    let articles = |tools: Vec<serde_json::Value>| -> Vec<serde_json::Value> {
+        tools
+            .into_iter()
+            .filter(|tool| {
+                tool["name"]
+                    .as_str()
+                    .is_some_and(|name| name.starts_with("article_"))
+            })
+            .collect()
+    };
+    let told = articles(listed(&send(door.url(), list, &[(http::PROJECT, &bound)])));
+    let loose = articles(listed(&send(door.url(), list, &[])));
     for tool in told.iter().chain(&loose) {
         assert!(tool["inputSchema"]["properties"]["project"].is_object());
     }
@@ -177,9 +201,9 @@ fn a_bound_caller_is_never_asked_for_its_project() {
     assert!(loose.iter().all(asked));
 
     // And a call lands in the bound directory without being given one.
-    let call = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"article_list","arguments":{}}}"#;
+    let call = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"project_entries","arguments":{}}}"#;
     let answer = send(door.url(), call, &[(http::PROJECT, &bound)]);
-    assert!(answer.contains("no articles"), "{answer}");
+    assert!(answer.contains("no saved entries"), "{answer}");
 }
 
 /// The tools out of a `tools/list` answer, past the headers.
@@ -202,19 +226,19 @@ fn a_project_survives_the_header_it_rides_on() {
 
     let scratch = Scratch::new("encoded");
     let runtime = tokio::runtime::Runtime::new().expect("a runtime");
-    let server = Arc::new(Server::new().mount(&tools::article::TOOLS));
+    let server = Arc::new(Server::new().mount(&tools::project::TOOLS));
     let door = runtime
         .block_on(http::open_at(0, server))
         .expect("a free port");
     // The round trip is what the door does with it, so it is asked through the
     // door: a path it decoded wrongly is a directory that is not there.
-    let call = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"article_list","arguments":{}}}"#;
+    let call = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"project_entries","arguments":{}}}"#;
     let answer = send(
         door.url(),
         call,
         &[(http::PROJECT, &http::encoded(scratch.path()))],
     );
-    assert!(answer.contains("no articles"), "{answer}");
+    assert!(answer.contains("no saved entries"), "{answer}");
 }
 
 /// A request under the stateless revision, with the headers that repeat its

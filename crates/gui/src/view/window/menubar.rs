@@ -23,7 +23,7 @@
 //! same question each time it opens.
 
 use crate::{
-    model::{identity, settings, update},
+    model::{settings, update},
     view::{
         article::{ToggleOutline, TogglePlainText},
         keymap,
@@ -43,6 +43,7 @@ use bezel::{
     },
     ui::input,
 };
+use runtime::identity;
 use std::path::PathBuf;
 
 /// Whether the tree hangs on the system bar.

@@ -7,11 +7,7 @@ pub use activity::Activity;
 
 use super::image_preview::{self, disc};
 use crate::{
-    model::{
-        media::Attachment,
-        session::{Command, Usage},
-        settings::PanelTabs,
-    },
+    model::{media::Attachment, settings::PanelTabs},
     view::{
         kit::{
             link::mention,
@@ -39,6 +35,7 @@ use bezel::{
 };
 use commands::Commands;
 use editor::Mention;
+use protocol::session::{Command, Usage};
 use std::{collections::HashMap, sync::Arc};
 
 /// Claimed on top of `TextField`/`TextArea`, so `enter` sends here and stays a
@@ -409,7 +406,7 @@ impl Composer {
     /// Put a message that was sent back in the field, ahead of whatever is
     /// typed there.
     pub fn restore(&mut self, text: String, cx: &mut Context<Self>) {
-        let (text, attachments) = crate::model::media::detach(&text);
+        let (text, attachments) = runtime::attachment::detach(&text);
         self.attachments
             .splice(0..0, attachments.into_iter().map(Attachment::File));
         self.preview = None;

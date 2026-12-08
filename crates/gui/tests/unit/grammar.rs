@@ -1,4 +1,5 @@
 use super::{super::Grammars as _, *};
+use artifact::testing::Scratch;
 
 fn fixture() -> Bundle {
     Bundle {
@@ -11,8 +12,8 @@ fn fixture() -> Bundle {
 fn cached_grammar_round_trips_and_corruption_is_rejected() {
     super::super::installed::installed();
     let spec = Spec::named("json").unwrap();
-    let root = std::env::temp_dir().join(format!("cydonia-grammar-test-{}", std::process::id()));
-    std::fs::create_dir_all(&root).unwrap();
+    let scratch = Scratch::new("grammar-test");
+    let root = scratch.path().to_path_buf();
     assert!(read_cached(spec, &root).unwrap().is_none());
     save(spec, &root, &fixture()).unwrap();
     let (wasm, query) = read_cached(spec, &root).unwrap().unwrap();
@@ -29,7 +30,6 @@ fn cached_grammar_round_trips_and_corruption_is_rejected() {
             .join(format!(".json-{}.part", std::process::id()))
             .exists()
     );
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -119,7 +119,8 @@ fn concurrent_install_requests_share_progress_and_failures_allow_retry() {
 fn interrupted_install_does_not_publish_a_grammar_and_retry_succeeds() {
     super::super::installed::installed();
     let spec = Spec::named("json").unwrap();
-    let root = std::env::temp_dir().join(format!("cydonia-install-test-{}", std::process::id()));
+    let scratch = Scratch::new("install-test");
+    let root = scratch.path().to_path_buf();
     let wasm = include_bytes!("../fixtures/grammar/json.wasm");
     let result = install_with(spec, &root, |asset, progress| {
         if asset.path.ends_with(".scm") {
@@ -143,7 +144,6 @@ fn interrupted_install_does_not_publish_a_grammar_and_retry_succeeds() {
     .unwrap();
     assert!(read_cached(spec, &root).unwrap().is_some());
     assert!(registry::of_tag("json").unwrap().lang().is_some());
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -151,7 +151,8 @@ fn interrupted_install_does_not_publish_a_grammar_and_retry_succeeds() {
 fn pinned_download_installs_and_highlights() {
     super::super::installed::installed();
     let spec = Spec::named("json").unwrap();
-    let root = std::env::temp_dir().join(format!("cydonia-grammar-network-{}", std::process::id()));
+    let scratch = Scratch::new("grammar-network");
+    let root = scratch.path().to_path_buf();
     install(spec, &root).unwrap();
     let (wasm, query) = read_cached(spec, &root).unwrap().unwrap();
     validate(spec, &wasm, &query).unwrap();
@@ -160,5 +161,4 @@ fn pinned_download_installs_and_highlights() {
             .unwrap()
             .is_empty()
     );
-    std::fs::remove_dir_all(root).unwrap();
 }

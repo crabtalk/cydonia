@@ -268,6 +268,31 @@ impl Workspace {
         }
     }
 
+    /// Put `to` in the place of `from` in the strip, the preview where that
+    /// was and in front where that was, and in every space's panes and
+    /// order.
+    pub(super) fn repoint_tab(&mut self, from: &Member, to: Member, cx: &mut Context<Self>) {
+        for ix in 0..self.spaces.len() {
+            if self.spaces[ix].replace(from, &to) {
+                self.write_space(ix);
+            }
+        }
+        for held in self.space_order.values_mut().flatten() {
+            if held == from {
+                *held = to.clone();
+            }
+        }
+        let taken = Slot::Entry(from.clone());
+        if self.strip.contains(&taken) {
+            if self.preview.as_ref() == Some(from) {
+                self.preview = Some(to.clone());
+            }
+            self.replace_slot(&taken, Slot::Entry(to));
+        }
+        self.save();
+        cx.notify();
+    }
+
     /// Take every entry `gone` names off the strip, as [`Self::close_tab`]
     /// does one.
     pub(super) fn drop_tabs(&mut self, gone: &[Member], cx: &mut Context<Self>) {

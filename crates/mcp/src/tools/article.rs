@@ -1,9 +1,6 @@
-//! The tools an agent works a project's articles through.
-//!
-//! An article is a directory holding `content.md` and the properties beside
-//! it, so what these move is two files and the layout is `artifact::article`'s
-//! to know. Nothing here opens a document in anything — what an article is
-//! opened *in* is the app's, and stays there.
+//! The tools an agent works a project's articles through: the runtime's
+//! articles, reached through `rail::articles`. A change to the markdown of
+//! an article a window holds open is made in the window's document.
 //!
 //! Addressed by title, which is what a person says, and by id, which is what a
 //! caller keeps. An article that has never been named has only the second, and
@@ -13,27 +10,23 @@
 //! workspace, and an agent that wanted it wanted a person to make it.
 
 use crate::{
+    rail::{self, Write},
     tool::{Answer, Arg, Args, Outcome, Tool, Trouble},
     tools::{HITS, PROJECT, QUERY, comment, fields, many, on_the_rail, root, session},
 };
 use artifact::{
-    article::{
-        self, anchor,
-        comments::{Author, Comment},
-        properties::Properties,
-    },
+    article::{self, anchor},
     error::{Act, Error},
     kind::Kind,
     project::{Project as _, fs},
     reference::{Span, Within},
-    search::{self, Block, Query},
-    stamp,
+    search::{Block, Query},
 };
+use protocol::article::Cover;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::mpsc,
 };
 
 const ARTICLE: Arg = Arg {
@@ -262,7 +255,7 @@ pub static TOOLS: [Tool; 14] = [
 // ── the tools ────────────────────────────────────────────────────
 
 fn list(args: Args<'_>) -> Outcome {
-    let held = articles(root(&args)?);
+    let held = articles(root(&args)?)?;
     if held.is_empty() {
         return Ok(Answer::said("this project has no articles"));
     }
@@ -285,15 +278,13 @@ fn search(args: Args<'_>) -> Outcome {
     let project = root(&args)?;
     let query = Query::literal(args.text(QUERY)?)
         .ok_or_else(|| Trouble::Refused("query is empty".to_owned()))?;
-    let (tx, rx) = mpsc::channel();
-    search::disk(&fs::Project::new(project), &[Kind::Article], &query, &tx);
-    drop(tx);
-    let held: HashMap<String, Held> = articles(project)
+    let hits = rail::search(project, &[Kind::Article], &query)?;
+    let held: HashMap<String, Held> = articles(project)?
         .into_iter()
         .map(|article| (article.id.clone(), article))
         .collect();
     // The title first, then the lines in order: one hit per line.
-    let mut found: Vec<(u64, usize, &Held, String)> = rx
+    let mut found: Vec<(u64, usize, &Held, String)> = hits
         .into_iter()
         .filter_map(|hit| {
             let article = held.get(&hit.item.id)?;
@@ -352,9 +343,7 @@ fn read(args: Args<'_>) -> Outcome {
     let project = root(&args)?;
     let named = args.text(ARTICLE)?;
     let (found, part) = located(project, named)?;
-    let text = fs::Project::new(project)
-        .read_article(&found.id)
-        .map_err(|e| Error::failed(found.label(), Act::Read, e))?;
+    let text = markdown(project, &found)?;
     let (text, lines) = match part {
         None => (text, None),
         Some(part) => {
@@ -384,9 +373,7 @@ fn read(args: Args<'_>) -> Outcome {
 fn highlights(args: Args<'_>) -> Outcome {
     let project = root(&args)?;
     let found = locate(project, args.text(ARTICLE)?)?;
-    let text = fs::Project::new(project)
-        .read_article(&found.id)
-        .map_err(|e| Error::failed(found.label(), Act::Read, e))?;
+    let text = markdown(project, &found)?;
     let found_marks = marked(&text);
     if found_marks.is_empty() {
         return Ok(Answer::said(format!("{} has no highlights", found.label())));
@@ -502,27 +489,16 @@ fn add(args: Args<'_>) -> Outcome {
     let project = root(&args)?;
     let title = args.text(TITLE)?;
     let text = args.text(MARKDOWN)?;
-    let store = fs::Project::new(project);
-    let made = store
-        .create_article(text)
-        .map_err(|e| Error::failed("the article", Act::Written, e))?;
-    let titled = Properties {
-        title: title.to_owned(),
-        ..Properties::default()
-    };
-    store
-        .save_properties(&made.id, &titled)
-        .map_err(|e| Error::failed("the article", Act::Named, e))?;
-    let id = made.id;
-    let content = store
-        .article_file(&id)
-        .map_err(|e| Trouble::Refused(e.to_string()))?;
-    let number = store
-        .number(Kind::Article, &id)
-        .map_err(|e| Trouble::Refused(e.to_string()))?;
+    let made = refused(rail::articles(|articles| {
+        articles.create(project.to_path_buf(), title.to_owned(), text.to_owned())
+    })?)?;
+    let content = article::content(&article::dir(project).join(&made.id));
+    let number = made
+        .number
+        .ok_or_else(|| Trouble::Refused("the article could not be numbered".to_owned()))?;
     Ok(
         Answer::said(format!("#{number} {title} written")).with(json!({
-            "id": id,
+            "id": made.id,
             "number": number,
             "title": title,
             "assets_path": within(project, &article::assets(&content)),
@@ -541,48 +517,34 @@ fn within(project: &Path, path: &Path) -> PathBuf {
 /// The picture is imported rather than moved — see
 /// [`article::cover::import`]: the source is the caller's, and a picture in the
 /// article's `assets/` is one it may well link to as well.
-/// What was there before goes, which is what keeps one article to one cover —
-/// `cover::of` reads the first one it finds and a second would shadow it.
 fn set_cover(args: Args<'_>) -> Outcome {
     let project = root(&args)?;
     let found = locate(project, args.text(ARTICLE)?)?;
-    let previous = article::cover::of(&found.content);
-    let Some(source) = args.maybe(COVER) else {
-        if let Some(old) = previous {
-            std::fs::remove_file(&old).map_err(|e| {
-                Error::failed(format!("{}'s cover", found.label()), Act::Deleted, e)
-            })?;
+    let cover = match args.maybe(COVER) {
+        None => None,
+        Some(source) => {
+            let source = project.join(source);
+            if !source.is_file() {
+                return Err(Trouble::Refused(format!(
+                    "no picture at {} on this host",
+                    within(project, &source).display()
+                )));
+            }
+            if source.extension().and_then(|ext| ext.to_str()).is_none() {
+                return Err(Trouble::Refused(format!(
+                    "{} has no extension to name its format by",
+                    within(project, &source).display()
+                )));
+            }
+            Some(Cover::Picture(source))
         }
+    };
+    let id = found.id.clone();
+    let to = rail::set_cover(project.to_path_buf(), id, cover)?
+        .map_err(|e| Error::failed("the cover", Act::Written, std::io::Error::other(e)))?;
+    let Some(to) = to else {
         return Ok(Answer::said(format!("{} has no cover now", found.label())));
     };
-    let source = project.join(source);
-    if !source.is_file() {
-        return Err(Trouble::Refused(format!(
-            "no picture at {} on this host",
-            within(project, &source).display()
-        )));
-    }
-    let ext = source
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .map(str::to_ascii_lowercase)
-        .ok_or_else(|| {
-            Trouble::Refused(format!(
-                "{} has no extension to name its format by",
-                within(project, &source).display()
-            ))
-        })?;
-    // Named for when it was filed, so a second cover never lands on the name
-    // the first is cached under.
-    let to = article::cover::path(&found.content, stamp::now(), &ext);
-    if article::cover::is_cover(&source) && source == to {
-        return Ok(Answer::said(format!("{} keeps its cover", found.label())));
-    }
-    article::cover::import(&source, &to)
-        .map_err(|e| Error::failed("the cover", Act::Written, e))?;
-    if let Some(old) = previous.filter(|old| *old != to) {
-        let _ = std::fs::remove_file(old);
-    }
     Ok(
         Answer::said(format!("{} is covered", found.label())).with(json!({
             "cover_path": within(project, &to),
@@ -595,9 +557,11 @@ fn rewrite(args: Args<'_>) -> Outcome {
     let project = root(&args)?;
     let found = locate(project, args.text(ARTICLE)?)?;
     let text = args.text(MARKDOWN_NOW)?;
-    fs::Project::new(project)
-        .write_article(&found.id, text)
-        .map_err(|e| Error::failed(found.label(), Act::Written, e))?;
+    rail::write_article(
+        project.to_path_buf(),
+        found.id.clone(),
+        Write::Rewrite(text.to_owned()),
+    )?;
     Ok(Answer::said(format!("{} rewritten", found.label())))
 }
 
@@ -610,25 +574,15 @@ fn edit(args: Args<'_>) -> Outcome {
     }
     let project = root(&args)?;
     let found = locate(project, args.text(ARTICLE)?)?;
-    let text = fs::Project::new(project)
-        .read_article(&found.id)
-        .map_err(|e| Error::failed(found.label(), Act::Read, e))?;
-    let count = text.matches(old).count();
-    if count == 0 {
-        return Err(Trouble::Refused(
-            "old_string was not found; read the article and provide exact text, including whitespace"
-                .to_owned(),
-        ));
-    }
-    if count > 1 && !all {
-        return Err(Trouble::Refused(format!(
-            "old_string matches {count} occurrences; include more surrounding text for a unique match, or set replace_all to true"
-        )));
-    }
-    let edited = text.replacen(old, new, count);
-    fs::Project::new(project)
-        .write_article(&found.id, &edited)
-        .map_err(|e| Error::failed(found.label(), Act::Written, e))?;
+    let count = rail::write_article(
+        project.to_path_buf(),
+        found.id.clone(),
+        Write::Replace {
+            old: old.to_owned(),
+            new: new.to_owned(),
+            all,
+        },
+    )?;
     Ok(
         Answer::said(format!("{} edited: {count} replacement(s)", found.label()))
             .with(json!({ "id": found.id, "replacements": count })),
@@ -643,42 +597,16 @@ fn comment(args: Args<'_>) -> Outcome {
     }
     let project = root(&args)?;
     let found = locate(project, args.text(ARTICLE)?)?;
-    let store = fs::Project::new(project);
-    let text = store
-        .read_article(&found.id)
-        .map_err(|e| Error::failed(found.label(), Act::Read, e))?;
-    let start = match text
-        .match_indices(quote)
-        .map(|(at, _)| at)
-        .collect::<Vec<_>>()[..]
-    {
-        [at] => at,
-        [] => {
-            return Err(Trouble::Refused(
-                "quote was not found; read the article and provide exact text, including whitespace"
-                    .to_owned(),
-            ));
-        }
-        ref many => {
-            return Err(Trouble::Refused(format!(
-                "quote matches {} occurrences; include more surrounding text for a unique match",
-                many.len()
-            )));
-        }
-    };
-    let mut held = store.comments(&found.id);
-    held.carry(None, &text);
-    let id = held.fresh_id(stamp::now() as u64);
-    held.comments.push(Comment::new(
-        id,
-        &text,
-        start..start + quote.len(),
-        note.to_owned(),
-        session::turn_link(&args),
-    ));
-    store
-        .save_comments(&found.id, &held)
-        .map_err(|e| Error::failed(found.label(), Act::Written, e))?;
+    let turn = session::turn_link(&args);
+    let id = refused(rail::articles(|articles| {
+        articles.comment(
+            project.to_path_buf(),
+            found.id.clone(),
+            quote.to_owned(),
+            note.to_owned(),
+            turn,
+        )
+    })?)?;
     Ok(Answer::said(format!("{} has a new comment", found.label()))
         .with(json!({ "id": found.id, "comment": id })))
 }
@@ -688,18 +616,17 @@ fn comment_reply(args: Args<'_>) -> Outcome {
     let id = comment::id(&args)?;
     let project = root(&args)?;
     let found = locate(project, args.text(ARTICLE)?)?;
-    let store = fs::Project::new(project);
-    let mut held = store.comments(&found.id);
-    let Some(comment) = held.get_mut(id) else {
-        return Err(Trouble::Refused(format!(
-            "{} has no note {id}",
-            found.label()
-        )));
-    };
-    comment.reply(Author::Agent, answer.to_owned(), session::turn_link(&args));
-    store
-        .save_comments(&found.id, &held)
-        .map_err(|e| Error::failed(found.label(), Act::Written, e))?;
+    let turn = session::turn_link(&args);
+    rail::articles(|articles| {
+        articles.reply(
+            project.to_path_buf(),
+            found.id.clone(),
+            id,
+            answer.to_owned(),
+            turn,
+        )
+    })?
+    .map_err(|_| Trouble::Refused(format!("{} has no note {id}", found.label())))?;
     Ok(
         Answer::said(format!("{} has an answer on note {id}", found.label()))
             .with(json!({ "id": found.id, "comment": id })),
@@ -710,12 +637,12 @@ fn rename(args: Args<'_>) -> Outcome {
     let project = root(&args)?;
     let found = locate(project, args.text(ARTICLE)?)?;
     let title = args.text(TITLE_NOW)?;
-    let store = fs::Project::new(project);
-    let mut held = store.properties(&found.id);
-    held.title = title.to_owned();
-    store
-        .save_properties(&found.id, &held)
-        .map_err(|e| Error::failed(found.label(), Act::Renamed, e))?;
+    let renamed = rail::articles(|articles| {
+        articles.rename(project.to_path_buf(), found.id.clone(), title.to_owned())
+    })?;
+    if !renamed {
+        return Err(gone(&found));
+    }
     Ok(Answer::said(format!("{} is now {title}", found.label())))
 }
 
@@ -726,12 +653,12 @@ fn archive(args: Args<'_>) -> Outcome {
     let mut said: Vec<String> = Vec::new();
     for needle in args.list(ARTICLES)? {
         let found = locate(root, needle)?;
-        let store = fs::Project::new(root);
-        let mut held = store.properties(&found.id);
-        held.archived = archived;
-        store
-            .save_properties(&found.id, &held)
-            .map_err(|e| Error::failed(found.label(), Act::Written, e))?;
+        let put = rail::articles(|articles| {
+            articles.archive(root.to_path_buf(), found.id.clone(), archived)
+        })?;
+        if !put {
+            return Err(gone(&found));
+        }
         said.push(found.label().to_owned());
     }
     let what = match archived {
@@ -752,21 +679,21 @@ fn remove(args: Args<'_>) -> Outcome {
     for needle in args.list(ARTICLES)? {
         found.push(locate(root, needle)?);
     }
-    let mut gone: Vec<String> = Vec::new();
+    let mut deleted: Vec<String> = Vec::new();
     for article in &found {
-        fs::Project::new(root)
-            .remove_article(&article.id)
-            .map_err(|e| Error::failed(article.label(), Act::Deleted, e))?;
-        gone.push(article.label().to_owned());
+        let removed =
+            rail::articles(|articles| articles.remove(root.to_path_buf(), article.id.clone()))?;
+        if !removed {
+            return Err(gone(article));
+        }
+        deleted.push(article.label().to_owned());
     }
-    Ok(Answer::said(format!("{} deleted", gone.join(", "))))
+    Ok(Answer::said(format!("{} deleted", deleted.join(", "))))
 }
 
 // ── addressing ───────────────────────────────────────────────────
 
-/// One article as this surface reads it. Not `artifact::article::Article`,
-/// which carries a cover this has no use for and no path, which is the whole of
-/// what a write needs.
+/// One article as this surface reads it.
 struct Held {
     number: Option<u64>,
     id: String,
@@ -786,13 +713,6 @@ impl Held {
     }
 }
 
-/// Every article in a project, most recently written first.
-///
-/// A project written by an older cydonia may still hold loose `.md` files that
-/// the app moves into directories when it opens the project. Those are not
-/// migrated here: a read reaching in from a port has no business rearranging
-/// somebody's files, and the app will have done it by the time an agent is
-/// running in there.
 /// One article or a run of them, into one project.
 ///
 /// Every article is found before any is moved, so a title that names nothing
@@ -818,16 +738,19 @@ fn move_article(args: Args<'_>) -> Outcome {
     let mut spoken: Vec<String> = Vec::new();
     for held in &found {
         let label = held.label().to_owned();
-        let arrived = article::move_to(&held.content, to).map_err(|e| {
-            let error = Error::failed(label.clone(), Act::Moved, e);
-            Trouble::Refused(match spoken.is_empty() {
-                true => error.to_string(),
-                false => format!("{error}\n{} had already landed", spoken.join(", ")),
-            })
+        let moved = rail::move_article(from.to_path_buf(), held.id.clone(), to.to_path_buf())?
+            .map_err(|e| {
+                let error = format!("{label} could not be moved: {e}");
+                Trouble::Refused(match spoken.is_empty() {
+                    true => error,
+                    false => format!("{error}\n{} had already landed", spoken.join(", ")),
+                })
+            })?;
+        let arrived = article::content(&article::dir(to).join(&moved.id));
+        let id = moved.id;
+        let number = moved.number.ok_or_else(|| {
+            Trouble::Refused(format!("{label} could not be numbered in {}", to.display()))
         })?;
-        let id = article::id_of(&arrived);
-        let number = artifact::entry::number(to, Kind::Article, &id)
-            .map_err(|e| Trouble::Refused(e.to_string()))?;
         spoken.push(format!("{label} as #{number}"));
         landed.push(json!({
             "id": id,
@@ -845,22 +768,41 @@ fn move_article(args: Args<'_>) -> Outcome {
     )
 }
 
-fn articles(project: &Path) -> Vec<Held> {
-    let store = fs::Project::new(project);
-    store
-        .articles()
+/// Every article in a project, most recently written first.
+fn articles(project: &Path) -> Result<Vec<Held>, Trouble> {
+    let listed = refused(rail::articles(|articles| {
+        articles.list(project.to_path_buf())
+    })?)?;
+    Ok(listed
         .into_iter()
-        .filter_map(|found| {
-            Some(Held {
-                number: store.number(Kind::Article, &found.id).ok(),
-                content: store.article_file(&found.id).ok()?,
-                id: found.id,
-                title: found.title,
-                archived: found.archived,
-                touched: found.touched,
-            })
+        .map(|held| Held {
+            number: held.number,
+            content: article::content(&article::dir(project).join(&held.id)),
+            id: held.id,
+            title: held.properties.title,
+            archived: held.properties.archived,
+            touched: held.touched,
         })
-        .collect()
+        .collect())
+}
+
+/// The markdown of `found`, as the runtime holds it.
+fn markdown(project: &Path, found: &Held) -> Result<String, Trouble> {
+    rail::articles(|articles| articles.read(project.to_path_buf(), found.id.clone()))?
+        .map_err(|e| Trouble::Refused(format!("{} could not be read: {e}", found.label())))
+}
+
+/// An answer refused in words, as a refusal.
+fn refused<T>(answer: Result<T, String>) -> Result<T, Trouble> {
+    answer.map_err(Trouble::Refused)
+}
+
+/// What a call on an article the runtime no longer holds is refused with.
+fn gone(found: &Held) -> Trouble {
+    Error::Gone {
+        named: found.label().to_owned(),
+    }
+    .into()
 }
 
 /// The article a needle names: its id, or its title. A title that hits twice is
@@ -876,7 +818,7 @@ fn locate(project: &Path, needle: &str) -> Result<Held, Trouble> {
 /// [`locate`], with the part of the article a reference names after its
 /// number.
 fn located<'a>(project: &Path, needle: &'a str) -> Result<(Held, Option<Within<'a>>), Trouble> {
-    let mut held = articles(project);
+    let mut held = articles(project)?;
     if let Some((number, within)) = super::part_in(project, needle)? {
         return held
             .iter()

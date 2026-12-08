@@ -1,5 +1,6 @@
-use crate::{model::session::Command, view::component::composer::commands::Commands};
+use crate::view::component::composer::commands::Commands;
 use bezel::ui::menu::Item;
+use protocol::session::Command;
 
 fn command(name: &str, description: &str) -> Command {
     Command {

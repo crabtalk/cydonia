@@ -292,7 +292,7 @@ impl Row {
     pub(crate) fn label(&self, workspace: &Workspace, cx: &App) -> String {
         let named = || -> Option<String> {
             Some(match self {
-                Row::Group(Group::Project(project)) => workspace.project(*project)?.name(),
+                Row::Group(Group::Project(project)) => workspace.project(*project)?.name.clone(),
                 Row::Heading(_) => return None,
                 Row::App(id) => workspace.program(id, cx)?.read(cx).label(),
                 Row::Group(Group::Space(id)) => workspace.space_by_id(id)?.label().to_owned(),
@@ -357,7 +357,7 @@ impl Row {
             Showing::Session(id) => (Kind::Session, open.session(*id, cx)?.filed()?.to_owned()),
             Showing::Table(_) => return None,
         };
-        open.store().place(kind, &id)
+        open.store.place(kind, &id)
     }
 }
 

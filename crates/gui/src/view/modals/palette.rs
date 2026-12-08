@@ -13,17 +13,15 @@
 //! A query lists the cards and entries `@` would name for it first — see
 //! [`mention::Query::rank_named`] — then the ones it is found in. A card opens in the drawer, as its chip does.
 //!
-//! An empty query lists what was touched last. A query is searched off disk on
-//! a background thread — see [`artifact::search::disk`] — so an entry's hits
-//! are as of its last write. Opening a hit in an entry's body puts the query in
-//! its pane's find bar — see [`crate::view::pane::find`].
+//! An empty query lists what was touched last. Opening a hit in an entry's body
+//! puts the query in its pane's find bar — see [`crate::view::pane::find`].
 
 use crate::{
     model::workspace::{Opening, Showing, Workspace},
     view::{
         keymap,
         kit::{entry_search::Hit, link::mention, text::ShownPath as _},
-        search::{SETTLE, search_all},
+        search::{self, SETTLE},
         sidebar::Row,
         window::{
             menubar::{self, Run},
@@ -45,7 +43,7 @@ use bezel::{
         popover,
     },
 };
-use std::{path::PathBuf, rc::Rc};
+use std::rc::Rc;
 
 const CONTEXT: &str = "CydoniaSearch";
 
@@ -485,21 +483,14 @@ impl Palette {
             return;
         };
         self.searching = true;
-        let roots: Vec<PathBuf> = self
-            .workspace
-            .read(cx)
-            .projects
-            .iter()
-            .map(|open| open.path.clone())
-            .collect();
         self.task = Some(cx.spawn(async move |this, cx| {
-            // A keystroke landing in the meantime drops this task, so a burst
-            // of typing is one search.
+            // A keystroke landing in the meantime drops this task, and the
+            // answer it waits for with it, so a burst of typing is one search.
             cx.background_executor().timer(SETTLE).await;
-            let found = cx
-                .background_executor()
-                .spawn(async move { search_all(&roots, &query) })
-                .await;
+            let Ok(found) = this.update(cx, |_, cx| search::ask(&query, cx)) else {
+                return;
+            };
+            let found = found.await;
             let _ = this.update(cx, |this, cx| {
                 this.hits = Hit::matching(
                     this.field.read(cx).content(),

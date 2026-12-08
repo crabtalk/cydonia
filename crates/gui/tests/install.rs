@@ -1,14 +1,13 @@
 //! Installing an app from an OCI registry: a registry on a local port that
 //! asks for a token and keeps its blobs elsewhere, as ghcr does.
 
-use artifact::app::Origin;
+use artifact::{app::Origin, testing::Scratch};
 use cydonia_gui::model::apps::{Http, Program, oci::Reference};
 use guest::{CONTRACT, manifest::SECTION};
 use sha2::{Digest as _, Sha256};
 use std::{
     io::{BufRead as _, BufReader, Read as _, Write as _},
     net::TcpListener,
-    path::PathBuf,
     sync::{Arc, Mutex},
 };
 
@@ -105,25 +104,13 @@ fn digest(bytes: &[u8]) -> String {
     format!("sha256:{:x}", Sha256::digest(bytes))
 }
 
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(name: &str) -> Self {
-        let path =
-            std::env::temp_dir().join(format!("cydonia-install-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
-        // The data directory the installed `.wasm` is kept in.
-        // SAFETY: nextest runs each test in a process of its own.
-        unsafe { std::env::set_var("XDG_DATA_HOME", path.join("data")) };
-        Self(path)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+/// A scratch directory holding the data directory the installed `.wasm` is
+/// kept in.
+fn data_home(name: &str) -> Scratch {
+    let scratch = Scratch::new(name);
+    // SAFETY: nextest runs each test in a process of its own.
+    unsafe { std::env::set_var("XDG_DATA_HOME", scratch.path().join("data")) };
+    scratch
 }
 
 #[test]
@@ -145,7 +132,7 @@ fn a_reference_names_its_registry_repository_and_tag() {
 
 #[test]
 fn an_app_is_pulled_through_a_token_and_a_redirect_and_recorded() {
-    let _scratch = Scratch::new("pull");
+    let _scratch = data_home("pull");
     let wasm = module(&manifest(CONTRACT));
     let (address, seen) = registry(wasm.clone(), digest(&wasm));
     let reference = Reference::parse(&format!("{address}/acme/yc:0.1.0")).unwrap();
@@ -171,7 +158,7 @@ fn an_app_is_pulled_through_a_token_and_a_redirect_and_recorded() {
 
 #[test]
 fn a_layer_that_is_not_its_digest_is_refused() {
-    let _scratch = Scratch::new("digest");
+    let _scratch = data_home("digest");
     let wasm = module(&manifest(CONTRACT));
     let (address, _) = registry(wasm, digest(b"something else"));
     let reference = Reference::parse(&format!("{address}/acme/yc:0.1.0")).unwrap();
@@ -182,7 +169,7 @@ fn a_layer_that_is_not_its_digest_is_refused() {
 
 #[test]
 fn an_app_built_for_a_newer_contract_is_refused_at_install() {
-    let _scratch = Scratch::new("contract");
+    let _scratch = data_home("contract");
     let wasm = module(&manifest(CONTRACT + 1));
     let (address, _) = registry(wasm.clone(), digest(&wasm));
     let reference = Reference::parse(&format!("{address}/acme/yc:0.1.0")).unwrap();
@@ -196,7 +183,7 @@ fn an_app_built_for_a_newer_contract_is_refused_at_install() {
 
 #[test]
 fn letting_an_app_run_is_kept_for_its_digest() {
-    let _scratch = Scratch::new("allow");
+    let _scratch = data_home("allow");
     let wasm = module(&manifest(CONTRACT));
     let (address, _) = registry(wasm.clone(), digest(&wasm));
     let reference = Reference::parse(&format!("{address}/acme/yc:0.1.0")).unwrap();

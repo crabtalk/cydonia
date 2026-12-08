@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 /// What a lane is called before you name it.
 pub const NAMED: &str = "COLUMN";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Column {
     /// What an agent holds while the column is renamed under it. Minted on
     /// read when missing — see [`super::Board::mint_ids`].

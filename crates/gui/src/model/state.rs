@@ -9,7 +9,7 @@
 //! [`crate::model::settings::Appearance`], and [`crate::model::migrate`] for
 //! the move.
 
-use crate::model::{settings, version::Version, workspace::Slot};
+use crate::model::{version::Version, workspace::Slot};
 use artifact::kind::Kind;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
@@ -148,6 +148,10 @@ pub struct State {
     /// Where each canvas and design was last looked at, by project path.
     #[serde(default)]
     pub cameras: BTreeMap<PathBuf, Vec<Camera>>,
+    /// Where the runtime writes and opens the welcome project, on the launch
+    /// [`welcome`] names one for alone. Never written.
+    #[serde(skip)]
+    pub welcome: Option<PathBuf>,
 }
 
 /// Where a canvas or a design was last looked at: the canvas point in the
@@ -184,7 +188,9 @@ pub enum Mode {
 
 /// `~/.config/cydonia/state.toml`, beside the settings it is not.
 pub(crate) fn path() -> Option<PathBuf> {
-    settings::dir().ok().map(|dir| dir.join("state.toml"))
+    runtime::config::dir()
+        .ok()
+        .map(|dir| dir.join("state.toml"))
 }
 
 /// Paths that have since vanished are dropped — a renamed folder would
@@ -195,7 +201,7 @@ pub(crate) fn path() -> Option<PathBuf> {
 /// version's What's New as seen.
 pub fn restore() -> State {
     let first = path().is_none_or(|path| !path.exists());
-    let stored: State = settings::read_toml(path());
+    let stored: State = runtime::config::read_toml(path());
     let active = stored.projects.get(stored.active).cloned();
     let projects: Vec<PathBuf> = stored
         .projects
@@ -216,10 +222,19 @@ pub fn restore() -> State {
     }
 }
 
+/// Where the runtime writes and opens the welcome project: on a launch with
+/// no state file where there is a place for one, and nowhere otherwise.
+pub fn welcome() -> Option<PathBuf> {
+    path()
+        .is_some_and(|path| !path.exists())
+        .then(runtime::welcome::path)
+        .flatten()
+}
+
 /// Best effort: a state file that cannot be written is not worth failing a
 /// click over.
 pub fn save(state: &State) {
     if let Some(path) = path() {
-        let _ = settings::write_toml(&path, state);
+        let _ = runtime::config::write_toml(&path, state);
     }
 }

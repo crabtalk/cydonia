@@ -154,7 +154,7 @@ impl Strip {
                 let project = workspace
                     .member_project(member)
                     .and_then(|at| workspace.projects.get(at))
-                    .map(|open| open.name())
+                    .map(|open| open.name.clone())
                     .unwrap_or_default();
                 let title = toolbar
                     .as_ref()

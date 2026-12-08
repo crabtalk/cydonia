@@ -61,13 +61,13 @@ impl View {
 }
 
 /// A document a board holds: one of its cards, by id, or its description.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Page {
     Card(String),
     Description,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Board {
     /// What names this board, for as long as it exists. Written into the file
     /// rather than left to be the file's name: a board a backend keeps in a
@@ -494,10 +494,9 @@ impl Board {
     ///
     /// Answers whether the board was actually replaced, which is what tells
     /// that pane.
+    #[cfg(feature = "store")]
     pub fn adopt(&mut self, fresh: Self) -> bool {
-        if self.description == fresh.description
-            && toml::to_string_pretty(self).ok() == toml::to_string_pretty(&fresh).ok()
-        {
+        if self.holds_the_same(&fresh) {
             self.touched = fresh.touched;
             self.created = fresh.created;
             self.number = fresh.number;
@@ -505,6 +504,39 @@ impl Board {
         }
         *self = fresh;
         true
+    }
+
+    /// Whether `other` says what this board says, whatever either was read
+    /// or written at.
+    #[cfg(feature = "store")]
+    pub fn holds_the_same(&self, other: &Self) -> bool {
+        self.description == other.description
+            && toml::to_string_pretty(self).ok() == toml::to_string_pretty(other).ok()
+    }
+
+    /// Take the versions `from` holds for this board, its description and
+    /// each card it shares by id. A card `from` lacks has none.
+    pub fn take_versions(&mut self, from: &Self) {
+        self.version = from.version.clone();
+        self.description_version = from.description_version.clone();
+        for card in self.columns.iter_mut().flat_map(|column| &mut column.cards) {
+            card.version = from.card(&card.id).and_then(|held| held.version.clone());
+        }
+    }
+
+    /// Set the versions its files will have, and each card's properties,
+    /// when saved as it is over the files it was read from.
+    #[cfg(feature = "store")]
+    pub fn seal(&mut self) {
+        use crate::project::{self, layout};
+        self.version = layout::board_toml(self)
+            .ok()
+            .map(|body| project::version(body.as_bytes()));
+        self.description_version = Some(project::version(self.description.as_bytes()));
+        for card in self.columns.iter_mut().flat_map(|column| &mut column.cards) {
+            card.properties = layout::card_properties(card, &card.properties).unwrap_or_default();
+            card.version = Some(layout::card_version(&card.text, &card.properties));
+        }
     }
 }
 
@@ -567,7 +599,7 @@ pub fn carry_card(
 }
 
 /// Where [`carry_card`] put a card.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Landed {
     /// Its id on the destination.
     pub id: String,

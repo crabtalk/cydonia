@@ -1,11 +1,8 @@
 //! The list's thumb under the "while scrolling" setting, on a real transcript.
+use protocol::agent::Agent;
 
 use super::*;
-use crate::model::{
-    project::Project,
-    settings::{Agent, Settings},
-    state,
-};
+use crate::model::{project::Project, settings::Settings, state};
 use bezel::{
     gpui::{self, Render},
     ui::AppExt as _,
@@ -45,27 +42,22 @@ fn a_settled_transcript_hides_its_thumb(cx: &mut gpui::TestAppContext) {
     let workspace = cx.new(|cx| Workspace::new(Settings::default(), state::State::default(), cx));
     workspace.update(cx, |workspace, cx| {
         let cwd = std::path::PathBuf::from("/nonexistent/cydonia-scrollbar-test");
-        let mut project = Project::new(workspace.intern(&cwd), cwd.clone(), cx);
-        let record = serde_json::from_value(serde_json::json!({"id":"test", "agent":"test", "title":"", "name":null, "updated":1, "items":[]})).unwrap();
-        let mut chat = ChatSession::restore(
-            1,
-            cwd,
-            Agent {
+        let mut project = Project::new(workspace.intern(&cwd), protocol::project::Project::new(cwd.clone()), artifact::project::fs::Project::new(&cwd), cx);
+        let mut record: artifact::session::record::Record = serde_json::from_value(serde_json::json!({"id":"test", "agent":"test", "title":"", "name":null, "updated":1, "items":[]})).unwrap();
+        for i in 0..200 {
+            record.items.push(ChatItem::User(format!("Question {i}")));
+            record.items.push(ChatItem::Agent(format!(
+                "Answer {i}\n\nAnother paragraph with **bold** text."
+            )));
+        }
+        let chat = crate::model::project::HeldSession::restore(cwd, Agent {
                 name: "test".into(),
                 id: None,
                 command: String::new(),
                 args: vec![],
                 env: Default::default(),
-            },
-            record,
-        );
-        for i in 0..200 {
-            chat.items.push(ChatItem::User(format!("Question {i}")));
-            chat.items.push(ChatItem::Agent(format!(
-                "Answer {i}\n\nAnother paragraph with **bold** text."
-            )));
-        }
-        project.sessions.push(crate::model::project::HeldSession::new(chat, cx));
+            }, Ok(record), None, cx).expect("held");
+        project.sessions.push(chat);
         workspace.projects.push(project);
     });
     let window = cx.add_window(|_, cx| ChatView {

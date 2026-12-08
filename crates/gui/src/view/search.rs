@@ -1,34 +1,21 @@
 //! The workspace search: a query applied from the palette — see
 //! [`crate::view::modals::palette`] — narrows the sidebar, the boards and the
 //! panes' find bars until the sidebar's clear button is pressed.
-//!
-//! A query is searched off disk on a background thread — see
-//! [`artifact::search::disk`] — so an entry's hits are as of its last write.
 
 use crate::{
-    model::workspace::Workspace,
+    model::{host::Host, workspace::Workspace},
     view::{kit::entry_search::Hit, sidebar::Row},
 };
-use artifact::{
-    kind::Kind,
-    project::fs,
-    search::{self, Block, Query},
-};
+use artifact::{kind::Kind, search::Query};
 use bezel::gpui::{App, Context, Entity, Task};
-use std::{collections::HashMap, path::PathBuf, sync::mpsc, time::Duration};
+use protocol::{
+    project::{self, Found},
+    projects::Handler as _,
+};
+use std::time::Duration;
 
 /// How long typing has to pause before the query is searched.
 pub(crate) const SETTLE: Duration = Duration::from_millis(80);
-
-/// An entry's best match as the search found it.
-#[derive(Clone)]
-pub(crate) struct Found {
-    pub(crate) root: PathBuf,
-    pub(crate) kind: Kind,
-    pub(crate) id: String,
-    pub(crate) in_title: bool,
-    pub(crate) snippet: Option<(String, std::ops::Range<usize>)>,
-}
 
 struct Applied {
     query: Query,
@@ -82,19 +69,12 @@ impl Search {
             return;
         };
         let query = applied.query.clone();
-        let roots = self
-            .workspace
-            .read(cx)
-            .projects
-            .iter()
-            .map(|p| p.path.clone())
-            .collect::<Vec<_>>();
         self.task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SETTLE).await;
-            let found = cx
-                .background_executor()
-                .spawn(async move { search_all(&roots, &query) })
-                .await;
+            let Ok(found) = this.update(cx, |_, cx| ask(&query, cx)) else {
+                return;
+            };
+            let found = found.await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(applied) = this.applied.as_mut() {
                     applied.found = found;
@@ -143,52 +123,16 @@ impl Search {
     }
 }
 
-/// Every entry in `roots` holding `query`, each once with its best match: the
-/// title where it matched there, else its earliest block.
-pub(crate) fn search_all(roots: &[PathBuf], query: &Query) -> Vec<Found> {
-    let kinds = [
-        Kind::Article,
-        Kind::Board,
-        Kind::Session,
-        Kind::Canvas,
-        Kind::Design,
-    ];
-    let mut found = Vec::new();
-    for root in roots {
-        let (tx, rx) = mpsc::channel();
-        search::disk(&fs::Project::new(root), &kinds, query, &tx);
-        drop(tx);
-        let mut best: HashMap<(Kind, String), search::Match> = HashMap::new();
-        for hit in rx {
-            let key = (hit.item.kind, hit.item.id.clone());
-            if best
-                .get(&key)
-                .is_none_or(|held| rank(&hit.block) < rank(&held.block))
-            {
-                best.insert(key, hit);
-            }
+/// Every entry of the open projects holding `query`, as the runtime finds
+/// them. Nothing where the runtime does not answer.
+pub(crate) fn ask(query: &Query, cx: &mut App) -> impl Future<Output = Vec<Found>> + use<> {
+    let text = query.text().to_owned();
+    let answer = Host::ask(cx, |runtime, ticket| runtime.search(text, ticket));
+    async move {
+        match answer.await {
+            Ok(project::Event::Found { found, .. }) => found,
+            _ => Vec::new(),
         }
-        found.extend(best.into_iter().map(|((kind, id), hit)| {
-            let in_title = hit.block == Block::Title;
-            Found {
-                root: root.clone(),
-                kind,
-                id,
-                in_title,
-                snippet: (!in_title).then_some((hit.line, hit.column)),
-            }
-        }));
-    }
-    found
-}
-
-/// Which of two matches in one entry is shown: the title, then the earliest
-/// block.
-fn rank(block: &Block) -> (u8, usize) {
-    match block {
-        Block::Title => (0, 0),
-        Block::Line(ix) | Block::Chat(ix) => (1, *ix),
-        Block::Card(_) | Block::Node(_) => (1, usize::MAX),
     }
 }
 

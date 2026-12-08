@@ -1,13 +1,8 @@
-use crate::model::{
-    project::Project,
-    session::ChatSession,
-    settings::{Agent, Settings},
-    state::State,
-    workspace::Workspace,
-};
+use crate::model::{project::Project, settings::Settings, state::State, workspace::Workspace};
 use bezel::{gpui, theme::Theme};
 use gpui::{div, prelude::*};
 use markdown::AppExt as _;
+use protocol::agent::Agent;
 use std::{
     path::{Path, PathBuf},
     sync::Mutex,
@@ -71,29 +66,33 @@ fn a_clicked_session_link_reaches_the_handler_with_the_session_folder(
         let workspace = cx.new(|cx| Workspace::new(Settings::default(), State::default(), cx));
         workspace.update(cx, |workspace, cx| {
             let cwd = PathBuf::from("/work/project");
-            let mut project = Project::new(workspace.intern(&cwd), cwd.clone(), cx);
+            let mut project = Project::new(
+                workspace.intern(&cwd),
+                protocol::project::Project::new(cwd.clone()),
+                artifact::project::fs::Project::new(&cwd),
+                cx,
+            );
             let record = serde_json::from_value(serde_json::json!({
                 "id": "test", "agent": "test", "title": "", "name": null,
                 "updated": 1, "items": []
             }))
             .unwrap();
-            project
-                .sessions
-                .push(crate::model::project::HeldSession::new(
-                    ChatSession::restore(
-                        1,
-                        cwd,
-                        Agent {
-                            name: "test".into(),
-                            id: None,
-                            command: String::new(),
-                            args: vec![],
-                            env: Default::default(),
-                        },
-                        record,
-                    ),
+            project.sessions.push(
+                crate::model::project::HeldSession::restore(
+                    cwd,
+                    Agent {
+                        name: "test".into(),
+                        id: None,
+                        command: String::new(),
+                        args: vec![],
+                        env: Default::default(),
+                    },
+                    Ok(record),
+                    None,
                     cx,
-                ));
+                )
+                .expect("held"),
+            );
             workspace.projects.push(project);
         });
         let observe = cx.observe(&workspace, |_, _, cx| cx.notify());

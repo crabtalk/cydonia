@@ -7,10 +7,7 @@
 //! What it does not hold yet is the other direction: the servers cydonia
 //! *dials*, which `agent/mcp.rs` has been written for and has no caller.
 
-use crate::{
-    model::workspace::Workspace,
-    view::settings::{SettingsWindow, Switch, labelled, note},
-};
+use crate::view::settings::{SettingsWindow, Switch, labelled, note};
 use bezel::{
     gpui::{AnyElement, ClipboardItem, Context, prelude::*},
     motion::{Fade, Painter},
@@ -20,6 +17,7 @@ use bezel::{
         widgets::{ButtonStyle, Buttons, Scaffolding},
     },
 };
+use runtime::settings::Mcp;
 
 /// What this section switches. Named rather than reached as fields, for the
 /// reason [`crate::model::settings::Feature`] is: one row draws either.
@@ -57,11 +55,11 @@ impl Door {
         }
     }
 
-    fn on(self, workspace: &Workspace) -> bool {
+    fn on(self, mcp: Mcp) -> bool {
         match self {
-            Self::Serve => workspace.settings.mcp.serve,
-            Self::Write => workspace.settings.mcp.write,
-            Self::Delete => workspace.settings.mcp.delete,
+            Self::Serve => mcp.serve,
+            Self::Write => mcp.write,
+            Self::Delete => mcp.delete,
         }
     }
 }
@@ -72,7 +70,7 @@ impl SettingsWindow {
         let workspace = self.workspace.read(cx);
         // The other half of what decides whether anything is listening. Said
         // rather than left to be found out from an address that never appears.
-        let quiet = workspace.settings.mcp.serve && !workspace.settings.features.sessions;
+        let quiet = workspace.mcp(cx).serve && !workspace.settings.features.sessions;
         theme
             .group_box()
             .children(Door::ALL.map(|switch| self.mcp_switch(switch, cx)))
@@ -91,7 +89,7 @@ impl SettingsWindow {
     /// toggle. The row the features section draws, because they are the same
     /// kind of thing.
     fn mcp_switch(&self, switch: Door, cx: &Context<Self>) -> AnyElement {
-        let on = switch.on(self.workspace.read(cx));
+        let on = switch.on(self.workspace.read(cx).mcp(cx));
         let (glyph, title, blurb) = switch.copy();
         self.switch_row(
             Switch::new(("mcp-switch", switch as usize), title, blurb, on)

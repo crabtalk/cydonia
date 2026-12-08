@@ -200,17 +200,12 @@ impl EntryPicker {
                 && let Some(query) = Query::literal(mention::Query::parse(&text).rest)
             {
                 self.searching = true;
-                let roots = workspace
-                    .projects
-                    .iter()
-                    .map(|open| open.path.clone())
-                    .collect::<Vec<_>>();
                 self.task = Some(cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(SETTLE).await;
-                    let found = cx
-                        .background_executor()
-                        .spawn(async move { search::search_all(&roots, &query) })
-                        .await;
+                    let Ok(found) = this.update(cx, |_, cx| search::ask(&query, cx)) else {
+                        return;
+                    };
+                    let found = found.await;
                     let _ = this.update(cx, |this, cx| {
                         let selected = this
                             .hits

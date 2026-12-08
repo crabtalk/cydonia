@@ -3,7 +3,7 @@
 #[cfg(not(target_os = "linux"))]
 use crate::view::component::browser::Browser;
 use crate::{
-    model::{settings::PanelTabs, workspace::Workspace},
+    model::{settings::PanelTabs, watch::directory::Directory, workspace::Workspace},
     view::{
         component::{
             changes::Changes,
@@ -34,10 +34,7 @@ use bezel::{
         widgets::{ButtonStyle, Buttons as _},
     },
 };
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-};
+use std::{collections::HashMap, path::PathBuf};
 mod persistence;
 
 /// Whether the right panel is up for a directory nothing was saved for.
@@ -117,6 +114,9 @@ struct Tab {
 pub struct Panel {
     cwd: PathBuf,
     project_root: PathBuf,
+    /// The watch on `project_root`, from when the files tree or the review is
+    /// first shown.
+    directory: Option<(Entity<Directory>, Subscription)>,
     files: Option<Entity<Files>>,
     files_open: bool,
     files_width: f32,
@@ -152,14 +152,9 @@ impl Panel {
     pub fn new(cwd: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         let focus_watch = FocusWatch::new(&focus, window, cx);
-        cx.observe_window_activation(window, |this, window, cx| {
-            if window.is_window_active() {
-                this.refresh_shown(cx);
-            }
-        })
-        .detach();
         Self {
             project_root: cwd.clone(),
+            directory: None,
             files: None,
             files_open: false,
             files_width: 220.,
@@ -223,11 +218,29 @@ impl Panel {
 
     /// Point the panel at `cwd`: where a terminal opened from now on starts.
     /// Tabs already open keep the directory they were opened in.
-    fn retarget(&mut self, cwd: PathBuf) {
+    fn retarget(&mut self, cwd: PathBuf, cx: &mut Context<Self>) {
         if self.cwd != cwd {
             self.project_root = cwd.canonicalize().unwrap_or(cwd.clone());
             self.cwd = cwd;
+            if self.directory.is_some() {
+                self.watch_root(cx);
+            }
         }
+    }
+
+    /// Read again what the panel shows whenever something under
+    /// `project_root` changes.
+    fn watch_root(&mut self, cx: &mut Context<Self>) {
+        if self
+            .directory
+            .as_ref()
+            .is_some_and(|(directory, _)| directory.read(cx).root == self.project_root)
+        {
+            return;
+        }
+        let directory = Directory::open(self.project_root.clone(), self.workspace.clone(), cx);
+        let changed = cx.observe(&directory, |this, _, cx| this.refresh_shown(cx));
+        self.directory = Some((directory, changed));
     }
 
     /// Whether the files tree's toggle is drawn, and if so which way it faces.
@@ -302,16 +315,6 @@ impl Panel {
         self.strip.active().and_then(|id| self.contents.get(id))
     }
 
-    /// A session in `cwd` finished a turn: read again what the panel shows,
-    /// when the panel is over the same tree.
-    pub(crate) fn turn_ended(&mut self, cwd: &Path, cx: &mut Context<Self>) {
-        let settled = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-        let (cwd, root) = (settled(cwd), settled(&self.project_root));
-        if cwd.starts_with(&root) || root.starts_with(&cwd) {
-            self.refresh_shown(cx);
-        }
-    }
-
     /// Read again what the panel shows of the disk: the files tree while it
     /// is open, and the review while it is the tab in front.
     fn refresh_shown(&mut self, cx: &mut Context<Self>) {
@@ -339,6 +342,7 @@ impl Panel {
             cx.notify();
             return;
         }
+        self.watch_root(cx);
         let review = cx.new(|cx| Changes::new(self.cwd.clone(), cx));
         let open = cx.subscribe(&review, |this, _, event: &super::changes::OpenFile, cx| {
             this.open_file(event.0.clone(), cx);
@@ -380,6 +384,7 @@ impl Panel {
         if !self.tabs.files {
             return;
         }
+        self.watch_root(cx);
         if self.files.is_none() {
             let files = cx.new(|cx| Files::new(self.project_root.clone(), cx));
             self.files_subscription = Some(cx.subscribe(
@@ -1344,7 +1349,7 @@ impl Cydonia {
                 panel
             }
         };
-        panel.update(cx, |panel, _| panel.retarget(cwd));
+        panel.update(cx, |panel, cx| panel.retarget(cwd, cx));
         panel
     }
 

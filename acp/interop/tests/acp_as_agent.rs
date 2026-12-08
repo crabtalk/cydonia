@@ -10,9 +10,7 @@ use cydonia_acp::{Agent, ClientConn, Result, proto};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 
-mod support;
-
-use support::{Served, byte_streams, within};
+use crate::support::{Served, byte_streams, within};
 
 /// A cydonia-acp agent that serves everything and, during a turn, calls back into the
 /// client for every method the client serves.

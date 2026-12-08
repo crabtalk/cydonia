@@ -9,6 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 keywords = ["acp", "agent", "protocol", "jsonrpc", "ai"]
 categories = ["api-bindings", "asynchronous", "network-programming"]
+autotests = false
 
 [features]
 default = ["client", "server"]
@@ -29,3 +30,7 @@ tokio = { workspace = true, optional = true, features = ["io-util", "rt", "sync"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "process", "time"] }
+
+[[test]]
+name = "tests"
+path = "tests/main.rs"

@@ -13,9 +13,9 @@ ACP: it hands the agent your messages and the project's tools, and shows what
 the agent does. The agent does the work, with its own model and its own
 sign-in; Cydonia calls no model itself.
 
-Some agents speak ACP themselves: OpenCode, Cursor and Gemini. Cydonia runs
-the copy already on your `PATH` when there is one, and installs its own
-otherwise.
+Some agents speak ACP themselves: OpenCode, Cursor, Gemini and Antigravity
+(`agy acp`). Cydonia runs the copy already on your `PATH` when there is one,
+and installs its own otherwise.
 
 Others speak only their own protocol, so the registry pairs them with an
 adapter that speaks ACP on their behalf, and the adapter is what Cydonia
@@ -26,7 +26,6 @@ installs:
 | Claude Code | `@agentclientprotocol/claude-agent-acp` |
 | Codex | `@agentclientprotocol/codex-acp` |
 | Pi | `pi-acp` |
-| Antigravity | `agy_acp_server` |
 
 The Claude Code adapter is built on the Claude Agent SDK and runs a Claude CLI
 it carries with it. To have it run the `claude` you already have, set

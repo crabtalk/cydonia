@@ -1,32 +1,38 @@
+//! The designs a project holds, and their artboards. Every write is a
+//! `protocol::designs` call on the runtime; the designs change on the events
+//! it makes.
+
 use crate::model::{
     project::HeldDesign,
     workspace::{Entry, Member, Workspace},
 };
 use artifact::{
-    design::{Artboard, Design},
-    error::Error,
+    design::{Artboard, Cell, Design},
     kind::Kind,
-    project::Project as _,
+    web::Viewport,
 };
 use bezel::gpui::{Context, Entity};
+use protocol::{design::Event, designs::Handler as _};
+use runtime::designs::Designs;
+use std::{collections::HashMap, path::PathBuf};
 
 impl Workspace {
     pub fn new_design(&mut self, project: usize, cx: &mut Context<Self>) -> Result<Member, String> {
         if !self.settings.features.designs {
             return Err("Designs are switched off.".into());
         }
-        let open = self
+        let path = self
             .projects
-            .get_mut(project)
+            .get(project)
+            .map(|open| open.path.clone())
             .ok_or("project is no longer open")?;
-        let design = open
-            .store()
-            .create_design("")
-            .map_err(|error| error.to_string())?;
-        let member = Member::new(open.id, Kind::Design, design.id.clone());
-        open.designs.insert(0, HeldDesign::new(design, cx));
-        cx.notify();
-        Ok(member)
+        let made =
+            self.run_projects(cx, |runtime| runtime.designs().create(path, String::new()))?;
+        Ok(Member::new(
+            self.projects[project].id,
+            Kind::Design,
+            made.id,
+        ))
     }
 
     pub fn design_entities(&self) -> Vec<Entity<Design>> {
@@ -56,37 +62,158 @@ impl Workspace {
             .collect()
     }
 
-    pub fn load_design(&self, entry: &Entry, cx: &mut Context<Self>) {
+    /// Apply a `designs` event to the project it is about.
+    pub(super) fn apply_design(&mut self, event: Event, cx: &mut Context<Self>) {
+        let path = match &event {
+            Event::Listed(shelf) => &shelf.project,
+            Event::Changed { project, .. }
+            | Event::Read { project, .. }
+            | Event::Removed { project, .. } => project,
+        };
+        let id = self.ids.intern(path);
+        let Some(ix) = self.project_ix(id) else {
+            return;
+        };
+        let archived = |design: &Entity<Design>, fresh: &Design, cx: &Context<Self>| {
+            design.read(cx).archived != fresh.archived
+        };
+        let open = &mut self.projects[ix];
+        let mut prune = false;
+        match event {
+            Event::Listed(shelf) => {
+                let selected = open
+                    .design
+                    .and_then(|ix| open.designs.get(ix))
+                    .map(|held| held.id.clone());
+                let mut held: HashMap<String, HeldDesign> = open
+                    .designs
+                    .drain(..)
+                    .map(|held| (held.id.clone(), held))
+                    .collect();
+                open.designs = shelf
+                    .designs
+                    .into_iter()
+                    .map(|fresh| {
+                        let fresh = Design::from(fresh);
+                        match held.remove(&fresh.id) {
+                            Some(kept) => {
+                                kept.design.update(cx, |held, cx| {
+                                    if *held != fresh {
+                                        *held = fresh;
+                                        cx.notify();
+                                    }
+                                });
+                                kept
+                            }
+                            None => HeldDesign::new(fresh, cx),
+                        }
+                    })
+                    .collect();
+                open.design = selected.and_then(|id| open.design_ix(&id));
+                cx.notify();
+            }
+            Event::Changed { design, .. } | Event::Read { design, .. } => {
+                let fresh = Design::from(design);
+                match open.design_ix(&fresh.id) {
+                    Some(at) => {
+                        let held = &open.designs[at].design;
+                        prune = archived(held, &fresh, cx);
+                        held.update(cx, |held, cx| {
+                            if *held != fresh {
+                                *held = fresh;
+                                cx.notify();
+                            }
+                        });
+                    }
+                    None => {
+                        open.designs.insert(0, HeldDesign::new(fresh, cx));
+                        open.design = open.design.map(|at| at + 1);
+                    }
+                }
+                cx.notify();
+            }
+            Event::Removed { design, .. } => {
+                let Some(at) = open.design_ix(&design) else {
+                    return;
+                };
+                open.designs.remove(at);
+                open.design = open
+                    .design
+                    .filter(|open| *open != at)
+                    .map(|open| if open > at { open - 1 } else { open });
+                cx.notify();
+            }
+        }
+        if prune {
+            self.prune_archived(cx);
+        }
+    }
+
+    /// Make a `designs` call on the runtime about the design `entry` names,
+    /// then apply the events it made. `None` where its project is not open.
+    fn run_designs<T>(
+        &mut self,
+        entry: &Entry,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut Designs, PathBuf, String) -> T,
+    ) -> Option<T> {
+        let path = self.project(entry.project)?.path.clone();
+        let id = entry.id.clone();
+        Some(self.run_projects(cx, |runtime| f(&mut runtime.designs(), path, id)))
+    }
+
+    /// Read the revisions of the design's artboards, where they are not yet.
+    pub fn load_design(&mut self, entry: &Entry, cx: &mut Context<Self>) {
         let Some(held) = self.design_entity(entry) else {
             return;
         };
         if held.read(cx).revisions_loaded {
             return;
         }
-        if let Some(project) = self.project(entry.project) {
-            let store = project.store();
-            held.update(cx, |design, cx| {
-                store.load_design_revisions(design);
-                cx.notify();
-            });
-        }
+        self.run_designs(entry, cx, |designs, path, id| {
+            designs.load_revisions(path, id)
+        });
     }
 
-    pub fn edit_design<T>(
+    pub fn rename_design(&mut self, entry: &Entry, title: String, cx: &mut Context<Self>) {
+        self.run_designs(entry, cx, |designs, path, id| {
+            designs.rename(path, id, title)
+        });
+    }
+
+    pub fn archive_design(
         &mut self,
         entry: &Entry,
-        edit: impl FnOnce(&mut Design) -> Result<T, Error>,
+        archived: bool,
         cx: &mut Context<Self>,
-    ) -> Result<T, Error> {
-        self.change_design(
-            entry,
-            |store, design| {
-                let value = edit(design)?;
-                store.save_design(design)?;
-                Ok(value)
-            },
-            cx,
-        )
+    ) -> bool {
+        self.run_designs(entry, cx, |designs, path, id| {
+            designs.archive(path, id, archived)
+        })
+        .unwrap_or(false)
+    }
+
+    pub fn set_design_viewport(
+        &mut self,
+        entry: &Entry,
+        viewport: Viewport,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_designs(entry, cx, |designs, path, id| {
+            designs.set_viewport(path, id, viewport)
+        });
+    }
+
+    /// Put each artboard named at its cell, in order.
+    pub fn place_artboards(
+        &mut self,
+        entry: &Entry,
+        cells: Vec<(String, Cell)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_designs(entry, cx, |designs, path, id| {
+            designs.place(path, id, cells)
+        });
     }
 
     pub fn add_design_artboard(
@@ -94,12 +221,26 @@ impl Workspace {
         entry: &Entry,
         title: &str,
         cx: &mut Context<Self>,
-    ) -> Result<Artboard, Error> {
-        self.change_design(
-            entry,
-            |store, design| store.add_design_artboard(design, title),
-            cx,
-        )
+    ) -> Result<Artboard, String> {
+        let title = title.to_owned();
+        self.run_designs(entry, cx, |designs, path, id| {
+            designs.add_artboard(path, id, title, None)
+        })
+        .unwrap_or_else(|| Err("This design no longer exists".into()))
+    }
+
+    pub fn rename_artboard(
+        &mut self,
+        entry: &Entry,
+        artboard: &str,
+        title: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let (artboard, title) = (artboard.to_owned(), title.to_owned());
+        self.run_designs(entry, cx, |designs, path, id| {
+            designs.rename_artboard(path, id, artboard, title)
+        })
+        .unwrap_or_else(|| Err("This design no longer exists".into()))
     }
 
     pub fn remove_design_artboard(
@@ -107,56 +248,22 @@ impl Workspace {
         entry: &Entry,
         artboard: &str,
         cx: &mut Context<Self>,
-    ) -> Result<(), Error> {
-        self.change_design(
-            entry,
-            |store, design| store.remove_design_artboard(design, artboard),
-            cx,
-        )
-    }
-
-    /// Run `change` over a copy of the design, which saves it, and hold what
-    /// it saved.
-    fn change_design<T>(
-        &mut self,
-        entry: &Entry,
-        change: impl FnOnce(&artifact::project::fs::Project, &mut Design) -> Result<T, Error>,
-        cx: &mut Context<Self>,
-    ) -> Result<T, Error> {
-        let gone = || Error::Gone {
-            named: "This design".into(),
-        };
-        let project = self.project(entry.project).ok_or_else(gone)?;
-        let held = self.design_entity(entry).cloned().ok_or_else(gone)?;
-        let mut next = held.read(cx).clone();
-        let value = change(&project.store(), &mut next)?;
-        let archive_changed = held.read(cx).archived != next.archived;
-        held.update(cx, |held, cx| {
-            *held = next;
-            cx.notify();
-        });
-        if archive_changed {
-            self.prune_archived(cx);
-        }
-        cx.notify();
-        Ok(value)
+    ) -> Result<(), String> {
+        let artboard = artboard.to_owned();
+        self.run_designs(entry, cx, |designs, path, id| {
+            designs.remove_artboard(path, id, artboard)
+        })
+        .unwrap_or_else(|| Err("This design no longer exists".into()))
     }
 
     pub fn delete_design(&mut self, project: usize, ix: usize, cx: &mut Context<Self>) {
-        let Some(project) = self.projects.get_mut(project) else {
+        let Some((path, id)) = self
+            .projects
+            .get(project)
+            .and_then(|open| Some((open.path.clone(), open.designs.get(ix)?.id.clone())))
+        else {
             return;
         };
-        let Some(held) = project.designs.get(ix) else {
-            return;
-        };
-        if project.store().remove_design(&held.id).is_err() {
-            return;
-        }
-        project.designs.remove(ix);
-        project.design = project
-            .design
-            .filter(|at| *at != ix)
-            .map(|at| if at > ix { at - 1 } else { at });
-        cx.notify();
+        self.run_projects(cx, |runtime| runtime.designs().remove(path, id));
     }
 }

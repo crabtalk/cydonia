@@ -1,4 +1,5 @@
 use super::typed_link;
+use artifact::testing::Scratch;
 
 #[test]
 fn a_bare_host_is_filed_as_https() {
@@ -30,10 +31,9 @@ fn a_link_that_says_what_it_is_is_kept() {
 
 #[test]
 fn a_relative_path_to_a_file_under_the_base_is_kept() {
-    let dir = std::env::temp_dir().join(format!("cydonia-ribbon-links-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let scratch = Scratch::new("ribbon-links");
+    let dir = scratch.path().to_path_buf();
     std::fs::write(dir.join("notes.md"), "").unwrap();
     assert_eq!(typed_link("notes.md", Some(&dir)), "notes.md");
     assert_eq!(typed_link("missing.md", Some(&dir)), "https://missing.md");
-    std::fs::remove_dir_all(&dir).unwrap();
 }

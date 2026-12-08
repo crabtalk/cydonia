@@ -1,10 +1,9 @@
 //! What the window is showing, as `workspace_focus` answers it.
 
-mod common;
-
+use crate::common::{Rail, Scratch};
 use artifact::kind::Kind;
-use common::{Scratch, said};
-use cydonia_mcp::rail::{self, Shown};
+use cydonia_mcp::testing::said;
+use protocol::window::Shown;
 use serde_json::json;
 
 fn shown(scratch: &Scratch, id: &str, focused: bool) -> Shown {
@@ -20,7 +19,7 @@ fn shown(scratch: &Scratch, id: &str, focused: bool) -> Shown {
 fn a_window_showing_nothing_says_so() {
     let scratch = Scratch::new("focus-none");
     let server = scratch.server();
-    rail::set_shown(Vec::new());
+    Rail::shown(Vec::new());
 
     let answer = said(server.call("workspace_focus", json!({}), None));
 
@@ -35,7 +34,7 @@ fn one_entry_is_named_without_a_focus_mark() {
     let scratch = Scratch::new("focus-one");
     let server = scratch.server();
     let board = scratch.store_create("Roadmap", "ROAD").unwrap();
-    rail::set_shown(vec![shown(&scratch, &board.id, true)]);
+    Rail::shown(vec![shown(&scratch, &board.id, true)]);
 
     let answer = said(server.call("workspace_focus", json!({}), None));
 
@@ -51,7 +50,7 @@ fn a_space_lists_every_pane_and_marks_the_focused_one() {
     let server = scratch.server();
     let road = scratch.store_create("Roadmap", "ROAD").unwrap();
     let bugs = scratch.store_create("Bugs", "BUG").unwrap();
-    rail::set_shown(vec![
+    Rail::shown(vec![
         shown(&scratch, &road.id, false),
         shown(&scratch, &bugs.id, true),
     ]);

@@ -9,31 +9,61 @@ repository.workspace = true
 homepage.workspace = true
 keywords = ["acp", "agents", "artifacts", "cydonia"]
 categories = ["data-structures"]
+autotests = false
 
+[features]
+default = ["store"]
+# The stores: SQLite, the entry registry, tables and the files of a project.
+# Without it the crate is its types and the functions over them.
+store = [
+    "dep:base64",
+    "dep:dirs",
+    "dep:image",
+    "dep:lopdf",
+    "dep:manifest",
+    "dep:notify",
+    "dep:regex",
+    "dep:rusqlite",
+    "dep:rust_xlsxwriter",
+    "dep:sha2",
+    "dep:similar",
+    "dep:toml",
+    "dep:toml_edit",
+    "dep:url",
+    "dep:zip",
+]
+# Fixtures for tests, in this crate and those built on it.
+test-support = ["store", "dep:tempfile"]
 
 [dependencies]
 anyhow.workspace = true
-base64.workspace = true
+base64 = { workspace = true, optional = true }
 canvas.workspace = true
-notify.workspace = true
+notify = { workspace = true, optional = true }
 pulldown-cmark.workspace = true
-regex.workspace = true
-rusqlite.workspace = true
-rust_xlsxwriter.workspace = true
+regex = { workspace = true, optional = true }
+rusqlite = { workspace = true, optional = true }
+rust_xlsxwriter = { workspace = true, optional = true }
 cydonia-acp.workspace = true
-dirs.workspace = true
-image.workspace = true
-lopdf.workspace = true
+dirs = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
+lopdf = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
-similar.workspace = true
+sha2 = { workspace = true, optional = true }
+similar = { workspace = true, optional = true }
 thiserror.workspace = true
-manifest = { workspace = true, features = ["cargo"] }
-toml.workspace = true
-toml_edit.workspace = true
-url.workspace = true
-zip.workspace = true
+manifest = { workspace = true, optional = true, features = ["cargo"] }
+tempfile = { workspace = true, optional = true }
+toml = { workspace = true, optional = true }
+toml_edit = { workspace = true, optional = true }
+url = { workspace = true, optional = true }
+zip = { workspace = true, optional = true }
 
 [dev-dependencies]
+artifact = { workspace = true, features = ["test-support"] }
 zip = { workspace = true, features = ["deflate"] }
+
+[[test]]
+name = "tests"
+path = "tests/main.rs"

@@ -23,7 +23,6 @@ use crate::{
 use artifact::{
     canvas::web::Source,
     design::{Artboard, Cell, Design},
-    error::Error,
     kind::Kind,
     web::Viewport,
 };
@@ -175,9 +174,7 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.commit(cx) {
-            return;
-        }
+        self.commit(cx);
         self.select_project(project, cx);
         let made = self
             .workspace
@@ -643,7 +640,8 @@ impl DesignView {
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
-        edit: impl FnOnce(&mut Workspace, &Entry, &mut Context<Workspace>) -> Result<T, Error> + 'static,
+        edit: impl FnOnce(&mut Workspace, &Entry, &mut Context<Workspace>) -> Result<T, String>
+        + 'static,
         saved: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     ) {
         let view = cx.weak_entity();
@@ -658,7 +656,7 @@ impl DesignView {
                         this.error = None;
                         saved(this, value, cx);
                     }
-                    Err(error) => this.error = Some(error.to_string()),
+                    Err(error) => this.error = Some(error),
                 }
                 cx.notify();
             });

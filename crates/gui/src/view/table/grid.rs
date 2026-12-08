@@ -1,8 +1,8 @@
 use crate::{
-    data::{Column, Revision},
-    model::table::{self, Sort},
+    model::table,
     view::table::{Cell, KEY_CONTEXT, TableView},
 };
+use artifact::table::{Column, rows::Revision};
 use bezel::{
     gpui::{
         self, AnyElement, Bounds, Context, EntityId, FocusHandle, KeyBinding, Pixels, Window,
@@ -10,6 +10,7 @@ use bezel::{
     },
     ui::input,
 };
+use protocol::table::Sort;
 use std::ops::RangeInclusive;
 
 pub(super) const CONTEXT: &str = "CydoniaTableGrid";
@@ -163,9 +164,7 @@ impl TableView {
             cx.propagate();
             return;
         }
-        if !self.commit_cell(cx) {
-            return;
-        }
+        self.commit_cell(cx);
         if editing.is_some() {
             window.focus(&self.grid.focus, cx);
         }
@@ -257,32 +256,6 @@ impl TableView {
                 window,
                 cx,
             );
-        }
-    }
-
-    pub(super) fn refresh_grid_after_edit(&mut self, cx: &Context<Self>) {
-        let Some(range) = &self.grid.range else {
-            return;
-        };
-        let updated = self
-            .page(cx)
-            .filter(|page| {
-                self.source.read(cx).sort.is_none()
-                    && range
-                        .active
-                        .row
-                        .checked_sub(page.offset)
-                        .and_then(|index| page.rows.get(index as usize))
-                        .is_some_and(|row| row.rowid == range.active.rowid)
-            })
-            .map(|page| page.revision);
-        match updated {
-            Some(revision) => {
-                if let Some(range) = &mut self.grid.range {
-                    range.revision = revision;
-                }
-            }
-            None => self.grid.range = None,
         }
     }
 

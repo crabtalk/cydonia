@@ -18,6 +18,8 @@ pub mod rail;
 mod resources;
 mod server;
 mod tasks;
+#[cfg(feature = "test-support")]
+pub mod testing;
 pub mod tool;
 pub mod tools;
 

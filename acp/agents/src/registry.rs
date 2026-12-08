@@ -15,6 +15,9 @@ pub const REGISTRY_URL: &str =
 /// How long a cached catalog is served before refetching.
 #[cfg(feature = "install")]
 const CACHE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long fetching the catalog may take, connecting to reading the body.
+#[cfg(feature = "install")]
+const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The catalog of known ACP agents.
 #[derive(Debug)]
@@ -208,7 +211,12 @@ fn cache_file(cache_dir: &Path) -> PathBuf {
 /// Fetch the catalog and refresh the cache.
 #[cfg(feature = "install")]
 pub fn fetch(cache_dir: &Path) -> Result<Registry> {
-    let body = ureq::get(REGISTRY_URL)
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(TIMEOUT))
+        .build()
+        .new_agent();
+    let body = agent
+        .get(REGISTRY_URL)
         .call()
         .context("fetching the ACP registry")?
         .body_mut()

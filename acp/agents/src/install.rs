@@ -12,7 +12,13 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::Stdio,
+    time::Duration,
 };
+
+/// How long connecting for a download may take.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long one read of a download may wait for data.
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A local installation: the command to spawn, its arguments, and anything the
 /// agent needs in its environment to speak ACP at all.
@@ -220,7 +226,13 @@ pub(crate) fn install_binary(
 /// Stream the body to `into`, returning its hex sha256. Streamed rather than
 /// buffered: these archives run to tens of megabytes.
 fn download(url: &str, into: &Path, on_line: &mut impl FnMut(&str)) -> Result<String> {
-    let mut resp = ureq::get(url)
+    let agent = ureq::Agent::config_builder()
+        .timeout_connect(Some(CONNECT_TIMEOUT))
+        .timeout_per_read(Some(READ_TIMEOUT))
+        .build()
+        .new_agent();
+    let mut resp = agent
+        .get(url)
         .call()
         .with_context(|| format!("fetching {url}"))?;
     let mut reader = resp.body_mut().as_reader();

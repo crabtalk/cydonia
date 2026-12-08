@@ -1,17 +1,11 @@
-//! An article's cover: a picture named after the document it sits above.
-//!
-//! The file being there is the whole of the state. Nothing records that an
-//! article has a cover, so the listing cannot disagree with the screen, and a
-//! cover deleted in Finder is a cover gone.
+//! An article's generated cover: the picture cut from a seed, which the
+//! runtime writes as `cover-<seed>.svg`.
 //!
 //! The seed is in the file name because gpui caches a decoded image against its
 //! path — a shuffle that rewrote the same name would repaint the picture it had
 //! just replaced.
 
-use std::{
-    f64::consts::SQRT_2,
-    path::{Path, PathBuf},
-};
+use std::{f64::consts::SQRT_2, path::Path};
 
 /// How many pictures there are to land on.
 const SEEDS: u64 = 1_000_000;
@@ -97,7 +91,7 @@ const ANCHORS: [(f64, f64); 2] = [(0., 0.), (1., 0.)];
 /// What a cover is cut from, and written into its file name: one seed, one
 /// picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Seed(u64);
+pub struct Seed(pub u64);
 
 impl Seed {
     /// The seed to cut the next cover from: the document's own path the first
@@ -118,14 +112,6 @@ impl Seed {
             .to_str()?
             .split_once(artifact::article::cover::MARK)?;
         tail.split_once('.')?.0.parse().ok().map(Self)
-    }
-
-    /// Where this document's cover from this seed goes, with the directory made
-    /// for it.
-    pub fn path(self, article: &Path, ext: &str) -> Option<PathBuf> {
-        let to = artifact::article::cover::path(article, self.0, ext);
-        std::fs::create_dir_all(to.parent()?).ok()?;
-        Some(to)
     }
 
     /// The picture: squares cut on a grid, massed at one corner and thinning

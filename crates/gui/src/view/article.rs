@@ -453,9 +453,7 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.commit(cx) {
-            return;
-        }
+        self.commit(cx);
         self.select_project(project, cx);
         let ix = self
             .workspace
@@ -479,9 +477,7 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.commit(cx) {
-            return;
-        }
+        self.commit(cx);
         let Some(member) = self.workspace.read(cx).article_member(project, ix) else {
             return;
         };
@@ -493,24 +489,9 @@ impl Cydonia {
         let Some(pane) = self.leaf().cloned() else {
             return;
         };
-        let editor = member.into_entry().and_then(|member| {
+        if let Some(member) = member.into_entry() {
             let view = pane.update(cx, |pane, cx| pane.article_view(member, cx));
-            view.update(cx, |view, cx| view.ensure_editor(cx));
-            view.read(cx).editor().cloned()
-        });
-        let (field, unnamed) = {
-            let article = self.pane_doc(cx);
-            (
-                article.and_then(|article| article.field.clone()),
-                article.is_some_and(|article| article.title.is_empty()),
-            )
-        };
-        // A page with no name is asking to be given one; a named one is asking
-        // to be written in.
-        match (unnamed, field, editor) {
-            (true, Some(field), _) => window.focus(&field.focus_handle(cx), cx),
-            (_, _, Some(editor)) => window.focus(&editor.focus_handle(cx), cx),
-            _ => {}
+            view.update(cx, |view, cx| view.focus(window, cx));
         }
         self.reveal_applied_match(cx);
         cx.notify();
@@ -666,6 +647,9 @@ pub(crate) struct ArticleView {
     root: WeakEntity<Cydonia>,
     /// Set while the article holds a document — see [`Self::ensure_editor`].
     editor: Option<Entity<editor::Editor>>,
+    /// Whether the caret goes in the article once its document lands — see
+    /// [`Self::focus`].
+    focus_on_load: bool,
     /// The `Open with` button over the editor's pictures, held for as long as
     /// the editor is.
     pictures: Option<Entity<Pictures>>,
@@ -733,6 +717,7 @@ impl ArticleView {
             workspace,
             root,
             editor: None,
+            focus_on_load: false,
             pictures: None,
             scroll: gpui::ScrollHandle::new(),
             reading: Rc::default(),
@@ -808,6 +793,25 @@ impl ArticleView {
         self.editor = Some(editor);
         self.pictures = Some(pictures);
         self._editor = Some(subscription);
+    }
+
+    /// Put the caret in the article: in its title while it has none, else in
+    /// its document. Where the document has not landed, once it does.
+    pub(crate) fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ensure_editor(cx);
+        let Some(editor) = self.editor.clone() else {
+            self.focus_on_load = true;
+            return;
+        };
+        self.focus_on_load = false;
+        let field = self
+            .model(cx)
+            .filter(|article| article.title.is_empty())
+            .and_then(|article| article.field.clone());
+        match field {
+            Some(field) => window.focus(&field.focus_handle(cx), cx),
+            None => window.focus(&editor.focus_handle(cx), cx),
+        }
     }
 
     /// Out of the title and into the document under it.
@@ -946,7 +950,7 @@ impl ArticleView {
         let field = article.field.clone()?;
         let cover = article.cover.clone();
         let wide = article.wide(workspace.wide_pages);
-        let stale = article.stale.then(|| article.path.clone());
+        let stale = article.stale.is_some().then(|| article.path.clone());
         let path = article.path.clone();
         // What the composer under the article covers of the pane's foot.
         let covered = match workspace.settings.features.threads()
@@ -1540,6 +1544,10 @@ impl LabelHost for ArticleView {
 impl Render for ArticleView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_editor(cx);
+        if self.focus_on_load && self.editor.is_some() {
+            self.focus_on_load = false;
+            cx.defer_in(window, |view, window, cx| view.focus(window, cx));
+        }
         self.paint_find(cx);
         self.located(cx)
             .and_then(|(project, at)| self.body(project, at, window, cx))

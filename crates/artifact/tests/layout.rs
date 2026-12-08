@@ -1,7 +1,4 @@
-mod common;
-
-use common::Scratch;
-use cydonia_artifact::{board, error::Error, project::Project as _};
+use cydonia_artifact::{board, error::Error, project::Project as _, testing::Scratch};
 use std::fs;
 
 /// A board and its column, with two cards on it.

@@ -1,0 +1,51 @@
+use std::{convert::Infallible, future::Future, pin::Pin};
+
+use futures::{AsyncRead, AsyncWrite, FutureExt as _, channel::oneshot, future::Shared};
+
+/// One transport's pair of byte streams between a client and a server.
+///
+/// A reader at end of stream ends the attachment it was handed to.
+pub struct Connection {
+    pub(crate) reader: Pin<Box<dyn AsyncRead + Send>>,
+    pub(crate) writer: Pin<Box<dyn AsyncWrite + Send>>,
+}
+
+/// The attachment of one [`Connection`] a request arrived over, as a handler
+/// registered with [`Server::register_attached`](crate::Server::register_attached)
+/// is handed it.
+#[derive(Clone)]
+pub struct Attachment {
+    ended: Shared<oneshot::Receiver<Infallible>>,
+}
+
+impl Connection {
+    pub fn new(
+        reader: impl AsyncRead + Send + 'static,
+        writer: impl AsyncWrite + Send + 'static,
+    ) -> Self {
+        Self {
+            reader: Box::pin(reader),
+            writer: Box::pin(writer),
+        }
+    }
+}
+
+impl Attachment {
+    /// An attachment that lasts while the sender is held.
+    pub(crate) fn start() -> (oneshot::Sender<Infallible>, Self) {
+        let (live, ended) = oneshot::channel();
+        (
+            live,
+            Self {
+                ended: ended.shared(),
+            },
+        )
+    }
+
+    /// Resolves once the attachment has ended, at once where it already has.
+    /// A later attachment of another connection, to the same side, is
+    /// another [`Attachment`].
+    pub fn ended(&self) -> impl Future<Output = ()> + Send + 'static {
+        self.ended.clone().map(drop)
+    }
+}

@@ -7,11 +7,10 @@ use anyhow::Result;
 use bezel::{gpui::App, gpui_platform};
 use gui::{
     agent, boot,
-    model::{media, migrate, settings, state, update, welcome},
+    model::{media, migrate, settings, state, update},
     view::{
         keymap::hotkey::{self, Hotkey as _},
-        window::menubar,
-        window::root,
+        window::{menubar, root},
     },
 };
 
@@ -29,15 +28,17 @@ fn main() -> Result<()> {
     // First of all, and while this is still the only thread: it writes the
     // process environment, and everything downstream of it — an agent spawned
     // by name, an `npm` the installer runs — resolves against what it leaves.
-    agent::path::adopt();
+    runtime::agent::path::adopt();
     // Ahead of both readers: it moves keys between the two files, and either
     // one read first would be read from before the move.
     migrate::run();
     let settings = settings::load()?;
-    let mut state = state::restore();
-    // After the restore and before the window: it reads whether `state.toml`
-    // is there, which is what tells a first run from every other one.
-    welcome::seed(&mut state);
+    // This launch alone asks for the welcome project; the reopen below does
+    // not.
+    let state = state::State {
+        welcome: state::welcome(),
+        ..state::restore()
+    };
     let app = gpui_platform::application();
     // The Dock icon and a second launch both land here. ⌘W leaves the app
     // running with no window, as it does in every other mac app, so this is
@@ -69,6 +70,8 @@ fn main() -> Result<()> {
         // Ahead of the menu bar, which asks whether this build has an updater
         // at all before it puts an item there for one.
         update::init(settings.auto_update, cx);
+        // Before the window, whose workspace loads the agents' icons on open.
+        agent::init(cx);
         // Last: it reads every binding above off the keymap to put the
         // shortcuts beside its items.
         menubar::init(cx);

@@ -371,7 +371,7 @@ impl Cydonia {
                 .filter(|(at, _)| *at != project)
                 .map(|(to, open)| {
                     menu::row::<Cydonia>(
-                        Item::action(open.name()).with_icon(icons::files::Folder),
+                        Item::action(open.name.clone()).with_icon(icons::files::Folder),
                         move |this, _, cx| {
                             this.workspace.update(cx, |workspace, cx| {
                                 workspace.move_article(project, ix, to, cx)
@@ -436,9 +436,7 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.commit(cx) {
-            return;
-        }
+        self.commit(cx);
         let located = entry.located(self.workspace.read(cx));
         let landing_project = match (entry, located) {
             (
@@ -600,23 +598,10 @@ impl Cydonia {
                 kind: Kind::Design,
                 id: id.clone(),
             };
-            let result = self.workspace.update(cx, |workspace, cx| {
-                workspace.edit_design(
-                    &entry,
-                    |design| {
-                        design.archived = archived;
-                        Ok(())
-                    },
-                    cx,
-                )
+            let saved = self.workspace.update(cx, |workspace, cx| {
+                workspace.archive_design(&entry, archived, cx)
             });
-            if let Err(error) = result {
-                self.show_error(
-                    "Cannot change design archive status".into(),
-                    error.to_string(),
-                    window,
-                    cx,
-                );
+            if !saved {
                 return;
             }
         }
@@ -626,27 +611,43 @@ impl Cydonia {
                 kind: Kind::Table,
                 id: key.clone(),
             };
-            if archived
-                && !self.table_views(cx).into_iter().all(|view| {
-                    view.read(cx).table != table || view.update(cx, |view, cx| view.commit_cell(cx))
-                })
-            {
-                let error = self
-                    .workspace
-                    .read(cx)
-                    .table_entity(&table)
-                    .and_then(|source| source.read(cx).error.clone())
-                    .unwrap_or_else(|| "The table has unsaved changes.".into());
-                self.show_error("Cannot archive table".into(), error, window, cx);
-                return;
+            if archived {
+                for view in self.table_views(cx) {
+                    if view.read(cx).table == table {
+                        view.update(cx, |view, cx| view.commit_cell(cx));
+                    }
+                }
             }
-            if let Err(error) = self.workspace.update(cx, |workspace, cx| {
+            let written = self.workspace.update(cx, |workspace, cx| {
                 workspace.archive_table(&table, archived, cx)
-            }) {
-                self.show_error("Cannot archive table".into(), error, window, cx);
-                return;
-            }
+            });
+            let entry = entry.clone();
+            cx.spawn_in(window, async move |this, cx| {
+                let result = written.await;
+                let _ = this.update_in(cx, |this, window, cx| match result {
+                    Ok(()) => this.put_away(&entry, archived, landing, window, cx),
+                    Err(error) => this.show_error("Cannot archive table".into(), error, window, cx),
+                });
+            })
+            .detach();
+            return;
         }
+        self.put_away(entry, archived, landing, window, cx);
+    }
+
+    /// Take `entry`, its flag moved, out of the places that hold it up, and
+    /// land the pane on `landing`'s top entry where it was in front.
+    fn put_away(
+        &mut self,
+        entry: &Row,
+        archived: bool,
+        landing: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Row::Entry { project, showing } = entry else {
+            return;
+        };
         // Putting an entry away takes it out of the places that hold it up:
         // the pins at the top of the list, whatever space arranges it, and its
         // tab in the window's strip.
@@ -750,7 +751,7 @@ impl Cydonia {
         else {
             return;
         };
-        let dir = match project.store().design_dir(&entry.id) {
+        let dir = match project.store.design_dir(&entry.id) {
             Ok(dir) => dir,
             Err(error) => {
                 self.show_error("Cannot export design".into(), error.to_string(), window, cx);
@@ -806,8 +807,8 @@ impl Cydonia {
 
 impl Cydonia {
     /// Write table `entry` as an `.xlsx` where the person picks, in the order
-    /// it is sorted in on screen, off the main thread. A failure is said in
-    /// the window's error dialog.
+    /// it is sorted in on screen. A failure is said in the window's error
+    /// dialog.
     pub(crate) fn export_table(
         &mut self,
         entry: Entry,
@@ -821,40 +822,16 @@ impl Cydonia {
         let Some(table) = workspace.table_entity(&entry).map(|table| table.read(cx)) else {
             return;
         };
-        let key = table.record.key.clone();
-        let sort = table
-            .sort
-            .as_ref()
-            .map(|sort| (sort.column.clone(), sort.descending));
         let name = format!("{}.xlsx", table.record.name.replace(['/', '\\', ':'], "-"));
-        let home = crate::data::Home::Project(project.path.clone());
         let picked = cx.prompt_for_new_path(&project.path, Some(&name));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(to))) = picked.await else {
                 return;
             };
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    let (column, desc) = sort.unzip();
-                    crate::data::Data::open(&home)?.export_xlsx(
-                        &key,
-                        column.as_deref(),
-                        desc.unwrap_or_default(),
-                        &to,
-                    )
-                })
-                .await;
-            if let Err(error) = result {
-                let _ = this.update_in(cx, |this, window, cx| {
-                    this.show_error(
-                        "Cannot export table".into(),
-                        format!("{error:#}"),
-                        window,
-                        cx,
-                    )
-                });
-            }
+            let _ = this.update(cx, |this, cx| {
+                this.workspace
+                    .update(cx, |workspace, cx| workspace.export_table(&entry, to, cx));
+            });
         })
         .detach();
     }

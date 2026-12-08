@@ -236,26 +236,36 @@ fn label_entry(args: Args<'_>) -> Outcome {
     };
     match entry.kind {
         Kind::Article => {
-            let mut properties = store.properties(&entry.id);
-            properties.labels = labels.clone();
-            store
-                .save_properties(&entry.id, &properties)
-                .map_err(refused)?;
+            let held = rail::articles(|articles| {
+                articles.label(project.clone(), entry.id.clone(), labels.clone())
+            })?;
+            if !held {
+                return Err(gone().into());
+            }
         }
         Kind::Board => {
-            let mut board = store.board(&entry.id).ok_or_else(gone)?;
-            board.labels = labels.clone();
-            store.save_board(&mut board).map_err(refused)?;
+            let held = rail::boards(|boards| {
+                boards.label(project.clone(), entry.id.clone(), labels.clone())
+            })?;
+            if !held {
+                return Err(gone().into());
+            }
         }
         Kind::Canvas => {
-            let mut canvas = store.canvas(&entry.id).ok_or_else(gone)?;
-            canvas.labels = labels.clone();
-            store.save_canvas(&mut canvas).map_err(refused)?;
+            let held = rail::canvases(|canvases| {
+                canvases.label(project.clone(), entry.id.clone(), labels.clone())
+            })?;
+            if !held {
+                return Err(gone().into());
+            }
         }
         Kind::Design => {
-            let mut design = store.design(&entry.id).ok_or_else(gone)?;
-            design.labels = labels.clone();
-            store.save_design(&mut design).map_err(refused)?;
+            let held = rail::designs(|designs| {
+                designs.label(project.clone(), entry.id.clone(), labels.clone())
+            })?;
+            if !held {
+                return Err(gone().into());
+            }
         }
         // An open project's sessions are the app's to write: a file written
         // under it would be overwritten by the app's next save.
@@ -287,22 +297,29 @@ fn read_entry(args: Args<'_>) -> Outcome {
         && let artifact::reference::Target::Card { .. } = reference.target
     {
         let project = super::project_of(&args, &reference)?;
-        return super::board::cards(&artifact::project::fs::Project::new(project), &[named]);
+        return super::board::cards(&project, &[named]);
     }
     let (project, number, within) = entry_of(&args, named)?;
     let project = project.as_path();
     let entry = super::entry_numbered(project, number, named)?;
     artifact::reference::fits(named, entry.kind, within)?;
     if entry.kind == Kind::Board {
-        return super::board::listed(&artifact::project::fs::Project::new(project), &entry.id);
+        return super::board::listed(project, &entry.id);
     }
     if let (Kind::Session, Some(Within::Span(_))) = (entry.kind, within) {
         return Err(Trouble::Invalid(format!(
             "{named} names turns — read them with session_read"
         )));
     }
-    let content =
-        artifact::entry::read(project, &entry).map_err(|e| Trouble::Refused(e.to_string()))?;
+    let content = match entry.kind {
+        Kind::Article => json!({
+            "markdown": rail::articles(|articles| {
+                articles.read(project.to_path_buf(), entry.id.clone())
+            })?
+            .map_err(Trouble::Refused)?,
+        }),
+        _ => artifact::entry::read(project, &entry).map_err(|e| Trouble::Refused(e.to_string()))?,
+    };
     let markdown = content.get("markdown").and_then(serde_json::Value::as_str);
     if let (Some(within), Some(markdown)) = (within, markdown) {
         let (range, lines) = super::article::excerpt(markdown, within, named)?;

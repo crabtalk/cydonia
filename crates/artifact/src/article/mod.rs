@@ -14,23 +14,30 @@
 //! The document a reader opens is the whole of an article that is here. What
 //! it is opened *in* is the app's, and stays there.
 
+#[cfg(feature = "store")]
 pub mod anchor;
 pub mod comments;
+#[cfg(feature = "store")]
 pub mod cover;
 pub mod properties;
 
+#[cfg(feature = "store")]
 use crate::{
     document::{carry, carry_assets, repoint},
     entry,
     kind::Kind,
     project::{Project as _, fs},
 };
+#[cfg(feature = "store")]
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "store")]
 use std::path::{Path, PathBuf};
+#[cfg(feature = "store")]
 use url::Url;
 
 /// Where a project's articles live, and what the document is called inside the
 /// directory that is one.
+#[cfg(feature = "store")]
 pub(crate) const DIR: &str = "articles";
 
 /// An article as a reader gets one: what it is called, whether it is put away,
@@ -43,6 +50,7 @@ pub(crate) const DIR: &str = "articles";
 /// The cover is a [`Url`] rather than a path because where it is, is the
 /// backend's business: a file on this disk says `file://`, and one served over
 /// a connection says so in the same field without the shape changing.
+#[cfg(feature = "store")]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Article {
     /// What names this article. The directory it is in, for the filesystem
@@ -64,20 +72,24 @@ pub struct Article {
     pub labels: Vec<String>,
 }
 
+#[cfg(feature = "store")]
 pub use crate::document::{assets, content, touched};
 
 /// Where this project's articles are, whether or not any have been written.
+#[cfg(feature = "store")]
 pub fn dir(project: &Path) -> PathBuf {
     fs::Project::new(project).cydonia().join(DIR)
 }
 
 /// The same, made along with the `.cydonia/` it sits in.
+#[cfg(feature = "store")]
 pub fn init(project: &Path) -> std::io::Result<PathBuf> {
     Ok(fs::Project::new(project).init()?.join(DIR))
 }
 
 /// What names the article a document sits in: the directory it is in, which
 /// is what a reader asks for it by.
+#[cfg(feature = "store")]
 pub fn id_of(content: &Path) -> String {
     content
         .parent()
@@ -89,6 +101,7 @@ pub fn id_of(content: &Path) -> String {
 /// An entry's id as a file written by hand or by an older cydonia names it.
 /// Files written before article ids named an article by the path of its
 /// `content.md`; that reads as the article's id.
+#[cfg(feature = "store")]
 pub fn stored_id(kind: crate::kind::Kind, written: String) -> String {
     match kind == crate::kind::Kind::Article && written.contains(['/', '\\']) {
         true => id_of(Path::new(&written)),
@@ -98,6 +111,7 @@ pub fn stored_id(kind: crate::kind::Kind, written: String) -> String {
 
 /// This millisecond's directory, or the first after it that is not taken. Two
 /// articles made inside one millisecond is the only way that happens.
+#[cfg(feature = "store")]
 pub fn free(dir: &Path, stamp: u128) -> PathBuf {
     dir.join(crate::stamp::free(stamp, |id| dir.join(id).exists()))
 }
@@ -119,6 +133,7 @@ pub fn free(dir: &Path, stamp: u128) -> PathBuf {
 /// destination issues one on the next read. The same for each of its
 /// sessions, which move into the destination's `sessions/` — see
 /// [`crate::session::record::Record::article`].
+#[cfg(feature = "store")]
 pub fn move_to(content: &Path, to: &Path) -> std::io::Result<PathBuf> {
     let missing =
         |what: &str| std::io::Error::new(std::io::ErrorKind::InvalidInput, what.to_owned());
@@ -144,6 +159,7 @@ pub fn move_to(content: &Path, to: &Path) -> std::io::Result<PathBuf> {
 
 /// Move the sessions of article `id` in `from` to `to`, as sessions of the
 /// article `landed` there. Each keeps its id where `to` has it free.
+#[cfg(feature = "store")]
 fn carry_sessions(id: &str, from: &Path, landed: &str, to: &Path) -> std::io::Result<()> {
     let (source, target) = (fs::Project::new(from), fs::Project::new(to));
     let failed = |e: crate::error::Error| std::io::Error::other(e.to_string());
@@ -173,6 +189,7 @@ fn carry_sessions(id: &str, from: &Path, landed: &str, to: &Path) -> std::io::Re
 /// it named would be read back as an article nobody can open. Best effort on
 /// the registry alone: the files are gone either way, and a number left behind
 /// is retired by the next read.
+#[cfg(feature = "store")]
 pub fn remove(content: &Path) -> std::io::Result<()> {
     let dir = content
         .parent()
@@ -196,6 +213,7 @@ pub fn remove(content: &Path) -> std::io::Result<()> {
 }
 
 /// The project a `content.md` is in: `<project>/.cydonia/articles/<id>/content.md`.
+#[cfg(feature = "store")]
 pub fn project_of(content: &Path) -> Option<&Path> {
     content.ancestors().nth(4)
 }

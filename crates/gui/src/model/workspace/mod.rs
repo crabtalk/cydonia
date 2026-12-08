@@ -11,19 +11,19 @@
 use crate::{
     agent,
     model::{
-        article::{self, Article},
+        article::Article,
         fonts,
-        identity::{self, Identity},
+        host::Host,
         project::{Project, ProjectId, ProjectIds},
-        session::{ChatSession, TurnEnded},
+        session::ChatSession,
         settings::{self, Feature, Settings},
         skills::Skills,
         state::{self, State},
         update,
-        watch::{self, Watch},
+        watch::Watch,
     },
 };
-use artifact::{board::Board, session::mode::Mode};
+use artifact::board::Board;
 use bezel::{
     gpui::{App, AppContext as _, Context, Entity, EntityId, EventEmitter},
     theme::{AppExt as _, Brand, Tint, Vibrancy, appearance::AppearanceMode},
@@ -32,9 +32,15 @@ use bezel::{
 use canvas::Camera;
 use cydonia_acp::proto::SessionConfigOptionValue;
 use editor::AppExt as _;
-use futures::{StreamExt as _, channel::mpsc};
+use futures::StreamExt as _;
 use markdown::AppExt as _;
-use mcp::rail::{self, Change};
+use protocol::{agent::Agent, projects::Handler as _, sessions::Handler as _};
+use runtime::{
+    Runtime,
+    identity::{self, Identity},
+    settings::Mcp,
+    watch,
+};
 use skills::Harness;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -75,12 +81,24 @@ const RECENT_COMMANDS: usize = 20;
 const SENT_COMMANDS: usize = 5;
 
 /// A project was re-read off disk and something a pane was showing has been
-/// replaced — see [`crate::model::watch`].
+/// replaced — see [`runtime::watch`].
 ///
 /// What a view holds *about* an entry rather than the entry itself has to be
 /// let go of here: a card's position is not that card's any more, and the
 /// editor that had the caret is a different entity.
 pub struct Reloaded;
+
+/// A table's export failed, saying why.
+pub struct ExportFailed {
+    pub error: String,
+}
+
+/// A write to a board, a card's draft among them, did not land over another
+/// writer's change and was dropped; the board is as that writer left it.
+pub struct BoardRefused {
+    pub project: ProjectId,
+    pub board: String,
+}
 
 /// The performance section's figures: what is in memory right now.
 pub struct Resident {
@@ -105,7 +123,6 @@ pub struct Workspace {
     pub cursor_blink: bool,
     /// Session ids are minted here and never reused, so a card's link to the
     /// session it opened stays unambiguous for the life of the process.
-    next_id: u64,
     /// The body size the type ladder is scaled against, in points.
     pub text_size: f32,
     pub article_font_size: Option<f32>,
@@ -154,7 +171,7 @@ pub struct Workspace {
     /// one is shown is the strip's `front`.
     pub spaces: Vec<Space>,
     /// Every agent identity on this machine, read at launch — see
-    /// [`crate::model::identity`].
+    /// [`runtime::identity`].
     pub identities: Vec<Identity>,
     /// The window's tabs, and which is in front — see [`tabs`].
     strip: Vec<Slot>,
@@ -183,26 +200,22 @@ pub struct Workspace {
     /// Every app on this machine, by id — see [`apps`].
     pub apps: Vec<crate::model::apps::HeldApp>,
     /// The watch on the apps' records and loaded folders.
-    apps_watch: Option<crate::model::watch::Watch>,
+    apps_watch: Option<Watch>,
     /// What the configured agents' skills were last scanned as.
     pub skills: Entity<Skills>,
+    /// The welcome project asked of the runtime and not opened yet.
+    welcome: Option<ProjectId>,
 }
 
 impl Workspace {
     pub fn new(settings: Settings, state: State, cx: &mut Context<Self>) -> Self {
-        // The open projects first, so each id's path is the one its project
-        // is listed under.
+        // The open projects' paths first, so each id's path is the one its
+        // project is listed under.
         let mut ids = ProjectIds::default();
-        let projects: Vec<Project> = state
-            .projects
-            .into_iter()
-            .map(|path| {
-                let expanded = !state.collapsed.contains(&path);
-                let mut project = Project::new(ids.intern(&path), path, cx);
-                project.expanded = expanded;
-                project
-            })
-            .collect();
+        for path in &state.projects {
+            ids.intern(path);
+        }
+        let welcome = state.welcome.as_deref().map(|path| ids.intern(path));
         let last = ids.intern_keys(state.last);
         let order = ids.intern_keys(state.order);
         let pinned = ids.intern_keys(state.pinned);
@@ -232,8 +245,6 @@ impl Workspace {
                 .collect()
         });
         let front = state.front.map(|slot| slot.map(|path| ids.intern(&path)));
-        let active = (!projects.is_empty()).then_some(state.active);
-        let restore: Vec<usize> = (0..projects.len()).collect();
         let look = settings.appearance.clone();
         cx.set_scrollbar_visibility(look.scrollbars.into());
         cx.set_editor_text_size(editor::TextSize {
@@ -243,11 +254,11 @@ impl Workspace {
         });
         crate::model::typography::set_terminal_size(look.mono_font_size, cx);
         crate::model::typography::set_file_size(look.mono_font_size, cx);
-        crate::model::session_preferences::OfferCache::load(cx);
+        Host::install(Runtime::load(), cx);
         let mut this = Self {
             settings,
-            projects,
-            active,
+            projects: Vec::new(),
+            active: None,
             appearance: look.mode,
             cursor_blink: look.cursor_blink,
             text_size: look.text_size,
@@ -261,7 +272,6 @@ impl Workspace {
             wrap_code: look.wrap_code,
             meter: false,
             ids,
-            next_id: 0,
             agent_icons: HashMap::new(),
             icon_pass: 0,
             last,
@@ -286,20 +296,28 @@ impl Workspace {
             apps: Vec::new(),
             apps_watch: None,
             skills: cx.new(|_| Skills::default()),
+            welcome,
         };
         this.app_recorded(cx);
-        for ix in restore {
-            this.restore_sessions(ix, cx);
-            this.watch_project(ix, cx);
+        this.run_projects(cx, |runtime| {
+            if let Some(path) = state.welcome {
+                runtime.open_welcome(path);
+            }
+            for path in state.projects {
+                runtime.open_project(path);
+            }
+        });
+        for project in &mut this.projects {
+            project.expanded = !state.collapsed.contains(&project.path);
         }
+        this.active = (!this.projects.is_empty()).then_some(state.active);
         this.open_last_entry(cx);
         this.restore_tabs(tabs, front, state.space, cx);
         this.bring_up_tabs(cx);
         this.bring_up_space(cx);
         this.load_agent_icons(cx);
-        this.refresh_door();
         cx.set_global(this.settings.browser.clone());
-        this.take_rail(cx);
+        this.follow_runtime(cx);
         // Temporary dev hook: `CYDONIA_TEST_PROMPT` sends a prompt on launch
         // so a turn can be verified without a composer. Here rather than on
         // connect, which a resume would fire again.
@@ -316,11 +334,6 @@ impl Workspace {
     }
 
     pub(crate) fn save(&self) {
-        // The tools' copy of the rail, pushed wherever the list is written
-        // down. A tool cannot read what is in memory here, and `state.toml` is
-        // rewritten whole from this one place — so reading the file back would
-        // be racing this line rather than avoiding it.
-        rail::set_open(self.paths());
         state::save(&State {
             projects: self.paths(),
             active: self.active.unwrap_or_default(),
@@ -380,6 +393,7 @@ impl Workspace {
                 .front_slot()
                 .map(|slot| slot.clone().map(|id| self.path_of(id).to_path_buf())),
             cameras: self.ids.path_keys(&self.cameras),
+            welcome: None,
         });
     }
 
@@ -509,10 +523,14 @@ impl Workspace {
 
     // ── agents ───────────────────────────────────────────────────────
 
-    /// Fetch the catalog and keep each configured agent's icon. Off the UI
-    /// thread — the registry is a blocking fetch on a cold cache — and a
-    /// failure just leaves the map empty.
+    /// Keep each configured agent's icon, as the installed
+    /// [`agent::IconLoader`] gives them. Off the UI thread — the registry is a
+    /// blocking fetch on a cold cache — and a failure just leaves the map
+    /// empty.
     fn load_agent_icons(&mut self, cx: &mut Context<Self>) {
+        let Some(&agent::IconLoader(load)) = cx.try_global::<agent::IconLoader>() else {
+            return;
+        };
         let configured = self.settings.agents.clone();
         let pass = {
             self.icon_pass += 1;
@@ -531,7 +549,7 @@ impl Workspace {
                 let held = configured.clone();
                 let icons = cx
                     .background_executor()
-                    .spawn(async move { agent::icons(&held) })
+                    .spawn(async move { load(&held) })
                     .await;
                 let complete = icons.len() == configured.len();
                 let current = this
@@ -576,7 +594,12 @@ impl Workspace {
         self.settings
             .agents
             .iter()
-            .find(|agent| agent.harness() == Some(harness))
+            .find(|agent| {
+                agent
+                    .program()
+                    .and_then(|program| Harness::try_from(program).ok())
+                    == Some(harness)
+            })
             .map(|agent| agent.name.as_str())
     }
 
@@ -588,37 +611,17 @@ impl Workspace {
     /// moves under it — an agent uninstalled leaves a session pointing at a
     /// command that is gone, and handing that back opens a second session
     /// that cannot start either.
-    pub fn preferred_agent(&self, cx: &App) -> Option<settings::Agent> {
+    pub fn preferred_agent(&self, cx: &App) -> Option<Agent> {
         self.active_session(cx)
             .and_then(|chat| self.agent_for(&chat.entry))
             .or_else(|| self.settings.agents.first())
             .cloned()
     }
 
-    /// The configured agents as the tools offer them.
-    pub(super) fn rail_agents(&self) -> Vec<rail::Agent> {
-        self.identities
-            .iter()
-            .map(|identity| rail::Agent {
-                name: identity.name.clone(),
-                id: Some(identity.id.clone()),
-                workspace: Some(identity.workspace.clone()),
-                mode: identity.creation.resolve(None),
-            })
-            .chain(self.settings.agents.iter().map(|agent| rail::Agent {
-                name: agent.name.clone(),
-                id: agent.id.clone(),
-                workspace: None,
-                mode: Mode::Gui,
-            }))
-            .collect()
-    }
-
     /// The entry `settings.toml` files for the agent this one is a copy of —
-    /// see [`named`], and [`Self::restore_sessions`] for where the copy comes
-    /// from.
-    pub(super) fn agent_for(&self, held: &settings::Agent) -> Option<&settings::Agent> {
-        named(&self.settings.agents, held.id.as_deref(), &held.name)
+    /// see [`Agent::named`].
+    pub(super) fn agent_for(&self, held: &Agent) -> Option<&Agent> {
+        Agent::named(&self.settings.agents, held.id.as_deref(), &held.name)
     }
 
     /// Re-read `settings.toml`. Installing an agent writes that file, and
@@ -628,7 +631,7 @@ impl Workspace {
         if let Ok(settings) = settings::load() {
             self.settings = settings;
             cx.set_global(self.settings.browser.clone());
-            rail::set_agents(self.rail_agents());
+            Host::run(cx, Runtime::reload_agents);
             self.readopt_agents(cx);
             self.load_agent_icons(cx);
         }
@@ -641,8 +644,10 @@ impl Workspace {
         let agents = &self.settings.agents;
         for project in &self.projects {
             for held in &project.sessions {
-                held.chat
-                    .update(cx, |chat, _| readopt(agents, &mut chat.entry));
+                let mut entry = held.chat.read(cx).entry.clone();
+                readopt(agents, &mut entry);
+                let id = held.id;
+                crate::model::host::Host::run(cx, |runtime| runtime.set_entry(id, entry));
             }
         }
     }
@@ -729,9 +734,7 @@ impl Workspace {
             return;
         }
         feature.set(&mut self.settings.features, on);
-        // `sessions` is half of what decides whether the door is open: the
-        // only caller is an agent, and that switch is whether any run.
-        self.refresh_door();
+        Host::run(cx, Runtime::reload_mcp);
         cx.notify();
     }
 
@@ -759,43 +762,37 @@ impl Workspace {
 
     // ── the tool server ──────────────────────────────────────────
 
-    /// Open or close the door to match the two switches that decide it. One
-    /// place, called from launch and from either of them.
-    fn refresh_door(&self) {
-        agent::serve::serve(self.settings.mcp.serve && self.settings.features.sessions);
-        agent::serve::set_write(self.settings.mcp.write);
-        agent::serve::set_browser(
-            self.settings.features.panel.browser && self.settings.browser.agents_read,
-            self.settings.browser.agents_act,
-        );
-        agent::serve::set_delete(self.settings.mcp.delete);
+    /// MCP's settings, as the runtime serves the tools under them.
+    pub fn mcp(&self, cx: &App) -> Mcp {
+        cx.global::<Host>().runtime.mcp()
+    }
+
+    /// Change MCP's settings in the runtime, which writes them to
+    /// `settings.toml` and serves the tools under them. A failed write
+    /// changes nothing.
+    fn set_mcp(&mut self, change: impl FnOnce(&mut Mcp), cx: &mut Context<Self>) {
+        let set = Host::run(cx, |runtime| {
+            let mut mcp = runtime.mcp();
+            change(&mut mcp);
+            runtime.set_mcp(mcp)
+        });
+        if set.is_ok() {
+            cx.notify();
+        }
     }
 
     pub fn set_mcp_serve(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.settings.mcp.set_serve(on).is_err() {
-            return;
-        }
-        self.refresh_door();
-        cx.notify();
+        self.set_mcp(|mcp| mcp.serve = on, cx);
     }
 
-    /// Offer the tools that change a project, or withhold them. No rebind —
-    /// what is offered is read off the switch on every call.
+    /// Offer the tools that change a project, or withhold them.
     pub fn set_mcp_write(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.settings.mcp.set_write(on).is_err() {
-            return;
-        }
-        self.refresh_door();
-        cx.notify();
+        self.set_mcp(|mcp| mcp.write = on, cx);
     }
 
     /// Offer the tools that delete an entry, or withhold them.
     pub fn set_mcp_delete(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.settings.mcp.set_delete(on).is_err() {
-            return;
-        }
-        self.refresh_door();
-        cx.notify();
+        self.set_mcp(|mcp| mcp.delete = on, cx);
     }
 
     // ── browser ──────────────────────────────────────────────────
@@ -811,22 +808,12 @@ impl Workspace {
 
     /// Offer agents the browser tools that read pages, or withhold them.
     pub fn set_browser_agents_read(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.settings.browser.set_agents_read(on).is_err() {
-            return;
-        }
-        cx.set_global(self.settings.browser.clone());
-        self.refresh_door();
-        cx.notify();
+        self.set_mcp(|mcp| mcp.browser_read = on, cx);
     }
 
     /// Offer agents the browser tools that click and type, or withhold them.
     pub fn set_browser_agents_act(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.settings.browser.set_agents_act(on).is_err() {
-            return;
-        }
-        cx.set_global(self.settings.browser.clone());
-        self.refresh_door();
-        cx.notify();
+        self.set_mcp(|mcp| mcp.browser_act = on, cx);
     }
 
     /// The hosts agents may not read or act on.
@@ -858,7 +845,7 @@ impl Workspace {
 
     /// Where the tools answer, while they do.
     pub fn mcp_url(&self) -> Option<String> {
-        agent::serve::url()
+        runtime::agent::serve::url()
     }
 
     // ── releases ─────────────────────────────────────────────────
@@ -914,17 +901,16 @@ impl Workspace {
     }
 
     /// Move the watch's bounce. Written through to `settings.toml` first, for
-    /// the reason [`Self::set_feature`] is, and clamped on the way in for
-    /// the reason [`crate::model::watch::bounce`] clamps on the way out.
+    /// the reason [`Self::set_feature`] is, and clamped on the way in.
     ///
-    /// Nothing is re-armed. The pump reads the interval on each pass, so the
-    /// next event to land uses whatever this leaves behind.
+    /// Nothing is re-armed: every watch reads the interval on each pass.
     pub fn set_watch_bounce(&mut self, ms: u64, cx: &mut Context<Self>) {
         let ms = ms.clamp(watch::BOUNCE_RANGE.0, watch::BOUNCE_RANGE.1);
         if settings::set_watch_bounce(ms).is_err() {
             return;
         }
         self.settings.watch_bounce = ms;
+        Host::run(cx, |runtime| runtime.set_watch_bounce(ms));
         cx.notify();
     }
 
@@ -1057,7 +1043,6 @@ impl Workspace {
     /// board already made carries its own answer.
     pub fn set_default_board_view(&mut self, view: artifact::board::View, cx: &mut Context<Self>) {
         self.board_view = view;
-        rail::set_board_view(view);
         self.save_appearance();
         cx.notify();
     }
@@ -1160,42 +1145,26 @@ impl Workspace {
 
 impl EventEmitter<Reloaded> for Workspace {}
 
-/// Every held session's [`TurnEnded`], passed on — see [`Workspace::follow_turns`].
-impl EventEmitter<TurnEnded> for Workspace {}
+impl EventEmitter<ExportFailed> for Workspace {}
+
+impl EventEmitter<BoardRefused> for Workspace {}
 
 /// Point one session's entry at the file's copy of the agent it names.
 ///
 /// A session carries its own copy, taken when it was opened, and one restored
-/// while its agent was not on the machine carries the placeholder
-/// [`Workspace::restore_sessions`] leaves in its place — a name and no command,
-/// which is not [`ChatSession::resumable`]. Installing that agent writes the
-/// entry the placeholder stood in for, so re-reading the file without this
-/// leaves the session reading as stranded with the agent sitting right there
-/// in Settings › Agents.
+/// while its agent was not on the machine carries the placeholder the runtime
+/// leaves in its place — a name and no command, which is not
+/// [`ChatSession::resumable`]. Installing that agent writes the entry the
+/// placeholder stood in for, so re-reading the file without this leaves the
+/// session reading as stranded with the agent sitting right there in
+/// Settings › Agents.
 ///
 /// A session whose agent the file still does not name keeps what it has. That
 /// is the one nothing here can help, and it is what the notice is for.
-pub fn readopt(agents: &[settings::Agent], entry: &mut settings::Agent) {
-    if let Some(found) = named(agents, entry.id.as_deref(), &entry.name) {
+pub fn readopt(agents: &[Agent], entry: &mut Agent) {
+    if let Some(found) = Agent::named(agents, entry.id.as_deref(), &entry.name) {
         *entry = found.clone();
     }
-}
-
-/// Find the agent `id` names, falling back to `name`.
-///
-/// The id is the registry's — `claude-acp` — and is the only stable half: a
-/// display name is the publisher's to change, and one that changed used to
-/// strand every session opened under the old one, with the agent sitting in
-/// `settings.toml` under its new name and nothing matching it. The name is
-/// still tried, for a session written before the id was stored and for an
-/// entry somebody hand-wrote into the file, which carries no id at all.
-pub fn named<'a>(
-    agents: &'a [settings::Agent],
-    id: Option<&str>,
-    name: &str,
-) -> Option<&'a settings::Agent> {
-    id.and_then(|id| agents.iter().find(|agent| agent.id.as_deref() == Some(id)))
-        .or_else(|| agents.iter().find(|agent| agent.name == name))
 }
 
 /// Point bezel's tint at the preference. Free rather than a method because the

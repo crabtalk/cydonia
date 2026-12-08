@@ -1,11 +1,13 @@
 //! A card's blockers and the cards it blocks change as one: each edit the
 //! module answers lands on the card at the other end.
 
-use cydonia_artifact::board::{
-    Board,
-    blocking::{self, Found, Place, Shelf},
+use cydonia_artifact::{
+    board::{
+        Board,
+        blocking::{self, Found, Place, Shelf},
+    },
+    reference,
 };
-use cydonia_artifact::reference;
 use std::path::{Path, PathBuf};
 
 /// Boards by the project holding them.

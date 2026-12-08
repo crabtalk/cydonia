@@ -1,9 +1,5 @@
 use crate::{
-    model::{
-        media::Png as _,
-        project::ProjectId,
-        workspace::{Member, Opening},
-    },
+    model::{project::ProjectId, workspace::Opening},
     view::{
         canvas::CanvasView,
         window::{
@@ -12,9 +8,10 @@ use crate::{
         },
     },
 };
-use artifact::{canvas::bundle::Bundle, kind::Kind};
+use artifact::canvas::bundle::Bundle;
 use bezel::gpui::{Context, PathPromptOptions, Window};
 use image::DynamicImage;
+use runtime::attachment::Png as _;
 
 impl Cydonia {
     pub(crate) fn import_canvas_action(
@@ -39,14 +36,9 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let workspace = self.workspace.read(cx);
-        if !workspace.settings.features.canvases {
+        if !self.workspace.read(cx).settings.features.canvases {
             return;
         }
-        let Some(open) = workspace.project(project) else {
-            return;
-        };
-        let store = open.store();
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -60,24 +52,17 @@ impl Cydonia {
             let Some(path) = paths.into_iter().next() else {
                 return;
             };
-            let result = cx
-                .background_executor()
-                .spawn(async move { store.import_canvas(&path) })
-                .await;
-            let _ = this.update_in(cx, |this, window, cx| match result {
-                Ok(record) => {
-                    this.workspace
-                        .update(cx, |workspace, cx| workspace.reload_project(project, cx));
-                    this.enter_member(
-                        Member::new(project, Kind::Canvas, record.id),
-                        Opening::Kept,
-                        window,
-                        cx,
-                    );
-                }
-                Err(error) => {
-                    this.show_error("Cannot import canvas".into(), error.to_string(), window, cx)
-                }
+            let Ok(imported) = this.update(cx, |this, cx| {
+                this.workspace.update(cx, |workspace, cx| {
+                    workspace.import_canvas(project, path, cx)
+                })
+            }) else {
+                return;
+            };
+            let imported = imported.await;
+            let _ = this.update_in(cx, |this, window, cx| match imported {
+                Ok(member) => this.enter_member(member, Opening::Kept, window, cx),
+                Err(error) => this.show_error("Cannot import canvas".into(), error, window, cx),
             });
         })
         .detach();

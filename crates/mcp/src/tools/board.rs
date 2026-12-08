@@ -1,8 +1,8 @@
 //! The tools an agent works a board through.
 //!
-//! Every one is a named operation on [`artifact::board::Board`] with
-//! addressing in front of it and a rendering behind: the pane calls the same
-//! functions, which is the whole reason they were moved out of the view.
+//! Every one is a call on the runtime's boards, `protocol::boards`, with
+//! addressing in front of it and a rendering behind, run through
+//! [`rail::boards`]: the window makes the same calls.
 //!
 //! Every tool takes the project it is about, as the path of the directory the
 //! work lives in — there is one server for the whole app and no notion in it of
@@ -18,6 +18,7 @@
 //! difference between a tool that costs one turn and one that costs three.
 
 use crate::{
+    rail,
     tool::{Answer, Arg, Args, Outcome, Tool, Trouble},
     tools::{HITS, PROJECT, QUERY, fields, many, on_the_rail, root},
 };
@@ -25,13 +26,13 @@ use artifact::{
     archive::Archived,
     board::{
         Board, Card, Column,
-        blocking::{self, Counterpart, Edit, Found, Place, Shelf},
+        blocking::{self, Counterpart, Found, Place, Shelf},
     },
-    error::{Act, Error},
-    project::{Project, fs},
+    error::Error,
     reference::{self, Reference, Target},
     search::{self, Block, Query, Searchable},
 };
+use protocol::boards::Handler;
 use serde_json::{Value, json};
 use std::{
     cell::RefCell,
@@ -406,147 +407,113 @@ pub static TOOLS: [Tool; 20] = [
 // ── the tools ────────────────────────────────────────────────────
 
 fn add(args: Args<'_>) -> Outcome {
-    let project = store(&args)?;
-    let name = args.text(BOARD_NAME)?.trim();
+    let here = root(&args)?.to_path_buf();
+    let name = args.text(BOARD_NAME)?.trim().to_owned();
     if name.is_empty() {
         return Err(Trouble::Refused("A board needs a name.".into()));
     }
-    let key = artifact::board::key::claim(args.text(KEY)?, &project.boards(), None)?;
-    let board = project
-        .create_board(name, &key, crate::rail::board_view())
-        .map_err(unwritten)?;
-    let lanes = Lane::first(&board);
-    let here = project.root();
-    Ok(Answer::said(outline(&board, &lanes, here)).with(shape(&board, &lanes, here)))
+    let key = args.text(KEY)?.to_owned();
+    let view = rail::board_view();
+    rail::boards(|boards| {
+        let desk = Desk::new(boards);
+        let board: Board = desk
+            .call(|boards| boards.create(here.clone(), name, key, view))
+            .map_err(Trouble::Refused)?
+            .into();
+        let lanes = Lane::first(&board);
+        Ok(Answer::said(outline(&desk, &board, &lanes, &here))
+            .with(shape(&desk, &board, &lanes, &here)))
+    })?
 }
 
-/// The name, and the key with it where one was given.
-///
-/// Both are written in one save: a rename that took two would leave the board
-/// named anew under the old key if the second never ran.
+/// The name, and the key with it where one was given, in one call.
 fn rename(args: Args<'_>) -> Outcome {
-    let project = &store(&args)?;
-    let mut board = board(project, args.text(BOARD)?)?;
-    let name = args.text(BOARD_NAME_NOW)?.trim();
+    let here = root(&args)?.to_path_buf();
+    let needle = args.text(BOARD)?;
+    let name = args.text(BOARD_NAME_NOW)?.trim().to_owned();
     if name.is_empty() {
         return Err(Trouble::Refused("A board needs a name.".into()));
     }
-    let key = match args.maybe(KEY_NOW) {
-        Some(given) => Some(artifact::board::key::claim(
-            given,
-            &project.boards(),
-            Some(&board.id),
-        )?),
-        None => None,
-    };
-    let was = match board.name.is_empty() {
-        true => board.id.clone(),
-        false => board.name.clone(),
-    };
-    let rekeyed = key.as_ref().filter(|key| **key != board.key).map(|key| {
-        let from = board.key.clone();
-        (from, key.clone())
-    });
-    // Found under the old key: every card naming one of this board's cards
-    // names it again under the new one.
-    let ends: Vec<(Place, String, Vec<Counterpart>)> = match rekeyed {
-        Some(_) => {
-            let disk = Disk::default();
-            board
-                .columns
-                .iter()
-                .flat_map(|column| &column.cards)
-                .filter_map(|card| {
-                    let (place, others) = ends(&disk, project.root(), &board, card)?;
-                    Some((place, card.id.clone(), others))
-                })
-                .collect()
-        }
-        None => Vec::new(),
-    };
-    board.name = name.to_owned();
-    if let Some(key) = key {
-        board.key = key;
-    }
-    project.save_board(&mut board).map_err(unwritten)?;
-    let edits: Vec<Edit> = ends
-        .iter()
-        .flat_map(|(from, card, others)| {
-            let to = Place {
-                key: board.key.clone(),
-                ..from.clone()
-            };
-            blocking::moved(from, &to, &board.id, card, others)
-        })
-        .collect();
-    write_edits(&edits)?;
-    let said = match rekeyed {
-        Some((from, to)) => format!("{was} is now {name}, and {from}-1 is now {to}-1"),
-        None => format!("{was} is now {name}"),
-    };
-    let lanes = Lane::first(&board);
-    Ok(Answer::said(said).with(shape(&board, &lanes, project.root())))
+    let key = args.maybe(KEY_NOW).map(str::to_owned);
+    rail::boards(|boards| {
+        let desk = Desk::new(boards);
+        let board = board(&desk, &here, needle)?;
+        let was = match board.name.is_empty() {
+            true => board.id.clone(),
+            false => board.name.clone(),
+        };
+        desk.call(|boards| boards.rename(here.clone(), board.id.clone(), name.clone(), key))
+            .map_err(Trouble::Refused)?;
+        let now = self::board(&desk, &here, &board.id)?;
+        let said = match now.key != board.key {
+            true => format!(
+                "{was} is now {name}, and {}-1 is now {}-1",
+                board.key, now.key
+            ),
+            false => format!("{was} is now {name}"),
+        };
+        let lanes = Lane::first(&now);
+        Ok(Answer::said(said).with(shape(&desk, &now, &lanes, &here)))
+    })?
 }
 
 fn describe(args: Args<'_>) -> Outcome {
-    let project = &store(&args)?;
-    let mut board = board(project, args.text(BOARD)?)?;
-    board.description = args.text(DESCRIPTION)?.trim().to_owned();
-    project.save_board(&mut board).map_err(unwritten)?;
-    Ok(Answer::said(match board.description.is_empty() {
-        true => format!("{} has no description", spoken(&board)),
-        false => format!("{} is described", spoken(&board)),
-    }))
+    let here = root(&args)?.to_path_buf();
+    let needle = args.text(BOARD)?;
+    let description = args.text(DESCRIPTION)?.trim().to_owned();
+    rail::boards(|boards| {
+        let desk = Desk::new(boards);
+        let board = board(&desk, &here, needle)?;
+        let empty = description.is_empty();
+        desk.call(|boards| boards.describe(here.clone(), board.id.clone(), description));
+        Ok(Answer::said(match empty {
+            true => format!("{} has no description", spoken(&board)),
+            false => format!("{} is described", spoken(&board)),
+        }))
+    })?
 }
 
-/// One board or a run of them, put away or brought back in one write.
+/// One board or a run of them, put away or brought back. Every one is found
+/// before any is written.
 fn archive(args: Args<'_>) -> Outcome {
-    let project = &store(&args)?;
+    let here = root(&args)?.to_path_buf();
     let archived = args.boolean(ARCHIVED, true)?;
-    let mut said: Vec<String> = Vec::new();
-    for needle in args.list(BOARDS)? {
-        let mut board = board(project, needle)?;
-        board.archived = archived;
-        said.push(spoken(&board));
-        project.save_board(&mut board).map_err(unwritten)?;
-    }
-    let what = match archived {
-        true => "put away",
-        false => "brought back",
-    };
-    Ok(Answer::said(format!("{} {what}", said.join(", "))))
+    let needles = args.list(BOARDS)?;
+    rail::boards(|boards| {
+        let desk = Desk::new(boards);
+        let found = needles
+            .iter()
+            .map(|needle| board(&desk, &here, needle))
+            .collect::<Result<Vec<_>, _>>()?;
+        for board in &found {
+            desk.call(|boards| boards.archive(here.clone(), board.id.clone(), archived));
+        }
+        let said: Vec<String> = found.iter().map(spoken).collect();
+        let what = match archived {
+            true => "put away",
+            false => "brought back",
+        };
+        Ok(Answer::said(format!("{} {what}", said.join(", "))))
+    })?
 }
 
-/// One board or a run of them, off the disk for good.
-///
-/// Every one is found before any is removed, the way a run of columns is —
-/// a half-emptied project is not what a refused call should leave behind.
+/// One board or a run of them, off the disk for good. Every one is found
+/// before any is removed.
 fn remove(args: Args<'_>) -> Outcome {
-    let project = &store(&args)?;
-    let mut found = Vec::new();
-    for needle in args.list(BOARDS)? {
-        found.push(board(project, needle)?);
-    }
-    let gone: Vec<String> = found.iter().map(spoken).collect();
-    let disk = Disk::default();
-    let edits: Vec<Edit> = found
-        .iter()
-        .flat_map(|board| {
-            let disk = &disk;
-            board
-                .columns
-                .iter()
-                .flat_map(|column| &column.cards)
-                .filter_map(move |card| ends(disk, project.root(), board, card))
-                .flat_map(|(place, others)| blocking::forget(&place, &others))
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    for board in &found {
-        project.remove_board(&board.id).map_err(unwritten)?;
-    }
-    write_edits(&edits)?;
-    Ok(Answer::said(format!("{} deleted", gone.join(", "))))
+    let here = root(&args)?.to_path_buf();
+    let needles = args.list(BOARDS)?;
+    rail::boards(|boards| {
+        let desk = Desk::new(boards);
+        let found = needles
+            .iter()
+            .map(|needle| board(&desk, &here, needle))
+            .collect::<Result<Vec<_>, _>>()?;
+        for board in &found {
+            desk.call(|boards| boards.remove(here.clone(), board.id.clone()));
+        }
+        let gone: Vec<String> = found.iter().map(spoken).collect();
+        Ok(Answer::said(format!("{} deleted", gone.join(", "))))
+    })?
 }
 
 /// What to call a board out loud: its key and name, which is how the listing
@@ -559,56 +526,62 @@ fn spoken(board: &Board) -> String {
 }
 
 fn list(args: Args<'_>) -> Outcome {
-    let project = &store(&args)?;
+    let here = root(&args)?.to_path_buf();
     let filter = super::archived(&args)?;
-    let boards: Vec<Board> = project
-        .boards()
-        .into_iter()
-        .filter(|board| filter.keeps(board.archived))
-        .collect();
-    if boards.is_empty() {
-        return Ok(Answer::said(match filter {
-            Archived::Exclude => "this project has no boards that are not archived",
-            Archived::Include => "this project has no boards",
-            Archived::Only => "this project has no archived boards",
-        }));
-    }
-    let data = boards
-        .iter()
-        .map(|board| {
-            json!({
-                "id": board.id,
-                "number": board.number,
-                "key": board.key,
-                "name": board.name,
-                "archived": board.archived,
-                "columns": board.columns.len(),
-                "cards": count(board),
+    rail::boards(|boards| {
+        let desk = Desk::new(boards);
+        let boards: Vec<Board> = desk
+            .list(&here)?
+            .into_iter()
+            .filter(|board| filter.keeps(board.archived))
+            .collect();
+        if boards.is_empty() {
+            return Ok(Answer::said(match filter {
+                Archived::Exclude => "this project has no boards that are not archived",
+                Archived::Include => "this project has no boards",
+                Archived::Only => "this project has no archived boards",
+            }));
+        }
+        let data = boards
+            .iter()
+            .map(|board| {
+                json!({
+                    "id": board.id,
+                    "number": board.number,
+                    "key": board.key,
+                    "name": board.name,
+                    "archived": board.archived,
+                    "columns": board.columns.len(),
+                    "cards": count(board),
+                })
             })
-        })
-        .collect::<Vec<_>>();
-    Ok(Answer::said(listing(&boards)).with(json!({ "boards": data })))
+            .collect::<Vec<_>>();
+        Ok(Answer::said(listing(&boards)).with(json!({ "boards": data })))
+    })?
 }
 
 fn search(args: Args<'_>) -> Outcome {
-    let open = crate::rail::open();
+    let open = rail::open();
     if open.is_empty() {
         return Err(Trouble::Refused("cydonia has no project open".into()));
     }
     let filter = super::archived(&args)?;
-    let boards: Vec<(std::path::PathBuf, Board)> = open
-        .iter()
-        .flat_map(|path| {
-            fs::Project::new(path)
-                .boards()
-                .into_iter()
-                .filter(|board| filter.keeps(board.archived))
-                .map(move |board| (path.clone(), board))
-        })
-        .collect();
+    let needles = args.list(SOUGHT)?;
+    let boards: Vec<(PathBuf, Board)> = rail::boards(|boards| {
+        let desk = Desk::new(boards);
+        open.iter()
+            .flat_map(|path| {
+                desk.list(path)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|board| filter.keeps(board.archived))
+                    .map(move |board| (path.clone(), board))
+            })
+            .collect()
+    })?;
     let mut said = Vec::new();
     let mut data = Vec::new();
-    for needle in args.list(SOUGHT)? {
+    for needle in needles {
         let needle = needle.trim();
         let key = match reference::parse(needle) {
             Some(Reference {
@@ -617,7 +590,7 @@ fn search(args: Args<'_>) -> Outcome {
             }) => key,
             _ => needle,
         };
-        let found: Vec<&(std::path::PathBuf, Board)> = boards
+        let found: Vec<&(PathBuf, Board)> = boards
             .iter()
             .filter(|(_, board)| same(&board.key, key) || same(&board.name, needle))
             .collect();
@@ -649,12 +622,11 @@ fn search(args: Args<'_>) -> Outcome {
 /// The cards whose text holds the query, one hit per card at its first
 /// matching line, in board and column order.
 fn search_cards(args: Args<'_>) -> Outcome {
-    let project = &store(&args)?;
+    let here = root(&args)?.to_path_buf();
     let filter = super::archived(&args)?;
     let query = Query::literal(args.text(QUERY)?)
         .ok_or_else(|| Trouble::Refused("query is empty".to_owned()))?;
-    let boards: Vec<Board> = project
-        .boards()
+    let boards: Vec<Board> = rail::boards(|boards| Desk::new(boards).list(&here))??
         .into_iter()
         .filter(|board| filter.keeps(board.archived))
         .collect();
@@ -730,140 +702,166 @@ fn archived_mark(archived: bool) -> &'static str {
 }
 
 fn read(args: Args<'_>) -> Outcome {
-    let project = &store(&args)?;
-    let board = board(project, args.text(BOARD)?)?;
-    let after = match args.maybe(AFTER) {
-        Some(needle) => Some(card_on(&board, needle)?),
-        None => None,
-    };
-    let column = match (args.maybe(ONE_COLUMN), &after) {
-        (Some(needle), _) => Some(column(&board, needle)?),
-        (None, Some(card)) => board.column_of(card).map(|column| column.id.clone()),
-        (None, None) => None,
-    };
-    let lanes = match &column {
-        Some(id) => vec![Lane::of(&board, id, after.as_deref())?],
-        None => Lane::first(&board),
-    };
-    let here = project.root();
-    Ok(Answer::said(outline(&board, &lanes, here)).with(shape(&board, &lanes, here)))
+    let here = root(&args)?.to_path_buf();
+    let needle = args.text(BOARD)?;
+    let (after, one) = (args.maybe(AFTER), args.maybe(ONE_COLUMN));
+    rail::boards(|boards| {
+        let desk = Desk::new(boards);
+        let board = board(&desk, &here, needle)?;
+        let after = match after {
+            Some(needle) => Some(card_on(&board, needle)?),
+            None => None,
+        };
+        let column = match (one, &after) {
+            (Some(needle), _) => Some(column(&board, needle)?),
+            (None, Some(card)) => board.column_of(card).map(|column| column.id.clone()),
+            (None, None) => None,
+        };
+        let lanes = match &column {
+            Some(id) => vec![Lane::of(&board, id, after.as_deref())?],
+            None => Lane::first(&board),
+        };
+        Ok(Answer::said(outline(&desk, &board, &lanes, &here))
+            .with(shape(&desk, &board, &lanes, &here)))
+    })?
 }
 
-/// Board `id` of `project` as `board_read` answers it with no column named.
-pub(crate) fn listed(project: &fs::Project, id: &str) -> Outcome {
-    let board = board(project, id)?;
-    let lanes = Lane::first(&board);
-    let here = project.root();
-    Ok(Answer::said(outline(&board, &lanes, here)).with(shape(&board, &lanes, here)))
+/// Board `id` of the project at `here` as `board_read` answers it with no
+/// column named.
+pub(crate) fn listed(here: &Path, id: &str) -> Outcome {
+    rail::boards(|boards| {
+        let desk = Desk::new(boards);
+        let board = board(&desk, here, id)?;
+        let lanes = Lane::first(&board);
+        Ok(Answer::said(outline(&desk, &board, &lanes, here))
+            .with(shape(&desk, &board, &lanes, here)))
+    })?
 }
 
 fn read_card(args: Args<'_>) -> Outcome {
-    let project = &store(&args)?;
-    cards(project, &args.list(CARDS)?)
+    let here = root(&args)?;
+    cards(here, &args.list(CARDS)?)
 }
 
-/// The cards `needles` name in `project`, whole.
-pub(crate) fn cards(project: &fs::Project, needles: &[&str]) -> Outcome {
-    let mut said: Vec<String> = Vec::new();
-    let mut data: Vec<Value> = Vec::new();
-    let mut described: Vec<String> = Vec::new();
-    let disk = Disk::default();
-    for needle in needles {
-        let (board, id) = locate(project, needle)?;
-        if !board.description.is_empty() && !described.contains(&board.id) {
-            said.push(format!(
-                "{} — description\n\n{}",
-                spoken(&board),
-                board.description
-            ));
-            described.push(board.id.clone());
+/// The cards `needles` name in the project at `here`, whole.
+pub(crate) fn cards(here: &Path, needles: &[&str]) -> Outcome {
+    rail::boards(|boards| {
+        let desk = Desk::new(boards);
+        let mut said: Vec<String> = Vec::new();
+        let mut data: Vec<Value> = Vec::new();
+        let mut described: Vec<String> = Vec::new();
+        for needle in needles {
+            let (board, id) = locate(&desk, here, needle)?;
+            if !board.description.is_empty() && !described.contains(&board.id) {
+                said.push(format!(
+                    "{} — description\n\n{}",
+                    spoken(&board),
+                    board.description
+                ));
+                described.push(board.id.clone());
+            }
+            let card = board.card(&id).expect("located on this board");
+            let column = board.column_of(&id).expect("located in a column");
+            let handle = named(&board, &id);
+            let mut head = format!("{handle} · {}", column.name);
+            if card.busy {
+                head.push_str(" · busy");
+            }
+            let blockers = named_cards(&desk, here, &card.blocked_by);
+            if !blockers.is_empty() {
+                head.push_str(&format!(" · blocked by {}", blockers.join(", ")));
+            }
+            let waiting = named_cards(&desk, here, &card.blocks);
+            if !waiting.is_empty() {
+                head.push_str(&format!(" · blocks {}", waiting.join(", ")));
+            }
+            said.push(format!("{head}\n\n{}", card.text));
+            data.push(json!({
+                "id": card.id,
+                "handle": board.handle_of(card),
+                "board": {
+                    "id": board.id,
+                    "key": board.key,
+                    "name": board.name,
+                    "description": board.description,
+                },
+                "column": { "id": column.id, "name": column.name },
+                "text": card.text,
+                "busy": card.busy,
+                "blocked_by": blockers,
+                "blocks": waiting,
+                "session": card.session,
+            }));
         }
-        let card = board.card(&id).expect("located on this board");
-        let column = board.column_of(&id).expect("located in a column");
-        let handle = named(&board, &id);
-        let mut head = format!("{handle} · {}", column.name);
-        if card.busy {
-            head.push_str(" · busy");
-        }
-        let blockers = named_cards(&disk, project.root(), &card.blocked_by);
-        if !blockers.is_empty() {
-            head.push_str(&format!(" · blocked by {}", blockers.join(", ")));
-        }
-        let waiting = named_cards(&disk, project.root(), &card.blocks);
-        if !waiting.is_empty() {
-            head.push_str(&format!(" · blocks {}", waiting.join(", ")));
-        }
-        said.push(format!("{head}\n\n{}", card.text));
-        data.push(json!({
-            "id": card.id,
-            "handle": board.handle_of(card),
-            "board": {
-                "id": board.id,
-                "key": board.key,
-                "name": board.name,
-                "description": board.description,
-            },
-            "column": { "id": column.id, "name": column.name },
-            "text": card.text,
-            "busy": card.busy,
-            "blocked_by": blockers,
-            "blocks": waiting,
-            "session": card.session,
-        }));
-    }
-    Ok(Answer::said(said.join("\n\n")).with(json!({ "cards": data })))
+        Ok(Answer::said(said.join("\n\n")).with(json!({ "cards": data })))
+    })?
 }
 
 /// One card or a run of them, into one lane, in the order they were given.
-///
-/// The board is written once however many were added: it is read into memory
-/// here, and a copy saved per card would each be a save of the same starting
-/// point — the last would land holding only its own card.
 fn add_card(args: Args<'_>) -> Outcome {
-    let project = &store(&args)?;
-    let mut board = board(project, args.text(BOARD)?)?;
-    let column = column(&board, args.text(COLUMN)?)?;
-    let name = board
-        .column(&column)
-        .map(|column| column.name.clone())
-        .unwrap_or_default();
-    let mut added: Vec<Value> = Vec::new();
-    let mut handles: Vec<String> = Vec::new();
-    for text in args.list(TEXT)? {
-        let card = board
-            .add_card(&column, text.to_owned())
-            .cloned()
-            .expect("the column was resolved above");
-        if let Some(session) = args.session() {
-            board.hold_card(&card.id, session.to_owned());
+    let here = root(&args)?.to_path_buf();
+    let needle = args.text(BOARD)?;
+    let lane = args.text(COLUMN)?;
+    let texts = args.list(TEXT)?;
+    let session = args.session().map(str::to_owned);
+    rail::boards(|boards| {
+        let desk = Desk::new(boards);
+        let board = board(&desk, &here, needle)?;
+        let column = column(&board, lane)?;
+        let name = board
+            .column(&column)
+            .map(|column| column.name.clone())
+            .unwrap_or_default();
+        let ids: Vec<String> = texts
+            .iter()
+            .filter_map(|text| {
+                desk.call(|boards| {
+                    boards.add_card(
+                        here.clone(),
+                        board.id.clone(),
+                        column.clone(),
+                        (*text).to_owned(),
+                        false,
+                        session.clone(),
+                    )
+                })
+            })
+            .collect();
+        let board = self::board(&desk, &here, &board.id)?;
+        let mut added: Vec<Value> = Vec::new();
+        let mut handles: Vec<String> = Vec::new();
+        for id in ids {
+            let handle = named(&board, &id);
+            added.push(json!({ "id": id, "handle": handle }));
+            handles.push(handle);
         }
-        let handle = board.handle_of(&card).unwrap_or_else(|| card.id.clone());
-        added.push(json!({ "id": card.id, "handle": handle }));
-        handles.push(handle);
-    }
-    project.save_board(&mut board).map_err(unwritten)?;
-    Ok(
-        Answer::said(format!("{} added to {name}", handles.join(", ")))
-            .with(json!({ "cards": added })),
-    )
+        Ok(
+            Answer::said(format!("{} added to {name}", handles.join(", ")))
+                .with(json!({ "cards": added })),
+        )
+    })?
 }
 
 fn rewrite_card(args: Args<'_>) -> Outcome {
-    let project = &store(&args)?;
-    let (mut board, id) = locate(project, args.text(CARD)?)?;
+    let here = root(&args)?.to_path_buf();
+    let needle = args.text(CARD)?;
     let text = args.text(TEXT_NOW)?;
-    let handle = named(&board, &id);
-    board.rewrite_card(&id, text);
-    project.save_board(&mut board).map_err(unwritten)?;
-    Ok(Answer::said(format!("{handle} now reads: {}", line(text))))
+    rail::boards(|boards| {
+        let desk = Desk::new(boards);
+        let (board, id) = locate(&desk, &here, needle)?;
+        let handle = named(&board, &id);
+        desk.call(|boards| {
+            boards.rewrite_card(here.clone(), board.id.clone(), id, text.to_owned())
+        });
+        Ok(Answer::said(format!("{handle} now reads: {}", line(text))))
+    })?
 }
 
-/// One card or a run of them, which may sit on different boards. Every card is
-/// located, tagged and written in turn: a refusal on any of them is the whole
-/// call refused, so a caller is never left guessing which half of a list took.
-/// The cards are looked up first for that reason.
+/// One card or a run of them, which may sit on different boards. Every card
+/// is located before any is tagged: a refusal on any of them is the whole
+/// call refused.
 fn set_card_busy(args: Args<'_>) -> Outcome {
-    let project = &store(&args)?;
+    let here = root(&args)?.to_path_buf();
     let busy = match args.value(BUSY) {
         Some(Value::Bool(busy)) => *busy,
         _ => {
@@ -873,242 +871,243 @@ fn set_card_busy(args: Args<'_>) -> Outcome {
             )));
         }
     };
-    let found: Vec<(Board, String)> = args
-        .list(CARDS)?
-        .into_iter()
-        .map(|needle| locate(project, needle))
-        .collect::<Result<_, _>>()?;
-    let mut tagged: Vec<Value> = Vec::new();
-    let mut handles: Vec<String> = Vec::new();
-    for (mut board, ids) in by_board(found) {
-        for id in ids {
+    let needles = args.list(CARDS)?;
+    let session = args.session().map(str::to_owned);
+    rail::boards(|boards| {
+        let desk = Desk::new(boards);
+        let found: Vec<(Board, String)> = needles
+            .iter()
+            .map(|needle| locate(&desk, &here, needle))
+            .collect::<Result<_, _>>()?;
+        let mut tagged: Vec<Value> = Vec::new();
+        let mut handles: Vec<String> = Vec::new();
+        for (board, id) in found {
             let handle = named(&board, &id);
-            board.set_card_busy(&id, busy);
-            if busy && let Some(session) = args.session() {
-                board.hold_card(&id, session.to_owned());
-            }
+            desk.call(|boards| {
+                boards.set_busy(
+                    here.clone(),
+                    board.id.clone(),
+                    id.clone(),
+                    busy,
+                    session.clone(),
+                )
+            });
             tagged.push(json!({ "id": id, "handle": handle, "busy": busy }));
             handles.push(handle);
         }
-        project.save_board(&mut board).map_err(unwritten)?;
-    }
-    let named = handles.join(", ");
-    let are = match handles.len() {
-        1 => "is",
-        _ => "are",
-    };
-    Ok(Answer::said(match busy {
-        true => format!("{named} {are} busy"),
-        false => format!("{named} {are} no longer busy"),
-    })
-    .with(json!({ "cards": tagged })))
+        let named = handles.join(", ");
+        let are = match handles.len() {
+            1 => "is",
+            _ => "are",
+        };
+        Ok(Answer::said(match busy {
+            true => format!("{named} {are} busy"),
+            false => format!("{named} {are} no longer busy"),
+        })
+        .with(json!({ "cards": tagged })))
+    })?
 }
 
 /// Every blocker is located before anything is written, so a name that misses
 /// refuses the whole call. Each is kept as the card's project writes it.
 fn set_card_blockers(args: Args<'_>) -> Outcome {
-    let here = root(&args)?;
-    let project = &fs::Project::new(here);
-    let (board, id) = locate(project, args.text(CARD)?)?;
-    let handle = named(&board, &id);
-    let mut written: Vec<String> = Vec::new();
-    for needle in args.any_list(BLOCKERS)? {
-        let (path, on, blocker) = blocker_in(here, needle)?;
-        if path == here && blocker == id {
-            return Err(Trouble::Refused(format!("{handle} cannot wait on itself")));
-        }
-        let card = on.card(&blocker).expect("located on this board");
-        let (Some(number), false) = (card.handle, on.key.is_empty()) else {
-            return Err(Trouble::Refused(format!(
-                "{} has no handle to be named by",
-                named(&on, &blocker)
-            )));
-        };
-        let name = reference::project_name(&path).unwrap_or_default();
-        written.push(
-            Reference {
-                project: Some(&name),
-                target: Target::Card {
-                    key: &on.key,
-                    handle: number,
-                },
+    let here = root(&args)?.to_path_buf();
+    let needle = args.text(CARD)?;
+    let needles = args.any_list(BLOCKERS)?;
+    rail::boards(|boards| {
+        let desk = Desk::new(boards);
+        let (board, id) = locate(&desk, &here, needle)?;
+        let handle = named(&board, &id);
+        let mut written: Vec<String> = Vec::new();
+        for needle in needles {
+            let (path, on, blocker) = blocker_in(&desk, &here, needle)?;
+            if path == here && blocker == id {
+                return Err(Trouble::Refused(format!("{handle} cannot wait on itself")));
             }
-            .relative(path == here)
-            .to_string(),
-        );
-    }
-    let card = board.card(&id).expect("located on this board");
-    let waiter = Place::of(here, &board, card)
-        .ok_or_else(|| Trouble::Refused(format!("{handle} has no handle to be named by")))?;
-    let disk = Disk::default();
-    let edits = blocking::set_blockers(&disk, &waiter, &board.id, &id, &card.blocked_by, &written)
-        .map_err(|missing| Trouble::Refused(format!("{missing} names no card")))?;
-    write_edits(&edits)?;
-    let written: Vec<String> = edits
-        .iter()
-        .find_map(|edit| match &edit.change {
-            blocking::Change::Waits(list) if edit.card == id => Some(list.clone()),
-            _ => None,
+            let card = on.card(&blocker).expect("located on this board");
+            let (Some(number), false) = (card.handle, on.key.is_empty()) else {
+                return Err(Trouble::Refused(format!(
+                    "{} has no handle to be named by",
+                    named(&on, &blocker)
+                )));
+            };
+            let name = reference::project_name(&path).unwrap_or_default();
+            written.push(
+                Reference {
+                    project: Some(&name),
+                    target: Target::Card {
+                        key: &on.key,
+                        handle: number,
+                    },
+                }
+                .relative(path == here)
+                .to_string(),
+            );
+        }
+        let card = board.card(&id).expect("located on this board");
+        Place::of(&here, &board, card)
+            .ok_or_else(|| Trouble::Refused(format!("{handle} has no handle to be named by")))?;
+        let written = desk
+            .call(|boards| boards.set_blockers(here.clone(), board.id.clone(), id.clone(), written))
+            .map_err(|missing| Trouble::Refused(format!("{missing} names no card")))?;
+        Ok(Answer::said(match written.is_empty() {
+            true => format!("{handle} waits on nothing"),
+            false => format!("{handle} waits on {}", written.join(", ")),
         })
-        .unwrap_or_default();
-    Ok(Answer::said(match written.is_empty() {
-        true => format!("{handle} waits on nothing"),
-        false => format!("{handle} waits on {}", written.join(", ")),
-    })
-    .with(json!({ "id": id, "handle": handle, "blocked_by": written })))
+        .with(json!({ "id": id, "handle": handle, "blocked_by": written })))
+    })?
 }
 
 /// One card or a run of them, which may sit on different boards, moved to one
 /// landing.
 ///
-/// Every card is located and every lane resolved before any of them moves, and
-/// nothing is written until all of it has taken: a refusal is the whole call
-/// refused, so a caller is never left guessing which half of a list took. The
-/// same rule as [`set_card_busy`], and for the same reason a board is read
-/// once and written once however many of its cards were named.
+/// Every card is located and every lane resolved before any of them moves: a
+/// refusal is the whole call refused.
 fn move_card(args: Args<'_>) -> Outcome {
-    let here = root(&args)?;
-    let project = &fs::Project::new(here);
-    let found: Vec<(Board, String)> = args
-        .list(CARDS)?
-        .into_iter()
-        .map(|needle| locate(project, needle))
-        .collect::<Result<_, _>>()?;
-    let spoken = found
-        .iter()
-        .map(|(board, id)| named(board, id))
-        .collect::<Vec<_>>()
-        .join(", ");
-    // Read before the move: a card carried to another board takes a new
-    // handle, and every card naming it is written again to the new one.
-    let disk = Disk::default();
-    let before: Vec<(String, String, Place, Vec<Counterpart>)> = found
-        .iter()
-        .filter_map(|(board, id)| {
-            let (place, others) = ends(&disk, here, board, board.card(id)?)?;
-            Some((id.clone(), named(board, id), place, others))
-        })
-        .collect();
-    let blocks: Vec<(String, Vec<String>)> = before
-        .iter()
-        .map(|(_, said, place, others)| (said.clone(), waiting(place, others)))
-        .filter(|(_, waiting)| !waiting.is_empty())
-        .collect();
+    let here = root(&args)?.to_path_buf();
+    let needles = args.list(CARDS)?;
     let landing = match args.maybe(TO_PROJECT) {
-        Some(named) => on_the_rail(Path::new(named))?,
-        None => here,
+        Some(named) => on_the_rail(Path::new(named))?.to_path_buf(),
+        None => here.clone(),
     };
-    // Another board is named, or another project is — a project on its own is
-    // not a destination, since a card sits on a board and not in a directory.
-    let elsewhere = match (args.maybe(TO_BOARD), landing == here) {
-        (None, true) => None,
-        (None, false) => {
+    let (to_board, lane_named) = (args.maybe(TO_BOARD), args.maybe(COLUMN));
+    let lane_needed = args.text(COLUMN);
+    rail::boards(|boards| {
+        let desk = Desk::new(boards);
+        let found: Vec<(Board, String)> = needles
+            .iter()
+            .map(|needle| locate(&desk, &here, needle))
+            .collect::<Result<_, _>>()?;
+        let spoken = found
+            .iter()
+            .map(|(board, id)| named(board, id))
+            .collect::<Vec<_>>()
+            .join(", ");
+        // Read before the move: a card carried to another board takes a new
+        // handle, and the cards naming it are named under it.
+        let before: Vec<(String, String, Place, Vec<Counterpart>)> = found
+            .iter()
+            .filter_map(|(board, id)| {
+                let (place, others) = ends(&desk, &here, board, board.card(id)?)?;
+                Some((id.clone(), named(board, id), place, others))
+            })
+            .collect();
+        let blocks: Vec<(String, Vec<String>)> = before
+            .iter()
+            .map(|(_, said, place, others)| (said.clone(), waiting(place, others)))
+            .filter(|(_, waiting)| !waiting.is_empty())
+            .collect();
+        // Another board is named, or another project is — a project on its
+        // own is not a destination.
+        let elsewhere = match (to_board, landing == here) {
+            (None, true) => None,
+            (None, false) => {
+                return Err(Trouble::Refused(format!(
+                    "name the board in {} to move {spoken} to — it has {}",
+                    landing.display(),
+                    keys(&desk.list(&landing)?)
+                )));
+            }
+            (Some(needle), _) => Some(needle),
+        };
+        let sources = by_board(found);
+        let Some(needle) = elsewhere else {
+            return within(&desk, &here, sources, lane_needed?, &spoken)
+                .map(|answer| blocking(answer, &blocks));
+        };
+        let to = self::board(&desk, &landing, needle)?;
+        // The board they are already on, where it is the one being moved to:
+        // those cards change lanes rather than being carried.
+        let home = (landing == here).then(|| to.id.clone());
+        if sources
+            .iter()
+            .all(|(board, _)| home.as_deref() == Some(&board.id))
+        {
+            return within(&desk, &here, sources, lane_needed?, &spoken)
+                .map(|answer| blocking(answer, &blocks));
+        }
+        if to.columns.is_empty() {
             return Err(Trouble::Refused(format!(
-                "name the board in {} to move {spoken} to — it has {}",
-                landing.display(),
-                keys(&fs::Project::new(landing).boards())
+                "{spoken} has nowhere to land on {} — it has no columns",
+                to.label()
             )));
         }
-        (Some(needle), _) => Some(needle),
-    };
-    let sources = by_board(found);
-    let Some(needle) = elsewhere else {
-        return within(project, sources, args.text(COLUMN)?, &spoken)
-            .map(|answer| blocking(answer, &blocks));
-    };
-    let destination = &fs::Project::new(landing);
-    let mut to = self::board(destination, needle)?;
-    // The board they are already on, where it is the one being moved to: those
-    // cards are changing lanes rather than being carried, and they change them
-    // on the one copy that is about to be written.
-    let home = (landing == here).then(|| to.id.clone());
-    if sources
-        .iter()
-        .all(|(board, _)| home.as_deref() == Some(&board.id))
-    {
-        return within(project, sources, args.text(COLUMN)?, &spoken)
-            .map(|answer| blocking(answer, &blocks));
-    }
-    if to.columns.is_empty() {
-        return Err(Trouble::Refused(format!(
-            "{spoken} has nowhere to land on {} — it has no columns",
-            to.label()
-        )));
-    }
-    let lane = match args.maybe(COLUMN) {
-        Some(named) => Some(column(&to, named)?),
-        None => None,
-    };
-    let mut carried: Vec<String> = Vec::new();
-    let mut landings: Vec<(String, artifact::board::Landed)> = Vec::new();
-    let mut moved: Vec<Board> = Vec::new();
-    for (mut board, ids) in sources {
-        if home.as_deref() == Some(&board.id) {
-            // Cards already on the destination, named alongside cards that are
-            // not. The lane is the one asked for; without one there is no move
-            // to make on this board, so they stay where they sit.
-            if let Some(lane) = &lane {
-                for id in &ids {
-                    to.move_card(id, lane);
-                    carried.push(named(&to, id));
+        let lane = match lane_named {
+            Some(named) => Some(column(&to, named)?),
+            None => None,
+        };
+        let mut carried: Vec<String> = Vec::new();
+        let mut landings: Vec<(String, artifact::board::Landed)> = Vec::new();
+        for (board, ids) in sources {
+            if home.as_deref() == Some(&board.id) {
+                // Cards already on the destination, named alongside cards
+                // that are not: moved to the lane asked for, else left.
+                if let Some(lane) = &lane {
+                    for id in &ids {
+                        desk.call(|boards| {
+                            boards.move_card(
+                                here.clone(),
+                                to.id.clone(),
+                                id.clone(),
+                                lane.clone(),
+                                None,
+                            )
+                        });
+                        carried.push(named(&to, id));
+                    }
                 }
+                continue;
             }
-            continue;
-        }
-        for id in &ids {
-            // `carry_card` answers `None` only for a card its board does not
-            // hold or a destination with no lanes, and both were ruled out
-            // above — see [`locate`] and the refusal over `to.columns`.
-            if let Some(landed) =
-                artifact::board::carry_card(&mut board, &mut to, id, lane.as_deref())
-            {
-                project
-                    .carry_card_files(&board.id, id, destination, &to.id, &landed.id)
-                    .map_err(unwritten)?;
+            for id in &ids {
+                let landed = desk
+                    .call(|boards| {
+                        boards.carry_card(
+                            here.clone(),
+                            board.id.clone(),
+                            id.clone(),
+                            landing.clone(),
+                            to.id.clone(),
+                            lane.clone(),
+                        )
+                    })
+                    .map_err(Trouble::Refused)?;
                 carried.push(landed.said.clone());
                 landings.push((id.clone(), landed));
             }
         }
-        moved.push(board);
-    }
-    let label = to.label().to_owned();
-    for board in &mut moved {
-        project.save_board(board).map_err(unwritten)?;
-    }
-    destination.save_board(&mut to).map_err(unwritten)?;
-    let mut edits: Vec<Edit> = Vec::new();
-    let mut blocks: Vec<(String, Vec<String>)> = Vec::new();
-    for (id, landed) in &landings {
-        let Some((_, _, from, others)) = before.iter().find(|(held, ..)| held == id) else {
-            continue;
-        };
-        let Some(handle) = to.card(&landed.id).and_then(|card| card.handle) else {
-            continue;
-        };
-        let at = Place {
-            project: landing.to_path_buf(),
-            key: to.key.clone(),
-            handle,
-        };
-        let named = waiting(&at, others);
-        if !named.is_empty() {
-            blocks.push((landed.said.clone(), named));
+        let to = self::board(&desk, &landing, &to.id)?;
+        let mut blocks: Vec<(String, Vec<String>)> = Vec::new();
+        for (id, landed) in &landings {
+            let Some((_, _, _, others)) = before.iter().find(|(held, ..)| held == id) else {
+                continue;
+            };
+            let Some(handle) = to.card(&landed.id).and_then(|card| card.handle) else {
+                continue;
+            };
+            let at = Place {
+                project: landing.clone(),
+                key: to.key.clone(),
+                handle,
+            };
+            let named = waiting(&at, others);
+            if !named.is_empty() {
+                blocks.push((landed.said.clone(), named));
+            }
         }
-        edits.extend(blocking::moved(from, &at, &to.id, &landed.id, others));
-    }
-    write_edits(&edits)?;
-    Ok(blocking(
-        Answer::said(format!(
-            "{spoken} moved to {label} as {}",
-            carried.join(", ")
+        Ok(blocking(
+            Answer::said(format!(
+                "{spoken} moved to {} as {}",
+                to.label(),
+                carried.join(", ")
+            ))
+            .with(json!({
+                "cards": carried,
+                "board": to.id,
+                "project": landing,
+            })),
+            &blocks,
         ))
-        .with(json!({
-            "cards": carried,
-            "board": to.id,
-            "project": landing,
-        })),
-        &blocks,
-    ))
+    })?
 }
 
 /// The cards waiting on the card at `place`, of `others` found at its
@@ -1144,183 +1143,255 @@ fn blocking(mut answer: Answer, blocks: &[(String, Vec<String>)]) -> Answer {
 }
 
 /// The same move, between the lanes of the boards the cards are already on —
-/// where the column is what the move is, so it is asked for rather than
-/// guessed at. A lane of each board, since a run of cards may span several.
+/// a lane of each board, since a run of cards may span several. Every lane is
+/// found before any card moves.
 fn within(
-    project: &fs::Project,
+    desk: &Desk<'_>,
+    here: &Path,
     sources: Vec<(Board, Vec<String>)>,
     lane: &str,
     spoken: &str,
 ) -> Outcome {
-    // Every lane found before any card moves: a name that is not on one of
-    // these boards refuses the whole call rather than the half that was left.
     let mut ready: Vec<(Board, Vec<String>, String)> = Vec::new();
     for (board, ids) in sources {
         let to = column(&board, lane)?;
         ready.push((board, ids, to));
     }
     let mut name = String::new();
-    let mut moved: Vec<Board> = Vec::new();
-    for (mut board, ids, to) in ready {
+    for (board, ids, to) in ready {
         if let Some(column) = board.column(&to) {
             name = column.name.clone();
         }
-        for id in &ids {
-            board.move_card(id, &to);
+        for id in ids {
+            desk.call(|boards| {
+                boards.move_card(here.to_path_buf(), board.id.clone(), id, to.clone(), None)
+            });
         }
-        moved.push(board);
-    }
-    for board in &mut moved {
-        project.save_board(board).map_err(unwritten)?;
     }
     Ok(Answer::said(format!("{spoken} moved to {name}")))
 }
 
-/// One card or a run of them, which may sit on different boards.
-///
-/// Every card is located before any is removed: a refusal on one of them is
-/// the whole call refused, so a caller is never left guessing which half of a
-/// list took. The same rule as [`set_card_busy`], and a board is gathered
-/// once and written once however many of its cards were named.
+/// One card or a run of them, which may sit on different boards. Every card
+/// is located before any is removed.
 fn remove_card(args: Args<'_>) -> Outcome {
-    let project = &store(&args)?;
-    let found: Vec<(Board, String)> = args
-        .list(CARDS)?
-        .into_iter()
-        .map(|needle| locate(project, needle))
-        .collect::<Result<_, _>>()?;
-    let disk = Disk::default();
-    let edits: Vec<Edit> = found
-        .iter()
-        .filter_map(|(board, id)| ends(&disk, project.root(), board, board.card(id)?))
-        .flat_map(|(place, others)| blocking::forget(&place, &others))
-        .collect();
-    let boards = by_board(found);
-    let mut gone: Vec<String> = Vec::new();
-    for (mut board, ids) in boards {
-        for id in &ids {
-            let handle = named(&board, id);
-            let card = board.remove_card(id).expect("the card was located above");
-            gone.push(format!("{handle} — {}", line(&card.text)));
+    let here = root(&args)?.to_path_buf();
+    let needles = args.list(CARDS)?;
+    rail::boards(|boards| {
+        let desk = Desk::new(boards);
+        let found: Vec<(Board, String)> = needles
+            .iter()
+            .map(|needle| locate(&desk, &here, needle))
+            .collect::<Result<_, _>>()?;
+        let mut gone: Vec<String> = Vec::new();
+        for (board, id) in found {
+            let handle = named(&board, &id);
+            let text = board
+                .card(&id)
+                .map(|card| card.text.clone())
+                .unwrap_or_default();
+            desk.call(|boards| boards.remove_card(here.clone(), board.id.clone(), id));
+            gone.push(format!("{handle} — {}", line(&text)));
         }
-        project.save_board(&mut board).map_err(unwritten)?;
-    }
-    write_edits(&edits)?;
-    Ok(Answer::said(format!("removed {}", gone.join("; "))))
+        Ok(Answer::said(format!("removed {}", gone.join("; "))))
+    })?
 }
 
-/// One column or a run of them, at the right-hand end in the order given —
-/// which is how a board is laid out in a single call rather than one per lane.
+/// One column or a run of them, at the right-hand end in the order given.
 fn add_column(args: Args<'_>) -> Outcome {
-    let project = &store(&args)?;
-    let mut board = board(project, args.text(BOARD)?)?;
-    let mut added: Vec<Value> = Vec::new();
-    let mut names: Vec<String> = Vec::new();
-    for name in args.list(NAME)? {
-        let column = board.add_column(name);
-        added.push(json!({ "id": column.id, "name": column.name }));
-        names.push(column.name.clone());
-    }
-    let label = board.label().to_owned();
-    project.save_board(&mut board).map_err(unwritten)?;
-    Ok(
-        Answer::said(format!("{} added to {label}", names.join(", ")))
-            .with(json!({ "columns": added })),
-    )
+    let here = root(&args)?.to_path_buf();
+    let needle = args.text(BOARD)?;
+    let names = args.list(NAME)?;
+    rail::boards(|boards| {
+        let desk = Desk::new(boards);
+        let board = board(&desk, &here, needle)?;
+        let ids: Vec<String> = names
+            .iter()
+            .filter_map(|name| {
+                desk.call(|boards| {
+                    boards.add_column(
+                        here.clone(),
+                        board.id.clone(),
+                        (*name).to_owned(),
+                        None,
+                        false,
+                    )
+                })
+            })
+            .collect();
+        let board = self::board(&desk, &here, &board.id)?;
+        let mut added: Vec<Value> = Vec::new();
+        let mut names: Vec<String> = Vec::new();
+        for column in ids.iter().filter_map(|id| board.column(id)) {
+            added.push(json!({ "id": column.id, "name": column.name }));
+            names.push(column.name.clone());
+        }
+        Ok(
+            Answer::said(format!("{} added to {}", names.join(", "), board.label()))
+                .with(json!({ "columns": added })),
+        )
+    })?
 }
 
 fn rename_column(args: Args<'_>) -> Outcome {
-    let project = &store(&args)?;
-    let mut board = board(project, args.text(BOARD)?)?;
-    let id = column(&board, args.text(COLUMN)?)?;
-    let name = args.text(NAME_NOW)?;
-    let was = board
-        .column(&id)
-        .map(|column| column.name.clone())
-        .unwrap_or_default();
-    board.rename_column(&id, name);
-    project.save_board(&mut board).map_err(unwritten)?;
-    Ok(Answer::said(format!("{was} is now {name}")))
+    let here = root(&args)?.to_path_buf();
+    let (needle, lane, name) = (args.text(BOARD)?, args.text(COLUMN)?, args.text(NAME_NOW)?);
+    rail::boards(|boards| {
+        let desk = Desk::new(boards);
+        let board = board(&desk, &here, needle)?;
+        let id = column(&board, lane)?;
+        let was = board
+            .column(&id)
+            .map(|column| column.name.clone())
+            .unwrap_or_default();
+        desk.call(|boards| {
+            boards.rename_column(here.clone(), board.id.clone(), id, name.to_owned())
+        });
+        Ok(Answer::said(format!("{was} is now {name}")))
+    })?
 }
 
 fn move_column(args: Args<'_>) -> Outcome {
-    let project = &store(&args)?;
-    let mut board = board(project, args.text(BOARD)?)?;
-    let id = column(&board, args.text(COLUMN)?)?;
-    let before = match args.maybe(BEFORE_COLUMN) {
-        Some(named) => Some(column(&board, named)?),
-        None => None,
-    };
-    let name = board
-        .column(&id)
-        .map(|column| column.name.clone())
-        .unwrap_or_default();
-    let anchor = before
-        .as_deref()
-        .and_then(|before| board.column(before))
-        .map(|column| column.name.clone());
-    if !board.move_column_before(&id, before.as_deref()) {
-        return Err(Trouble::Refused(format!(
-            "{name} is already where it is being sent"
-        )));
-    }
-    project.save_board(&mut board).map_err(unwritten)?;
-    Ok(Answer::said(match anchor {
-        Some(anchor) => format!("{name} now sits in front of {anchor}"),
-        None => format!("{name} now sits at the end"),
-    }))
-}
-
-/// One column or a run of them.
-///
-/// Every lane is found and every one of them checked empty before any is
-/// dropped: a board half emptied of its lanes is not what a refused call
-/// should leave behind.
-fn remove_column(args: Args<'_>) -> Outcome {
-    let project = &store(&args)?;
-    let mut board = board(project, args.text(BOARD)?)?;
-    let label = board.label().to_owned();
-    let mut lanes: Vec<(String, String)> = Vec::new();
-    for needle in args.list(COLUMNS)? {
-        let id = column(&board, needle)?;
-        let Some(column) = board.column(&id) else {
-            continue;
+    let here = root(&args)?.to_path_buf();
+    let (needle, lane, before) = (
+        args.text(BOARD)?,
+        args.text(COLUMN)?,
+        args.maybe(BEFORE_COLUMN),
+    );
+    rail::boards(|boards| {
+        let desk = Desk::new(boards);
+        let board = board(&desk, &here, needle)?;
+        let id = column(&board, lane)?;
+        let before = match before {
+            Some(named) => Some(column(&board, named)?),
+            None => None,
         };
-        // The refusal is the board's rule, not this tool's: a column is only
-        // where work sits, so dropping one has no reading that means "and the
-        // cards in it".
-        if !column.cards.is_empty() {
+        let name = board
+            .column(&id)
+            .map(|column| column.name.clone())
+            .unwrap_or_default();
+        let anchor = before
+            .as_deref()
+            .and_then(|before| board.column(before))
+            .map(|column| column.name.clone());
+        if !desk.call(|boards| boards.move_column(here.clone(), board.id.clone(), id, before)) {
             return Err(Trouble::Refused(format!(
-                "{} still holds cards — a column is only where work sits, so move them out first",
-                column.name
+                "{name} is already where it is being sent"
             )));
         }
-        lanes.push((id, column.name.clone()));
-    }
-    let mut names: Vec<String> = Vec::new();
-    for (id, name) in &lanes {
-        board.remove_column(id);
-        names.push(name.clone());
-    }
-    project.save_board(&mut board).map_err(unwritten)?;
-    Ok(Answer::said(format!(
-        "{} removed from {label}",
-        names.join(", ")
-    )))
+        Ok(Answer::said(match anchor {
+            Some(anchor) => format!("{name} now sits in front of {anchor}"),
+            None => format!("{name} now sits at the end"),
+        }))
+    })?
+}
+
+/// One column or a run of them. Every lane is found and checked empty before
+/// any is dropped.
+fn remove_column(args: Args<'_>) -> Outcome {
+    let here = root(&args)?.to_path_buf();
+    let needle = args.text(BOARD)?;
+    let needles = args.list(COLUMNS)?;
+    rail::boards(|boards| {
+        let desk = Desk::new(boards);
+        let board = board(&desk, &here, needle)?;
+        let mut lanes: Vec<(String, String)> = Vec::new();
+        for needle in &needles {
+            let id = column(&board, needle)?;
+            let Some(column) = board.column(&id) else {
+                continue;
+            };
+            if !column.cards.is_empty() {
+                return Err(Trouble::Refused(format!(
+                    "{} still holds cards — a column is only where work sits, so move them out first",
+                    column.name
+                )));
+            }
+            lanes.push((id, column.name.clone()));
+        }
+        let mut names: Vec<String> = Vec::new();
+        for (id, name) in lanes {
+            desk.call(|boards| boards.remove_column(here.clone(), board.id.clone(), id));
+            names.push(name);
+        }
+        Ok(Answer::said(format!(
+            "{} removed from {}",
+            names.join(", "),
+            board.label()
+        )))
+    })?
 }
 
 // ── addressing ───────────────────────────────────────────────────
 
-/// The project a call is about, as the store that holds its boards.
-fn store(args: &Args<'_>) -> Result<fs::Project, Trouble> {
-    Ok(fs::Project::new(root(args)?))
+/// The runtime's boards, as one tool call works them, and the boards of each
+/// project it read to find the other end of a card's references.
+struct Desk<'a> {
+    boards: RefCell<&'a mut dyn Handler>,
+    read: RefCell<Vec<(PathBuf, Vec<Board>)>>,
 }
 
-/// The board a needle names: its id, its key, or its name, in that order —
-/// which is least ambiguous first, since only the id is guaranteed unique.
-fn board(project: &fs::Project, needle: &str) -> Result<Board, Trouble> {
-    let mut boards = project.boards();
-    if let Some(number) = super::number_in(project.root(), needle)? {
+impl<'a> Desk<'a> {
+    fn new(boards: &'a mut dyn Handler) -> Self {
+        Self {
+            boards: RefCell::new(boards),
+            read: RefCell::new(Vec::new()),
+        }
+    }
+
+    /// The boards of the project at `project`, most recently written first.
+    fn list(&self, project: &Path) -> Result<Vec<Board>, Trouble> {
+        let held = self
+            .boards
+            .borrow_mut()
+            .list(project.to_path_buf())
+            .map_err(Trouble::Refused)?;
+        Ok(held.into_iter().map(Board::from).collect())
+    }
+
+    /// Make a call on the boards. What was read before it is read again.
+    fn call<T>(&self, call: impl FnOnce(&mut dyn Handler) -> T) -> T {
+        self.read.borrow_mut().clear();
+        call(*self.boards.borrow_mut())
+    }
+}
+
+impl Shelf for Desk<'_> {
+    fn project(&self, from: &Path, name: Option<&str>) -> Option<PathBuf> {
+        match name {
+            None => Some(from.to_path_buf()),
+            Some(name) => super::project_named(name).ok(),
+        }
+    }
+
+    fn card(&self, project: &Path, key: &str, handle: u64) -> Option<Found> {
+        let at = self
+            .read
+            .borrow()
+            .iter()
+            .position(|(path, _)| path == project);
+        let at = match at {
+            Some(at) => at,
+            None => {
+                let boards = self.list(project).unwrap_or_default();
+                let mut read = self.read.borrow_mut();
+                read.push((project.to_path_buf(), boards));
+                read.len() - 1
+            }
+        };
+        let read = self.read.borrow();
+        let board = read[at].1.iter().find(|board| board.keyed(key))?;
+        Some(Found {
+            board: board.id.clone(),
+            key: board.key.clone(),
+            card: board.card_at(handle)?.id.clone(),
+        })
+    }
+}
+
+/// The board a needle names: its number, id, key, or name, in that order.
+fn board(desk: &Desk<'_>, here: &Path, needle: &str) -> Result<Board, Trouble> {
+    let mut boards = desk.list(here)?;
+    if let Some(number) = super::number_in(here, needle)? {
         return boards
             .iter()
             .position(|board| board.number == Some(number))
@@ -1348,10 +1419,9 @@ fn board(project: &fs::Project, needle: &str) -> Result<Board, Trouble> {
 }
 
 /// The board a card is on, and the card's id on it. A handle names one card
-/// across the whole project, so the board is an answer here rather than an
-/// argument.
-fn locate(project: &fs::Project, needle: &str) -> Result<(Board, String), Trouble> {
-    let mut boards = project.boards();
+/// across the whole project.
+fn locate(desk: &Desk<'_>, here: &Path, needle: &str) -> Result<(Board, String), Trouble> {
+    let mut boards = desk.list(here)?;
     if let Some(Reference {
         project: named,
         target: Target::Card { key, handle },
@@ -1359,7 +1429,7 @@ fn locate(project: &fs::Project, needle: &str) -> Result<(Board, String), Troubl
         && let Some(at) = boards.iter().position(|board| board.keyed(key))
     {
         if let Some(name) = named
-            && !reference::names(project.root(), name)
+            && !reference::names(here, name)
         {
             return Err(Trouble::Refused(format!(
                 "{needle} is in project {name}, not this one — name that project"
@@ -1400,9 +1470,7 @@ fn card_on(board: &Board, needle: &str) -> Result<String, Trouble> {
         .ok_or_else(|| Trouble::Refused(format!("no {needle} on {}", board.label())))
 }
 
-/// Located cards, one entry a board. Two cards on one board arrive as two
-/// reads of it, and saving each read in turn writes back one that predates the
-/// other's edit.
+/// Located cards, one entry a board.
 fn by_board(found: Vec<(Board, String)>) -> Vec<(Board, Vec<String>)> {
     let mut boards: Vec<(Board, Vec<String>)> = Vec::new();
     for (board, id) in found {
@@ -1414,9 +1482,7 @@ fn by_board(found: Vec<(Board, String)>) -> Vec<(Board, Vec<String>)> {
     boards
 }
 
-/// The id of the column a needle names. Nothing stops two columns sharing a
-/// name, so a name that hits twice is refused rather than guessed at — the
-/// caller is one `get_board` away from the ids.
+/// The id of the column a needle names. A name two columns share is refused.
 fn column(board: &Board, needle: &str) -> Result<String, Trouble> {
     if let Some(found) = board.column(needle) {
         return Ok(found.id.clone());
@@ -1450,8 +1516,7 @@ fn named(board: &Board, id: &str) -> String {
         .unwrap_or_else(|| id.to_owned())
 }
 
-/// Names are typed by a person or read back out of a sentence, so they match
-/// however they were capitalised. Ids never reach here.
+/// Names match however they were capitalised. Ids never reach here.
 fn same(held: &str, needle: &str) -> bool {
     held.eq_ignore_ascii_case(needle)
 }
@@ -1506,8 +1571,7 @@ impl<'a> Lane<'a> {
 }
 
 /// One board, as a person would have written it down.
-fn outline(board: &Board, lanes: &[Lane<'_>], here: &Path) -> String {
-    let disk = Disk::default();
+fn outline(desk: &Desk<'_>, board: &Board, lanes: &[Lane<'_>], here: &Path) -> String {
     let mut out = match board.key.is_empty() {
         true => board.label().to_owned(),
         false => format!("{} ({})", board.label(), board.key),
@@ -1542,7 +1606,7 @@ fn outline(board: &Board, lanes: &[Lane<'_>], here: &Path) -> String {
             if card.busy {
                 out.push_str("  [busy]");
             }
-            let blockers = named_cards(&disk, here, &card.blocked_by);
+            let blockers = named_cards(desk, here, &card.blocked_by);
             if !blockers.is_empty() {
                 out.push_str(&format!("  (blocked by {})", blockers.join(", ")));
             }
@@ -1580,8 +1644,7 @@ fn listing(boards: &[Board]) -> String {
 }
 
 /// The same board as fields, for a client that renders rather than reads.
-fn shape(board: &Board, lanes: &[Lane<'_>], here: &Path) -> Value {
-    let disk = Disk::default();
+fn shape(desk: &Desk<'_>, board: &Board, lanes: &[Lane<'_>], here: &Path) -> Value {
     json!({
         "id": board.id,
         "number": board.number,
@@ -1605,7 +1668,7 @@ fn shape(board: &Board, lanes: &[Lane<'_>], here: &Path) -> Value {
                         "title": line(&card.text),
                         "session": card.session,
                         "busy": card.busy,
-                        "blocked_by": named_cards(&disk, here, &card.blocked_by),
+                        "blocked_by": named_cards(desk, here, &card.blocked_by),
                     }))
                     .collect::<Vec<_>>(),
                 "more": lane.more,
@@ -1616,77 +1679,39 @@ fn shape(board: &Board, lanes: &[Lane<'_>], here: &Path) -> Value {
 
 /// Those of `list`, a card's references as the project at `here` writes
 /// them, that still name a card.
-fn named_cards(disk: &Disk, here: &Path, list: &[String]) -> Vec<String> {
+fn named_cards(desk: &Desk<'_>, here: &Path, list: &[String]) -> Vec<String> {
     list.iter()
-        .filter(|written| blocking::locate(disk, here, written).is_some())
+        .filter(|written| blocking::locate(desk, here, written).is_some())
         .cloned()
         .collect()
 }
 
-/// The open projects' boards as they are on disk, each project read once —
-/// what [`blocking`] finds the other end of a card's references through.
-#[derive(Default)]
-struct Disk(RefCell<Vec<(PathBuf, Vec<Board>)>>);
-
-impl Shelf for Disk {
-    fn project(&self, from: &Path, name: Option<&str>) -> Option<PathBuf> {
-        match name {
-            None => Some(from.to_path_buf()),
-            Some(name) => super::project_named(name).ok(),
-        }
-    }
-
-    fn card(&self, project: &Path, key: &str, handle: u64) -> Option<Found> {
-        let mut read = self.0.borrow_mut();
-        let at = match read.iter().position(|(path, _)| path == project) {
-            Some(at) => at,
-            None => {
-                read.push((project.to_path_buf(), fs::Project::new(project).boards()));
-                read.len() - 1
-            }
-        };
-        let board = read[at].1.iter().find(|board| board.keyed(key))?;
-        Some(Found {
-            board: board.id.clone(),
-            key: board.key.clone(),
-            card: board.card_at(handle)?.id.clone(),
-        })
-    }
-}
-
 /// Where `card` of `board`, a board of the project at `here`, is, and the
-/// cards its lists name — read before it moves or goes. `None` for a card
-/// nothing can name.
-fn ends(disk: &Disk, here: &Path, board: &Board, card: &Card) -> Option<(Place, Vec<Counterpart>)> {
+/// cards its lists name. `None` for a card nothing can name.
+fn ends(
+    desk: &Desk<'_>,
+    here: &Path,
+    board: &Board,
+    card: &Card,
+) -> Option<(Place, Vec<Counterpart>)> {
     let place = Place::of(here, board, card)?;
-    let others = blocking::counterparts(disk, here, card);
+    let others = blocking::counterparts(desk, here, card);
     Some((place, others))
-}
-
-/// Lay `edits` on the boards they land on, each read as it is now and
-/// written once.
-fn write_edits(edits: &[Edit]) -> Result<(), Trouble> {
-    for (path, id) in blocking::boards(edits) {
-        let project = fs::Project::new(&path);
-        let Some(mut board) = project.board(&id) else {
-            continue;
-        };
-        if blocking::apply(edits, &path, &mut board) {
-            project.save_board(&mut board).map_err(unwritten)?;
-        }
-    }
-    Ok(())
 }
 
 /// The project, board and card `needle` names: a card reference as written in
 /// the project at `here` — `DEV-12`, or `foo#DEV-12` in another open project —
 /// or a card's id on a board of `here`.
-fn blocker_in(here: &Path, needle: &str) -> Result<(PathBuf, Board, String), Trouble> {
+fn blocker_in(
+    desk: &Desk<'_>,
+    here: &Path,
+    needle: &str,
+) -> Result<(PathBuf, Board, String), Trouble> {
     let path = match reference::parse(needle).and_then(|reference| reference.project) {
         Some(name) => super::project_named(name)?,
         None => here.to_path_buf(),
     };
-    let (board, id) = locate(&fs::Project::new(&path), needle)?;
+    let (board, id) = locate(desk, &path, needle)?;
     Ok((path, board, id))
 }
 
@@ -1717,9 +1742,4 @@ fn columns(board: &Board) -> String {
             .collect::<Vec<_>>()
             .join(", "),
     }
-}
-
-/// A write the backend refused, as the answer the agent reads.
-fn unwritten(error: impl Into<anyhow::Error>) -> Trouble {
-    Error::failed("the board", Act::Written, error).into()
 }

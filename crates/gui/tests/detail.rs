@@ -2,10 +2,8 @@
 //! stack of buttons instead.
 
 use cydonia_acp::proto::PermissionOptionKind;
-use cydonia_gui::{
-    model::session::Choice,
-    view::detail::{adrift, agent_missing, alert},
-};
+use cydonia_gui::view::detail::{adrift, agent_missing, alert};
+use protocol::session::Choice;
 
 fn choice(id: &str, kind: PermissionOptionKind) -> Choice {
     Choice {

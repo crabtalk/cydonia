@@ -1,0 +1,131 @@
+use crate::common::{Rail, Scratch};
+use mcp::testing::{refused, said};
+use serde_json::json;
+
+/// A number means something only next to the project it was issued in, and
+/// which project a call is about is the call's to say: the binding where it
+/// names none, and the one it names where it does.
+#[test]
+fn references_are_scoped_to_the_project_a_call_is_about() {
+    let one = Scratch::new("entry-scope-one");
+    let two = Scratch::new("entry-scope-two");
+    let server = one.server();
+    Rail::also(two.path());
+    for (root, text) in [(one.path(), "one"), (two.path(), "two")] {
+        said(server.call(
+            "article_add",
+            json!({"title": "Notes", "text": text}),
+            Some(root),
+        ));
+    }
+    assert_eq!(
+        said(server.call(
+            "project_read_entry",
+            json!({"entry": "#1"}),
+            Some(one.path())
+        )),
+        "one"
+    );
+    assert_eq!(
+        said(server.call(
+            "project_read_entry",
+            json!({"project": two.path(), "entry": "#1"}),
+            Some(one.path())
+        )),
+        "two"
+    );
+}
+
+#[test]
+fn a_named_reference_or_link_reaches_its_project() {
+    let one = Scratch::new("entry-link-one");
+    let two = Scratch::new("entry-link-two");
+    let server = one.server();
+    Rail::also(two.path());
+    for (root, text) in [(one.path(), "one"), (two.path(), "two")] {
+        said(server.call(
+            "article_add",
+            json!({"title": "Notes", "text": text}),
+            Some(root),
+        ));
+    }
+    let name = |scratch: &Scratch| {
+        scratch
+            .path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
+    };
+    let (here, there) = (name(&one), name(&two));
+    for entry in [format!("{there}#1"), format!("cydonia://{there}#1")] {
+        assert_eq!(
+            said(server.call(
+                "project_read_entry",
+                json!({"entry": entry}),
+                Some(one.path())
+            )),
+            "two"
+        );
+    }
+    assert_eq!(
+        said(server.call(
+            "article_read",
+            json!({"article": format!("cydonia://{here}#1")}),
+            Some(one.path())
+        )),
+        "one"
+    );
+    let why = refused(server.call(
+        "article_read",
+        json!({"article": format!("{there}#1")}),
+        Some(one.path()),
+    ));
+    assert!(why.contains(&format!("is in project {there}")), "{why}");
+}
+
+/// The whole of the thing this session was about: a session in one project
+/// writes an article into another, and the article lands there and not here.
+#[test]
+fn a_bound_session_writes_into_another_open_project() {
+    let here = Scratch::new("cross-here");
+    let there = Scratch::new("cross-there");
+    let server = here.server();
+    Rail::also(there.path());
+
+    said(server.call(
+        "article_add",
+        json!({"project": there.path(), "title": "What A knows about B", "text": "findings"}),
+        Some(here.path()),
+    ));
+
+    assert_eq!(
+        said(server.call(
+            "article_read",
+            json!({"article": "What A knows about B"}),
+            Some(there.path())
+        )),
+        "findings"
+    );
+    assert!(
+        said(server.call("article_list", json!({}), Some(here.path()))).contains("no articles")
+    );
+}
+
+/// A project cydonia does not have open is not one a call can name, however
+/// real the directory is.
+#[test]
+fn a_project_that_is_not_open_cannot_be_named() {
+    let here = Scratch::new("cross-closed");
+    let elsewhere = Scratch::new("cross-elsewhere");
+    let server = here.server();
+
+    let why = refused(server.call(
+        "article_add",
+        json!({"project": elsewhere.path(), "title": "Notes", "text": "x"}),
+        Some(here.path()),
+    ));
+
+    assert!(why.contains("does not have"), "{why}");
+    assert!(!elsewhere.path().join(".cydonia").exists());
+}

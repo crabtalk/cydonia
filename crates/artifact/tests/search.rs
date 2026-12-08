@@ -1,12 +1,10 @@
-mod common;
-
-use common::Scratch;
 use cydonia_artifact::{
     board::Board,
     kind::Kind,
     project::Project as _,
     search::{self, Block, Match, Query},
     session::record::Record,
+    testing::Scratch,
 };
 use std::sync::mpsc;
 
@@ -111,6 +109,7 @@ fn disk_finds_articles_boards_and_sessions_without_writing() {
         search::disk(
             &store,
             &[Kind::Article, Kind::Board, Kind::Session],
+            &Default::default(),
             &query,
             tx,
         )

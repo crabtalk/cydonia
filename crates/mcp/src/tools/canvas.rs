@@ -1,13 +1,14 @@
 use crate::{
+    rail,
     tool::{Answer, Arg, Args, Outcome, Tool, Trouble},
     tools::{self, PROJECT},
 };
 use artifact::{
     canvas::{Canvas, Edit},
     kind::Kind,
-    project::{Project as _, fs},
 };
 use serde_json::json;
+use std::path::PathBuf;
 
 pub(super) const CANVAS: Arg = Arg {
     name: "canvas",
@@ -66,41 +67,32 @@ pub static TOOLS: [Tool; 3] = [
 ];
 
 fn add(args: Args<'_>) -> Outcome {
-    let store = fs::Project::new(tools::root(&args)?);
-    let canvas = store.create_canvas(args.text(TITLE)?, &Default::default())?;
-    Ok(answer(&canvas))
+    let root = tools::root(&args)?.to_path_buf();
+    let title = args.text(TITLE)?.to_owned();
+    let made = rail::canvases(|canvases| canvases.create(root, title, Default::default()))?
+        .map_err(Trouble::Refused)?;
+    Ok(answer(&made.into()))
 }
 
-pub(super) fn reference(args: &Args<'_>) -> Result<(std::path::PathBuf, u64, String), Trouble> {
+pub(super) fn reference(args: &Args<'_>) -> Result<(PathBuf, u64, String), Trouble> {
     let (project, entry) = tools::entry_kind(args, CANVAS, Kind::Canvas)?;
     Ok((project, entry.number, entry.id))
 }
 
-fn find(args: &Args<'_>) -> Result<(fs::Project, Canvas), Trouble> {
-    let (project, _, id) = reference(args)?;
-    let store = fs::Project::new(project);
-    let canvas = store
-        .canvas(&id)
-        .ok_or_else(|| Trouble::Refused(format!("canvas {id} is no longer available")))?;
-    Ok((store, canvas))
-}
-
 fn read(args: Args<'_>) -> Outcome {
-    let (_, canvas) = find(&args)?;
-    Ok(answer(&canvas))
+    let (project, _, id) = reference(&args)?;
+    let canvas = rail::canvases(|canvases| canvases.read(project, id.clone()))?
+        .ok_or_else(|| Trouble::Refused(format!("canvas {id} is no longer available")))?;
+    Ok(answer(&canvas.into()))
 }
 
 fn edit(args: Args<'_>) -> Outcome {
     let edit: Edit = args.decode(EDIT)?;
-    let (store, mut canvas) = find(&args)?;
-    if canvas.version.as_deref() != Some(args.text(VERSION)?) {
-        return Err(Trouble::Refused(
-            "canvas changed; read it again before editing".into(),
-        ));
-    }
-    edit.apply(&mut canvas).map_err(Trouble::Refused)?;
-    store.save_canvas(&mut canvas)?;
-    Ok(answer(&canvas))
+    let (project, _, id) = reference(&args)?;
+    let version = args.text(VERSION)?.to_owned();
+    let edited = rail::canvases(|canvases| canvases.edit(project, id, edit, version))?
+        .map_err(Trouble::Refused)?;
+    Ok(answer(&edited.into()))
 }
 
 fn answer(canvas: &Canvas) -> Answer {

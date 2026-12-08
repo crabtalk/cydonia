@@ -1,24 +1,30 @@
-use artifact::project::fs::Project as Store;
+//! A canvas the window shows: the runtime's record of it, and the document
+//! its panes edit. Every write is a `protocol::canvases` call on the runtime.
+
+use crate::model::host::Host;
 use artifact::{
-    article::Article,
-    canvas::{Canvas as Record, Properties},
-    kind::Kind,
-    project::Project as _,
+    canvas::{Canvas as Record, Edit},
+    error::Error,
     reference::Reference,
 };
 use bezel::gpui::{AppContext as _, Context, Entity, Subscription};
 use canvas::{Change, Document, DocumentChange, DocumentEvent, model};
+use protocol::{article::Held, articles::Handler as _, canvases::Handler as _};
+use std::path::PathBuf;
 
 pub struct Canvas {
+    /// The canvas as the runtime last answered it. While `error` is set, its
+    /// version is the one the refused save was made over.
     pub record: Record,
     pub document: Entity<Document>,
     pub error: Option<String>,
-    store: Store,
+    /// The directory of its project, as the runtime holds it open.
+    project: PathBuf,
     _changed: Subscription,
 }
 
 impl Canvas {
-    pub fn new(record: Record, store: Store, cx: &mut Context<Self>) -> Self {
+    pub fn new(record: Record, project: PathBuf, cx: &mut Context<Self>) -> Self {
         let document = cx.new(|_| Document::new(record.document.clone()));
         let changed = cx.subscribe(&document, |this, _, event: &DocumentEvent, cx| {
             if matches!(event.change, DocumentChange::Edited(_)) {
@@ -29,7 +35,7 @@ impl Canvas {
             record,
             document,
             error: None,
-            store,
+            project,
             _changed: changed,
         }
     }
@@ -39,12 +45,18 @@ impl Canvas {
         if self.record.document == current && self.error.is_none() {
             return;
         }
-        self.record.document = current;
-        self.error = self
-            .store
-            .save_canvas(&mut self.record)
-            .err()
-            .map(|error| error.to_string());
+        let (project, id) = (self.project.clone(), self.record.id.clone());
+        let version = self.record.version.clone().unwrap_or_default();
+        let saved = Host::run(cx, |runtime| {
+            runtime.canvases().save(project, id, current, version)
+        });
+        match saved {
+            Ok(held) => {
+                self.record = held.into();
+                self.error = None;
+            }
+            Err(error) => self.error = Some(error),
+        }
         cx.notify();
     }
 
@@ -53,7 +65,7 @@ impl Canvas {
         id: &str,
         project: &str,
         cx: &mut Context<Self>,
-    ) -> Result<Article, String> {
+    ) -> Result<Held, String> {
         let mut node = self
             .document
             .read(cx)
@@ -63,25 +75,31 @@ impl Canvas {
         if node.kind != model::TEXT {
             return Err("only a text card can become an article".into());
         }
-        let article = self
-            .store
-            .create_article(node.text.as_deref().unwrap_or_default())
-            .map_err(|error| error.to_string())?;
-        let number = self
-            .store
-            .number(Kind::Article, &article.id)
-            .map_err(|error| error.to_string())?;
+        let (project_path, text) = (self.project.clone(), node.text.clone().unwrap_or_default());
+        let article = Host::run(cx, |runtime| {
+            runtime.articles().create(project_path, String::new(), text)
+        })?;
+        let number = article.number.ok_or("the article could not be numbered")?;
         node.kind = model::LINK.into();
         node.text = None;
         node.url = Some(Reference::entry(Some(project), number, None).link());
-        let mut record = self.record.clone();
-        record.document = (**self.document.read(cx)).clone();
-        *record.document.node_mut(id).expect("node was found") = node.clone();
-        if let Err(error) = self.store.save_canvas(&mut record) {
-            let _ = self.store.remove_article(&article.id);
-            return Err(error.to_string());
+        let edit = Edit {
+            nodes: vec![node.clone()],
+            ..Edit::default()
+        };
+        let (path, canvas) = (self.project.clone(), self.record.id.clone());
+        let version = self.record.version.clone().unwrap_or_default();
+        let edited = Host::run(cx, |runtime| {
+            runtime.canvases().edit(path, canvas, edit, version)
+        });
+        match edited {
+            Ok(held) => self.record = held.into(),
+            Err(error) => {
+                let (project, id) = (self.project.clone(), article.id.clone());
+                Host::run(cx, |runtime| runtime.articles().remove(project, id));
+                return Err(error);
+            }
         }
-        self.record = record;
         self.document.update(cx, |document, cx| {
             document.edit(vec![Change::UpdateNode { node }], cx)
         });
@@ -90,43 +108,19 @@ impl Canvas {
         Ok(article)
     }
 
-    pub fn rename(&mut self, title: String, cx: &mut Context<Self>) -> bool {
-        self.edit_metadata(|properties| properties.title = title, cx)
-    }
-
-    pub fn archive(&mut self, archived: bool, cx: &mut Context<Self>) -> bool {
-        self.edit_metadata(|properties| properties.archived = archived, cx)
-    }
-
-    pub fn set_labels(&mut self, labels: Vec<String>, cx: &mut Context<Self>) -> bool {
-        self.edit_metadata(|properties| properties.labels = labels, cx)
-    }
-
-    fn edit_metadata(
-        &mut self,
-        edit: impl FnOnce(&mut Properties),
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let mut next = self.record.clone();
-        next.document = (**self.document.read(cx)).clone();
-        edit(&mut next.properties);
-        let saved = match self.store.save_canvas(&mut next) {
-            Ok(()) => {
-                self.record = next;
-                self.error = None;
-                true
-            }
-            Err(error) => {
-                self.error = Some(error.to_string());
-                false
-            }
-        };
-        cx.notify();
-        saved
-    }
-
+    /// Take `record`, the canvas as the runtime holds it now. While a save is
+    /// refused, its document and version wait for [`Self::reload`] or
+    /// [`Self::keep`].
     pub fn adopt(&mut self, record: Record, cx: &mut Context<Self>) {
-        if self.record.version == record.version || self.error.is_some() {
+        if self.error.is_some() {
+            if self.record.properties != record.properties || self.record.number != record.number {
+                self.record.properties = record.properties;
+                self.record.number = record.number;
+                cx.notify();
+            }
+            return;
+        }
+        if self.record.version == record.version {
             return;
         }
         if self.record.document != record.document {
@@ -138,8 +132,22 @@ impl Canvas {
         cx.notify();
     }
 
+    /// A save over another writer's change, which disk kept: the document
+    /// stays as it is here until [`Self::reload`] or [`Self::keep`].
+    pub fn refused(&mut self, cx: &mut Context<Self>) {
+        self.error = Some(Error::Stale.to_string());
+        cx.notify();
+    }
+
+    /// The canvas as the runtime holds it, read now.
+    fn held(&self, cx: &mut Context<Self>) -> Option<Record> {
+        let (project, id) = (self.project.clone(), self.record.id.clone());
+        Host::run(cx, |runtime| runtime.canvases().read(project, id)).map(Record::from)
+    }
+
+    /// Drop what is here for the canvas as the runtime holds it.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
-        if let Some(record) = self.store.canvas(&self.record.id) {
+        if let Some(record) = self.held(cx) {
             self.document.update(cx, |document, cx| {
                 document.reload(record.document.clone(), cx)
             });
@@ -149,8 +157,9 @@ impl Canvas {
         }
     }
 
+    /// Save the document here over the canvas as the runtime holds it.
     pub fn keep(&mut self, cx: &mut Context<Self>) {
-        if let Some(record) = self.store.canvas(&self.record.id) {
+        if let Some(record) = self.held(cx) {
             self.record.version = record.version;
             self.save(cx);
         }
