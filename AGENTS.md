@@ -141,27 +141,27 @@ Three layers, from general to specific:
   and implements `LabelHost`), `layout` (the window layout picker, flat or
   floating, and the track every row of tabs sits on in each), `entry_picker`
   (the popover that finds an entry and answers its link), `link` (links to
-  entries, and the `@` list in `link::mention`),
-  `menu` (the rows and triggers every view's `ContextMenu` is built from,
-  `MenuHost` over the menu a view holds, and the window's own menu: the launch
-  screen's), `new` (the "New …" choices), `orb` (the orb a turn in flight
-  wears), `pager` (the dots under a run of pages or images), `rename` (the
-  inline name field, and what it renames), `stamp` and `text` (formatters, and
-  `CardTitle`), `status` (the mark a session's status stands in an icon slot
-  as), `switch` (what an agent can be switched between: its mode and config
-  options), `title` (the title row over a pane or the library: mark and name,
-  then the view's tools), `watch` (the entities and focus handles a view draws
-  from, observed).
+  entries, and the `@` list in `link::mention`), `list` (the bordered list a
+  dialog offers its choices in), `menu` (the rows and triggers every view's
+  `ContextMenu` is built from, `MenuHost` over the menu a view holds, and the
+  window's own menu: the launch screen's), `new` (the "New …" choices), `orb`
+  (the orb a turn in flight wears), `pager` (the dots under a run of pages or
+  images), `rename` (the inline name field, and what it renames), `stamp` and
+  `text` (formatters, and `CardTitle`), `status` (the mark a session's status
+  stands in an icon slot as), `switch` (what an agent can be switched between:
+  its mode and config options), `title` (the title row over a pane or the
+  library: mark and name, then the view's tools), `watch` (the entities and
+  focus handles a view draws from, observed).
 - **`crates/gui/src/view/modals/`**: what goes over the window on its
   `ModalLayer`, raised from more than one screen: `agent` (an agent identity,
-  new or kept), `confirm` (the delete question), `new_board`, `new_machine`
-  (a machine saved and connected to), `askpass` (ssh's password and 2FA
-  prompts), `remote_folder` (the folder a project opens in on a connected
-  machine), `install_app` (the reference an app is installed from), `palette`
-  (search and commands), `no_agent` (a session asked for with no agent
-  installed), `team` (a team's icon, name and description, new or kept),
-  `whats_new` (the latest release's notes, raised once per notes version;
-  `release.rs` holds them and the version they are for).
+  new or kept), `confirm` (the delete question), `connect` (a remote project:
+  the ssh target, ssh's password and 2FA prompts, then the folder it opens in),
+  `new_board`, `install_app` (the reference an app is installed from),
+  `palette` (search and commands), `servers` (the saved servers: connected
+  to, disconnected from, added or removed), `no_agent` (a session asked for
+  with no agent installed), `team` (a team's icon, name and description, new
+  or kept), `whats_new` (the latest release's notes, raised once per notes
+  version; `release.rs` holds them and the version they are for).
 - **`crates/gui/src/view/component/`**: feature pieces a screen hangs in itself
   (terminal, composer, transcript, browser, panels). Shared helpers do not go
   here.

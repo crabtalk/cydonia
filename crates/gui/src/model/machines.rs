@@ -56,8 +56,9 @@ pub struct Machines {
 pub struct Machine {
     pub id: HostId,
     pub name: String,
-    /// Where it is reached: an ssh destination, or `local`.
-    pub place: String,
+    /// The ssh destination it is reached at. `None` for one run as a process
+    /// on this machine.
+    pub place: Option<String>,
     pub status: Status,
     /// Why its connection ended, where it ended on its own.
     pub failure: Option<String>,
@@ -176,7 +177,10 @@ impl Machines {
                 Machine {
                     id: saved.id(),
                     name: saved.name().to_owned(),
-                    place: saved.reach().to_string(),
+                    place: match saved.reach() {
+                        Reach::Ssh(host) => Some(host.to_string()),
+                        Reach::Local => None,
+                    },
                     status: status.status(),
                     failure: status.failure().map(str::to_owned),
                 }
@@ -193,19 +197,19 @@ impl Machines {
             .map(|saved| saved.name().to_owned())
     }
 
-    /// Save a machine named `name`, reached over ssh at `destination`, or on
-    /// this machine where there is none.
-    pub fn add(
-        &mut self,
-        name: &str,
-        destination: Option<&str>,
-        cx: &mut Context<Self>,
-    ) -> anyhow::Result<HostId> {
-        let reach = match destination {
-            Some(destination) => Reach::Ssh(cupola::client::ssh::Host::new(destination)?),
-            None => Reach::Local,
-        };
-        let id = self.controller.add(name, reach)?;
+    /// The saved machine reached over ssh at `destination`, saved under that
+    /// name where none is.
+    pub fn add(&mut self, destination: &str, cx: &mut Context<Self>) -> anyhow::Result<HostId> {
+        let reach = Reach::Ssh(cupola::client::ssh::Host::new(destination)?);
+        if let Some(saved) = self
+            .controller
+            .hosts()
+            .into_iter()
+            .find(|saved| *saved.reach() == reach)
+        {
+            return Ok(saved.id());
+        }
+        let id = self.controller.add(destination, reach)?;
         cx.notify();
         Ok(id)
     }

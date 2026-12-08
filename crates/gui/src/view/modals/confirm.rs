@@ -1,6 +1,8 @@
 //! The question asked before a delete. Raised from the pane header's `···` and
 //! from a card's, so it lives beside neither.
 
+#[cfg(unix)]
+use crate::model::machines;
 use crate::{
     model::{
         host::Answered as _,
@@ -25,6 +27,8 @@ use bezel::{
     theme::{TextStyle, Theme, Typeset},
     ui::popover,
 };
+#[cfg(unix)]
+use cupola::client::host::HostId;
 
 /// What a pending delete is aimed at.
 #[derive(Clone)]
@@ -46,6 +50,9 @@ pub(crate) enum Doomed {
     Label(String),
     /// An agent identity, by its id.
     Identity(String),
+    /// A saved server, by its id.
+    #[cfg(unix)]
+    Server(HostId),
 }
 
 /// A delete that has been asked for and not yet agreed to, as a modal.
@@ -103,6 +110,7 @@ impl Render for Confirm {
             answers: answers(
                 &theme,
                 "delete",
+                None,
                 Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
                 "Delete",
                 Box::new(cx.listener(|this, _, window, cx| {
@@ -227,7 +235,54 @@ impl Cydonia {
                     self.delete_doomed(doomed, window, cx);
                 }
             }
+            #[cfg(unix)]
+            Doomed::Server(id) => {
+                let Some(machines) = machines::of(cx) else {
+                    return;
+                };
+                let removed = machines.update(cx, |machines, cx| machines.remove(*id, cx));
+                if let Err(error) = removed {
+                    self.show_error(
+                        "Cannot remove server".into(),
+                        format!("{error:#}"),
+                        window,
+                        cx,
+                    );
+                }
+            }
         }
+    }
+
+    /// The same for a saved server, by its id and its ssh target, with `open`
+    /// of its projects open.
+    #[cfg(unix)]
+    pub(crate) fn ask_delete_server(
+        &mut self,
+        id: HostId,
+        place: String,
+        open: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let note = match open {
+            0 => "It is disconnected and forgotten. Its folders stay on it.".to_owned(),
+            n => format!(
+                "It is disconnected and forgotten, and its {} close. Its folders stay on it.",
+                text::count(n, "open project", "open projects")
+            ),
+        };
+        self.ask(
+            Confirm {
+                label: format!("the server \u{201c}{place}\u{201d}"),
+                doomed: Doomed::Server(id),
+                goes: None,
+                note,
+                root: cx.entity().downgrade(),
+                focus: cx.focus_handle(),
+            },
+            window,
+            cx,
+        );
     }
 
     /// The same for an agent identity, by its id and its name.
@@ -529,10 +584,9 @@ impl Cydonia {
                     "Its builds and its own tables go with it; a loaded crate's folder stays. {UNDONE}"
                 ),
             ),
-            Row::Group(Group::Project(_) | Group::Team(_))
-            | Row::Agent(..)
-            | Row::Heading(_)
-            | Row::Machine(_) => (None, UNDONE.to_owned()),
+            Row::Group(Group::Project(_) | Group::Team(_)) | Row::Agent(..) | Row::Heading(_) => {
+                (None, UNDONE.to_owned())
+            }
         }
     }
 }

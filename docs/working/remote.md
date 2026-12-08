@@ -1,42 +1,48 @@
 ---
-title: Machines
-description: Connecting the window to cydonia-server on another machine, or on this one as a process of its own.
+title: Remote projects
+description: Opening a folder on another computer as a project, through cydonia-server over ssh.
 ---
 
-A machine is somewhere `cydonia-server` runs: another computer reached over
-ssh, or this one, with the server as a process of its own. Connecting attaches
-the window to that machine's runtime. Machines are on macOS and Linux.
-
-## Adding a machine
-
-The **+** on the sidebar's **Machines** heading adds one:
-
-- **Over ssh** takes a **Host**: `user@host`, or a `Host` from
-  `~/.ssh/config`. A blank name takes the host's.
-- **This machine** needs no host.
-
-**Connect** saves the machine and connects to it. Saved machines are kept in
-`~/.config/cydonia/machines.toml`.
+A remote project is a folder on another computer, where `cydonia-server` runs,
+opened in the window over ssh. Connecting attaches the window to that server's
+runtime. Remote projects are on macOS and Linux.
 
 ## Connecting
 
+The **+** on the sidebar's **Projects** heading offers **Open**, a folder on
+this computer, and **Connect**, which asks for the server:
+
+1. Type the ssh target, `user@host` or a `Host` from `~/.ssh/config`, or pick a
+   saved server, and press Enter. Saved servers are kept in
+   `~/.config/cydonia/machines.toml`.
+2. When ssh asks for a password or a two-factor code, the same dialog asks for
+   it. Cancelling it cancels the connection.
+3. Once connected, the dialog lists the folders in your home directory there.
+   A press on a folder, or Enter on a path typed in the field, goes into it;
+   **..** goes up. **Open** opens the folder shown as a project.
+
+Cancelling before **Open** disconnects from the server.
+
 ssh is the system's own `ssh`, so `~/.ssh/config`, the ssh agent and the known
-hosts apply. When ssh asks for a password or a two-factor code, a dialog asks
-for it; cancelling it cancels the connection.
+hosts apply.
 
 The first connection to a host installs the `cydonia-server` of this version of
-Cydonia in `~/.cupola/` there. This machine runs the `cydonia-server` beside the
-app, where there is one. Otherwise, the server comes from the release of this
-version.
+Cydonia in `~/.cupola/` there. This computer runs the `cydonia-server` beside
+the app, where there is one. Otherwise, the server comes from the release of
+this version.
 
-The server keeps running on its machine after the window disconnects, with its
-state in `~/.cupola/cydonia-server`.
+The server keeps running after the window disconnects, with its state in
+`~/.cupola/cydonia-server`.
+
+To try it on one Mac, turn on **Remote Login** (System Settings › General ›
+Sharing) and connect to `localhost`.
 
 ## Status
 
-The mark before a machine's name shows where its connection stands, and its
-tooltip names it: an orb while connecting or reconnecting, a check once
-attached, a struck-through circle once gone.
+A remote project's row in the sidebar carries its server's mark where a
+project's folder icon goes, and its tooltip names the status: an orb while
+connecting or reconnecting, a check once attached, a struck-through circle once
+gone.
 
 | Status       | Meaning                                            |
 | ------------ | -------------------------------------------------- |
@@ -45,26 +51,31 @@ attached, a struck-through circle once gone.
 | Reconnecting | The connection was lost and is being opened again. |
 | Gone         | Not connected.                                     |
 
-A Gone machine's tooltip also says why its connection ended, where it ended
-on its own.
+A Gone server's tooltip also says why its connection ended, where it ended on
+its own.
 
 A lost connection is opened again without losing what was on its way. After
-three failed attempts in a row, the machine is Gone.
+three failed attempts in a row, the server is Gone.
 
-A press on a machine's row, or its `···`, opens its menu: **Connect** or
-**Disconnect**, and **Remove**, which disconnects and forgets the machine.
+A remote project's menu holds **Disconnect**, or **Reconnect** once its server
+is Gone, beside **Remove project**.
 
-## Projects on a machine
+## Managing servers
 
-While a machine is connected, the **+** on the sidebar's **Projects** heading
-offers **Folder on this machine…** and a **Folder on** each connected machine.
-A machine's folder picker starts in its home directory: a press on a directory
-lists it, **..** goes up, and **Open** opens the folder named in the field.
+The server button at the foot of the sidebar, left of Settings, lists every
+saved server: its mark, its ssh target and how many of its projects are open.
+Each one has **Connect** or **Disconnect**, and **Remove**, which asks first,
+then closes the server's projects in the window, removes the pictures copied
+from it and forgets it.
 
-A machine's projects are listed under its row in the **Machines** section,
-with its agents after them. Its projects hold its sessions, articles, boards,
-tables, canvases and designs, as a project on this machine does. Its agents are
-the ones kept on that machine, and a session started as one runs there.
+Removing a server's last project leaves the server connected; disconnect it
+here.
+
+## What a remote project holds
+
+A remote project holds its sessions, articles, boards, tables, canvases and
+designs, as a project on this computer does. Its **+** offers the agents kept
+on its server, and a session started as one runs there.
 
 ## Pictures and designs on a machine
 
@@ -72,8 +83,7 @@ The pictures in a machine's articles, cards and canvases, and its designs'
 artboards, are copied to this computer as they are shown, each file once for
 its content, and shown from the copy. A file changed on the machine is copied
 again. The copies are kept in `~/.local/share/cydonia/remote/`, at most 2 GiB
-of them: past that, the ones shown longest ago are removed first. Removing a
-machine removes its copies.
+of them: past that, the ones shown longest ago are removed first.
 
 A machine's files are not offered to this computer's apps: there is no
 **Reveal in Finder** or open-with button for them.
@@ -82,15 +92,13 @@ A machine's files are not offered to this computer's apps: there is no
 
 A terminal on a machine's project runs on that machine. Over ssh, it goes
 through the connection already open, with no second login, and starts in the
-remote login shell at the project's directory. On a machine that is this
-computer, it is this computer's shell at the same path. A session started as an
-agent that runs in a terminal runs there the same way.
+remote login shell at the project's directory. A session started as an agent
+that runs in a terminal runs there the same way.
 
 An ssh terminal ends when its connection does, and says so: its tab stays open
 with **Connection to** the machine **closed**. A terminal on a machine that is
 not connected says that it is not connected. Terminals over ssh are not
-reopened with the window. A terminal on this computer keeps running when its
-machine disconnects.
+reopened with the window.
 
 The right panel's file tree and review of a machine's project are read on that
 machine. While it is not connected they wait, and they are read once it is
@@ -107,5 +115,3 @@ and no permission answer, and the composer names the machine that is not
 connected. Pictures and artboards already copied still show.
 
 Connecting again reads the machine afresh, then sends what is waiting.
-
-Removing a machine closes its projects in the window.

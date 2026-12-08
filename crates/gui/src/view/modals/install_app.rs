@@ -143,6 +143,7 @@ impl Render for InstallApp {
             answers: answers(
                 &theme,
                 "install-app",
+                None,
                 Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
                 answer,
                 Box::new(

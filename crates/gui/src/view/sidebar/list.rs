@@ -5,8 +5,6 @@
 use super::{Group, Heading, Place, Row, shown};
 use crate::{
     model::{
-        host::Host,
-        project::Machine,
         state,
         workspace::{Showing, Workspace},
     },
@@ -14,7 +12,6 @@ use crate::{
 };
 use artifact::kind::Kind;
 use bezel::gpui::{App, Entity};
-use cupola::client::host::HostId;
 use std::collections::HashMap;
 
 /// One entry of a project, with what the list can be ordered by.
@@ -244,7 +241,7 @@ impl<'a> List<'a> {
                 .team_identities(id)
                 .into_iter()
                 .flat_map(|identity| {
-                    let mut rows = vec![Row::Agent(Machine::Local, identity.id.clone())];
+                    let mut rows = vec![Row::Agent(identity.id.clone())];
                     rows.extend(self.open_sessions(&identity.id));
                     rows
                 })
@@ -260,14 +257,14 @@ impl<'a> List<'a> {
         let teamless = workspace
             .teamless_identities()
             .into_iter()
-            .map(|identity| Row::Agent(Machine::Local, identity.id.clone()));
+            .map(|identity| Row::Agent(identity.id.clone()));
         match self.search.query().is_some() {
             true => teamless
                 .chain(workspace.teams().iter().flat_map(|team| {
                     workspace
                         .team_identities(&team.id)
                         .into_iter()
-                        .map(|identity| Row::Agent(Machine::Local, identity.id.clone()))
+                        .map(|identity| Row::Agent(identity.id.clone()))
                 }))
                 .collect(),
             false => teamless
@@ -382,27 +379,6 @@ impl<'a> List<'a> {
         }
     }
 
-    /// The heads listed under saved machine `id`: its open projects, then
-    /// the agent identities it keeps.
-    fn heads_of(&self, id: HostId) -> Vec<Row> {
-        let workspace = self.workspace;
-        let machine = Machine::Saved(id);
-        let mut heads: Vec<Row> = workspace
-            .projects
-            .iter()
-            .filter(|open| open.machine == machine)
-            .map(|open| Row::Group(Group::Project(open.id)))
-            .collect();
-        if workspace.settings.features.sessions {
-            heads.extend(
-                Host::identities(self.cx, id)
-                    .iter()
-                    .map(|identity| Row::Agent(machine, identity.id.clone())),
-            );
-        }
-        heads
-    }
-
     /// Each head with its members the search that `matches` holds finds, left
     /// out where it has none. An agent's sessions the search finds are listed
     /// under it.
@@ -421,7 +397,7 @@ impl<'a> List<'a> {
                         .collect(),
                 ),
                 Row::Group(group) => self.members(group),
-                Row::Agent(_, id) => self.agent_rows(id),
+                Row::Agent(id) => self.agent_rows(id),
                 _ => Vec::new(),
             };
             let agent = matches!(head, Row::Agent(..));
@@ -445,7 +421,7 @@ impl<'a> List<'a> {
         for head in heads {
             let Row::Group(group) = &head else {
                 let sessions = match &head {
-                    Row::Agent(_, id) => self.open_sessions(id),
+                    Row::Agent(id) => self.open_sessions(id),
                     _ => Vec::new(),
                 };
                 rows.push(head);
@@ -461,20 +437,6 @@ impl<'a> List<'a> {
         }
     }
 
-    /// The machines saved, each with what [`Self::heads_of`] lists under it.
-    fn machines(&self) -> Vec<(Row, Vec<Row>)> {
-        #[cfg(unix)]
-        if let Some(machines) = crate::model::machines::of(self.cx) {
-            return machines
-                .read(self.cx)
-                .listed()
-                .into_iter()
-                .map(|machine| (Row::Machine(machine.id), self.heads_of(machine.id)))
-                .collect();
-        }
-        Vec::new()
-    }
-
     /// Every line the sidebar shows, in order. Addresses only: a project with a
     /// thousand articles costs a thousand `Row`s here and reads a title for
     /// none of them.
@@ -483,7 +445,6 @@ impl<'a> List<'a> {
         let projects = workspace
             .projects
             .iter()
-            .filter(|open| open.machine == Machine::Local)
             .map(|open| Row::Group(Group::Project(open.id)));
         let spaces = workspace
             .space_tabs()
@@ -519,19 +480,6 @@ impl<'a> List<'a> {
                 rows.push(Row::Heading(Heading::Apps));
                 rows.extend(apps);
             }
-            let start = rows.len();
-            rows.push(Row::Heading(Heading::Machines));
-            for (machine, groups) in self.machines() {
-                let at = rows.len();
-                rows.push(machine);
-                self.matched(groups, &matches, &mut rows);
-                if rows.len() == at + 1 {
-                    rows.pop();
-                }
-            }
-            if rows.len() == start + 1 {
-                rows.pop();
-            }
             return rows;
         }
         for (heading, heads) in sections {
@@ -545,18 +493,6 @@ impl<'a> List<'a> {
             rows.push(Row::Heading(Heading::Apps));
             if !workspace.section_folded(Heading::Apps.key()) {
                 rows.extend(apps);
-            }
-        }
-        // The machines' heading whether or not one is saved: it holds the way
-        // to add one.
-        #[cfg(unix)]
-        if crate::model::machines::of(self.cx).is_some() {
-            rows.push(Row::Heading(Heading::Machines));
-            if !workspace.section_folded(Heading::Machines.key()) {
-                for (machine, groups) in self.machines() {
-                    rows.push(machine);
-                    self.unfolded(groups, &mut rows);
-                }
             }
         }
         rows
@@ -590,21 +526,14 @@ impl<'a> List<'a> {
                         under = None;
                         "heading".into()
                     }
-                    Row::Group(Group::Project(project)) => {
-                        match self.workspace.project(*project).map(|open| open.machine) {
-                            Some(Machine::Saved(id)) => format!("projects-{id}").into(),
-                            _ => "projects".into(),
-                        }
-                    }
+                    Row::Group(Group::Project(_)) => "projects".into(),
                     Row::Group(Group::Space(_)) => "spaces".into(),
                     Row::Group(Group::Team(_)) => "teams".into(),
-                    Row::Agent(Machine::Local, _) => "agents".into(),
-                    Row::Agent(Machine::Saved(id), _) => format!("agents-{id}").into(),
+                    Row::Agent(_) => "agents".into(),
                     Row::App(_) => "apps".into(),
-                    Row::Machine(_) => "machines".into(),
                     Row::Entry { project, .. } => match under {
                         Some(Row::Group(Group::Space(id))) => format!("space-{id}").into(),
-                        Some(Row::Agent(_, id)) => format!("agent-{id}").into(),
+                        Some(Row::Agent(id)) => format!("agent-{id}").into(),
                         _ => format!(
                             "entries-{}-{}",
                             project,

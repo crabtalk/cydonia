@@ -3,17 +3,15 @@
 //! than one screen.
 
 pub mod agent;
-#[cfg(unix)]
-pub mod askpass;
 pub mod confirm;
+#[cfg(unix)]
+pub mod connect;
 pub mod error;
 pub mod install_app;
 pub mod new_board;
-#[cfg(unix)]
-pub mod new_machine;
 pub mod no_agent;
 pub mod palette;
 #[cfg(unix)]
-pub mod remote_folder;
+pub mod servers;
 pub mod team;
 pub mod whats_new;

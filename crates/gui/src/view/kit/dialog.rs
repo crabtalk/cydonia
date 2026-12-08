@@ -5,7 +5,7 @@ use bezel::{
     gpui::{
         AnyElement, App, ClickEvent, Div, MouseDownEvent, SharedString, Window, div, prelude::*, px,
     },
-    theme::Theme,
+    theme::{TextStyle, Theme, Typeset},
     ui::{
         popover,
         widgets::{ButtonStyle, Buttons},
@@ -52,11 +52,21 @@ impl Dialog {
     }
 }
 
-/// Cancel, where there is one, then the prominent `answer`. Ids are `(id, 0)`
-/// and `(id, 1)`.
+/// A line of secondary text: under a dialog's title, beside its answers, after
+/// a list row's name.
+pub(crate) fn note(theme: &Theme, text: impl Into<SharedString>) -> Div {
+    div()
+        .text_style(TextStyle::Subheadline)
+        .text_color(theme.text_muted)
+        .child(text.into())
+}
+
+/// `lead` at the start, where there is one; then Cancel, where there is one,
+/// and the prominent `answer` at the end. Ids are `(id, 0)` and `(id, 1)`.
 pub(crate) fn answers(
     theme: &Theme,
     id: &'static str,
+    lead: Option<AnyElement>,
     cancel: Option<Press>,
     answer: &'static str,
     on_answer: Press,
@@ -64,11 +74,13 @@ pub(crate) fn answers(
     div()
         .flex()
         .flex_row()
+        .items_center()
         .justify_end()
         .gap(px(8.))
+        .children(lead.map(|lead| div().mr_auto().child(lead)))
         .children(cancel.map(|cancel| {
             theme
-                .button("Cancel", ButtonStyle::Ghost, None)
+                .button("Cancel", ButtonStyle::Secondary, None)
                 .id((id, 0usize))
                 .on_click(cancel)
         }))

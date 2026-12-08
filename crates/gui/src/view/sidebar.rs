@@ -3,8 +3,6 @@
 //! the window draws at the top of the column.
 
 mod list;
-#[cfg(unix)]
-mod machines;
 mod rows;
 
 #[cfg(test)]
@@ -55,7 +53,6 @@ use bezel::{
         surface::{self, Control},
     },
 };
-use cupola::client::host::HostId;
 use std::{collections::HashMap, path::PathBuf, rc::Rc, time::Duration};
 
 /// The wash a row paints. With 1px either side it is [`ROW_HEIGHT`], the
@@ -148,11 +145,8 @@ pub(crate) enum Row {
     },
     /// An app, by its id.
     App(String),
-    /// An agent identity, by its machine and its id: a press shows its
-    /// current session.
-    Agent(Machine, String),
-    /// A saved machine, by its id.
-    Machine(HostId),
+    /// An agent identity, by its id: a press shows its current session.
+    Agent(String),
 }
 
 /// The rows the sidebar lists and what is read off them, index for index.
@@ -209,8 +203,7 @@ impl Row {
             Row::Group(Group::Space(_) | Group::Team(_))
             | Row::Heading(_)
             | Row::App(_)
-            | Row::Agent(..)
-            | Row::Machine(_) => None,
+            | Row::Agent(_) => None,
         }
     }
 
@@ -228,9 +221,7 @@ impl Row {
     pub(crate) fn showing(&self) -> Option<&Showing> {
         match self {
             Row::Entry { showing, .. } => Some(showing),
-            Row::Group(_) | Row::Heading(_) | Row::App(_) | Row::Agent(..) | Row::Machine(_) => {
-                None
-            }
+            Row::Group(_) | Row::Heading(_) | Row::App(_) | Row::Agent(_) => None,
         }
     }
 
@@ -260,7 +251,7 @@ impl Row {
                 workspace.member_of(workspace.project_ix(*project)?, showing.clone(), cx)
             }
             Row::App(id) => Some(Member::app(id.clone())),
-            Row::Group(_) | Row::Heading(_) | Row::Agent(..) | Row::Machine(_) => None,
+            Row::Group(_) | Row::Heading(_) | Row::Agent(_) => None,
         }
     }
 
@@ -303,9 +294,11 @@ impl Row {
                     showing: Showing::Session(id),
                     ..
                 } => Task::ready(Some(*id)),
-                Row::Agent(machine, identity) => match workspace.current_session(identity, cx) {
+                Row::Agent(identity) => match workspace.current_session(identity, cx) {
                     Some(id) => Task::ready(Some(id)),
-                    None => workspace.new_session_as(*machine, identity, None, None, true, cx),
+                    None => {
+                        workspace.new_session_as(Machine::Local, identity, None, None, true, cx)
+                    }
                 },
                 _ => return Task::ready(None),
             };
@@ -330,11 +323,11 @@ impl Row {
         let named = || -> Option<String> {
             Some(match self {
                 Row::Group(Group::Project(project)) => workspace.project(*project)?.name.clone(),
-                Row::Heading(_) | Row::Machine(_) => return None,
+                Row::Heading(_) => return None,
                 Row::App(id) => workspace.program(id, cx)?.read(cx).label(),
                 Row::Group(Group::Space(id)) => workspace.space_by_id(id)?.label().to_owned(),
                 Row::Group(Group::Team(id)) => workspace.team(id)?.name.clone(),
-                Row::Agent(machine, id) => workspace.identity_on(*machine, id, cx)?.name,
+                Row::Agent(id) => workspace.identity(id)?.name.clone(),
                 Row::Entry { showing, .. } => {
                     let (project, ix) = self.located(workspace)?;
                     workspace.projects[project]
@@ -413,8 +406,6 @@ pub(crate) enum Heading {
     Spaces,
     /// The apps listed. Drawn only while there is one.
     Apps,
-    /// The saved machines.
-    Machines,
 }
 
 impl Heading {
@@ -425,7 +416,6 @@ impl Heading {
             Self::Agents => "Agents",
             Self::Spaces => "Spaces",
             Self::Apps => "Apps",
-            Self::Machines => "Machines",
         }
     }
 
@@ -435,7 +425,6 @@ impl Heading {
             Self::Agents => "agents",
             Self::Spaces => "spaces",
             Self::Apps => "apps",
-            Self::Machines => "machines",
         }
     }
 }
@@ -596,7 +585,7 @@ pub(crate) fn key_of(entry: &Row) -> String {
         Row::Group(Group::Project(project)) => format!("project-{project}"),
         Row::Group(Group::Space(id)) => format!("space-{id}"),
         Row::Group(Group::Team(id)) => format!("team-{id}"),
-        Row::Agent(_, id) => format!("agent-{id}"),
+        Row::Agent(id) => format!("agent-{id}"),
         Row::Heading(Heading::Projects) => "projects".to_owned(),
         Row::Heading(Heading::Agents) => "agents".to_owned(),
         Row::Heading(Heading::Spaces) => "spaces".to_owned(),
@@ -610,8 +599,6 @@ pub(crate) fn key_of(entry: &Row) -> String {
             Showing::Design(id) => format!("design-{project}-{id}"),
         },
         Row::App(id) => format!("app-{id}"),
-        Row::Machine(id) => format!("machine-{id}"),
-        Row::Heading(Heading::Machines) => "machines".to_owned(),
     }
 }
 
@@ -702,10 +689,7 @@ pub(crate) enum SidebarMenu {
     /// The `+` on the Agents heading: a new agent or a new team.
     NewAgent,
     Launch(String),
-    /// A machine's row, by its id.
-    Machine(HostId),
-    /// The `+` on the projects' heading, while a machine is connected: where
-    /// to open one.
+    /// The `+` on the projects' heading: a folder here, or a connection.
     Open,
 }
 
@@ -774,7 +758,7 @@ impl Sidebar {
         }
         #[cfg(unix)]
         if let Some(machines) = crate::model::machines::of(cx) {
-            subscriptions.push(cx.observe(&machines, |this, _, cx| this.relisted(cx)));
+            subscriptions.push(cx.observe(&machines, |_, _, cx| cx.notify()));
         }
         let sort = drag::Domain::with_ghost({
             let this = cx.entity().downgrade();
@@ -904,7 +888,7 @@ impl Sidebar {
         }
         let workspace = self.workspace.read(cx);
         // An agent's second line is its current session's title.
-        if let Row::Agent(_, id) = row {
+        if let Row::Agent(id) = row {
             return Shape::Extended {
                 detail: workspace.current_title(id, cx).is_some(),
             };
@@ -1286,21 +1270,10 @@ impl Sidebar {
         let above = rows[..gap].iter().filter(|row| *row != carried);
         match carried {
             // Among the groups of its kind, by how many of them are above it.
-            // Among its machine's, each listed under its own heading.
             Row::Group(Group::Project(project)) => {
-                let workspace = self.workspace.read(cx);
-                let machine = workspace.project(*project).map(|open| open.machine);
-                let same =
-                    |id: &ProjectId| workspace.project(*id).map(|open| open.machine) == machine;
                 let to = above
-                    .filter(|row| matches!(row, Row::Group(Group::Project(id)) if same(id)))
+                    .filter(|row| matches!(row, Row::Group(Group::Project(_))))
                     .count();
-                let ixs: Vec<usize> = (0..workspace.projects.len())
-                    .filter(|ix| Some(workspace.projects[*ix].machine) == machine)
-                    .collect();
-                let Some(to) = ixs.get(to).or(ixs.last()).copied() else {
-                    return;
-                };
                 self.workspace
                     .update(cx, |workspace, cx| workspace.move_project(*project, to, cx));
             }
@@ -1320,13 +1293,13 @@ impl Sidebar {
             }
             // Into the team whose row is the nearest above it, or among the
             // identities in no team where none is.
-            Row::Agent(Machine::Local, id) => {
+            Row::Agent(id) => {
                 let (mut team, mut to) = (None, 0);
                 for row in above {
                     match row {
                         Row::Heading(_) => (team, to) = (None, 0),
                         Row::Group(Group::Team(at)) => (team, to) = (Some(at.clone()), 0),
-                        Row::Agent(Machine::Local, _) => to += 1,
+                        Row::Agent(_) => to += 1,
                         _ => {}
                     }
                 }

@@ -205,13 +205,13 @@ impl Cydonia {
                 }
             }
             Row::App(id) => self.open_app(id, opening, window, cx),
-            Row::Agent(_, id) => {
+            Row::Agent(id) => {
                 if let Some(session) = workspace.current_session(id, cx) {
                     self.select_session(session, opening, window, cx);
                 }
             }
             // A heading over a section, and nothing to open.
-            Row::Group(Group::Team(_)) | Row::Heading(_) | Row::Machine(_) => {}
+            Row::Group(Group::Team(_)) | Row::Heading(_) => {}
         }
     }
 
@@ -583,13 +583,7 @@ impl Cydonia {
                     let _ = workspace.delete_app(id, cx);
                 }
                 (Row::Entry { .. }, None)
-                | (
-                    Row::Group(Group::Project(_))
-                    | Row::Agent(..)
-                    | Row::Heading(_)
-                    | Row::Machine(_),
-                    _,
-                ) => {}
+                | (Row::Group(Group::Project(_)) | Row::Agent(_) | Row::Heading(_), _) => {}
                 (Row::Group(Group::Team(id)), _) => workspace.delete_team(id, cx),
             }
         });

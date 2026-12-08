@@ -9,13 +9,10 @@ use std::{collections::HashMap, path::Path};
 
 #[test]
 fn an_agent_can_land_last_when_the_last_session_also_appears_in_a_space() {
-    let moving = Row::Agent(Machine::Local, "moving".into());
-    let other = Row::Agent(Machine::Local, "other".into());
+    let moving = Row::Agent("moving".into());
+    let other = Row::Agent("other".into());
     let last_session = Row::Entry {
-        project: ProjectIds::default().intern(
-            crate::model::project::Machine::Local,
-            Path::new("workspace"),
-        ),
+        project: ProjectIds::default().intern(Machine::Local, Path::new("workspace")),
         showing: Showing::Session(crate::model::session::SessionId::local(1)),
     };
     let boundary = Row::Heading(Heading::Spaces);

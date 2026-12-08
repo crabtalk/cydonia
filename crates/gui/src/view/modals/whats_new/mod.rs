@@ -127,6 +127,7 @@ impl Render for Notes {
                         &theme,
                         "whats-new",
                         None,
+                        None,
                         if last { "Done" } else { "Next" },
                         answer,
                     )

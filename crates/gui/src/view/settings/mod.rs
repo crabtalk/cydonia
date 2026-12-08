@@ -654,6 +654,7 @@ impl SettingsWindow {
                 answers: answers(
                     &theme,
                     "field",
+                    None,
                     Some(Box::new(cx.listener(|this, _, _, cx| {
                         this.editing = None;
                         cx.notify();

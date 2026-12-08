@@ -142,6 +142,7 @@ impl Tab {
             .child(answers(
                 &theme,
                 "info",
+                None,
                 Some(Box::new(cx.listener(|this, _, window, cx| {
                     this.dismiss_info(&DismissInfo, window, cx)
                 }))),

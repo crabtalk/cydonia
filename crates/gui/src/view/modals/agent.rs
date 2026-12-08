@@ -601,6 +601,7 @@ impl Render for AgentModal {
             .child(answers(
                 &theme,
                 "agent",
+                None,
                 Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
                 "Save",
                 Box::new(cx.listener(|this, _, window, cx| this.save(&SaveAgent, window, cx))),

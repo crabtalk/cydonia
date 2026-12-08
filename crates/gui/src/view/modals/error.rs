@@ -48,6 +48,7 @@ impl Render for ErrorModal {
                     &theme,
                     "error",
                     None,
+                    None,
                     "OK",
                     Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
                 )

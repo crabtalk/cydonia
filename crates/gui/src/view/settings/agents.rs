@@ -424,6 +424,7 @@ impl SettingsWindow {
             answers(
                 &theme,
                 "trust",
+                None,
                 Some(Box::new(
                     cx.listener(move |this, _, _, cx| dismiss(this, cx)),
                 )),

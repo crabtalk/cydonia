@@ -9,7 +9,6 @@
 use super::*;
 use crate::{
     model::{
-        project::Machine,
         settings::Settings,
         state,
         workspace::{Opening, Showing, Slot, Workspace},
@@ -527,7 +526,7 @@ fn an_agent_lands_as_a_session_started_as_it(cx: &mut gpui::TestAppContext) {
             let sessions = |cx: &App| root.workspace.read(cx).identity_sessions(&id, cx).len();
             assert_eq!(sessions(cx), 0, "nothing before the drop");
 
-            let landed = Row::Agent(Machine::Local, id.clone()).landed(&root.workspace, cx);
+            let landed = Row::Agent(id.clone()).landed(&root.workspace, cx);
 
             assert!(
                 landed.now_or_never().flatten().is_some(),

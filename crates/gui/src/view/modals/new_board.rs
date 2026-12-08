@@ -191,6 +191,7 @@ impl Render for NewBoard {
             answers: answers(
                 &theme,
                 "new-board",
+                None,
                 Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
                 "Create",
                 Box::new(cx.listener(|this, _, window, cx| this.make(&CommitBoard, window, cx))),

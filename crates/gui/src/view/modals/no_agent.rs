@@ -52,6 +52,7 @@ impl Render for NoAgent {
             answers: answers(
                 &theme,
                 "no-agent",
+                None,
                 Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
                 "Install an agent…",
                 Box::new(cx.listener(|this, _, window, cx| {
