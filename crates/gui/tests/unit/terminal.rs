@@ -1,5 +1,8 @@
 use super::*;
-use crate::model::terminal::process::{Process, directory};
+use crate::model::{
+    project::Machine,
+    terminal::process::{Process, directory},
+};
 use futures::{StreamExt, channel::mpsc};
 use portable_pty::{CommandBuilder, PtySize};
 use std::{sync::mpsc as channel, time::Duration};
@@ -8,7 +11,8 @@ fn shell() -> (Process, mpsc::Receiver<Vec<u8>>) {
     let mut command = CommandBuilder::new("/bin/sh");
     command.arg("-i");
     command.env("ENV", "/dev/null");
-    Process::spawn(Path::new("/private/tmp"), command).expect("open PTY")
+    command.cwd("/private/tmp");
+    Process::spawn(command).expect("open PTY")
 }
 
 fn collect(mut output: mpsc::Receiver<Vec<u8>>) -> channel::Receiver<Vec<u8>> {
@@ -72,7 +76,7 @@ fn tabs_keep_shells_and_close_on_exit(cx: &mut gpui::TestAppContext) {
     let window = cx.add_window(|window, cx| {
         TerminalPanel::new(
             WeakEntity::new_invalid(),
-            Path::new("/private/tmp"),
+            (Machine::Local, Path::new("/private/tmp")),
             |_| None,
             window,
             cx,
@@ -110,7 +114,7 @@ fn background_exit_preserves_active_tab_and_focus(cx: &mut gpui::TestAppContext)
     let window = cx.add_window(|window, cx| {
         TerminalPanel::new(
             WeakEntity::new_invalid(),
-            Path::new("/private/tmp"),
+            (Machine::Local, Path::new("/private/tmp")),
             |_| None,
             window,
             cx,
@@ -187,7 +191,7 @@ fn command_w_closes_bottom_tabs_and_emits_empty_for_the_last(cx: &mut gpui::Test
     let window = cx.add_window(|window, cx| {
         TerminalPanel::new(
             WeakEntity::new_invalid(),
-            Path::new("/private/tmp"),
+            (Machine::Local, Path::new("/private/tmp")),
             |_| None,
             window,
             cx,
@@ -225,7 +229,7 @@ fn copy_terminal_selection_takes_priority_over_transcript(cx: &mut gpui::TestApp
         Theme::install(bezel::theme::Appearance::Light, cx);
         crate::view::keymap::bind_all(&crate::model::settings::Shortcuts::default(), cx);
     });
-    let view = cx.new(|cx| Terminal::new(Path::new("/private/tmp"), cx));
+    let view = cx.new(|cx| Terminal::new(Machine::Local, Path::new("/private/tmp"), cx));
     let window = cx.add_window(|window, cx| {
         window.focus(&view.focus_handle(cx), cx);
         crate::view::clipboard_tests::CopyRoot(view.clone().into())
@@ -274,7 +278,7 @@ fn cmd_t_adds_a_focused_tab_in_the_bottom_panel(cx: &mut gpui::TestAppContext) {
     let window = cx.add_window(|window, cx| {
         TerminalPanel::new(
             WeakEntity::new_invalid(),
-            &std::env::temp_dir(),
+            (Machine::Local, &std::env::temp_dir()),
             |_| None,
             window,
             cx,
@@ -297,7 +301,7 @@ fn cmd_t_adds_a_focused_tab_in_the_bottom_panel(cx: &mut gpui::TestAppContext) {
 /// A terminal with a measured grid, and no shell behind it.
 fn measured(cx: &mut gpui::TestAppContext) -> (Entity<Terminal>, gpui::VisualTestContext) {
     cx.update(|cx| Theme::install(bezel::theme::Appearance::Dark, cx));
-    let view = cx.new(|cx| Terminal::new(Path::new("/private/tmp"), cx));
+    let view = cx.new(|cx| Terminal::new(Machine::Local, Path::new("/private/tmp"), cx));
     let window = cx.add_window({
         let view = view.clone();
         |window, cx| {

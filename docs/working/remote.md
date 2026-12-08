@@ -78,6 +78,24 @@ machine removes its copies.
 A machine's files are not offered to this computer's apps: there is no
 **Reveal in Finder** or open-with button for them.
 
+## Terminals and the right panel on a machine
+
+A terminal on a machine's project runs on that machine. Over ssh, it goes
+through the connection already open, with no second login, and starts in the
+remote login shell at the project's directory. On a machine that is this
+computer, it is this computer's shell at the same path. A session started as an
+agent that runs in a terminal runs there the same way.
+
+An ssh terminal ends when its connection does, and says so: its tab stays open
+with **Connection to** the machine **closed**. A terminal on a machine that is
+not connected says that it is not connected. Terminals over ssh are not
+reopened with the window. A terminal on this computer keeps running when its
+machine disconnects.
+
+The right panel's file tree and review of a machine's project are read on that
+machine. While it is not connected they wait, and they are read once it is
+connected again.
+
 ## While a machine is not connected
 
 A machine that is not connected keeps its projects listed, and each of its
@@ -88,6 +106,6 @@ the meantime is handled as it is on this machine. Its sessions take no prompt
 and no permission answer, and the composer names the machine that is not
 connected. Pictures and artboards already copied still show.
 
-Connecting again sends what is waiting first, then reads the machine afresh.
+Connecting again reads the machine afresh, then sends what is waiting.
 
 Removing a machine closes its projects in the window.

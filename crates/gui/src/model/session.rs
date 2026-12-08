@@ -217,7 +217,7 @@ impl ChatSession {
     /// Run the agent in a terminal, as `launch` says. Whether its process
     /// fails is the runtime's to know.
     pub fn start_terminal(&mut self, launch: Option<&Interactive>, cx: &mut Context<Self>) {
-        let buffer = cx.new(|cx| Buffer::agent(&self.cwd, launch, cx));
+        let buffer = cx.new(|cx| Buffer::agent(self.session.machine, &self.cwd, launch, cx));
         let session = self.session;
         cx.observe(&buffer, move |_, buffer, cx| {
             let failed = buffer.read(cx).state.failed();

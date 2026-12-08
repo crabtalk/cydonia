@@ -110,10 +110,22 @@ impl Panel {
                 ..saved.clone()
             };
         }
+        // A saved machine's terminals end with its connection.
+        let kept: Vec<(usize, &Tab)> = self
+            .ordered()
+            .filter(|(_, tab)| {
+                !(matches!(tab.content, Content::Terminal(_))
+                    && matches!(self.machine, Machine::Saved(_)))
+            })
+            .collect();
         SavedPanel {
             open,
-            tabs: self
-                .ordered()
+            active: self
+                .strip
+                .active()
+                .and_then(|active| kept.iter().position(|(id, _)| id == active)),
+            tabs: kept
+                .into_iter()
                 .map(|(_, tab)| match &tab.content {
                     Content::Review(_) => SavedTab::Review,
                     Content::Terminal(terminal) => {
@@ -137,7 +149,6 @@ impl Panel {
                     }
                 })
                 .collect(),
-            active: self.strip.active().and_then(|id| self.strip.index_of(id)),
             files_open: self.files_open,
             files_width: self.files_width,
         }

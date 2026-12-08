@@ -337,8 +337,8 @@ Rules:
   change's patch (`runtime::git`), a file tree, the skills the agents read and
   their switches, which it writes on its writer. Each read runs on the
   runtime's files thread and answers with the `protocol::file::Event`
-  carrying its ticket; the window asks with `Host::ask` and awaits the answer.
-  A watch on a directory (`watch`, `unwatch`) reports what changes under it,
+  carrying its ticket; the window asks the project's machine with `Host::ask`
+  and awaits the answer. A watch on a directory (`watch`, `unwatch`) reports what changes under it,
   outside `.cydonia/`, as `Changed`; `Host` hands it to that directory's
   `model::watch::directory::Directory`, which the right panel observes. The
   diff's highlighting, a file the window opens and its watch are the window's.
@@ -359,11 +359,16 @@ Rules:
   a rendered artboard through the window's `artboards` service.
 - What only a window can do is a window service in `cydonia-protocol`
   (`browser`, `artboards`, `terminals`, `focus`, `editors`) the window
-  answers and the
-  runtime calls through `runtime::windows::Windows`: the call goes to the
-  attached controller serving it that was active most recently, and is
-  refused where none does. The window serves one with `Host::serve` and
-  answers on its own thread.
+  answers and the runtime calls through `runtime::windows::Windows`: the call
+  goes to the attached controller serving it that was active most recently,
+  and is refused where none does. The window serves one with `Host::serve`,
+  to this machine's runtime and to each connected machine's
+  (`model::machines::SERVES`), and answers on its own thread with the machine
+  that called.
+- A terminal's process runs where `model::terminal::Place` says for its
+  machine: in a PTY on this computer, holding the program itself or, for a
+  machine over ssh, an `ssh` through that machine's ControlMaster
+  (`cupola::client::ssh::Control`).
 - The MCP tools reach the runtime through the one `mcp::rail` hand
   `Runtime::serve_tools` installs, on the desktop and on `cydonia-server`
   alike; the article, board, canvas and design tools work the runtime's

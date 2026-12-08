@@ -201,6 +201,9 @@ pub struct Workspace {
     /// Where each canvas and design was last looked at — [`State::cameras`].
     /// Written with the rest of the state, not as it moves.
     cameras: BTreeMap<ProjectId, Vec<state::Camera>>,
+    /// Terminal runs a machine asked for before the window held their
+    /// session, each started once it does.
+    parked_terminals: HashMap<SessionId, Option<protocol::agent::Interactive>>,
     /// Every app on this machine, by id — see [`apps`].
     pub apps: Vec<crate::model::apps::HeldApp>,
     /// The watch on the apps' records and loaded folders.
@@ -304,6 +307,7 @@ impl Workspace {
             sent_commands: state.sent_commands,
             release: state.release,
             cameras,
+            parked_terminals: HashMap::new(),
             apps: Vec::new(),
             apps_watch: None,
             skills: cx.new(|_| Skills::default()),

@@ -1,5 +1,11 @@
-use crate::model::terminal::process::Process;
-use bezel::gpui::{Context, EventEmitter, Task};
+#[cfg(unix)]
+use crate::model::{host::Host, machines};
+use crate::model::{project::Machine, terminal::process::Process};
+#[cfg(unix)]
+use anyhow::Context as _;
+use bezel::gpui::{App, Context, EventEmitter, Task};
+#[cfg(unix)]
+use cupola::{client::ssh::Control, exec};
 use futures::{StreamExt, channel::mpsc};
 use portable_pty::{CommandBuilder, PtySize};
 use protocol::agent::Interactive;
@@ -17,6 +23,9 @@ const FEED_LIMIT: usize = 256 * 1024;
 /// hiding the cursor across them; a frame drawn between two shows the cursor
 /// mid-redraw.
 const INPUT_DELAY: Duration = Duration::from_millis(3);
+/// What `ssh` exits with when its connection fails or ends under it.
+#[cfg(unix)]
+const SSH_FAILED: u32 = 255;
 
 pub mod process;
 
@@ -26,6 +35,9 @@ pub struct Buffer {
     pub state: State,
     /// The title last announced with [`Titled`].
     title: Option<String>,
+    /// The machine whose ssh connection the program runs over, by its name;
+    /// `None` for a program on this machine.
+    over: Option<String>,
     shell: Option<Process>,
     hold: Option<Task<()>>,
     _pump: Option<Task<()>>,
@@ -34,46 +46,155 @@ pub struct Buffer {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
     Running,
-    Exited { success: bool, code: u32 },
+    Exited {
+        success: bool,
+        code: u32,
+    },
     Failed(String),
     Stopped,
+    /// The connection the program ran over ended, and the program with it.
+    Lost,
+}
+
+/// Where a terminal's program runs: on this machine, or on another over its
+/// ssh master.
+pub enum Place {
+    Here,
+    #[cfg(unix)]
+    Ssh(Control),
 }
 
 impl State {
     pub fn failed(&self) -> bool {
-        matches!(self, Self::Failed(_) | Self::Exited { success: false, .. })
+        matches!(
+            self,
+            Self::Failed(_) | Self::Exited { success: false, .. } | Self::Lost
+        )
+    }
+}
+
+impl Place {
+    /// Where a terminal on `machine` runs, and that machine's name when it
+    /// is over ssh. Fails for a saved machine not connected.
+    pub fn of(machine: Machine, cx: &App) -> anyhow::Result<(Self, Option<String>)> {
+        let Machine::Saved(id) = machine else {
+            return Ok((Self::Here, None));
+        };
+        #[cfg(unix)]
+        {
+            let machines = machines::of(cx).context("no machines")?;
+            let machines = machines.read(cx);
+            let name = machines.name(id).unwrap_or_else(|| id.to_string());
+            if !Host::connected(cx, machine) {
+                anyhow::bail!("{name} is not connected");
+            }
+            match machines.place(id) {
+                Some(Self::Ssh(control)) => Ok((Self::Ssh(control), Some(name))),
+                Some(Self::Here) => Ok((Self::Here, None)),
+                None => anyhow::bail!("{name} is not connected"),
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (id, cx);
+            anyhow::bail!("machines are not supported here")
+        }
+    }
+
+    /// [`process::ENV`] as a remote command is given it.
+    #[cfg(unix)]
+    fn env() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+        process::ENV
+            .iter()
+            .map(|(key, value)| ((*key).into(), (*value).into()))
+            .collect()
     }
 }
 
 impl Buffer {
-    pub fn shell(cwd: &Path, cx: &mut Context<Self>) -> Self {
-        Self::open(cwd, Process::shell(cwd), cx)
+    /// The login shell of `machine` at `cwd`.
+    pub fn shell(machine: Machine, cwd: &Path, cx: &mut Context<Self>) -> Self {
+        match Place::of(machine, cx) {
+            Ok((Place::Here, _)) => Self::open(cwd, None, Process::shell(cwd), cx),
+            #[cfg(unix)]
+            Ok((Place::Ssh(control), name)) => {
+                let opened = Process::spawn_std(&control.login_shell(cwd, &Place::env()));
+                Self::open(cwd, name, opened, cx)
+            }
+            Err(error) => Self::unreached(cwd, error, cx),
+        }
     }
 
-    pub fn agent(cwd: &Path, launch: Option<&Interactive>, cx: &mut Context<Self>) -> Self {
-        let opened = launch
-            .ok_or_else(|| anyhow::anyhow!("Set the agent's interactive executable."))
-            .and_then(|launch| {
+    /// `launch` on `machine` at `cwd`.
+    pub fn agent(
+        machine: Machine,
+        cwd: &Path,
+        launch: Option<&Interactive>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let place = match Place::of(machine, cx) {
+            Ok(place) => place,
+            Err(error) => return Self::unreached(cwd, error, cx),
+        };
+        let Some(launch) = launch else {
+            let missing = anyhow::anyhow!("Set the agent's interactive executable.");
+            return Self::open(cwd, None, Err(missing), cx);
+        };
+        match place {
+            (Place::Here, _) => {
                 let mut command = CommandBuilder::new(path::program(&launch.command));
                 command.args(&launch.args);
                 for (name, value) in &launch.env {
                     command.env(name, value);
                 }
-                Process::spawn(cwd, command)
-            });
-        Self::open(cwd, opened, cx)
+                command.cwd(cwd);
+                Self::open(cwd, None, Process::spawn(command), cx)
+            }
+            #[cfg(unix)]
+            (Place::Ssh(control), name) => {
+                let mut command = exec::Command::new(&launch.command);
+                command.args = launch.args.iter().map(Into::into).collect();
+                command.cwd = Some(cwd.to_path_buf());
+                command.env = Place::env();
+                command.env.extend(
+                    launch
+                        .env
+                        .iter()
+                        .map(|(name, value)| (name.into(), value.into())),
+                );
+                let opened = Process::spawn_std(&control.build_command(&command));
+                Self::open(cwd, name, opened, cx)
+            }
+        }
     }
 
+    /// A terminal whose machine could not be reached, saying so.
+    fn unreached(cwd: &Path, error: anyhow::Error, cx: &mut Context<Self>) -> Self {
+        let line = format!("[{error:#}]\r\n");
+        let mut this = Self::open(cwd, None, Err(error), cx);
+        this.directory = cwd.to_path_buf();
+        this.emulator.feed(line.as_bytes());
+        this
+    }
+
+    /// `opened`, at `cwd`, run over the ssh connection of the machine
+    /// `over` names where it is set.
     fn open(
         cwd: &Path,
+        over: Option<String>,
         opened: anyhow::Result<(Process, mpsc::Receiver<Vec<u8>>)>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let directory = match over {
+            Some(_) => cwd.to_path_buf(),
+            None => cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf()),
+        };
         let mut this = Self {
-            directory: cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf()),
+            directory,
             emulator: Emulator::new(80, 24),
             state: State::Running,
             title: None,
+            over,
             shell: None,
             hold: None,
             _pump: None,
@@ -103,9 +224,23 @@ impl Buffer {
                         Err(error) => State::Failed(error.to_string()),
                     };
                     let _ = this.update(cx, |this, cx| {
-                        this.state = state;
                         this.shell = None;
                         this.emulator.release_hold();
+                        this.state = state;
+                        #[cfg(unix)]
+                        if let (
+                            Some(name),
+                            State::Exited {
+                                code: SSH_FAILED, ..
+                            },
+                        ) = (&this.over, &this.state)
+                        {
+                            let line = format!("\r\n[Connection to {name} closed]\r\n");
+                            this.emulator.feed(line.as_bytes());
+                            this.state = State::Lost;
+                            cx.notify();
+                            return;
+                        }
                         cx.emit(Exited);
                         cx.notify();
                     });
@@ -155,6 +290,7 @@ impl Buffer {
             .or_else(|| {
                 self.shell
                     .as_ref()
+                    .filter(|_| self.over.is_none())
                     .and_then(|shell| shell.pid)
                     .and_then(process::directory)
             })

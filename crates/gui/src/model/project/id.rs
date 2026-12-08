@@ -20,6 +20,17 @@ pub enum Machine {
     Saved(HostId),
 }
 
+impl Machine {
+    /// `path` resolved on this machine's filesystem where it is on this
+    /// machine, and as given on a saved one.
+    pub fn settle(self, path: &Path) -> PathBuf {
+        match self {
+            Self::Local => path.canonicalize().unwrap_or_else(|_| path.to_path_buf()),
+            Self::Saved(_) => path.to_path_buf(),
+        }
+    }
+}
+
 /// A project, whether it is open or not. Two paths that resolve to one
 /// directory on this machine are one id; one path on two machines is two.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -52,10 +63,7 @@ impl ProjectIds {
         if let Some(id) = self.ids.get(&given) {
             return *id;
         }
-        let settled = match machine {
-            Machine::Local => path.canonicalize().unwrap_or_else(|_| path.to_path_buf()),
-            Machine::Saved(_) => path.to_path_buf(),
-        };
+        let settled = machine.settle(path);
         let id = match self.ids.get(&(machine, settled.clone())) {
             Some(id) => *id,
             None => {

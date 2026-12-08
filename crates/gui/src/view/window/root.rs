@@ -1755,4 +1755,4 @@ impl Render for Cydonia {
 
 #[cfg(test)]
 #[path = "../../../tests/unit/remote_window.rs"]
-mod remote_window_tests;
+pub(crate) mod remote_window_tests;

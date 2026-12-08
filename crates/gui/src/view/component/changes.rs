@@ -31,6 +31,8 @@ pub struct OpenFile(pub PathBuf);
 impl gpui::EventEmitter<OpenFile> for Changes {}
 
 pub struct Changes {
+    /// The machine `cwd` is on, whose `files` service reads its changes.
+    machine: Machine,
     pub cwd: PathBuf,
     repository: Option<Repository>,
     selected: Option<Change>,
@@ -51,8 +53,9 @@ pub struct Changes {
 }
 
 impl Changes {
-    pub fn new(cwd: PathBuf, cx: &mut Context<Self>) -> Self {
+    pub fn new(machine: Machine, cwd: PathBuf, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
+            machine,
             cwd,
             repository: None,
             selected: None,
@@ -80,7 +83,8 @@ impl Changes {
         let selected = self.selected.clone();
         let previous = self.preview.clone();
         self.loading = true;
-        let status = Host::ask(cx, Machine::Local, move |ticket| files::Request::status {
+        let machine = self.machine;
+        let status = Host::ask(cx, machine, move |ticket| files::Request::status {
             cwd,
             ticket,
         });
@@ -108,7 +112,7 @@ impl Changes {
                             let (root, change) = (repo.root.clone(), file.clone());
                             let sources = Preview::highlights(&file.path);
                             let diff = cx.update(|cx| {
-                                Host::ask(cx, Machine::Local, move |ticket| files::Request::diff {
+                                Host::ask(cx, machine, move |ticket| files::Request::diff {
                                     root,
                                     change,
                                     sources,

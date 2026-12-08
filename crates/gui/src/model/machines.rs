@@ -3,13 +3,16 @@
 //! holding the window as one of its controllers, served the window services
 //! in [`SERVES`], and followed by [`Host`].
 
-use crate::model::host::{Asks, Host};
+use crate::model::{
+    host::{Asks, Host},
+    terminal::Place,
+};
 use anyhow::Context as _;
 use bezel::gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task};
 use cupola::{
     Client,
     client::{
-        controller::{Controller, Delegated, Reach},
+        controller::{Controller, Delegated, Reach, Route},
         host::HostId,
         session::{Heartbeat, Status},
     },
@@ -22,7 +25,7 @@ use futures::{
     StreamExt as _,
     channel::mpsc::{self, UnboundedSender},
 };
-use protocol::{artboards, browser, editors, focus, window::Served};
+use protocol::{artboards, browser, editors, focus, terminals, window::Served};
 use std::{
     collections::{HashMap, VecDeque},
     sync::Arc,
@@ -32,11 +35,12 @@ use std::{
 const FILE: &str = "machines.toml";
 /// The window services the window serves each machine: those
 /// [`Machines::serve`] registers on its client.
-pub(crate) const SERVES: [Served; 4] = [
+pub(crate) const SERVES: [Served; 5] = [
     Served::Browser,
     Served::Focus,
     Served::Editors,
     Served::Artboards,
+    Served::Terminals,
 ];
 
 /// Every saved machine, and the side of each connected one the window holds.
@@ -150,6 +154,16 @@ impl Machines {
         asks.register::<focus::Service>(id, client);
         asks.register::<editors::Service>(id, client);
         asks.register::<artboards::Service>(id, client);
+        asks.register::<terminals::Service>(id, client);
+    }
+
+    /// Where a terminal on machine `id` runs, while it has a session: over
+    /// its ssh master, or here for one reached on this machine.
+    pub(crate) fn place(&self, id: HostId) -> Option<Place> {
+        self.controller.with_transport(id, |route| match route {
+            Route::Ssh(remote) => Place::Ssh(remote.control().clone()),
+            Route::Local(_) => Place::Here,
+        })
     }
 
     /// Every saved machine, in the order they were added.

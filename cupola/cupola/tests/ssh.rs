@@ -107,8 +107,9 @@ fn build_command_without_a_directory_runs_at_home() {
 }
 
 #[test]
-fn the_login_shell_starts_at_a_directory() {
-    let (_, args) = line(&control().login_shell(Path::new("work/it's")));
+fn the_login_shell_starts_at_a_directory_with_its_environment() {
+    let env = [("TERM_PROGRAM".into(), "cydonia".into())];
+    let (_, args) = line(&control().login_shell(Path::new("work/it's"), &env));
     let mut expected = shared();
     expected.extend(
         [
@@ -116,7 +117,7 @@ fn the_login_shell_starts_at_a_directory() {
             "LogLevel=ERROR",
             "-t",
             "me@box",
-            r#"cd && cd 'work/it'\''s' && exec "$SHELL" -l"#,
+            r#"cd && cd 'work/it'\''s' && exec env TERM_PROGRAM=cydonia "$SHELL" -l"#,
         ]
         .map(String::from),
     );

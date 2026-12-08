@@ -216,15 +216,15 @@ impl Cydonia {
 
     pub(crate) fn show_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.terminal.is_none() {
-            let Some((_, cwd)) = self.shell_cwd(cx) else {
+            let Some((machine, cwd)) = self.shell_cwd(cx) else {
                 return;
             };
             let this = cx.weak_entity();
             let panel = cx.new(|cx| {
                 super::component::terminal::TerminalPanel::new(
                     self.workspace.downgrade(),
-                    &cwd,
-                    move |cx| Some(this.upgrade()?.read(cx).shell_cwd(cx)?.1),
+                    (machine, &cwd),
+                    move |cx| this.upgrade()?.read(cx).shell_cwd(cx),
                     window,
                     cx,
                 )

@@ -224,9 +224,9 @@ impl Panel {
     /// Point the panel at `cwd`: where a terminal opened from now on starts.
     /// Tabs already open keep the directory they were opened in.
     fn retarget(&mut self, (machine, cwd): (Machine, PathBuf), cx: &mut Context<Self>) {
-        self.machine = machine;
-        if self.cwd != cwd {
-            self.project_root = cwd.canonicalize().unwrap_or(cwd.clone());
+        if self.machine != machine || self.cwd != cwd {
+            self.machine = machine;
+            self.project_root = machine.settle(&cwd);
             self.cwd = cwd;
             if self.directory.is_some() {
                 self.watch_root(cx);
@@ -237,15 +237,14 @@ impl Panel {
     /// Read again what the panel shows whenever something under
     /// `project_root` changes.
     fn watch_root(&mut self, cx: &mut Context<Self>) {
-        if self
-            .directory
-            .as_ref()
-            .is_some_and(|(directory, _)| directory.read(cx).root == self.project_root)
-        {
+        if self.directory.as_ref().is_some_and(|(directory, _)| {
+            let directory = directory.read(cx);
+            directory.machine == self.machine && directory.root == self.project_root
+        }) {
             return;
         }
         let directory = Directory::open(
-            Machine::Local,
+            self.machine,
             self.project_root.clone(),
             self.workspace.clone(),
             cx,
@@ -354,7 +353,7 @@ impl Panel {
             return;
         }
         self.watch_root(cx);
-        let review = cx.new(|cx| Changes::new(self.cwd.clone(), cx));
+        let review = cx.new(|cx| Changes::new(self.machine, self.cwd.clone(), cx));
         let open = cx.subscribe(&review, |this, _, event: &super::changes::OpenFile, cx| {
             this.open_file(event.0.clone(), cx);
         });
@@ -363,7 +362,7 @@ impl Panel {
     }
 
     fn terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let terminal = cx.new(|cx| Terminal::new(&self.cwd, cx));
+        let terminal = cx.new(|cx| Terminal::new(self.machine, &self.cwd, cx));
         let id = self.next_id;
         let exit = cx.subscribe_in(&terminal, window, move |this, _, _: &Exited, window, cx| {
             let focused = this.contents.get(&id).is_some_and(|tab| {
@@ -397,7 +396,7 @@ impl Panel {
         }
         self.watch_root(cx);
         if self.files.is_none() {
-            let files = cx.new(|cx| Files::new(self.project_root.clone(), cx));
+            let files = cx.new(|cx| Files::new(self.machine, self.project_root.clone(), cx));
             self.files_subscription = Some(cx.subscribe(
                 &files,
                 |this, _, event: &super::files::Open, cx| {
@@ -1380,7 +1379,7 @@ impl Cydonia {
             let mut panel = Panel::new(cwd.clone(), window, cx);
             panel.machine = machine;
             panel.restore_pending = restore;
-            panel.project_root = cwd.canonicalize().unwrap_or(cwd.clone());
+            panel.project_root = machine.settle(&cwd);
             panel.workspace = self.workspace.downgrade();
             panel.offers = offers;
             panel

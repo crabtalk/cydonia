@@ -727,30 +727,33 @@ impl Host {
     }
 
     /// Follow machine `id` through `remote`, in place of how it was followed
-    /// before: every call on it not yet answered is sent again, and once the
-    /// machine answered or failed each, its snapshot is taken, then every
-    /// event it pushes is kept for the workspace as this machine's are, and
-    /// every answer to a call on it handed on after the events before it.
+    /// before: once its snapshot is taken, every call on it not yet answered
+    /// is sent again, then every event it pushes, the answers to those calls
+    /// made with a ticket among them, is kept for the workspace as this
+    /// machine's are, and every answer to a call on it handed on after the
+    /// events before it.
     pub fn reach(cx: &mut App, id: HostId, remote: Arc<Remote>) {
         let (answers, delivered) = mpsc::unbounded::<Delivery>();
-        let unanswered: Vec<Resend> = cx
-            .global::<Self>()
-            .reached
-            .get(&id)
-            .map(|reached| reached.unanswered.values().cloned().collect())
-            .unwrap_or_default();
-        let resent: Vec<Task<()>> = unanswered
-            .iter()
-            .map(|resend| resend(&remote, &answers, cx))
-            .collect();
         let following = remote.clone();
+        let resending = (remote.clone(), answers.clone());
         let follow = cx.spawn(async move |cx| {
-            futures::future::join_all(resent).await;
             let mut followed = following.follow();
             let Some(first) = followed.next().await else {
                 return;
             };
-            cx.update(|cx| Self::receive(cx, id, vec![first]));
+            cx.update(|cx| {
+                Self::receive(cx, id, vec![first]);
+                let unanswered: Vec<Resend> = cx
+                    .global::<Self>()
+                    .reached
+                    .get(&id)
+                    .map(|reached| reached.unanswered.values().cloned().collect())
+                    .unwrap_or_default();
+                let (remote, answers) = &resending;
+                for resend in unanswered {
+                    resend(remote, answers, cx).detach();
+                }
+            });
             let mut pumped = stream::select(
                 followed.map(Pumped::Followed),
                 delivered.map(Pumped::Answered),

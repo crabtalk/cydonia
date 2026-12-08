@@ -150,19 +150,24 @@ impl Workspace {
         }
         let held = HeldSession::show(session, cx)?;
         self.projects[ix].sessions.push(held);
+        if let Some(launch) = self.parked_terminals.remove(&session) {
+            self.run_terminal(session, launch, cx);
+        }
         cx.notify();
         Some(())
     }
 
-    /// Run terminal session `id` as `launch` says, in this window. Its row
-    /// goes when its process exits.
+    /// Run terminal session `session` as `launch` says, in this window, on
+    /// its machine: once the window holds it, where it holds it not yet. Its
+    /// row goes when its process exits.
     pub(super) fn run_terminal(
         &mut self,
-        id: u64,
+        session: SessionId,
         launch: Option<Interactive>,
         cx: &mut Context<Self>,
     ) {
-        let Some(chat) = self.session_entity(SessionId::local(id)).cloned() else {
+        let Some(chat) = self.session_entity(session).cloned() else {
+            self.parked_terminals.insert(session, launch);
             return;
         };
         chat.update(cx, |chat, cx| chat.start_terminal(launch.as_ref(), cx));
@@ -173,9 +178,9 @@ impl Workspace {
             .is_some_and(|buffer| buffer.read(cx).state.failed());
         Host::call(
             cx,
-            Machine::Local,
+            session.machine,
             sessions::Request::terminal {
-                session: id,
+                session: session.id,
                 failed,
             },
         )
@@ -185,7 +190,6 @@ impl Workspace {
                 let workspace = cx.weak_entity();
                 cx.defer(move |cx| {
                     let _ = workspace.update(cx, |workspace, cx| {
-                        let session = SessionId::local(id);
                         if let Some(member) = workspace.member_of_session(session, cx) {
                             workspace.drop_from_spaces(&member, cx);
                         }
@@ -196,8 +200,11 @@ impl Workspace {
             .detach();
             cx.subscribe(&buffer, move |_, buffer, _: &Titled, cx| {
                 if let Some(title) = buffer.read(cx).emulator.title().map(str::to_owned) {
-                    let title = sessions::Request::terminal_title { session: id, title };
-                    Host::call(cx, Machine::Local, title).detach();
+                    let title = sessions::Request::terminal_title {
+                        session: session.id,
+                        title,
+                    };
+                    Host::call(cx, session.machine, title).detach();
                 }
             })
             .detach();

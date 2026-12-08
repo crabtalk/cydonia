@@ -272,20 +272,18 @@ impl Control {
     pub fn build_command(&self, command: &exec::Command) -> Command {
         let mut script = Self::at(command.cwd.as_deref());
         script.raw("&& exec env");
-        for (key, value) in &command.env {
-            let mut pair = key.clone();
-            pair.push("=");
-            pair.push(value);
-            script.word(pair);
-        }
+        Self::env(&mut script, &command.env);
         script.word(&command.program).words(&command.args);
         self.ssh(Tty::Yes, &script)
     }
 
-    /// The remote user's login shell with a terminal, at `dir`.
-    pub fn login_shell(&self, dir: &Path) -> Command {
+    /// The remote user's login shell with a terminal, at `dir`, with `env`
+    /// set over its environment.
+    pub fn login_shell(&self, dir: &Path, env: &[(OsString, OsString)]) -> Command {
         let mut script = Self::at(Some(dir));
-        script.raw("&& exec \"$SHELL\" -l");
+        script.raw("&& exec env");
+        Self::env(&mut script, env);
+        script.raw("\"$SHELL\" -l");
         self.ssh(Tty::Yes, &script)
     }
 
@@ -355,6 +353,16 @@ impl Control {
         let mut option = OsString::from("ControlPath=");
         option.push(&self.socket);
         option
+    }
+
+    /// `env` as `env`'s `KEY=VALUE` words.
+    fn env(script: &mut Script, env: &[(OsString, OsString)]) {
+        for (key, value) in env {
+            let mut pair = key.clone();
+            pair.push("=");
+            pair.push(value);
+            script.word(pair);
+        }
     }
 
     /// A script that changes to the remote home, then to `dir`.
