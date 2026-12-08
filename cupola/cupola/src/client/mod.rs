@@ -78,6 +78,7 @@ impl Client {
     }
 
     /// [`Endpoint::close`].
+    #[cfg(unix)]
     pub(crate) fn close(&self) {
         self.endpoint.close();
     }

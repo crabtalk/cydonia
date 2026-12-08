@@ -209,6 +209,7 @@ impl Endpoint {
     /// Ends the side for good: every request waiting and every one made
     /// after fails with [`Error::Closed`], unsent, every [`Events`] ends,
     /// and no request is answered.
+    #[cfg(unix)]
     pub(crate) fn close(&self) {
         let mut subscribers = self.subscribers.lock().unwrap();
         let waiting = {
