@@ -18,13 +18,14 @@ fn a_program_on_the_path_runs_its_own_cli_and_an_adapter_never_stands_in() {
     assert_eq!(opencode.command, "/opt/bin/opencode");
     assert_eq!(opencode.args, ["acp"]);
     assert_eq!(opencode.id.as_deref(), Some("opencode"));
+    let antigravity = found
+        .iter()
+        .find(|agent| agent.program() == Some(Program::Antigravity))
+        .unwrap();
+    assert_eq!(antigravity.command, "/opt/bin/agy");
+    assert_eq!(antigravity.args, ["acp"]);
     // Their CLIs do not speak ACP: a separate adapter does.
-    for adapter in [
-        Program::Claude,
-        Program::Codex,
-        Program::Pi,
-        Program::Antigravity,
-    ] {
+    for adapter in [Program::Claude, Program::Codex, Program::Pi] {
         assert!(found.iter().all(|agent| agent.program() != Some(adapter)));
     }
 }

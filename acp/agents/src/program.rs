@@ -62,7 +62,8 @@ impl Program {
             Self::OpenCode => Some(("opencode", &["acp"])),
             Self::Cursor => Some(("cursor-agent", &["acp"])),
             Self::Gemini => Some(("gemini", &["--acp"])),
-            Self::Claude | Self::Codex | Self::Pi | Self::Antigravity => None,
+            Self::Antigravity => Some(("agy", &["acp"])),
+            Self::Claude | Self::Codex | Self::Pi => None,
         }
     }
 
