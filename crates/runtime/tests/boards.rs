@@ -395,3 +395,66 @@ fn a_draft_over_another_writers_rewrite_is_refused_and_left_unsaved() {
         "theirs"
     );
 }
+
+#[test]
+fn an_archived_board_is_listed_with_its_cards() {
+    let scratch = Scratch::new("boards");
+    let store = scratch.store();
+    let mut board = store.create_board("Archive", "ARC", View::Lanes).unwrap();
+    let column = board.add_column("Todo").id.clone();
+    board.add_card(&column, "Preserve this card".into());
+    board.archived = true;
+    store.save_board(&mut board).unwrap();
+
+    let mut runtime = Runtime::load();
+    runtime.open_project(scratch.path().to_path_buf());
+    let listed = runtime.take().boards;
+    let [Event::Listed(shelf)] = listed.as_slice() else {
+        panic!("{listed:?}");
+    };
+    let held = &shelf.boards[0].board;
+    assert!(held.archived);
+    assert_eq!(held.columns[0].cards.len(), 1);
+}
+
+#[test]
+fn a_draft_over_another_writers_busy_tag_keeps_the_tag_and_its_session() {
+    let scratch = Scratch::new("boards");
+    let mut runtime = Runtime::load();
+    runtime.open_project(scratch.path().to_path_buf());
+    let (made, lane) = board(&mut runtime, &scratch, "BUSY");
+    let card = runtime
+        .boards()
+        .add_card(
+            scratch.path().to_path_buf(),
+            made.id.clone(),
+            lane,
+            "first".into(),
+            false,
+            None,
+        )
+        .unwrap();
+    runtime.settle_writes();
+
+    let other = scratch.store();
+    let mut theirs = other.board(&made.id).unwrap();
+    theirs.set_card_busy(&card, true);
+    theirs.card_mut(&card).unwrap().session = Some("agent-session".into());
+    other.save_board(&mut theirs).unwrap();
+
+    let sent = runtime.boards().rewrite_page(
+        scratch.path().to_path_buf(),
+        made.id.clone(),
+        Page::Card(card.clone()),
+        "first".into(),
+        "mine".into(),
+    );
+    assert_eq!(sent, Ok(()));
+    runtime.settle_writes();
+
+    let saved = other.board(&made.id).unwrap();
+    let saved = saved.card(&card).unwrap();
+    assert_eq!(saved.text.trim_end(), "mine");
+    assert!(saved.busy);
+    assert_eq!(saved.session.as_deref(), Some("agent-session"));
+}

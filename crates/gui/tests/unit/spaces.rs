@@ -871,53 +871,6 @@ fn a_pane_answers_for_its_own_board(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// Another writer saving a board between this window's read and its write —
-/// a terminal cydonia on the same project — keeps its change, and this
-/// window's edit lands on top of it.
-#[gpui::test]
-fn a_stale_board_write_lands_on_the_other_writers_board(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::config_home("stale-board");
-    cx.update(|cx| bezel::theme::Theme::install(bezel::theme::Appearance::Light, cx));
-    let workspace = cx.new(|cx| Workspace::new(Settings::default(), state::State::default(), cx));
-
-    workspace.update(cx, |workspace, cx| {
-        let path = scratch.project("one");
-        workspace.open_project(path.clone(), cx);
-        workspace.new_board(0, "Plans".into(), "PLAN", cx).ok();
-        let id = workspace.active_board(cx).expect("a board").id.clone();
-        let column = workspace.new_column(&id, cx).expect("the board");
-        cx.global::<Host>().runtime.settle_writes();
-
-        // The other writer, straight through the backend, unseen by the window.
-        let other = artifact::project::fs::Project::new(&path);
-        let mut theirs = other.board(&id).expect("on disk");
-        theirs.add_card(&column, "theirs".into());
-        other.save_board(&mut theirs).expect("their save");
-
-        workspace
-            .add_card(&id, &column, "mine".into(), false, cx)
-            .expect("the board");
-        cx.global::<Host>().runtime.settle_writes();
-        workspace.run_projects(cx, |_| ());
-
-        let texts = |board: &Board| -> Vec<String> {
-            board
-                .column(&column)
-                .expect("the lane")
-                .cards
-                .iter()
-                .map(|card| card.text.clone())
-                .collect()
-        };
-        let saved = other.board(&id).expect("on disk");
-        assert_eq!(texts(&saved), ["theirs", "mine"]);
-        assert_eq!(
-            texts(workspace.active_board(cx).expect("held")),
-            ["theirs", "mine"]
-        );
-    });
-}
-
 /// A space is reached through its tab alone, so one `state.toml` holds no
 /// tab for gets one at launch.
 #[gpui::test]

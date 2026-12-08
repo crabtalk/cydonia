@@ -1,7 +1,9 @@
 use artifact::{
+    entry,
     kind::Kind,
     project::{Project as _, fs},
     session::record::Record,
+    table::{ColType, Column, Home},
     testing::Scratch,
 };
 use cydonia_runtime::Runtime;
@@ -12,7 +14,9 @@ use protocol::{
     project::{Event, Project, Relabel},
     projects::Handler as _,
     sessions::Handler as _,
+    tables::Handler as _,
 };
+use serde_json::json;
 use std::path::Path;
 
 /// A session filed in `cwd` carrying `labels`, held by `runtime`.
@@ -213,4 +217,55 @@ fn opening_a_project_holds_its_filed_sessions_and_deleting_one_removes_its_recor
     assert!(runtime.session(archived).is_none());
     assert!(store.session("archived").is_none());
     assert!(store.session("kept").is_some());
+}
+
+/// An app and the agents' catalog number articles and tables from one
+/// sequence, and the catalog reads each back by its number.
+#[test]
+fn app_and_agent_catalog_share_article_and_table_numbers() {
+    let scratch = Scratch::new("catalog");
+    let mut runtime = Runtime::load();
+    let article = runtime
+        .articles()
+        .create(scratch.path().to_path_buf(), String::new(), String::new())
+        .unwrap();
+    let home = Home::Project(scratch.path().to_path_buf());
+    let table = runtime
+        .create_table(
+            home.clone(),
+            "Notes".into(),
+            None,
+            vec![Column {
+                name: "text".into(),
+                kind: ColType::Text,
+            }],
+        )
+        .unwrap();
+    assert_ne!(article.number, table.number);
+    let row = json!({ "text": "hello" });
+    runtime
+        .insert_rows(
+            home,
+            table.key.clone(),
+            vec![row.as_object().unwrap().clone()],
+        )
+        .unwrap();
+    let catalog = entry::list(scratch.path()).unwrap();
+    let found = catalog
+        .iter()
+        .find(|entry| entry.kind == Kind::Article)
+        .unwrap();
+    assert_eq!(Some(found.number), article.number);
+    let found = catalog
+        .iter()
+        .find(|entry| entry.kind == Kind::Table)
+        .unwrap();
+    assert_eq!(Some(found.number), table.number);
+    let content = entry::read(scratch.path(), found).unwrap();
+    assert_eq!(content["rows"][0][0], "hello");
+    runtime
+        .articles()
+        .remove(scratch.path().to_path_buf(), article.id);
+    runtime.settle_writes();
+    assert_eq!(entry::list(scratch.path()).unwrap().len(), 1);
 }

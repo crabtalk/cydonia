@@ -4,6 +4,7 @@ mod agent_proxy;
 mod article_edit;
 mod article_tools;
 mod articles;
+mod attachment;
 mod board_entries;
 mod board_moves;
 mod board_tools;

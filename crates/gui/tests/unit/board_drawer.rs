@@ -301,22 +301,9 @@ fn switching_and_closing_save_at_once(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn save_preserves_agent_metadata_and_rejects_conflicting_text(cx: &mut TestAppContext) {
+fn a_draft_over_an_agents_rewrite_is_kept_until_discarded(cx: &mut TestAppContext) {
     let (scratch, root, member, cards, mut cx) = open("conflict", cx);
-    type_card(&root, "My draft", &mut cx);
-    let store = fs::Project::new(scratch.path());
-    let mut board = store.board(&member.id).unwrap();
-    board.set_card_busy(&cards[0], true);
-    board.card_mut(&cards[0]).unwrap().session = Some("agent-session".into());
-    store.save_board(&mut board).unwrap();
     type_card(&root, "Mine", &mut cx);
-    let saved = store.board(&member.id).unwrap();
-    assert_eq!(saved.card(&cards[0]).unwrap().text.trim_end(), "Mine");
-    assert!(saved.card(&cards[0]).unwrap().busy);
-    assert_eq!(
-        saved.card(&cards[0]).unwrap().session.as_deref(),
-        Some("agent-session")
-    );
 
     // The agent's rewrite reaches the runtime while the draft is open.
     cx.update(|_, cx| {

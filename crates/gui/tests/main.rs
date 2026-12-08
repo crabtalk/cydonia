@@ -2,7 +2,6 @@ mod apps;
 mod cameras;
 mod canvas;
 mod detail;
-mod entry_numbers;
 mod git;
 mod install;
 mod installing;

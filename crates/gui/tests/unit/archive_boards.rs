@@ -3,27 +3,6 @@ use artifact::{
     project::{Project as _, fs},
     testing::Scratch,
 };
-#[gpui::test]
-fn archived_boards_keep_their_cards(cx: &mut gpui::TestAppContext) {
-    use crate::model::{settings::Settings, state};
-    cx.update(|cx| bezel::theme::Theme::install(bezel::theme::Appearance::Light, cx));
-    let scratch = Scratch::new("archive-board");
-    let path = scratch.path().to_path_buf();
-    let store = fs::Project::new(&path);
-    let mut board = store
-        .create_board("Archive", "ARC", artifact::board::View::Lanes)
-        .unwrap();
-    let column = board.add_column("Todo").id.clone();
-    board.add_card(&column, "Preserve this card".into());
-    board.archived = true;
-    store.save_board(&mut board).unwrap();
-    let workspace = cx.new(|cx| Workspace::new(Settings::default(), state::State::default(), cx));
-    workspace.update(cx, |workspace, cx| {
-        workspace.open_project(path.clone(), cx);
-        let project = &workspace.projects[0];
-        assert_eq!(project.boards[0].board.read(cx).columns[0].cards.len(), 1);
-    });
-}
 
 #[gpui::test]
 fn archived_article_releases_its_editor_and_reopens_from_disk(cx: &mut gpui::TestAppContext) {
