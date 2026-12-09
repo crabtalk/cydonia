@@ -15,6 +15,7 @@ use artifact::{
     error::Error,
     kind::Kind,
     reference::{self, Span, Target, Within},
+    session::number::Number,
 };
 use bezel::gpui::{App, Entity, Global, WeakEntity};
 use runtime::identity::Identity;
@@ -29,7 +30,7 @@ pub struct Resolved {
     pub project: ProjectId,
     pub showing: Showing,
     pub kind: Kind,
-    pub number: u64,
+    pub number: Number,
     pub part: Option<Part>,
     /// The entry's own title, empty where it has none.
     pub title: String,
@@ -83,7 +84,7 @@ impl Workspace {
         let project = self.project(project)?;
         let number = project.facts(showing, cx)?.number?;
         let name = reference::project_name(&project.path)?;
-        Some(reference::Reference::entry(Some(&name), number, None).link())
+        Some(number.reference(Some(&name), None).link())
     }
 
     /// Make this workspace the one [`resolve_in`] reads.
@@ -145,15 +146,21 @@ impl Workspace {
             .to_string());
         };
         let (number, within) = match reference.target {
-            Target::Entry { number, within } => (number, within),
+            Target::Entry { number, within } => (Number::project(number), within),
             Target::Card { key, handle } => {
                 return Ok((card(project, key, handle, text, cx)?, None));
             }
-            Target::Agent { .. } => return Err(format!("{text} names an agent, not an entry")),
+            Target::Agent {
+                handle,
+                session: Some((number, turns)),
+            } => (Number::agent(handle, number), turns.map(Within::Span)),
+            Target::Agent { session: None, .. } => {
+                return Err(format!("{text} names an agent, not an entry"));
+            }
         };
         let Some(Facts { showing, title, .. }) = project
             .entries(cx)
-            .find(|entry| entry.number == Some(number))
+            .find(|entry| entry.number.as_ref() == Some(&number))
         else {
             return Err(Error::NotFound {
                 what: "entry",
@@ -178,7 +185,11 @@ impl Workspace {
     /// project it names, or the active one. Nothing for text naming no agent.
     pub fn agent_named(&self, text: &str) -> Option<&Identity> {
         let reference = reference::parse(text)?;
-        let Target::Agent { handle } = reference.target else {
+        let Target::Agent {
+            handle,
+            session: None,
+        } = reference.target
+        else {
             return None;
         };
         let project = self.named_project(reference.project, None)?;
@@ -268,7 +279,7 @@ fn card(
         project: project.id,
         showing: Showing::Board(board.id.clone()),
         kind: Kind::Board,
-        number,
+        number: Number::project(number),
         part: Some(Part::Card(Card {
             id: found.id.clone(),
             handle: board

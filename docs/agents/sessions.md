@@ -88,7 +88,7 @@ by scrolling. Press their marks to read them.
 
 ## Linking turns
 
-Each of these copies a link to turns of the session, such as `cydonia://cydonia#43:5-7`, to paste into an article — see [References](../working/references.md#as-a-link). A session that has not been saved yet is saved first, so the link has a number to name.
+Each of these copies a link to turns of the session, such as `cydonia://cydonia@claude#3:5-7`, to paste into an article — see [References](../working/references.md#as-a-link). A session that has not been saved yet is saved first, so the link has a number to name.
 
 - Hover one of your messages and press its link button for the turn it opens.
 - Shift-press a mark on the rail to select from the turn you are reading to that one; the menu over it copies the range.
@@ -135,9 +135,10 @@ Agents are kept in `~/.config/cydonia/agents/`, one folder per agent.
 
 ## What it leaves behind
 
-An agent's edits land in the window you were writing in. Saved sessions are
-entries, numbered in the same sequence as articles and boards — see
-[Projects and entries](./../working/projects.md).
+An agent's edits land in the window you were writing in. Each agent numbers
+its own saved sessions in the project, `@claude#3` — see
+[References](./../working/references.md#agents-and-sessions). Sessions saved
+before agents numbered their own keep their entry number, such as `#43`.
 
 Through [MCP](./mcp.md), an agent in a session reads and writes the project's
 articles and boards directly. That is how a turn ends as an artifact on disk

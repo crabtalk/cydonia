@@ -1,7 +1,7 @@
 use artifact::{
     kind::Kind,
     project::{Project as _, fs},
-    session::{chat::ChatItem, record::Record},
+    session::{chat::ChatItem, number::Number, record::Record},
     testing::Scratch,
 };
 use cydonia_runtime::{
@@ -260,5 +260,65 @@ fn a_send_to_an_agent_with_no_session_starts_one() {
         runtime.session(session).unwrap().identity.as_deref(),
         Some(identity.as_str())
     );
+    let _ = std::fs::remove_dir_all(project.parent().unwrap());
+}
+
+/// What `session_send` answered starting a session on `agent` in `project`:
+/// the session's reference.
+fn started_on(runtime: &mut Runtime, project: &Path, agent: &str) -> String {
+    let started = session_send(runtime, project, json!({ "agent": agent, "message": "hi" }));
+    let Ok(started) = started else {
+        panic!("the start was refused: {}", refused(started));
+    };
+    started.data.unwrap()["reference"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// An agent's sessions are numbered by its handle in the project: an agent
+/// made again with a deleted one's handle goes on from its sessions there,
+/// and starts from 1 in another project. A session is read by that name.
+#[test]
+fn an_agents_sessions_are_numbered_by_its_handle_in_the_project() {
+    let (_scratch, mut runtime, project, identity, record) = identity_on("agent-numbers", true);
+    let held = runtime.by_record(&record.unwrap()).unwrap();
+    assert_eq!(
+        runtime.session(held).unwrap().number,
+        Some(Number::agent("alice", 1))
+    );
+    let read = Server::new().mount(&tools::session::TOOLS).call(
+        "session_read",
+        json!({ "session": "@alice#1" }),
+        Some(&project),
+    );
+    assert!(read.is_ok(), "read by its agent's name");
+
+    Shelf::remove("alice");
+    let again = Shelf::create(Identity::new(
+        "Alice",
+        project.clone(),
+        "test",
+        Choices::default(),
+    ))
+    .unwrap();
+    assert_ne!(again.id, identity);
+    runtime.reload_agents();
+    assert_eq!(started_on(&mut runtime, &project, &again.id), "@alice#2");
+
+    let other = project.parent().unwrap().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let other = other.canonicalize().unwrap();
+    runtime.open_project(other.clone());
+    Shelf::remove("alice");
+    let elsewhere = Shelf::create(Identity::new(
+        "Alice",
+        other.clone(),
+        "test",
+        Choices::default(),
+    ))
+    .unwrap();
+    runtime.reload_agents();
+    assert_eq!(started_on(&mut runtime, &other, &elsewhere.id), "@alice#1");
     let _ = std::fs::remove_dir_all(project.parent().unwrap());
 }

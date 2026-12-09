@@ -10,14 +10,14 @@
 use crate::{
     Runtime,
     agent::acp,
-    identity::{Shelf, Store as _},
+    identity::{Identity, Shelf, Store as _},
     preferences,
 };
 use artifact::{
     kind::Kind,
     label,
     project::{Project as _, fs::Project},
-    session::{chat::ChatItem, mode::Mode, record::Record, summary::Summary},
+    session::{chat::ChatItem, mode::Mode, number::Number, record::Record, summary::Summary},
 };
 use cydonia_acp::proto::{
     RequestPermissionRequest, RequestPermissionResponse, SessionConfigOptionValue, SessionUpdate,
@@ -173,7 +173,15 @@ impl Runtime {
             true => Shelf::all(),
             false => Vec::new(),
         };
-        for summary in filed {
+        for mut summary in filed {
+            if summary.number.is_none() {
+                summary.number = numbered(
+                    &store,
+                    &summary.id,
+                    summary.identity.as_deref(),
+                    &identities,
+                );
+            }
             let entry = Agent::named(&self.listed, summary.agent_id.as_deref(), &summary.agent)
                 .cloned()
                 .unwrap_or_else(|| Agent {
@@ -192,7 +200,10 @@ impl Runtime {
                 .then(|| store.session(&summary.id))
                 .flatten()
             {
-                Some(record) => Ok(record),
+                Some(mut record) => {
+                    record.number = record.number.or_else(|| summary.number.clone());
+                    Ok(record)
+                }
                 None => Err(summary),
             };
             let session = self.restore(project.clone(), entry, stored, identity);
@@ -470,7 +481,7 @@ impl Runtime {
                 .number(Kind::Article, article)
                 .ok()
         });
-        live.prompt(&content, held.state.number, article);
+        live.prompt(&content, held.state.number.clone(), article);
         let flight = Flight {
             at: SystemTime::now(),
             used: held.state.usage.map_or(0, |usage| usage.used),
@@ -830,9 +841,16 @@ impl Handler for Runtime {
         let held = self.sessions.get(&session)?;
         if held.state.number.is_none()
             && let Some(number) = held.state.record.as_deref().and_then(|record| {
-                self.store(&held.state.cwd)
-                    .number(Kind::Session, record)
-                    .ok()
+                let identities = match held.state.identity.is_some() {
+                    true => Shelf::all(),
+                    false => Vec::new(),
+                };
+                numbered(
+                    &self.store(&held.state.cwd),
+                    record,
+                    held.state.identity.as_deref(),
+                    &identities,
+                )
             })
         {
             self.emit(session, Event::Numbered(number));
@@ -1178,5 +1196,22 @@ impl Handler for Runtime {
             .values()
             .map(|held| held.state.clone())
             .collect()
+    }
+}
+
+/// What session `record` of `store` is called by, issuing a number where it
+/// holds none: among its agent identity's sessions, by the handle `identities`
+/// give the identity's id, and among the project's entries where it has no
+/// identity, or one no longer held.
+fn numbered(
+    store: &Project,
+    record: &str,
+    identity: Option<&str>,
+    identities: &[Identity],
+) -> Option<Number> {
+    let handle = identity.and_then(|id| identities.iter().find(|held| held.id == id));
+    match handle {
+        Some(held) => store.number_agent_session(&held.handle, record).ok(),
+        None => store.session_number(record, false).ok().flatten(),
     }
 }

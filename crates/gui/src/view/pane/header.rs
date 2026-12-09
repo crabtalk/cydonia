@@ -12,6 +12,7 @@ use crate::{
         },
     },
 };
+use artifact::session::number::Number;
 use bezel::{
     gpui::{AnyElement, App, Context, Window, prelude::*, px},
     theme::Theme,
@@ -26,7 +27,7 @@ use bezel::{
 pub(crate) struct Toolbar {
     /// What the tab is showing, by the name the sidebar would list it under.
     pub title: String,
-    pub number: Option<u64>,
+    pub number: Option<Number>,
     /// The entry that name belongs to. Nothing for an app, which has nothing
     /// to act on.
     pub entry: Option<Entry>,

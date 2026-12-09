@@ -2,6 +2,7 @@ use cydonia_artifact::{
     entry::{self, Registry},
     kind::Kind,
     project::Project as _,
+    session::number::Number,
     testing::Scratch,
 };
 
@@ -93,7 +94,10 @@ fn archived_sessions_are_discoverable_and_readable() {
     assert_eq!(session.kind, Kind::Session);
     assert_eq!(session.title, "Saved chat");
     assert!(session.archived);
-    assert_eq!(scratch.store().sessions()[0].number, Some(session.number));
+    assert_eq!(
+        scratch.store().sessions()[0].number,
+        Some(Number::project(session.number))
+    );
     assert_eq!(
         entry::read(scratch.path(), session).unwrap()["agent"],
         "codex"
@@ -121,4 +125,56 @@ fn table_previews_are_bounded_and_quote_identifiers() {
     assert_eq!(content["rows"].as_array().unwrap().len(), 200);
     assert_eq!(content["total"], 201);
     assert_eq!(content["key"], "a\"b");
+}
+
+/// A session with an agent takes the agent's next number in the project, one
+/// past the highest it ever gave, and none among the entries. A session with
+/// a project number keeps it.
+#[test]
+fn an_agent_numbers_its_own_sessions_and_never_gives_one_twice() {
+    let scratch = Scratch::new("agent-sessions");
+    let store = scratch.store();
+    let old = store.create_session().unwrap();
+    let kept = store.number(Kind::Session, &old).unwrap();
+    assert_eq!(
+        store.number_agent_session("claude", &old).unwrap(),
+        Number::project(kept)
+    );
+
+    let first = store.create_session().unwrap();
+    let second = store.create_session().unwrap();
+    let other = store.create_session().unwrap();
+    assert_eq!(
+        store.number_agent_session("claude", &first).unwrap(),
+        Number::agent("claude", 1)
+    );
+    assert_eq!(
+        store.number_agent_session("claude", &second).unwrap(),
+        Number::agent("claude", 2)
+    );
+    assert_eq!(
+        store.number_agent_session("codex", &other).unwrap(),
+        Number::agent("codex", 1)
+    );
+    assert_eq!(
+        store.session_number(&first, true).unwrap(),
+        Some(Number::agent("claude", 1))
+    );
+    assert_eq!(
+        store.resolve_session(&Number::agent("claude", 2)).unwrap(),
+        Some(second.clone())
+    );
+
+    store.retire(Kind::Session, &second).unwrap();
+    assert_eq!(
+        store.resolve_session(&Number::agent("claude", 2)).unwrap(),
+        None
+    );
+    let third = store.create_session().unwrap();
+    assert_eq!(
+        store.number_agent_session("claude", &third).unwrap(),
+        Number::agent("claude", 3)
+    );
+    let unnumbered = store.create_session().unwrap();
+    assert_eq!(store.session_number(&unnumbered, true).unwrap(), None);
 }

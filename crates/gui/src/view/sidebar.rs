@@ -32,7 +32,10 @@ use crate::{
         },
     },
 };
-use artifact::{kind::Kind, session::mode::Mode};
+use artifact::{
+    kind::Kind,
+    session::{mode::Mode, number::Number},
+};
 use bezel::{
     gpui::{
         self, AnyElement, App, Context, Div, Empty, Entity, FocusHandle, Hsla, ListAlignment,
@@ -107,7 +110,7 @@ struct Listed {
     status: Status,
     closed: bool,
     labels: Vec<String>,
-    number: Option<u64>,
+    number: Option<Number>,
     /// Read only while the rows are extended, which is where it is drawn.
     preview: Option<String>,
 }
@@ -119,7 +122,7 @@ impl Listed {
             status: chat.status(),
             closed: chat.closed,
             labels: chat.labels.clone(),
-            number: chat.number,
+            number: chat.number.clone(),
             preview: extended.then(|| chat.preview()),
         }
     }

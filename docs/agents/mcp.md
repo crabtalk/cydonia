@@ -79,13 +79,13 @@ one column, one board. They are all or nothing: every name is resolved before an
 
 `article_read` and `project_read_entry` take part of an article as well as the whole: `#12:5-7` answers lines 5 to 7, `#12#setup` the section under the heading whose anchor is `setup`, each with the lines it is — see [References](../working/references.md#lines-and-headings). The other article tools take a whole article and refuse a part.
 
-`session_read` and `session_search` take [references](../working/references.md), including a run of turns (`#43:5-7`) and a session in another open project (`cydonia#43`). `session_send` and `session_wait` take a session in the project the call is about (`#43`).
+The session tools take [references](../working/references.md): `@claude#3`, a run of its turns (`@claude#3:5-7`), a session in another open project (`cydonia@claude#3`), and a session made before agents numbered their own (`#43`). `session_send` naming an agent sends to its current session, and starts one only where it has none.
 
-- `session_send` queues a message as another session's next prompt, or starts a
-  new session on a named agent with it. The tool returns the new session's ID
-  and project entry reference (such as `#43`) before the agent answers.
+- `session_send` queues a message as another session's next prompt, or sends
+  it to a named agent. The tool returns the session's ID and reference (such as
+  `@claude#3`) before the agent answers.
   Terminal runs return an ID for the current app process. A message sent from
-  a session starts with `from #42:7`, the sender and the turn it was on, and
+  a session starts with `from @claude#3:7`, the sender and the turn it was on, and
   tells the agent its last message in the turn is read as its answer.
 - `session_wait` waits until a session has no turn in flight and no message
   queued, then answers the last message its agent wrote in that turn, or why
@@ -94,7 +94,7 @@ one column, one board. They are all or nothing: every name is resolved before an
   1800) ends the wait with an answer that the session is still working. A
   session cannot wait on itself, and terminal runs are refused.
 - `session_read` answers turns of a session, the last 3 when none are named. Each tool call is one line unless `full` is asked for.
-- `session_search` finds text case-insensitively in one session or every session in a project, archived ones included, and answers each matching turn as a reference such as `#43:5`, at most 20.
+- `session_search` finds text case-insensitively in one session or every session in a project, archived ones included, and answers each matching turn as a reference such as `@claude#3:5`, at most 20.
 - `session_rename` retitles the session that calls it, and no other. Where you titled the session yourself it is refused unless the agent sets `replace_user_title`, which it is told to do only when you asked for the rename; the new title then replaces yours.
 
 `board_read_card` answers a card's whole text, its column, whether it is busy,

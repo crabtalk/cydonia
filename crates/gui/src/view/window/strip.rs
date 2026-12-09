@@ -24,7 +24,6 @@ use crate::{
         },
     },
 };
-use artifact::reference::Reference;
 use bezel::{
     gpui::{
         self, Context, Entity, MouseButton, SharedString, WeakEntity, Window, div, prelude::*, px,
@@ -167,11 +166,10 @@ impl Strip {
                 // truncates and the reference has to survive that.
                 if let Some(number) = toolbar
                     .as_ref()
-                    .and_then(|toolbar| toolbar.number)
+                    .and_then(|toolbar| toolbar.number.as_ref())
                     .filter(|_| !renaming)
                 {
-                    label = label
-                        .with_badge(Reference::entry(Some(&project), number, None).to_string());
+                    label = label.with_badge(number.reference(Some(&project), None).to_string());
                 }
                 let menu = toolbar.is_some_and(|toolbar| toolbar.entry.is_some());
                 let mark = match workspace.showing_of(member, cx) {

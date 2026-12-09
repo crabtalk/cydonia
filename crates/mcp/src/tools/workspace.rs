@@ -5,7 +5,10 @@ use crate::{
     tool::{Answer, Args, Outcome, Tool},
     tools::fields,
 };
-use artifact::{kind::Kind, project::fs};
+use artifact::{
+    kind::Kind,
+    project::{Project as _, fs},
+};
 use protocol::window::Shown;
 use serde_json::{Value, json};
 
@@ -43,9 +46,9 @@ fn lines(shown: &[Shown]) -> Option<String> {
         .iter()
         .map(|entry| {
             let about = described(entry);
-            let number = about["number"]
-                .as_u64()
-                .map(|number| format!("#{number} "))
+            let number = about["reference"]
+                .as_str()
+                .map(|reference| format!("{reference} "))
                 .unwrap_or_default();
             let path = about["path"]
                 .as_str()
@@ -68,16 +71,29 @@ fn lines(shown: &[Shown]) -> Option<String> {
     Some(lines)
 }
 
-/// One entry with what the project's files say about it: its number and title,
-/// and an article's `content.md`.
+/// One entry with what the project's files say about it: what it is called
+/// by and its title, and an article's `content.md`.
 fn described(shown: &Shown) -> Value {
-    let entry = artifact::entry::list(&shown.project)
-        .ok()
-        .and_then(|entries| {
-            entries
-                .into_iter()
-                .find(|entry| entry.kind == shown.kind && entry.id == shown.id)
-        });
+    let (reference, title) = match shown.kind {
+        Kind::Session => fs::Project::new(&shown.project)
+            .session(&shown.id)
+            .map(|record| {
+                (
+                    record.number.as_ref().map(ToString::to_string),
+                    Some(record.label().to_owned()),
+                )
+            })
+            .unwrap_or_default(),
+        _ => artifact::entry::list(&shown.project)
+            .ok()
+            .and_then(|entries| {
+                entries
+                    .into_iter()
+                    .find(|entry| entry.kind == shown.kind && entry.id == shown.id)
+            })
+            .map(|entry| (Some(format!("#{}", entry.number)), Some(entry.title)))
+            .unwrap_or_default(),
+    };
     let content = (shown.kind == Kind::Article)
         .then(|| {
             fs::Project::new(&shown.project)
@@ -89,8 +105,8 @@ fn described(shown: &Shown) -> Value {
         "project": shown.project,
         "kind": shown.kind,
         "id": shown.id,
-        "number": entry.as_ref().map(|entry| entry.number),
-        "title": entry.as_ref().map(|entry| entry.title.clone()),
+        "reference": reference,
+        "title": title,
         "focused": shown.focused,
         "path": content,
     })

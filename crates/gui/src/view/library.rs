@@ -27,7 +27,7 @@ use crate::{
         window::{entry::Host, reach::InWindow, root::Cydonia},
     },
 };
-use artifact::{archive::Archived, kind::Kind, reference::Reference};
+use artifact::{archive::Archived, kind::Kind, session::number::Number};
 use bezel::{
     gpui::{
         self, AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Pixels,
@@ -441,7 +441,7 @@ struct Listing {
     reference: Option<SharedString>,
     /// What [`Listing::reference`] counts, where it is a number: what Ref
     /// sorts on, so `#9` comes before `#10`.
-    number: Option<u64>,
+    number: Option<Number>,
     project: SharedString,
     /// The agent identity's name, for a session.
     agent: Option<SharedString>,
@@ -600,9 +600,10 @@ impl Library {
                         None,
                     ),
                     _ => (
-                        facts.number.map(|n| {
-                            SharedString::from(Reference::entry(None, n, None).to_string())
-                        }),
+                        facts
+                            .number
+                            .as_ref()
+                            .map(|number| SharedString::from(number.to_string())),
                         facts.number,
                     ),
                 };
@@ -740,8 +741,8 @@ impl Library {
                 }
             }
             let order = match sort.field {
-                Field::Ref => match (a.number, b.number) {
-                    (Some(a), Some(b)) => a.cmp(&b),
+                Field::Ref => match (&a.number, &b.number) {
+                    (Some(a), Some(b)) => a.cmp(b),
                     _ => folded(&a.reference).cmp(&folded(&b.reference)),
                 },
                 Field::Name => a.title.to_lowercase().cmp(&b.title.to_lowercase()),
@@ -918,7 +919,7 @@ impl Library {
         let open = workspace.project(*project)?;
         let number = open.facts(showing, cx)?.number?;
         let name = artifact::reference::project_name(&open.path)?;
-        Some(Reference::entry(Some(&name), number, None).to_string())
+        Some(number.reference(Some(&name), None).to_string())
     }
 
     // ── chrome ───────────────────────────────────────────────────

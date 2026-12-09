@@ -119,7 +119,7 @@ pub static TOOLS: [Tool; 14] = [
     },
     Tool {
         name: "article_read",
-        description: "Read one article's markdown, or part of it: #12:5-7 reads lines 5 to 7, and #12#setup the section under the heading whose anchor is setup (GitHub's: lowercased, punctuation dropped, spaces as -). A part answers its line numbers. sessions are the numbers of the sessions opened under the article, newest first; read one with session_read. The result includes two directories, relative to the project directory: assets_path, this article's own media directory, which holds its body images and its cover; and article_path, the article's folder. Filesystem access is needed to place a file in either.",
+        description: "Read one article's markdown, or part of it: #12:5-7 reads lines 5 to 7, and #12#setup the section under the heading whose anchor is setup (GitHub's: lowercased, punctuation dropped, spaces as -). A part answers its line numbers. sessions are the references of the sessions opened under the article, newest first; read one with session_read. The result includes two directories, relative to the project directory: assets_path, this article's own media directory, which holds its body images and its cover; and article_path, the article's folder. Filesystem access is needed to place a file in either.",
         schema: |bound| fields(bound, &[PROJECT, ARTICLE]),
         writes: false,
         deletes: false,
@@ -357,7 +357,10 @@ fn read(args: Args<'_>) -> Outcome {
         .filter(|record| record.article.as_deref() == Some(found.id.as_str()))
         .collect();
     opened.sort_by_key(|record| std::cmp::Reverse(record.updated));
-    let sessions: Vec<_> = opened.iter().filter_map(|record| record.number).collect();
+    let sessions: Vec<_> = opened
+        .iter()
+        .filter_map(|record| record.number.as_ref().map(ToString::to_string))
+        .collect();
     Ok(Answer::said(text).with(json!({
         "id": found.id,
         "number": found.number,

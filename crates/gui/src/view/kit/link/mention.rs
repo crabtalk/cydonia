@@ -21,6 +21,7 @@ use artifact::{
     board::{Board, Card},
     kind::Kind,
     reference::{self, Prefix, Reference, Target},
+    session::number::Number,
 };
 use bezel::{
     gpui::{App, Global, SharedString},
@@ -48,7 +49,7 @@ pub(crate) struct Linkable {
     pub(crate) project: String,
     /// In the active project, the one a bare `#12` means.
     pub(crate) active: bool,
-    pub(crate) number: u64,
+    pub(crate) number: Number,
     /// A board's card prefix.
     pub(crate) key: Option<String>,
     /// A session's agent.
@@ -81,9 +82,11 @@ pub(crate) fn read(workspace: &Workspace, cx: &App) -> Linkables {
         held.extend(project.entries(cx).filter_map(|entry| {
             let number = entry.number?;
             let kind = entry.showing.kind();
-            let reference = Reference::entry(Some(&name), number, None);
-            let url = reference.link();
-            let shown = reference.relative(active);
+            let url = number.reference(Some(&name), None).link();
+            let shown = number
+                .reference(Some(&name), None)
+                .relative(active)
+                .to_string();
             let icon = entry
                 .client
                 .as_deref()
@@ -175,6 +178,7 @@ pub(crate) fn agents(query: &str, cx: &App) -> Vec<Mention> {
                 project: Some(&project),
                 target: Target::Agent {
                     handle: &identity.handle,
+                    session: None,
                 },
             }
             .link();
@@ -548,7 +552,7 @@ impl<'a> Query<'a> {
             .collect();
         match partial.target {
             Prefix::Number(number) => Self::by_prefix(&scoped, number, held, |linkable| {
-                Some(linkable.number.to_string())
+                (linkable.number.agent.is_none()).then(|| linkable.number.n.to_string())
             }),
             Prefix::Key(key) => Self::by_prefix(&scoped, key, held, |linkable| {
                 linkable.key.as_ref().map(|key| key.to_lowercase())
@@ -582,7 +586,7 @@ impl Linkable {
     /// Whether `query` names this entry exactly: its number or its key.
     fn named_by(&self, query: &str) -> bool {
         let target = query.rsplit_once('#').map_or(query, |(_, rest)| rest);
-        target == self.number.to_string()
+        (self.number.agent.is_none() && target == self.number.n.to_string())
             || self
                 .key
                 .as_ref()

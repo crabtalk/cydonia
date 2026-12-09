@@ -87,18 +87,18 @@ fn hidden_resources_leave_the_catalog() {
 
 #[test]
 fn a_numbered_session_is_named_in_its_context() {
-    let named = prompts::session_context(Path::new("/project"), Some(43), None, true, &[]);
-    assert!(named.contains("Current session: #43"));
+    let named = prompts::session_context(Path::new("/project"), Some("@claude#3"), None, true, &[]);
+    assert!(named.contains("Current session: @claude#3"));
     let unnamed = prompts::session_context(Path::new("/project"), None, None, true, &[]);
     assert!(!unnamed.contains("Current session"));
 }
 
 #[test]
 fn an_article_session_names_its_article() {
-    let under = prompts::session_context(Path::new("/project"), Some(43), Some(279), true, &[]);
+    let under = prompts::session_context(Path::new("/project"), Some("#43"), Some(279), true, &[]);
     assert!(under.contains("Current article: #279"));
     assert!(under.contains("article_comment"));
     assert!(under.contains("article_comment_reply"));
-    let loose = prompts::session_context(Path::new("/project"), Some(43), None, true, &[]);
+    let loose = prompts::session_context(Path::new("/project"), Some("#43"), None, true, &[]);
     assert!(!loose.contains("Current article"));
 }

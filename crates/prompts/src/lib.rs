@@ -39,12 +39,12 @@ directory path."
 
 /// Current session state alongside static instructions, refreshed each turn.
 ///
-/// `session` is the session's entry number; without one the context names no
-/// session. `article` is the entry number of the article the session was opened
+/// `session` is what the session is called by, `@claude#3` or `#43`; without
+/// one the context names no session. `article` is the entry number of the article the session was opened
 /// under.
 pub fn session_context(
     cwd: &Path,
-    session: Option<u64>,
+    session: Option<&str>,
     article: Option<u64>,
     mcp_available: bool,
     hidden: &[&str],
@@ -54,8 +54,8 @@ pub fn session_context(
         workspace(),
         cwd.display(),
     );
-    if let Some(number) = session {
-        context.push_str(&format!("Current session: #{number}\n"));
+    if let Some(session) = session {
+        context.push_str(&format!("Current session: {session}\n"));
     }
     if let Some(article) = article {
         context.push_str(&format!(

@@ -445,7 +445,7 @@ impl Runtime {
                 let state = self.session(id).ok_or("the session is no longer open")?;
                 Ok(Started {
                     id: state.filed().ok_or("the session is not filed")?.to_owned(),
-                    number: state.number,
+                    number: state.number.clone(),
                     resumed: true,
                 })
             });
@@ -482,7 +482,7 @@ impl Runtime {
             .and_then(|state| {
                 Some(Started {
                     id: state.filed()?.to_owned(),
-                    number: Some(state.number?),
+                    number: Some(state.number.clone()?),
                     resumed: false,
                 })
             })

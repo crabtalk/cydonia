@@ -14,7 +14,7 @@ use crate::{
         window::{reach::InWindow as _, root::Cydonia},
     },
 };
-use artifact::{board::Page, reference::Reference};
+use artifact::board::Page;
 use bezel::{
     gpui::{
         self, AnyElement, App, Context, Div, Entity, EntityId, FocusHandle, KeyBinding, Pixels,
@@ -790,7 +790,7 @@ impl Cydonia {
                 .into_any_element(),
             div()
                 .font_family(theme.font_mono.clone())
-                .child(Reference::entry(None, named.number, None).to_string())
+                .child(named.number.to_string())
                 .into_any_element(),
         ];
         let (body, open): (AnyElement, OpenIn) = match (session, named.part.clone()) {

@@ -595,11 +595,14 @@ fn an_article_names_its_sessions() {
         json!({ "project": scratch.path(), "article": "Notes" }),
         None,
     ));
-    let number = read["sessions"][0].as_u64().expect("the session's number");
+    let number = read["sessions"][0]
+        .as_str()
+        .expect("the session's reference")
+        .to_owned();
     let listed = said(server.call(
         "project_entries",
         json!({ "project": scratch.path() }),
         None,
     ));
-    assert!(!listed.contains(&format!("#{number} ")), "{listed}");
+    assert!(!listed.contains(&format!("{number} ")), "{listed}");
 }

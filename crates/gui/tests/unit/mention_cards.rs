@@ -137,7 +137,7 @@ fn a_bare_number_names_the_entry_of_that_number_before_cards() {
         touched: 0,
         project: "cloud".to_owned(),
         active: true,
-        number,
+        number: Number::project(number),
         key: None,
         labels: Vec::new(),
         agent: None,

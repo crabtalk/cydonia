@@ -83,7 +83,7 @@ fn no_session_starts_one_on_the_named_agent() {
             .reply
             .send(Ok(Started {
                 id: "new-record".to_owned(),
-                number: Some(17),
+                number: Some(artifact::session::number::Number::project(17)),
                 resumed: false,
             }))
             .unwrap();

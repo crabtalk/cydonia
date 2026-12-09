@@ -15,7 +15,7 @@ use crate::{
     canvas::{Canvas, Document as CanvasDocument},
     design::{Artboard, Design},
     kind::Kind,
-    session::{record::Record, summary::Summary},
+    session::{number::Number, record::Record, summary::Summary},
 };
 use sha2::{Digest as _, Sha256};
 use std::path::PathBuf;
@@ -181,6 +181,15 @@ pub trait Project {
 
     /// Retire an entry's number. It is never issued again.
     fn retire(&self, kind: Kind, id: &str) -> Result<()>;
+
+    /// What session `id` is called by — see [`crate::entry::Registry::session`].
+    fn session_number(&self, id: &str, agent: bool) -> Result<Option<Number>>;
+
+    /// Issue session `id` a number among the agent `handle`'s.
+    fn number_agent_session(&self, handle: &str, id: &str) -> Result<Number>;
+
+    /// The session a number names, or `None` for one never issued or retired.
+    fn resolve_session(&self, number: &Number) -> Result<Option<String>>;
 }
 
 /// What a file held, as the version a save is checked against: a hash of the

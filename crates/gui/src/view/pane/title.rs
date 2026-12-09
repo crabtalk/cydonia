@@ -16,7 +16,6 @@ use crate::view::{
     },
     window::{chrome, entry::Host, reach::InWindow as _},
 };
-use artifact::reference::Reference;
 use bezel::{
     gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px},
     theme::{TextStyle, Theme, Typeset},
@@ -129,7 +128,7 @@ impl Tab {
                     .text_style(TextStyle::Caption)
                     .font_weight(FontWeight::NORMAL)
                     .text_color(theme.text_muted)
-                    .child(Reference::entry(None, number, None).to_string())
+                    .child(number.to_string())
             }));
         let name = heading
             .slot()

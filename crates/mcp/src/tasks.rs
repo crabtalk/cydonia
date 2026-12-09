@@ -69,7 +69,7 @@ impl Tasks {
             let outcome = loop {
                 match rail::wait(turn.session.clone(), WAIT) {
                     Ok(None) => continue,
-                    Ok(Some(settled)) => break Ok(session::answered(turn.number, &settled)),
+                    Ok(Some(settled)) => break Ok(session::answered(&turn.number, &settled)),
                     Err(trouble) => break Err(trouble),
                 }
             };

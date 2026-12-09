@@ -4,7 +4,7 @@
 //! Written as the session changes rather than when it ends, so a session
 //! survives a crash and not just an orderly quit.
 
-use crate::session::{chat::ChatItem, mode::Mode};
+use crate::session::{chat::ChatItem, mode::Mode, number::Number};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -24,7 +24,7 @@ pub struct Record {
     #[serde(default)]
     pub id: String,
     #[serde(skip)]
-    pub number: Option<u64>,
+    pub number: Option<Number>,
     /// The agent it runs on, by the name `settings.toml` gives it.
     ///
     /// Kept for a reader, and as the fallback for a record written before

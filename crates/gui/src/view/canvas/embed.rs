@@ -311,7 +311,7 @@ impl Render for Embed {
                             })
                             .unwrap_or_default();
                         if source.is_empty() {
-                            source = format!("{} · #{}", resolved.kind.label(), resolved.number);
+                            source = format!("{} · {}", resolved.kind.label(), resolved.number);
                         }
                     }
                     match resolved.part {

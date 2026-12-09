@@ -3,7 +3,7 @@ use std::path::Path;
 
 pub fn session(
     cwd: &Path,
-    session: Option<u64>,
+    session: Option<&str>,
     article: Option<u64>,
     mcp_available: bool,
     hidden: &[&str],

@@ -12,6 +12,8 @@
 //! | `foo#DEV-12`     | card DEV-12 in project `foo`                 |
 //! | `@claude`        | the agent whose handle is `claude`           |
 //! | `foo@claude`     | that agent, in project `foo`                 |
+//! | `@claude#3`      | that agent's session 3                       |
+//! | `@claude#3:5-7`  | turns 5 to 7 of it                           |
 //! | `alice/foo/12#setup` | heading in a project on an account      |
 //!
 //! Each form may be written as a link behind a `cydonia://` scheme:
@@ -42,8 +44,12 @@ pub enum Target<'a> {
     /// A card by its board's key and its number on that board. The key is as
     /// written; keys match case-insensitively.
     Card { key: &'a str, handle: u64 },
-    /// An agent by its handle.
-    Agent { handle: &'a str },
+    /// An agent by its handle, or one of its sessions by its number among the
+    /// agent's, with a run of its turns.
+    Agent {
+        handle: &'a str,
+        session: Option<(u64, Option<Span>)>,
+    },
 }
 
 /// The part of an entry a reference names after its number.
@@ -127,7 +133,14 @@ impl std::fmt::Display for Target<'_> {
                 }
             }
             Target::Card { key, handle } => write!(f, "{key}-{handle}"),
-            Target::Agent { handle } => write!(f, "@{handle}"),
+            Target::Agent { handle, session } => {
+                write!(f, "@{handle}")?;
+                match session {
+                    Some((number, Some(turns))) => write!(f, "#{number}:{turns}"),
+                    Some((number, None)) => write!(f, "#{number}"),
+                    None => Ok(()),
+                }
+            }
         }
     }
 }
@@ -169,6 +182,18 @@ pub fn names(path: &std::path::Path, name: &str) -> bool {
 /// whitespace is not trimmed.
 pub fn parse(text: &str) -> Option<Reference<'_>> {
     let text = text.strip_prefix(SCHEME).unwrap_or(text);
+    if let Some(at) = text.find('@')
+        && !text[..at].contains(['#', '/'])
+    {
+        let project = &text[..at];
+        if !project.is_empty() && !segment(project) {
+            return None;
+        }
+        return Some(Reference {
+            project: (!project.is_empty()).then_some(project),
+            target: Target::parse(&text[at..])?,
+        });
+    }
     if let Some((scope, rest)) = text.rsplit_once('/') {
         let (account, project) = scope.split_once('/')?;
         if !segment(account) || !segment(project) {
@@ -183,18 +208,6 @@ pub fn parse(text: &str) -> Option<Reference<'_>> {
         Some(("", rest)) => (None, rest),
         Some((name, _)) if name.chars().any(|c| c.is_whitespace() || c == ':') => return None,
         Some((name, rest)) => (Some(name), rest),
-        None if text.contains('@') => {
-            let (project, handle) = text.split_once('@')?;
-            if !project.is_empty() && !segment(project) {
-                return None;
-            }
-            return Some(Reference {
-                project: (!project.is_empty()).then_some(project),
-                target: Target::Agent {
-                    handle: agent(handle)?,
-                },
-            });
-        }
         None => {
             let (key, handle) = card(text)?;
             return Some(Reference {
@@ -223,9 +236,20 @@ impl<'a> Target<'a> {
     /// An entry segment: a positive number with an optional part, a card
     /// handle, or `@` and an agent's handle.
     pub fn parse(text: &'a str) -> Option<Self> {
-        if let Some(handle) = text.strip_prefix('@') {
+        if let Some(agent) = text.strip_prefix('@') {
+            let (handle, session) = match agent.split_once('#') {
+                Some((handle, session)) => {
+                    let (number, turns) = match session.split_once(':') {
+                        Some((number, turns)) => (number, Some(range(turns)?)),
+                        None => (session, None),
+                    };
+                    (handle, Some((positive(number)?, turns)))
+                }
+                None => (agent, None),
+            };
             Some(Self::Agent {
-                handle: agent(handle)?,
+                handle: self::agent(handle)?,
+                session,
             })
         } else if let Some((number, anchor)) = text.split_once('#') {
             Some(Self::Entry {
