@@ -84,6 +84,7 @@ fn no_session_starts_one_on_the_named_agent() {
             .send(Ok(Started {
                 id: "new-record".to_owned(),
                 number: Some(17),
+                resumed: false,
             }))
             .unwrap();
         Ok(())
@@ -424,6 +425,7 @@ fn a_named_terminal_agent_requests_a_run_with_the_initial_prompt_in_its_workspac
             .send(Ok(Started {
                 id: "terminal-2".to_owned(),
                 number: None,
+                resumed: false,
             }))
             .unwrap();
         Ok(())

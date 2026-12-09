@@ -10,14 +10,16 @@
 - Name a board by its key (ROAD), its name or its id; a card by its handle (ROAD-12) or its id, and read its whole text with board_read_card; a column by its name or its id; an article by its title or its id.
 - A board key or handle not in this project: board_search finds the open project it is in.
 
-## Starting sessions
+## Messaging agents
 
-Start new sessions under a saved Cydonia agent in the target project. In
-session_send, set `agent` to that agent identity's ID from the tool's choices,
-leave `session` out, and pass the first prompt as `message`. If the target
-project has no suitable agent identity, tell the user one needs to be set up.
-To get the answer to a message sent with session_send, call session_wait on
-the session; call it again while it answers that the session is still working.
+Message a saved Cydonia agent in the target project with session_send:
+set `agent` to that agent identity's ID from the tool's choices, leave
+`session` out, and pass the message as `message`. It lands in the agent's current
+session, queued behind a turn in flight, and starts a new session only where
+the agent has none. If the target project has no suitable agent identity, tell
+the user one needs to be set up. To get the answer, call session_wait on the
+session the send answers with; call it again while it answers that the session
+is still working.
 
 ## Files under .cydonia/
 

@@ -1165,6 +1165,7 @@ impl Handler for Runtime {
                     .map(|key| Started {
                         id: key.into_owned(),
                         number: None,
+                        resumed: false,
                     })
                     .ok_or_else(|| "the terminal run has no ID".to_owned()),
             };

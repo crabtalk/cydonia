@@ -26,7 +26,7 @@ fn catalog_delivery_never_embeds_full_resource_content() {
     assert!(session.contains(&prompts::resource_catalog(&[])));
     assert!(tools.contains(&prompts::resource_catalog(&[])));
     for context in [&session, &tools] {
-        assert!(context.contains("Start new sessions under a saved Cydonia agent"));
+        assert!(context.contains("Message a saved Cydonia agent"));
         assert!(context.contains("set `agent` to that agent identity's ID"));
     }
     let unavailable = prompts::session_context(Path::new("/project"), None, None, false, &[]);

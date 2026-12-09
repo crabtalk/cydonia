@@ -23,13 +23,14 @@ use std::{collections::BTreeMap, path::Path, sync::mpsc};
 const SESSION: Arg = Arg {
     name: "session",
     about: "The session's project entry reference, such as #43. Leave it out \
-to start a new session on `agent` instead.",
+to send to `agent` instead.",
 };
 
 const AGENT: Arg = Arg {
     name: "agent",
-    about: "The agent to start a new session on, by its configured name or id. \
-Used only when `session` is left out.",
+    about: "The agent to send to, by its configured name or id: an agent \
+identity's current session, its most recently used one, or a new session where it has \
+none or is an installed program. Used only when `session` is left out.",
 };
 
 const MESSAGE: Arg = Arg {
@@ -101,10 +102,11 @@ pub static TOOLS: [Tool; 5] = [
     Tool {
         name: "session_send",
         description: "Send a message to another agent session in the project, named by its entry \
-        reference (#43), or start a new session on a named agent with the message as its first \
-        prompt. Terminal agents launch a new CLI run with the initial prompt; existing terminal \
-        runs cannot receive messages through this tool. \
-        Returns the new session's ID and its entry reference when available. The call returns \
+        reference (#43), or to a named agent. An agent identity gets it in its current session, \
+        queued behind a turn in flight, and a new session starts with it as the first prompt \
+        only where the agent has none. Terminal agents launch a new CLI run with the initial \
+        prompt; existing terminal runs cannot receive messages through this tool. \
+        Returns the session's ID and its entry reference when available. The call returns \
         before the agent answers the prompt.",
         schema: |bound| {
             let mut schema = fields(bound, &[PROJECT, MESSAGE]);
@@ -353,7 +355,8 @@ pub(crate) fn turn_link(args: &Args<'_>) -> Option<String> {
     })
 }
 
-/// A new session on `agent`, seeded with `message`.
+/// `message` to `agent`'s current session, or a new session on it seeded
+/// with `message`.
 fn start(project: &Path, agent: Option<&str>, message: &str) -> Outcome {
     let named = agent
         .ok_or_else(|| Trouble::Invalid("session or agent is required, as a string".to_owned()))?;
@@ -381,6 +384,10 @@ fn start(project: &Path, agent: Option<&str>, message: &str) -> Outcome {
     let started = rail::start(project, agent.key().to_owned(), message.to_owned())?;
     let reference = started.number.map(|number| format!("#{number}"));
     let text = match &reference {
+        Some(reference) if started.resumed => format!(
+            "sent to {reference} (ID {}), {}'s current session",
+            started.id, agent.name
+        ),
         Some(reference) => format!(
             "started session {reference} (ID {}) on {}",
             started.id, agent.name

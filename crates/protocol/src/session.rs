@@ -54,6 +54,9 @@ pub struct Started {
     pub id: String,
     /// Terminal runs have no project entry number.
     pub number: Option<u64>,
+    /// The message went to the agent's current session rather than a new one.
+    #[serde(default)]
+    pub resumed: bool,
 }
 
 /// How much of the context window the conversation has taken, as the agent
@@ -437,6 +440,22 @@ impl State {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis()
+    }
+
+    /// The current session of the agent identity `identity` among `held`:
+    /// its unarchived session with the latest submission. Terminal runs are
+    /// never current.
+    pub fn current<'a>(
+        held: impl IntoIterator<Item = &'a Self>,
+        identity: &str,
+    ) -> Option<&'a Self> {
+        held.into_iter()
+            .filter(|state| {
+                state.identity.as_deref() == Some(identity)
+                    && !state.closed
+                    && state.mode != Mode::Terminal
+            })
+            .max_by_key(|state| state.touched())
     }
 
     pub fn navigation_key(&self) -> Option<Cow<'_, str>> {
