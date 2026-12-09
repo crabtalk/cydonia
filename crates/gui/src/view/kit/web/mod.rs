@@ -1,7 +1,6 @@
 use artifact::web::Viewport;
 use bezel::{
-    gpui::{self, App, Entity, MouseButton, Window, div, prelude::*, px, size},
-    theme::{TextStyle, Theme, Typeset as _},
+    gpui::{self, App, Entity, Window, px, size},
     ui::{
         icons::{Icon, glyph},
         menu::Item,
@@ -104,26 +103,4 @@ pub(crate) fn viewport_items(current: Option<Viewport>) -> Vec<Item> {
                 .checked(current == Some(viewport))
         })
         .collect()
-}
-
-pub(crate) fn frame_header(title: impl IntoElement, cx: &App) -> gpui::Div {
-    div()
-        .absolute()
-        .left_0()
-        .right_0()
-        .top(px(-32.))
-        .h(px(28.))
-        .flex()
-        .items_center()
-        .gap(px(4.))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_style(TextStyle::Callout)
-                .text_color(Theme::of(cx).text_muted)
-                .truncate()
-                .child(title),
-        )
 }

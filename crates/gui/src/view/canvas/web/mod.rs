@@ -2,9 +2,7 @@ use crate::{
     model::{file::File, workspace::references},
     view::{
         canvas::CanvasView,
-        kit::web::{
-            Navigation, WebPresentation, console::ConsoleLog, frame_header, viewport_items,
-        },
+        kit::web::{Navigation, WebPresentation, console::ConsoleLog},
     },
 };
 use artifact::{
@@ -12,18 +10,14 @@ use artifact::{
     web::Viewport,
 };
 #[cfg(not(target_os = "linux"))]
-use bezel::gpui::{self, point, size};
+use bezel::gpui::{point, size};
 use bezel::{
     gpui::{
-        AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, ObjectFit,
-        Render, StyledImage as _, Subscription, Task, WeakEntity, Window, div, img, prelude::*, px,
+        self, AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
+        ObjectFit, Render, StyledImage as _, Subscription, Task, Window, actions, div, img,
+        prelude::*, px,
     },
     theme::{TextStyle, Theme, Typeset as _},
-    ui::{
-        context_menu::{ContextMenu, Place},
-        icons,
-        widgets::{ButtonStyle, Buttons as _},
-    },
 };
 use browser::{WebView, WebViewEvent};
 use canvas::{
@@ -33,18 +27,21 @@ use canvas::{
 };
 use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc};
 
+/// The key context a web frame's page binds in.
+pub(super) const KEY_CONTEXT: &str = "CanvasWebFrame";
+
+actions!(canvas_web, [StopInteracting]);
+
 #[derive(Clone)]
 pub(super) struct Frames {
     views: Rc<RefCell<HashMap<String, Entity<Page>>>>,
-    owner: WeakEntity<CanvasView>,
     root: PathBuf,
 }
 
 impl Frames {
-    pub(super) fn new(owner: WeakEntity<CanvasView>, root: PathBuf) -> Self {
+    pub(super) fn new(root: PathBuf) -> Self {
         Self {
             views: Rc::default(),
-            owner,
             root,
         }
     }
@@ -88,6 +85,22 @@ impl Frames {
         .with_export(move |node, cx| exports.snapshot(node, cx))
         .retained()
         .handles(canvas::handle::frame)
+        .named_by(|node| Some(Page::title(node, &Frame::try_from(node))))
+        .open_in_host()
+    }
+
+    /// Start or stop using web frame `node`'s page in place.
+    pub(super) fn interact(&self, node: &Node, on: bool, window: &mut Window, cx: &mut App) {
+        if let Some(page) = self.views.borrow().get(&node.id) {
+            page.update(cx, |page, cx| page.interact(on, window, cx));
+        }
+    }
+
+    /// Load web frame `node`'s page again, past the cache.
+    pub(super) fn reload(&self, node: &Node, cx: &mut App) {
+        if let Some(page) = self.views.borrow().get(&node.id) {
+            page.update(cx, |page, cx| page.reload(cx));
+        }
     }
 
     fn page(&self, node: &Node, cx: &App) -> Result<Entity<Page>, String> {
@@ -116,7 +129,6 @@ impl Frames {
         if !page.navigation.ready(browser.read(cx)) {
             return Task::ready(Err("web frame is still loading".into()));
         }
-        let title = Page::title(node, &page.frame);
         let snapshot = browser.read(cx).snapshot(cx);
         cx.foreground_executor().spawn(async move {
             let image = snapshot.await?;
@@ -131,8 +143,7 @@ impl Frames {
                                 img(image.clone())
                                     .size_full()
                                     .object_fit(ObjectFit::Contain),
-                            )
-                            .child(frame_header(title.clone(), cx)),
+                            ),
                     )
                     .into_any_element()
             });
@@ -147,14 +158,7 @@ impl Frames {
                 .entry(node.id.clone())
                 .or_insert_with(|| {
                     cx.new(|cx| {
-                        Page::new(
-                            node.clone(),
-                            card.clone(),
-                            self.root.clone(),
-                            self.owner.clone(),
-                            window,
-                            cx,
-                        )
+                        Page::new(node.clone(), card.clone(), self.root.clone(), window, cx)
                     })
                 })
                 .clone()
@@ -169,7 +173,6 @@ pub(crate) struct Page {
     node: Node,
     card: Card,
     root: PathBuf,
-    owner: WeakEntity<CanvasView>,
     frame: Result<Frame, String>,
     browser: Option<Entity<WebView>>,
     interactive: bool,
@@ -178,7 +181,6 @@ pub(crate) struct Page {
     source: Option<Entity<File>>,
     _file: Option<Subscription>,
     _page: Option<Subscription>,
-    menu: ContextMenu<Self>,
     source_error: Option<String>,
     presentation_error: Option<String>,
 }
@@ -208,7 +210,6 @@ impl Page {
         node: Node,
         card: Card,
         root: PathBuf,
-        owner: WeakEntity<CanvasView>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -217,7 +218,6 @@ impl Page {
             node,
             card,
             root,
-            owner,
             browser: None,
             console: ConsoleLog::default(),
             interactive: false,
@@ -226,7 +226,6 @@ impl Page {
             source: None,
             _file: None,
             _page: None,
-            menu: ContextMenu::default(),
             source_error: None,
             presentation_error: None,
         };
@@ -347,10 +346,19 @@ impl Page {
             .err();
     }
 
-    fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.interactive = !self.interactive;
+    /// Hand the pointer and keys to the page, or take them back. A page still
+    /// loading is not handed them.
+    fn interact(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let loading = self
+            .browser
+            .as_ref()
+            .is_some_and(|page| page.read(cx).is_loading());
+        if self.interactive == on || on && loading {
+            return;
+        }
+        self.interactive = on;
         self.present(window, cx);
-        if self.interactive {
+        if on {
             if let Some(page) = &self.browser {
                 window.focus(&page.focus_handle(cx), cx);
             }
@@ -360,34 +368,17 @@ impl Page {
         cx.notify();
     }
 
-    fn viewport_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let current = self.frame.as_ref().map(|frame| frame.viewport).ok();
-        self.menu.open(
-            (),
-            Place::At(window.mouse_position()),
-            viewport_items(current),
-            |this, path, _, cx| {
-                let Some(viewport) = path
-                    .first()
-                    .and_then(|index| Viewport::PRESETS.get(*index))
-                    .copied()
-                else {
-                    return;
-                };
-                let owner = this.owner.clone();
-                let id = this.node.id.clone();
-                cx.defer(move |cx| {
-                    let _ = owner.update(cx, |owner, cx| owner.set_web_viewport(&id, viewport, cx));
-                });
-            },
-            window,
-            cx,
-        );
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        if let Some(page) = &self.browser {
+            self.navigation.reset();
+            page.update(cx, |page, _| page.reload_bypassing_cache());
+            cx.notify();
+        }
     }
 }
 
 impl Render for Page {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(cx).clone();
         let loading = self
             .browser
@@ -398,7 +389,6 @@ impl Render for Page {
             .as_ref()
             .map(|frame| frame.viewport)
             .unwrap_or_default();
-        let title = Self::title(&self.node, &self.frame);
         let scale = (self.card.size.width.as_f32() / viewport.width as f32)
             .min(self.card.size.height.as_f32() / viewport.height as f32)
             .max(0.);
@@ -426,71 +416,45 @@ impl Render for Page {
         } else {
             div().into_any_element()
         };
-        let menu = self
-            .menu
-            .render("web-viewport-menu", |this| &mut this.menu, window, cx);
         div()
             .size_full()
             .relative()
+            .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
+            .on_action(
+                cx.listener(|this, _: &StopInteracting, window, cx| {
+                    this.interact(false, window, cx)
+                }),
+            )
+            .when(self.interactive, |frame| {
+                frame.on_mouse_down_out(
+                    cx.listener(|this, _, window, cx| this.interact(false, window, cx)),
+                )
+            })
             .child(
                 div()
                     .size_full()
                     .flex()
                     .items_center()
                     .justify_center()
+                    .relative()
                     .overflow_hidden()
                     .bg(theme.surface_card)
+                    .when(loading, |frame| {
+                        frame.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_style(TextStyle::Callout)
+                                .text_color(theme.text_faint)
+                                .child("Loading…"),
+                        )
+                    })
                     .child(body),
             )
-            .child(
-                frame_header(title.clone(), cx)
-                    .child(
-                        theme
-                            .button(viewport.to_string(), ButtonStyle::Ghost, None)
-                            .id("web-viewport")
-                            .flex_none()
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.viewport_menu(window, cx)),
-                            ),
-                    )
-                    .child(
-                        theme
-                            .icon_button(icons::arrows::RefreshCw, ButtonStyle::Ghost, None)
-                            .id("web-refresh")
-                            .flex_none()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(page) = &this.browser {
-                                    this.navigation.reset();
-                                    page.update(cx, |page, _| page.reload_bypassing_cache());
-                                    cx.notify();
-                                }
-                            })),
-                    )
-                    .child(
-                        theme
-                            .button(
-                                if self.interactive {
-                                    "Done"
-                                } else if loading {
-                                    "Loading…"
-                                } else {
-                                    "Interact"
-                                },
-                                ButtonStyle::Ghost,
-                                None,
-                            )
-                            .id("web-interact")
-                            .w(px(76.))
-                            .flex_none()
-                            .when(self.interactive || !loading, |button| {
-                                button.on_click(
-                                    cx.listener(|this, _, window, cx| this.toggle(window, cx)),
-                                )
-                            }),
-                    ),
-            )
-            .children(menu)
     }
 }
 
@@ -518,7 +482,12 @@ impl CanvasView {
         self.pages.page(node, cx)
     }
 
-    fn set_web_viewport(&mut self, id: &str, viewport: Viewport, cx: &mut Context<Self>) {
+    pub(super) fn set_web_viewport(
+        &mut self,
+        id: &str,
+        viewport: Viewport,
+        cx: &mut Context<Self>,
+    ) {
         if self.surface.read(cx).editor().options().read_only {
             return;
         }

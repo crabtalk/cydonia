@@ -56,8 +56,6 @@ pub(crate) enum Renaming {
     Session(u64),
     Canvas(Entry),
     Design(Entry),
-    /// One artboard of a design, by its id.
-    Artboard(Entry, String),
     Table(Entry),
     /// A space, by its id — auto-named `space-1` until someone gives it a
     /// name of their own.
@@ -125,14 +123,6 @@ impl Renaming {
                 .design_entity(entry)
                 .map(|design| design.read(cx).label().to_owned())
                 .unwrap_or_default(),
-            Self::Artboard(entry, id) => workspace
-                .design_entity(entry)
-                .and_then(|design| {
-                    let design = design.read(cx);
-                    let artboard = design.artboards.iter().find(|held| &held.id == id)?;
-                    Some(artboard.title.clone())
-                })
-                .unwrap_or_default(),
             Self::Table(entry) => workspace
                 .table_entity(entry)
                 .map(|table| table.read(cx).record.name.clone())
@@ -160,12 +150,6 @@ impl Renaming {
             Self::Canvas(entry) => workspace.rename_canvas(&entry, name, cx),
             Self::Design(entry) => {
                 workspace.rename_design(&entry, name, cx);
-            }
-            Self::Artboard(entry, id) => {
-                let name = name.trim().to_owned();
-                if !name.is_empty() {
-                    return Named::Now(workspace.rename_artboard(&entry, &id, &name, cx));
-                }
             }
             Self::Table(entry) => {
                 let renamed = workspace.rename_table(&entry, name, cx);

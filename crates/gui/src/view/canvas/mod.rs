@@ -83,6 +83,7 @@ pub(crate) fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("a", ArrowTool, predicate),
         KeyBinding::new("t", TextTool, predicate),
         KeyBinding::new("f", FrameTool, predicate),
+        KeyBinding::new("escape", web::StopInteracting, Some(web::KEY_CONTEXT)),
     ]
 }
 
@@ -184,7 +185,7 @@ impl CanvasView {
             }
             kinds = kinds.with(name, declared);
         }
-        let pages = web::Frames::new(cx.entity().downgrade(), path.clone());
+        let pages = web::Frames::new(path.clone());
         kinds = sources::kinds(kinds, path.clone()).with(artifact::canvas::web::KIND, pages.kind());
         let surface = cx.new(|cx| {
             Surface::for_document(document, layout::FREE, cx)
@@ -385,8 +386,12 @@ impl Render for CanvasView {
                 |this, _, event: &CanvasEvent, window, cx| {
                     if let CanvasEvent::OpenRequested { id } = event {
                         let node = this.surface.read(cx).editor().canvas().node(id).cloned();
-                        if let Some(node) = node {
-                            this.open_source(&node, window, cx);
+                        match node {
+                            Some(node) if node.kind == artifact::canvas::web::KIND => {
+                                this.pages.interact(&node, true, window, cx)
+                            }
+                            Some(node) => this.open_source(&node, window, cx),
+                            None => {}
                         }
                     }
                     if let CanvasEvent::EditRequested { id } = event {

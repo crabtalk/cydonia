@@ -3,7 +3,7 @@ use crate::view::{
         DesignView,
         preview::{self, Revision},
     },
-    kit::{canvas as canvas_kit, rename::Renaming, web},
+    kit::canvas as canvas_kit,
 };
 use artifact::{
     design::{Cell, Design},
@@ -12,26 +12,19 @@ use artifact::{
 use bezel::{
     gpui::{
         AnyElement, AppContext as _, Context, Entity, ObjectFit, SharedString, StyledImage as _,
-        Window, div, img, prelude::*, px,
+        Window, div, img, prelude::*,
     },
     theme::{TextStyle, Theme, Typeset as _},
-    ui::{
-        icons,
-        tooltip::{Tooltip, TooltipExt as _},
-        widgets::{ButtonStyle, Buttons as _},
-    },
 };
 use canvas::{
     CanvasEvent, CanvasView as Surface, Change, Document, Item,
-    kind::{self, Capabilities, Card, Kinds},
+    kind::{self, Capabilities, Kinds},
     layout,
     model::{Canvas, Node},
 };
 
 const ARTBOARD: &str = "artboard";
 const FRAME_GUTTER: i64 = 120;
-/// The zoom below which an artboard's title row drops its buttons.
-const BUTTONS_ZOOM: f32 = 0.12;
 
 /// Where the canvas last drew its cells: how far apart columns are, and each
 /// row shown, top down, by the row it is and where its top is.
@@ -66,16 +59,18 @@ impl DesignView {
         let owner = cx.weak_entity();
         let kinds = Kinds::new().with(
             ARTBOARD,
-            kind::Kind::new(move |node, look, _, cx| {
+            kind::Kind::new(move |node, _, _, cx| {
                 owner
                     .upgrade()
-                    .map(|view| view.read(cx).frame(node, &look.card, &view, cx))
+                    .map(|view| view.read(cx).frame(node, &view, cx))
                     .unwrap_or_else(|| div().into_any_element())
             })
             .can(Capabilities {
                 draggable: true,
                 ..Capabilities::READ_ONLY
-            }),
+            })
+            .named()
+            .open_in_host(),
         );
         let surface = cx.new(|cx| {
             Surface::for_document(document.clone(), layout::FREE, cx)
@@ -86,61 +81,88 @@ impl DesignView {
                     ..Default::default()
                 })
                 .with_changes(|_, change| match change {
-                    Change::MoveNodes { .. } => Some(change),
+                    Change::MoveNodes { .. } | Change::UpdateNode { .. } => Some(change),
                     _ => None,
                 })
         });
         (document, surface)
     }
 
-    /// Moves each artboard dropped on the canvas to the cell it landed in, and
+    /// Moves each artboard dropped on the canvas to the cell it landed in,
+    /// renames one given a name on the canvas, expands one double-clicked, and
     /// opens the menu of what was right-pressed: an artboard's, or the
     /// design's over the background.
     pub(super) fn watch_surface(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.surface_events.is_some() {
             return;
         }
-        self.surface_events = Some(cx.subscribe_in(
-            &self.surface,
-            window,
-            |this, _, event: &CanvasEvent, window, cx| {
-                let changes = match event {
-                    CanvasEvent::Changed(changes) => changes,
-                    CanvasEvent::ContextMenu { position, item, .. } => {
-                        match item {
-                            Some(Item::Node(id)) => {
-                                this.artboard_menu(id.clone(), *position, window, cx)
-                            }
-                            Some(Item::Edge(_)) => {}
-                            None => this.design_menu(*position, window, cx),
+        self.surface_events =
+            Some(cx.subscribe_in(
+                &self.surface,
+                window,
+                |this, _, event: &CanvasEvent, window, cx| {
+                    let changes = match event {
+                        CanvasEvent::Changed(changes) => changes,
+                        CanvasEvent::OpenRequested { id } => {
+                            this.expand(id.clone(), window, cx);
+                            return;
                         }
+                        CanvasEvent::ContextMenu { position, item, .. } => {
+                            match item {
+                                Some(Item::Node(id)) => {
+                                    this.artboard_menu(id.clone(), *position, window, cx)
+                                }
+                                Some(Item::Edge(_)) => {}
+                                None => this.design_menu(*position, window, cx),
+                            }
+                            return;
+                        }
+                        _ => return,
+                    };
+                    let dropped: Vec<(String, Cell)> = changes
+                        .iter()
+                        .filter_map(|change| match change {
+                            Change::MoveNodes { moves } => Some(moves),
+                            _ => None,
+                        })
+                        .flatten()
+                        .map(|(id, at)| (id.clone(), this.grid.cell(*at)))
+                        .collect();
+                    let renamed: Vec<(String, String)> =
+                        changes
+                            .iter()
+                            .filter_map(|change| match change {
+                                Change::UpdateNode { node } => Some((
+                                    node.id.clone(),
+                                    node.label.as_deref().unwrap_or_default().trim().to_owned(),
+                                )),
+                                _ => None,
+                            })
+                            .filter(|(id, title)| {
+                                !title.is_empty()
+                                    && this.source.read(cx).artboards.iter().any(|artboard| {
+                                        &artboard.id == id && &artboard.title != title
+                                    })
+                            })
+                            .collect();
+                    if dropped.is_empty() && renamed.is_empty() {
                         return;
                     }
-                    _ => return,
-                };
-                let dropped: Vec<(String, Cell)> = changes
-                    .iter()
-                    .filter_map(|change| match change {
-                        Change::MoveNodes { moves } => Some(moves),
-                        _ => None,
-                    })
-                    .flatten()
-                    .map(|(id, at)| (id.clone(), this.grid.cell(*at)))
-                    .collect();
-                if dropped.is_empty() {
-                    return;
-                }
-                this.defer_edit(
-                    window,
-                    cx,
-                    move |workspace, entry, cx| {
-                        workspace.place_artboards(entry, dropped, cx);
-                        Ok(())
-                    },
-                    |_, (), _| {},
-                );
-            },
-        ));
+                    this.defer_edit(
+                        window,
+                        cx,
+                        move |workspace, entry, cx| {
+                            if !dropped.is_empty() {
+                                workspace.place_artboards(entry, dropped, cx);
+                            }
+                            renamed.iter().try_for_each(|(id, title)| {
+                                workspace.rename_artboard(entry, id, title, cx)
+                            })
+                        },
+                        |_, (), _| {},
+                    );
+                },
+            ));
     }
 
     pub(super) fn canvas(&mut self, record: &Design, cx: &mut Context<Self>) -> AnyElement {
@@ -227,13 +249,7 @@ impl DesignView {
             .into_any_element()
     }
 
-    fn frame(
-        &self,
-        node: &Node,
-        card: &Card,
-        owner: &Entity<Self>,
-        cx: &bezel::gpui::App,
-    ) -> AnyElement {
+    fn frame(&self, node: &Node, owner: &Entity<Self>, cx: &bezel::gpui::App) -> AnyElement {
         let record = self.source.read(cx);
         let Some(artboard) = record
             .artboards
@@ -252,14 +268,10 @@ impl DesignView {
             .hover
             .as_ref()
             .filter(|(revision, _, _)| Some(revision) == key.as_ref());
-        let id = node.id.clone();
-        let hover_id = id.clone();
+        let hover_id = node.id.clone();
         let weak = owner.downgrade();
-        let expand = weak.clone();
-        let external = owner.downgrade();
-        let browsed = id.clone();
-        let body = div()
-            .id(SharedString::from(id.clone()))
+        div()
+            .id(SharedString::from(node.id.clone()))
             .size_full()
             .relative()
             .overflow_hidden()
@@ -299,70 +311,7 @@ impl DesignView {
                     .inset_0()
                     .when(!live.is_ready(cx), |host| host.opacity(0.01))
                     .child(live.browser.clone())
-            }));
-        let extra = px((FRAME_GUTTER as f32 * card.zoom - 6.).max(0.));
-        let header_width = card.size.width + extra.min((px(210.) - card.size.width).max(px(0.)));
-        let renaming = Renaming::Artboard(self.entry.clone(), node.id.clone());
-        let title = if self.rename.what.as_ref() == Some(&renaming) {
-            self.rename.field.clone().into_any_element()
-        } else {
-            let rename = owner.downgrade();
-            let rename_id = id.clone();
-            div()
-                .id("artboard-title")
-                .truncate()
-                .child(artboard.title.clone())
-                .on_click(move |event, window, cx| {
-                    if event.click_count() == 2 {
-                        let _ = rename.update(cx, |view, cx| {
-                            view.rename_artboard(rename_id.clone(), window, cx)
-                        });
-                    }
-                })
-                .into_any_element()
-        };
-        div()
-            .size_full()
-            .relative()
-            .child(body)
-            .child(web::frame_header(title, cx).w(header_width).when(
-                card.zoom >= BUTTONS_ZOOM,
-                |header| {
-                    header
-                        .child(
-                            theme
-                                .icon_button(icons::arrows::Maximize2, ButtonStyle::Ghost, None)
-                                .id("artboard-expand")
-                                .w(px(22.))
-                                .flex_none()
-                                .with_tooltip(|window, cx| {
-                                    Tooltip::text("Expand artboard", window, cx)
-                                })
-                                .on_click(move |_, window, cx| {
-                                    let _ = expand
-                                        .update(cx, |view, cx| view.expand(id.clone(), window, cx));
-                                }),
-                        )
-                        .child(
-                            theme
-                                .icon_button(icons::arrows::ExternalLink, ButtonStyle::Ghost, None)
-                                .id("artboard-browser")
-                                .w(px(22.))
-                                .flex_none()
-                                .with_tooltip(|window, cx| {
-                                    Tooltip::text("Open in browser", window, cx)
-                                })
-                                .on_click(move |_, _, cx| {
-                                    if let Some(url) = external
-                                        .upgrade()
-                                        .and_then(|view| view.read(cx).page_url(&browsed, cx))
-                                    {
-                                        cx.open_url(&url);
-                                    }
-                                }),
-                        )
-                },
-            ))
+            }))
             .into_any_element()
     }
 
