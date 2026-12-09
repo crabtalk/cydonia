@@ -100,6 +100,7 @@ impl Tab {
                             TabMenu::Sessions,
                             Place::Below,
                             move |root, window, cx| root.session_switch_rows(&entry, window, cx),
+                            Some("Search sessions…"),
                             window,
                             cx,
                         );
@@ -155,6 +156,7 @@ impl Tab {
                         TabMenu::Entry,
                         Place::BelowEnd,
                         move |root, _, cx| root.entry_rows(host, &row, archived, cx),
+                        None,
                         window,
                         cx,
                     );
@@ -216,6 +218,7 @@ impl Tab {
                             TabMenu::Move,
                             Place::BelowEnd,
                             move |root, _, cx| root.move_rows(&entry, cx),
+                            None,
                             window,
                             cx,
                         );
@@ -283,6 +286,7 @@ impl Tab {
                     TabMenu::Stack,
                     Place::Below,
                     move |root, _, cx| root.stack_rows(&entry, cx),
+                    None,
                     window,
                     cx,
                 );

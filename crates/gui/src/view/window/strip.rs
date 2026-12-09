@@ -244,6 +244,7 @@ impl Strip {
                                 menu_key.clone(),
                                 Place::At(press.position),
                                 Self::slot_rows(slot.clone()),
+                                None,
                                 window,
                                 cx,
                             );

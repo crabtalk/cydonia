@@ -55,7 +55,9 @@ impl Cydonia {
         let new = (entry.clone(), identity);
         let mut rows = vec![
             menu::row::<Cydonia>(
-                Item::action("New session").with_shortcut(&NewSession, window, cx),
+                Item::action("New session")
+                    .with_shortcut(&NewSession, window, cx)
+                    .pinned(),
                 move |root, window, cx| root.new_session_in(&new.0, &new.1, window, cx),
             ),
             menu::row::<Cydonia>(Item::Separator, |_, _, _| {}),
