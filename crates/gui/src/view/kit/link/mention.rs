@@ -84,10 +84,10 @@ pub(crate) fn read(workspace: &Workspace, cx: &App) -> Linkables {
             let url = reference.link();
             let shown = reference.relative(active);
             let icon = entry
-                .agent
+                .client
                 .as_deref()
                 .map_or_else(|| kind_icon(kind), |agent| session_icon(agent, workspace));
-            let about = match entry.agent.as_ref().or(entry.board_key.as_ref()) {
+            let about = match entry.client.as_ref().or(entry.board_key.as_ref()) {
                 Some(detail) => format!("{} · {detail} · {shown}", kind.label()),
                 None => format!("{} · {shown}", kind.label()),
             };
@@ -101,7 +101,7 @@ pub(crate) fn read(workspace: &Workspace, cx: &App) -> Linkables {
                 active,
                 number,
                 key: entry.board_key,
-                agent: entry.agent,
+                agent: entry.client,
                 archived: entry.archived,
                 kind,
                 labels: entry.labels,

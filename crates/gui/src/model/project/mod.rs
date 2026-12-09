@@ -44,8 +44,11 @@ pub struct Facts {
     pub archived: bool,
     /// Empty for a table, which carries none.
     pub labels: Vec<String>,
-    /// The agent a session runs on; `None` for every other kind.
-    pub agent: Option<String>,
+    /// The id of the agent identity a session runs as; `None` for every
+    /// other kind, and for a session started before identities.
+    pub identity: Option<String>,
+    /// The client a session talks to, by name; `None` for every other kind.
+    pub client: Option<String>,
     /// The prefix on a board's card handles.
     pub board_key: Option<String>,
 }
@@ -394,7 +397,8 @@ impl Project {
                     created: None,
                     archived: chat.closed,
                     labels: chat.labels.clone(),
-                    agent: Some(chat.entry.name.clone()),
+                    identity: chat.identity.clone(),
+                    client: Some(chat.entry.name.clone()),
                     board_key: None,
                 }
             }
@@ -409,7 +413,8 @@ impl Project {
                     created: board.created,
                     archived: board.archived,
                     labels: board.labels.clone(),
-                    agent: None,
+                    identity: None,
+                    client: None,
                     board_key: (!board.key.is_empty()).then(|| board.key.clone()),
                 }
             }
@@ -424,7 +429,8 @@ impl Project {
                     created: article.created,
                     archived: article.archived,
                     labels: article.labels.clone(),
-                    agent: None,
+                    identity: None,
+                    client: None,
                     board_key: None,
                 }
             }
@@ -439,7 +445,8 @@ impl Project {
                     created: Some(table.created_ms()),
                     archived: table.archived,
                     labels: Vec::new(),
-                    agent: None,
+                    identity: None,
+                    client: None,
                     board_key: None,
                 }
             }
@@ -454,7 +461,8 @@ impl Project {
                     created: canvas.created,
                     archived: canvas.archived,
                     labels: canvas.labels.clone(),
-                    agent: None,
+                    identity: None,
+                    client: None,
                     board_key: None,
                 }
             }
@@ -469,7 +477,8 @@ impl Project {
                     created: design.created(),
                     archived: design.archived,
                     labels: design.labels.clone(),
-                    agent: None,
+                    identity: None,
+                    client: None,
                     board_key: None,
                 }
             }
