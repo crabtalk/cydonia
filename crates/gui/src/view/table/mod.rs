@@ -39,6 +39,7 @@ use markdown::{Link, Links as _};
 use protocol::table::{Answer, Sort, Write};
 use serde_json::Value;
 use std::{
+    cell::RefCell,
     collections::{BTreeSet, HashMap},
     ops::RangeInclusive,
     rc::Rc,
@@ -191,7 +192,6 @@ struct Frame {
     columns: Vec<Column>,
     order: Vec<usize>,
     declared: Vec<table::Column>,
-    rows: Vec<(i64, Vec<Value>)>,
     /// `None` while the first page is read.
     revision: Option<Revision>,
     /// The cell the grid selection is on.
@@ -202,6 +202,33 @@ struct Frame {
     reveal: Option<grid::Address>,
     /// Whether rows can be dragged: the table is in its own order.
     manual: bool,
+}
+
+/// A cell's text as drawn, and the link it opens.
+#[derive(Clone)]
+struct Shown {
+    contents: SharedString,
+    url: Option<url::Url>,
+}
+
+/// The rows of a [`TableView`]'s page, drawn as a list of their own: a scroll
+/// notifies this view and redraws the rows alone, not the header around them.
+struct TableRows {
+    table: WeakEntity<TableView>,
+    list: ListState,
+}
+
+impl Render for TableRows {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let table = self.table.clone();
+        gpui::list(self.list.clone(), move |ix, window, cx| {
+            table
+                .update(cx, |table, cx| table.grid_row(ix, window, cx))
+                .unwrap_or_else(|_| Empty.into_any_element())
+        })
+        .with_sizing_behavior(ListSizingBehavior::Infer)
+        .min_h_0()
+    }
 }
 
 /// What a list's row heights depend on beyond its row count.
@@ -502,6 +529,11 @@ pub(crate) struct TableView {
     horizontal: ScrollHandle,
     /// The page's rows, built only while in view, then the New row button.
     list: ListState,
+    /// The view drawing `list`, which a scroll redraws alone.
+    rows: Entity<TableRows>,
+    /// Each cell's text and link as drawn, by row and column, until the page
+    /// or how it is shown changes.
+    shown: RefCell<HashMap<(i64, String), Shown>>,
     /// What the list's measured heights were taken at.
     listed: Option<Listed>,
     /// What the rows the list builds are drawn from, as the last render read it.
@@ -557,13 +589,20 @@ impl TableView {
         })
         .detach();
         source.update(cx, |table, cx| table.load(cx));
+        let list = ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW));
+        let rows = {
+            let (table, list) = (cx.weak_entity(), list.clone());
+            cx.new(|_| TableRows { table, list })
+        };
         Self {
             table,
             workspace,
             source,
             sizing: Sizing::default(),
             horizontal: ScrollHandle::new(),
-            list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
+            list,
+            rows,
+            shown: RefCell::default(),
             listed: None,
             frame: None,
             offset: 0,
@@ -1312,14 +1351,23 @@ impl TableView {
             .settings
             .get(&column.name);
         let wrap = column.kind == ColType::Text && display.is_some_and(|display| display.wrap);
-        let contents = held
-            .map(|value| display_text(value, column.kind, display))
-            .unwrap_or_default();
+        let Shown { contents, url } = self
+            .shown
+            .borrow_mut()
+            .entry((rowid, column.name.clone()))
+            .or_insert_with(|| {
+                let contents: SharedString = held
+                    .map(|value| display_text(value, column.kind, display))
+                    .unwrap_or_default()
+                    .into();
+                let url = (column.kind == ColType::Url)
+                    .then(|| url::Url::parse(&contents).ok())
+                    .flatten()
+                    .filter(|url| matches!(url.scheme(), "http" | "https"));
+                Shown { contents, url }
+            })
+            .clone();
         let select = column.kind == ColType::Select;
-        let url = (column.kind == ColType::Url)
-            .then(|| url::Url::parse(&contents).ok())
-            .flatten()
-            .filter(|url| matches!(url.scheme(), "http" | "https"));
         let column = column.name.clone();
         let id = SharedString::from(format!("cell-{rowid}-{column}"));
         let key = TableMenu::Select {
@@ -1443,7 +1491,12 @@ impl TableView {
         let Some(frame) = self.frame.clone() else {
             return Empty.into_any_element();
         };
-        let Some((rowid, held)) = frame.rows.get(ix) else {
+        let held = self
+            .page(cx)
+            .filter(|_| frame.revision.is_some())
+            .and_then(|page| page.rows.get(ix))
+            .map(|row| (row.rowid, row.cells.clone()));
+        let Some((rowid, held)) = held.as_ref() else {
             return add::row("add-row", "New row", theme.text_muted, &theme)
                 .mt(px(6.))
                 .px(px(10.))
@@ -1552,22 +1605,16 @@ impl Render for TableView {
         let held = match self.page(cx) {
             Some(page) => Some((
                 page.columns.clone(),
-                page.rows
-                    .iter()
-                    .map(|record| (record.rowid, record.cells.clone()))
-                    .collect::<Vec<_>>(),
+                page.rows.len(),
                 page.total,
                 Some(page.revision),
             )),
-            None if source.error.is_none() => Some((
-                source.record.columns.clone(),
-                Vec::new(),
-                source.record.rows,
-                None,
-            )),
+            None if source.error.is_none() => {
+                Some((source.record.columns.clone(), 0, source.record.rows, None))
+            }
             None => None,
         };
-        let Some((columns, rows, total, revision)) = held else {
+        let Some((columns, held_rows, total, revision)) = held else {
             return div()
                 .flex_1()
                 .px(px(INSET))
@@ -1585,7 +1632,9 @@ impl Render for TableView {
 
         let detached = match &self.cell {
             Some(Cell::Value { rowid, column }) => {
-                !rows.iter().any(|(id, _)| id == rowid)
+                !self
+                    .page(cx)
+                    .is_some_and(|page| page.rows.iter().any(|row| row.rowid == *rowid))
                     || !columns.iter().any(|held| held.name == *column)
             }
             Some(Cell::Head(column) | Cell::Option { column, .. }) => {
@@ -1602,7 +1651,13 @@ impl Render for TableView {
         });
         let limits = selection.and_then(|range| range.limits(&columns, &order));
         let reveal = self.grid.reveal.clone();
-        let cells: Vec<&[Value]> = rows.iter().map(|(_, cells)| cells.as_slice()).collect();
+        // Read off the page in place; the rows themselves draw from it too.
+        let cells: Vec<&[Value]> = self
+            .source
+            .read(cx)
+            .page(self.offset)
+            .map(|page| page.rows.iter().map(|row| row.cells.as_slice()).collect())
+            .unwrap_or_default();
         self.sizing.fit(
             &columns,
             revision.is_some().then_some(cells.as_slice()),
@@ -1723,7 +1778,7 @@ impl Render for TableView {
             sort: self.source.read(cx).sort.clone(),
             widths,
         };
-        let items = rows.len() + 1;
+        let items = held_rows + 1;
         if self.list.item_count() != items {
             let top = self.list.logical_scroll_top();
             self.list.reset(items);
@@ -1731,31 +1786,27 @@ impl Render for TableView {
         } else if self.listed.as_ref() != Some(&listed) {
             self.list.remeasure();
         }
+        if self.listed.as_ref() != Some(&listed) {
+            self.shown.borrow_mut().clear();
+        }
         self.listed = Some(listed);
         self.frame = Some(Rc::new(Frame {
             columns: columns.clone(),
             order: order.clone(),
             declared: declared.clone(),
-            rows,
             revision,
             active: selection.map(|range| range.active.clone()),
             limits,
             reveal,
             manual,
         }));
-        let list = gpui::list(
-            self.list.clone(),
-            cx.processor(|this, ix: usize, window, cx| this.grid_row(ix, window, cx)),
-        )
-        .with_sizing_behavior(ListSizingBehavior::Infer)
-        .min_h_0();
         let mut body = div()
             .relative()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            .child(list);
+            .child(self.rows.clone());
         let mut edge = px(0.);
         for column in &declared[..count] {
             let table::Width::Fixed(width) = column.width else {
