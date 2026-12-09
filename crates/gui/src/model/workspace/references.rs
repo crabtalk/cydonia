@@ -17,6 +17,7 @@ use artifact::{
     reference::{self, Span, Target, Within},
 };
 use bezel::gpui::{App, Entity, Global, WeakEntity};
+use runtime::identity::Identity;
 use std::{
     ops::Range,
     path::{Path, PathBuf},
@@ -148,6 +149,7 @@ impl Workspace {
             Target::Card { key, handle } => {
                 return Ok((card(project, key, handle, text, cx)?, None));
             }
+            Target::Agent { .. } => return Err(format!("{text} names an agent, not an entry")),
         };
         let Some(Facts { showing, title, .. }) = project
             .entries(cx)
@@ -170,6 +172,19 @@ impl Workspace {
             title,
         };
         Ok((resolved, within))
+    }
+
+    /// The agent identity `text` names: the one with its handle working in the
+    /// project it names, or the active one. Nothing for text naming no agent.
+    pub fn agent_named(&self, text: &str) -> Option<&Identity> {
+        let reference = reference::parse(text)?;
+        let Target::Agent { handle } = reference.target else {
+            return None;
+        };
+        let project = self.named_project(reference.project, None)?;
+        self.identities
+            .iter()
+            .find(|identity| identity.handle == handle && identity.workspace == project.path)
     }
 
     /// The board holding the card `text` names, `text` being a card

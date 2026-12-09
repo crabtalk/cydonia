@@ -93,7 +93,17 @@ impl markdown::Links for Links {
             return;
         };
         if let Some(reference) = link.url.strip_prefix(SCHEME) {
-            root.update(cx, |root, cx| root.open_reference(reference, window, cx));
+            root.update(cx, |root, cx| {
+                let agent = root
+                    .workspace
+                    .read(cx)
+                    .agent_named(reference)
+                    .map(|identity| identity.id.clone());
+                match agent {
+                    Some(id) => root.open_agent(&id, window, cx),
+                    None => root.open_reference(reference, window, cx),
+                }
+            });
             return;
         }
         let shift = window.modifiers().shift;
@@ -155,6 +165,14 @@ impl markdown::Links for Links {
         }
         let root = window.root::<Cydonia>().flatten()?;
         if let Some(reference) = link.url.strip_prefix(SCHEME) {
+            let agent = root.read(cx).workspace.read(cx).agent_named(reference);
+            if let Some(identity) = agent {
+                return Some(Tooltip::card(
+                    format!("Agent · @{}", identity.handle),
+                    None,
+                    cx,
+                ));
+            }
             let reference = reference.to_owned();
             let card = root.update(cx, |root, cx| root.entry_hover(&reference, window, cx));
             return Some(div().w(px(HOVER_WIDTH)).child(card).into_any_element());

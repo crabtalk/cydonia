@@ -691,7 +691,7 @@ impl Composer {
                 let typed = &content[at + 1..caret];
                 let rows = match trigger {
                     '#' => mention::entries(typed, cx),
-                    _ => mention::source(typed, cx),
+                    _ => mention::agents(typed, cx),
                 };
                 Completing::Mention {
                     at,

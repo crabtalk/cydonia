@@ -1,16 +1,17 @@
-//! The rows of the `@` picker and the previews for entry links.
+//! The rows of the `@` and `#` pickers and the previews for entry links.
 
 use crate::{
     model::{
         project::ProjectId,
         workspace::{
-            Workspace,
+            Showing, Workspace,
             references::{self, Part},
         },
     },
     view::{
         kit::{
             icon::{kind_icon, session_icon},
+            stamp,
             text::{CardTitle, KindName as _, untitled},
         },
         sidebar::Row,
@@ -23,7 +24,7 @@ use artifact::{
 };
 use bezel::{
     gpui::{App, Global, SharedString},
-    ui::icons::Icon,
+    ui::{icons, icons::Icon},
 };
 use editor::Mention;
 use markdown::Preview;
@@ -60,7 +61,7 @@ pub(crate) struct Linkable {
     pub(crate) row: Row,
 }
 
-/// The entries `@` can link, most recently touched first. Rebuilt whenever
+/// The entries `#` can link, most recently touched first. Rebuilt whenever
 /// the workspace changes.
 #[derive(Default)]
 pub(crate) struct Linkables(pub(crate) Vec<Linkable>);
@@ -116,19 +117,84 @@ pub(crate) fn read(workspace: &Workspace, cx: &App) -> Linkables {
     Linkables(held)
 }
 
-/// The `@` source: every entry and card, in [`Query::rank_named`]'s order,
-/// the cards whose text holds the query last.
-pub(crate) fn source(query: &str, cx: &App) -> Vec<Mention> {
-    rows(query, true, cx)
+/// The `@` source: the agent identities whose name or handle holds the
+/// query, the active project's first, each linked as `cydonia://foo@handle`.
+/// `handle#` and what follows list that agent's sessions still in use whose
+/// title holds it, newest first.
+pub(crate) fn agents(query: &str, cx: &App) -> Vec<Mention> {
+    let Some(workspace) = references::current(cx) else {
+        return Vec::new();
+    };
+    let workspace = workspace.read(cx);
+    let active = workspace.active_project().map(|project| &project.path);
+    if let Some((handle, rest)) = query.split_once('#') {
+        let Some(identity) = workspace
+            .listed_identities()
+            .into_iter()
+            .find(|identity| identity.handle == handle && Some(&identity.workspace) == active)
+        else {
+            return Vec::new();
+        };
+        let rest = rest.to_lowercase();
+        let mut sessions = workspace.identity_open_sessions(&identity.id, cx);
+        sessions.sort_by_key(|chat| std::cmp::Reverse(chat.touched()));
+        return sessions
+            .into_iter()
+            .filter(|chat| chat.label().to_lowercase().contains(&rest))
+            .filter_map(|chat| {
+                let project = workspace.project_of(chat.id)?;
+                let id = workspace.projects[project].id;
+                let url = workspace.link_of(id, &Showing::Session(chat.id), cx)?;
+                Some(Mention {
+                    icon: Some(kind_icon(Kind::Session)),
+                    label: SharedString::from(chat.label()),
+                    description: Some(SharedString::from(format!(
+                        "{} · {}",
+                        identity.name,
+                        stamp::coarse(chat.touched())
+                    ))),
+                    url,
+                })
+            })
+            .take(SHOWN)
+            .collect();
+    }
+    let query = query.to_lowercase();
+    let mut held: Vec<_> = workspace
+        .listed_identities()
+        .into_iter()
+        .filter(|identity| {
+            identity.name.to_lowercase().contains(&query) || identity.handle.contains(&query)
+        })
+        .collect();
+    held.sort_by_key(|identity| Some(&identity.workspace) != active);
+    held.into_iter()
+        .filter_map(|identity| {
+            let project = reference::project_name(&identity.workspace)?;
+            let url = Reference {
+                project: Some(&project),
+                target: Target::Agent {
+                    handle: &identity.handle,
+                },
+            }
+            .link();
+            Some(Mention {
+                icon: Some(icons::development::Bot.into()),
+                label: SharedString::from(identity.name.clone()),
+                description: Some(SharedString::from(format!(
+                    "Agent · @{} · {project}",
+                    identity.handle
+                ))),
+                url,
+            })
+        })
+        .take(SHOWN)
+        .collect()
 }
 
-/// The `#` source: [`source`]'s rows but the sessions.
+/// The `#` source: every entry and card but the sessions, in
+/// [`Query::rank_named`]'s order, the cards whose text holds the query last.
 pub(crate) fn entries(query: &str, cx: &App) -> Vec<Mention> {
-    rows(query, false, cx)
-}
-
-/// The rows `query` lists, sessions among them where `sessions`.
-fn rows(query: &str, sessions: bool, cx: &App) -> Vec<Mention> {
     let held = cx
         .try_global::<Linkables>()
         .map_or(&[][..], |Linkables(held)| held.as_slice());
@@ -141,7 +207,7 @@ fn rows(query: &str, sessions: bool, cx: &App) -> Vec<Mention> {
     named
         .into_iter()
         .filter(|named| match named {
-            Named::Entry(ix) => sessions || held[*ix].kind != Kind::Session,
+            Named::Entry(ix) => held[*ix].kind != Kind::Session,
             Named::Card(_) => true,
         })
         .map(|named| match named {
@@ -169,7 +235,7 @@ pub(crate) enum Named {
     Card(usize),
 }
 
-/// A card `@` can link: one with a handle, on a board with a key.
+/// A card `#` can link: one with a handle, on a board with a key.
 pub(crate) struct Carded<'a> {
     /// The directory name of the project it is in.
     pub(crate) project: String,
@@ -185,7 +251,7 @@ pub(crate) struct Carded<'a> {
     pub(crate) handle: String,
 }
 
-/// Every open project's cards `@` can link, in board and column order.
+/// Every open project's cards `#` can link, in board and column order.
 /// Read per query rather than kept in [`Linkables`]: that is rebuilt on
 /// every workspace change, and a project's cards run to hundreds.
 impl Carded<'_> {
@@ -228,7 +294,7 @@ pub(crate) fn carded<'a>(workspace: &'a Workspace, cx: &'a App) -> Vec<Carded<'a
     cards
 }
 
-/// What `@` or the search palette is asked for: a kind's prefix, `s:`, `a:` or
+/// What `#` or the search palette is asked for: a kind's prefix, `s:`, `a:` or
 /// `b:` in either case, then a label's, `l:` and the label, then the rest.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Query<'a> {
@@ -520,10 +586,19 @@ fn card_mention(carded: &Carded) -> Mention {
 
 /// What a chip linking an entry paints: its title, and its kind's mark. A
 /// run of a session's turns adds the run, and part of an article the lines or
-/// the heading. A card paints its title — see [`card_chip_title`] — and handle. A link naming no entry
-/// paints the reference and the app's mark.
+/// the heading. A card paints its title — see [`card_chip_title`] — and handle. An agent paints its
+/// name. A link naming no entry paints the reference and the app's mark.
 pub(crate) fn preview(url: &str, cx: &App) -> Option<Preview> {
     let reference = url.strip_prefix(crate::view::kit::link::SCHEME)?;
+    let agent = crate::model::workspace::references::current(cx)
+        .and_then(|workspace| Some(workspace.read(cx).agent_named(reference)?.name.clone()));
+    if let Some(name) = agent {
+        return Some(Preview {
+            title: Some(SharedString::from(name)),
+            glyph: Some(MARK),
+            ..Preview::default()
+        });
+    }
     let Some(resolved) = crate::model::workspace::references::resolve_in(reference, cx) else {
         return Some(Preview {
             title: Some(SharedString::from(reference.to_owned())),

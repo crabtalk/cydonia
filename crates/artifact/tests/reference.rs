@@ -31,6 +31,13 @@ fn card<'a>(project: Option<&'a str>, key: &'a str, handle: u64) -> Option<Refer
     })
 }
 
+fn agent<'a>(project: Option<&'a str>, handle: &'a str) -> Option<Reference<'a>> {
+    Some(Reference {
+        project,
+        target: Target::Agent { handle },
+    })
+}
+
 #[test]
 fn every_form_in_the_spec_parses() {
     assert_eq!(parse("#43"), entry(None, 43, None));
@@ -55,6 +62,13 @@ fn every_form_in_the_spec_parses() {
         parse("cydonia://foo#12#café"),
         heading(Some("foo"), 12, "café")
     );
+    assert_eq!(parse("@claude"), agent(None, "claude"));
+    assert_eq!(parse("foo@claude-2"), agent(Some("foo"), "claude-2"));
+    assert_eq!(parse("cydonia://foo@claude"), agent(Some("foo"), "claude"));
+    assert_eq!(
+        parse("alice/foo/@claude"),
+        agent(Some("alice/foo"), "claude")
+    );
 }
 
 #[test]
@@ -69,6 +83,8 @@ fn every_form_writes_back_as_it_parses() {
         "foo#DEV-12",
         "#12#setup",
         "foo#12#set-up_2",
+        "@claude",
+        "foo@claude",
     ] {
         assert_eq!(parse(written).unwrap().to_string(), written);
     }
@@ -122,6 +138,11 @@ fn malformed_text_is_not_a_reference() {
         "#12#a#b",
         "#12:5#a",
         "#DEV-12#a",
+        "@",
+        "foo@",
+        "@Claude",
+        "a b@claude",
+        "me@example.com",
     ] {
         assert_eq!(parse(text), None, "{text:?}");
     }

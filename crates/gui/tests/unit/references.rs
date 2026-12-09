@@ -125,8 +125,8 @@ fn a_table_mention_resolves_to_its_entry(cx: &mut gpui::TestAppContext) {
             let entries = mention::read(workspace, cx);
             cx.set_global(entries);
 
-            for query in ["Prices".to_owned(), format!("#{number}")] {
-                let matches = mention::source(&query, cx);
+            for query in ["Prices".to_owned(), number.to_string()] {
+                let matches = mention::entries(&query, cx);
                 assert_eq!(matches.len(), 1);
                 assert_eq!(matches[0].label.as_ref(), "Prices");
                 let resolved = workspace.resolve(&matches[0].url, cx).unwrap();

@@ -42,7 +42,7 @@ pub fn init(settings: &Settings, cx: &mut App) {
     cx.set_source_style(article::source_style);
     cx.set_marks(article::marks());
     markdown::AppExt::set_links::<crate::view::kit::link::Links>(cx);
-    editor::AppExt::set_mention_source(cx, '@', crate::view::kit::link::mention::source);
+    editor::AppExt::set_mention_source(cx, '@', crate::view::kit::link::mention::agents);
     editor::AppExt::set_mention_source(cx, '#', crate::view::kit::link::mention::entries);
     crate::model::palette::Washes::of(&look).install();
     cx.set_mark_paint(article::mark_paint);
