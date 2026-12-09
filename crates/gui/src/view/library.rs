@@ -412,7 +412,7 @@ impl Library {
             menu: ContextMenu::default(),
             labels_picker: Labels::default(),
             tab: Tab::Articles,
-            status: Archived::Exclude,
+            status: Archived::Include,
             project: None,
             agent: None,
             client: None,
