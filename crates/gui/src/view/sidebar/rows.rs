@@ -85,7 +85,7 @@ impl Sidebar {
             Row::Group(group) => self.group_head(group.clone(), false, lifted, window, cx),
             Row::Entry { .. } => self.entry_row(row, shape, lifted, window, cx),
             Row::App(id) => self.app_row(row, id, lifted, cx),
-            Row::Agent(id) => self.agent_row(row, id, lifted, window, cx),
+            Row::Agent(id) => self.agent_row(row, id, shape, lifted, window, cx),
             Row::Heading(heading) => self.heading_row(*heading, cx),
         };
         let entry = !matches!(
@@ -417,6 +417,7 @@ impl Sidebar {
         &self,
         entry: &Row,
         id: &str,
+        shape: Shape,
         lifted: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -424,6 +425,9 @@ impl Sidebar {
         let theme = Theme::of(cx).clone();
         let trail = self.trail(cx);
         let workspace = self.workspace.read(cx);
+        let title = matches!(shape, Shape::Extended { detail: true })
+            .then(|| workspace.current_title(id, cx))
+            .flatten();
         let Some(identity) = workspace.identity(id) else {
             return Empty.into_any_element();
         };
@@ -549,7 +553,7 @@ impl Sidebar {
                 ))
         };
         let open = id.to_owned();
-        let row = row(
+        let frame = row(
             SharedString::from(key.clone()),
             "agent-row",
             Selection::new(selected, self.emphasized),
@@ -557,12 +561,45 @@ impl Sidebar {
             self.list(cx).indent_of(entry),
             trail,
             &theme,
-        )
-        .child(div().size(px(14.)).flex_none().child(mascot(&face, t)))
-        .child(label)
-        .child(more)
-        .child(add)
-        .on_click(cx.listener(move |this, _, window, cx| {
+        );
+        let mark = div().size(px(14.)).flex_none().child(mascot(&face, t));
+        let frame = match shape {
+            Shape::Line => frame.child(mark).child(label).child(more).child(add),
+            // Laid out as an extended entry row is, its second line the
+            // current session's title.
+            Shape::Extended { detail: has_detail } => frame
+                .h(px(shape.pill()))
+                .rounded(px(shape.radius()))
+                .py(px(EXTENDED_PAD))
+                .flex_col()
+                .items_start()
+                .when(!has_detail, |el| el.justify_center())
+                .gap_0()
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(TITLE_LINE))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(ROW_GAP))
+                        .child(mark)
+                        .child(label)
+                        .child(more)
+                        .child(add),
+                )
+                .when_some(title, |frame, title| {
+                    frame.child(
+                        div()
+                            .w_full()
+                            .h(px(DETAIL_LINE))
+                            .flex()
+                            .items_center()
+                            .child(detail(title, &theme).flex_1()),
+                    )
+                }),
+        };
+        let row = frame.on_click(cx.listener(move |this, _, window, cx| {
             let open = open.clone();
             this.defer_window(window, cx, move |root, window, cx| {
                 root.open_agent(&open, window, cx)

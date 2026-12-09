@@ -840,13 +840,19 @@ impl Sidebar {
 
     /// How `row` is drawn.
     fn shape(&self, row: &Row, cx: &App) -> Shape {
-        let Row::Entry { showing, .. } = row else {
-            return Shape::Line;
-        };
         if !self.extended(cx) {
             return Shape::Line;
         }
         let workspace = self.workspace.read(cx);
+        // An agent's second line is its current session's title.
+        if let Row::Agent(id) = row {
+            return Shape::Extended {
+                detail: workspace.current_title(id, cx).is_some(),
+            };
+        }
+        let Row::Entry { showing, .. } = row else {
+            return Shape::Line;
+        };
         let Some((project, ix)) = row.located(workspace) else {
             return Shape::Line;
         };

@@ -234,6 +234,14 @@ impl Workspace {
         State::current(sessions.into_iter().map(|chat| &**chat), id).map(|state| state.id)
     }
 
+    /// The title of the identity's current session, where it has one with a
+    /// title.
+    pub fn current_title(&self, id: &str, cx: &App) -> Option<String> {
+        let session = self.current_session(id, cx)?;
+        let title = self.session(session, cx)?.label();
+        (!title.trim().is_empty()).then_some(title)
+    }
+
     /// The identity's sessions that are not archived.
     pub fn identity_open_sessions<'a>(&self, id: &str, cx: &'a App) -> Vec<&'a ChatSession> {
         self.identity_sessions(id, cx)
