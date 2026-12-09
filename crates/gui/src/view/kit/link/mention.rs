@@ -26,7 +26,7 @@ use bezel::{
     gpui::{App, Global, SharedString},
     ui::{icons, icons::Icon},
 };
-use editor::Mention;
+use editor::{Mention, MentionInsertion};
 use markdown::Preview;
 
 /// Rows the menu lists at most.
@@ -153,7 +153,7 @@ pub(crate) fn agents(query: &str, cx: &App) -> Vec<Mention> {
                         identity.name,
                         stamp::coarse(chat.touched())
                     ))),
-                    url,
+                    insertion: MentionInsertion::Chip(url),
                 })
             })
             .take(SHOWN)
@@ -185,7 +185,7 @@ pub(crate) fn agents(query: &str, cx: &App) -> Vec<Mention> {
                     "Agent · @{} · {project}",
                     identity.handle
                 ))),
-                url,
+                insertion: MentionInsertion::Chip(url),
             })
         })
         .take(SHOWN)
@@ -194,7 +194,27 @@ pub(crate) fn agents(query: &str, cx: &App) -> Vec<Mention> {
 
 /// The `#` source: every entry and card but the sessions, in
 /// [`Query::rank_named`]'s order, the cards whose text holds the query last.
+/// A query of digits ends with a row writing `#` and them as plain text.
 pub(crate) fn entries(query: &str, cx: &App) -> Vec<Mention> {
+    let plain = (!query.is_empty() && query.bytes().all(|b| b.is_ascii_digit())).then(|| {
+        let text = format!("#{query}");
+        Mention {
+            icon: None,
+            label: SharedString::from(text.clone()),
+            description: Some(SharedString::from("Plain text")),
+            insertion: MentionInsertion::Text(text),
+        }
+    });
+    let mut rows = linked(query, cx);
+    if let Some(plain) = plain {
+        rows.truncate(SHOWN - 1);
+        rows.push(plain);
+    }
+    rows
+}
+
+/// [`entries`]' linked rows.
+fn linked(query: &str, cx: &App) -> Vec<Mention> {
     let held = cx
         .try_global::<Linkables>()
         .map_or(&[][..], |Linkables(held)| held.as_slice());
@@ -217,7 +237,7 @@ pub(crate) fn entries(query: &str, cx: &App) -> Vec<Mention> {
                     icon: Some(linkable.icon.clone()),
                     label: SharedString::from(linkable.title.clone()),
                     description: Some(SharedString::from(linkable.about.clone())),
-                    url: linkable.url.clone(),
+                    insertion: MentionInsertion::Chip(linkable.url.clone()),
                 }
             }
             Named::Card(ix) => card_mention(&cards[ix]),
@@ -580,7 +600,7 @@ fn card_mention(carded: &Carded) -> Mention {
             carded.card.short_title(),
             untitled(&carded.board.name, Kind::Board.untitled())
         ))),
-        url: carded.reference().link(),
+        insertion: MentionInsertion::Chip(carded.reference().link()),
     }
 }
 

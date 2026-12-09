@@ -34,7 +34,7 @@ use bezel::{
     },
 };
 use commands::Commands;
-use editor::Mention;
+use editor::{Mention, MentionInsertion};
 use protocol::session::{Command, Usage};
 use std::{collections::HashMap, sync::Arc};
 
@@ -734,7 +734,10 @@ impl Composer {
     fn accept_mention(&mut self, at: usize, row: &Mention, cx: &mut Context<Self>) {
         let content = self.field.read(cx).content().clone();
         let caret = self.field.read(cx).cursor().min(content.len());
-        let link = format!("{} ", mention_chip(&row.label, &row.url));
+        let link = match &row.insertion {
+            MentionInsertion::Chip(url) => format!("{} ", mention_chip(&row.label, url)),
+            MentionInsertion::Text(text) => text.clone(),
+        };
         let end = at + link.len();
         let text = format!("{}{link}{}", &content[..at], &content[caret..]);
         self.set_text(text, cx);
