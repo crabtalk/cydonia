@@ -1385,17 +1385,28 @@ impl Render for TableView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(cx).clone();
         self.offset = self.offset.min(self.source.read(cx).last_page());
-        let Some((columns, rows, total, revision)) = self.page(cx).map(|page| {
-            (
+        // While the first page is read the table stands on its record: its
+        // header and its count, with no rows, so nothing moves when they land.
+        let source = self.source.read(cx);
+        let held = match self.page(cx) {
+            Some(page) => Some((
                 page.columns.clone(),
                 page.rows
                     .iter()
                     .map(|record| (record.rowid, record.cells.clone()))
                     .collect::<Vec<_>>(),
                 page.total,
-                page.revision,
-            )
-        }) else {
+                Some(page.revision),
+            )),
+            None if source.error.is_none() => Some((
+                source.record.columns.clone(),
+                Vec::new(),
+                source.record.rows,
+                None,
+            )),
+            None => None,
+        };
+        let Some((columns, rows, total, revision)) = held else {
             return div()
                 .flex_1()
                 .px(px(INSET))
@@ -1425,11 +1436,10 @@ impl Render for TableView {
         let layout = &self.source.read(cx).record.column_layout;
         let order = layout.order(&columns);
         let wraps = wrapping(layout, &columns);
-        let selection = self
-            .grid
-            .range
-            .as_ref()
-            .filter(|range| range.current(revision, self.source.read(cx).sort.as_ref()));
+        let selection = self.grid.range.as_ref().filter(|range| {
+            revision
+                .is_some_and(|revision| range.current(revision, self.source.read(cx).sort.as_ref()))
+        });
         let limits = selection.and_then(|range| range.limits(&columns, &order));
         let reveal = self.grid.reveal.take();
         let (mut declared, width) = self.sizing.columns(
@@ -1453,12 +1463,14 @@ impl Render for TableView {
                 div()
                     .text_style(TextStyle::Subheadline)
                     .text_color(theme.text_faint)
-                    .child(match total as usize == rows.len() {
+                    // From the count and the page size rather than the rows
+                    // held, so it reads the same before they land.
+                    .child(match total <= model::PAGE {
                         true => format!("{total} rows"),
                         false => format!(
                             "{}–{} of {total} rows",
                             self.offset + 1,
-                            self.offset + rows.len() as i64
+                            (self.offset + model::PAGE).min(total)
                         ),
                     }),
             )
@@ -1552,7 +1564,10 @@ impl Render for TableView {
                 };
                 cells.push(self.value(address, column, held.get(ix), paint, window, cx));
             }
-            cells.push(self.row_actions(*rowid, revision, manual, &theme, cx));
+            // Rows come with a page, and a page with its revision.
+            if let Some(revision) = revision {
+                cells.push(self.row_actions(*rowid, revision, manual, &theme, cx));
+            }
             body = body.child(
                 table::row_with_wrapping(&theme, &declared, n == 0, Selection::None, cells, &wraps)
                     .group("grid-row"),
