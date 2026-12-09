@@ -20,8 +20,8 @@ use artifact::table::{
 use bezel::{
     gpui::{
         self, AnyElement, App, Axis, ClickEvent, Context, Div, DragMoveEvent, Empty, Entity,
-        EntityId, Focusable as _, KeyBinding, MouseButton, Pixels, ScrollHandle, SharedString,
-        Stateful, WeakEntity, Window, actions, div, prelude::*, px,
+        EntityId, Focusable as _, Font, FontWeight, KeyBinding, MouseButton, Pixels, ScrollHandle,
+        SharedString, Stateful, TextRun, WeakEntity, Window, actions, div, font, prelude::*, px,
     },
     theme::{Selection, TextStyle, Theme, Typeset},
     ui::{
@@ -37,7 +37,10 @@ use bezel::{
 use markdown::{Link, Links as _};
 use protocol::table::{Answer, Sort, Write};
 use serde_json::Value;
-use std::{cell::Cell as ValueCell, collections::BTreeSet, rc::Rc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    rc::Rc,
+};
 
 mod clipboard;
 mod grid;
@@ -55,15 +58,24 @@ const LINE: f32 = 18.;
 /// header. Declared with the data columns so both halves line up.
 const ACTIONS: f32 = 62.;
 
+/// A column's width before it is fitted: one whose rows are still being read.
 const COLUMN_WIDTH: f32 = 180.;
 const MIN_COLUMN_WIDTH: f32 = 80.;
+/// The widest a column is fitted to; a longer value wraps or truncates.
+const MAX_FIT_WIDTH: f32 = 320.;
+/// Room a heading keeps beside its label for the sort arrow.
+const SORT_MARK: f32 = 15.;
+/// Room a value keeps beside it for a select's chevron or a link's button.
+const VALUE_MARK: f32 = 20.;
 const COLUMN_RESIZE_HIT: f32 = 12.;
 const INSET: f32 = 24.;
 const PREVIEW_INSET: f32 = 16.;
 
+/// The columns' widths fitted to their content, by name. Kept for as long
+/// as the view is: another page, a sort or an edit does not refit a column.
 #[derive(Default)]
 struct Sizing {
-    available: Rc<ValueCell<Pixels>>,
+    fitted: HashMap<String, Pixels>,
 }
 
 impl Sizing {
@@ -75,8 +87,6 @@ impl Sizing {
         resizing: Option<&Resizing>,
         tail: Pixels,
     ) -> (Vec<table::Column>, Pixels) {
-        let default = ((self.available.get() - tail - px(2.)) / columns.len().max(1) as f32)
-            .max(px(COLUMN_WIDTH));
         let mut width = tail + px(2.);
         let declared = order
             .iter()
@@ -92,7 +102,8 @@ impl Sizing {
                             .width
                             .map(|width| px(width as f32).max(px(MIN_COLUMN_WIDTH)))
                     })
-                    .unwrap_or(default);
+                    .or_else(|| self.fitted.get(&column.name).copied())
+                    .unwrap_or(px(COLUMN_WIDTH));
                 width += measure;
                 let declared =
                     table::Column::new(column.name.clone(), table::Width::Fixed(measure));
@@ -105,21 +116,67 @@ impl Sizing {
         (declared, width)
     }
 
-    fn measure<V: 'static>(&self, inset: f32, cx: &Context<V>) -> AnyElement {
-        let available = self.available.clone();
-        let view = cx.weak_entity();
-        gpui::canvas(
-            move |bounds, _, cx| {
-                let width = (bounds.size.width - px(inset * 2.)).max(px(0.));
-                if available.replace(width) != width {
-                    view.update(cx, |_, cx| cx.notify()).ok();
+    /// Fit every column not fitted yet: a check column to its header, any
+    /// other to the wider of its header and its longest value in `rows`, once
+    /// there are rows to read.
+    fn fit(
+        &mut self,
+        columns: &[Column],
+        rows: Option<&[&[Value]]>,
+        layout: &ColumnLayout,
+        window: &Window,
+        cx: &App,
+    ) {
+        let theme = Theme::of(cx);
+        let shaped = |text: String, style: TextStyle, weight: FontWeight| {
+            let len = text.len();
+            let run = TextRun {
+                len,
+                font: Font {
+                    weight,
+                    ..font(theme.font_sans.clone())
+                },
+                color: theme.text,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            window
+                .text_system()
+                .shape_line(text.into(), px(style.painted()), &[run], None)
+                .width
+        };
+        for (ix, column) in columns.iter().enumerate() {
+            if self.fitted.contains_key(&column.name) {
+                continue;
+            }
+            let header = shaped(
+                column.name.clone(),
+                TextStyle::Subheadline,
+                FontWeight::MEDIUM,
+            ) + px(SORT_MARK);
+            let content = match (column.kind, rows) {
+                (ColType::Check, _) => px(0.),
+                (_, None) => continue,
+                (kind, Some(rows)) => {
+                    let display = layout.settings.get(&column.name);
+                    let longest = rows
+                        .iter()
+                        .filter_map(|cells| cells.get(ix))
+                        .map(|value| display_text(value, kind, display))
+                        .max_by_key(|text| text.chars().count())
+                        .unwrap_or_default();
+                    let mark = match kind {
+                        ColType::Select | ColType::Url => px(VALUE_MARK),
+                        _ => px(0.),
+                    };
+                    shaped(longest, TextStyle::Body, FontWeight::NORMAL) + mark
                 }
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_full()
-        .into_any_element()
+            };
+            let width = (header.max(content) + px(2. * table::CELL_X))
+                .clamp(px(MIN_COLUMN_WIDTH), px(MAX_FIT_WIDTH));
+            self.fitted.insert(column.name.clone(), width);
+        }
     }
 }
 
@@ -299,8 +356,19 @@ struct TablePreview {
 }
 
 impl Render for TablePreview {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(cx).clone();
+        let source = self.source.read(cx);
+        if let Some(page) = source.page(0) {
+            let cells: Vec<&[Value]> = page.rows.iter().map(|row| row.cells.as_slice()).collect();
+            self.sizing.fit(
+                &page.columns,
+                Some(&cells),
+                &source.record.column_layout,
+                window,
+                cx,
+            );
+        }
         let source = self.source.read(cx);
         let Some(page) = source.page(0) else {
             return div()
@@ -386,7 +454,6 @@ impl Render for TablePreview {
                 &self.scroll,
                 Axis::Horizontal,
             ))
-            .child(self.sizing.measure(PREVIEW_INSET, cx))
             .into_any_element()
     }
 }
@@ -1442,6 +1509,14 @@ impl Render for TableView {
         });
         let limits = selection.and_then(|range| range.limits(&columns, &order));
         let reveal = self.grid.reveal.take();
+        let cells: Vec<&[Value]> = rows.iter().map(|(_, cells)| cells.as_slice()).collect();
+        self.sizing.fit(
+            &columns,
+            revision.is_some().then_some(cells.as_slice()),
+            layout,
+            window,
+            cx,
+        );
         let (mut declared, width) = self.sizing.columns(
             &columns,
             &order,
@@ -1705,8 +1780,7 @@ impl Render for TableView {
                             .child(grid),
                     )
                     .child(scrollbars::Overlay::new("table-vertical", &self.vertical, Axis::Vertical))
-                    .child(scrollbars::Overlay::new("table-horizontal", &self.horizontal, Axis::Horizontal))
-                    .child(self.sizing.measure(INSET, cx)),
+                    .child(scrollbars::Overlay::new("table-horizontal", &self.horizontal, Axis::Horizontal)),
             )
             .into_any_element()
     }
