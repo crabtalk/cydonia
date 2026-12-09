@@ -48,7 +48,7 @@ use bezel::{
         menu::Item,
         scroll as scrollbars,
         scroll::{self, Axes, FollowState, Scroller},
-        tooltip::Tooltip,
+        tooltip::{Tooltip, TooltipExt as _},
         widgets::{Buttons, Layout as _},
     },
 };
@@ -914,7 +914,7 @@ fn card_orb<V: 'static>(
         .child(orb)
         .when_some(session, |el, (session, title)| {
             el.cursor_pointer()
-                .tooltip(move |window, cx| Tooltip::text(title.clone(), window, cx))
+                .with_tooltip(move |window, cx| Tooltip::text(title.clone(), window, cx))
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     let _ = root.update(cx, |root, cx| {

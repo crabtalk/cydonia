@@ -15,7 +15,12 @@ use bezel::{
         actions, div, prelude::*, px,
     },
     theme::{TextStyle, Theme, Typeset as _},
-    ui::{icons, input::TextField, tooltip::Tooltip, widgets::Buttons as _},
+    ui::{
+        icons,
+        input::TextField,
+        tooltip::{Tooltip, TooltipExt as _},
+        widgets::Buttons as _,
+    },
 };
 use markdown::{Annotation, Cursor, Doc, Selection};
 
@@ -312,7 +317,7 @@ impl Tab {
                     .p(px(4.))
                     .rounded_full()
                     .child(icons::icon(icon).size(px(12.)).text_color(theme.text_faint))
-                    .tooltip(move |window, cx| Tooltip::text(tip, window, cx))
+                    .with_tooltip(move |window, cx| Tooltip::text(tip, window, cx))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.step_find(by, cx);
@@ -384,7 +389,7 @@ impl Tab {
                                     false => theme.text_faint,
                                 }),
                         )
-                        .tooltip(|window, cx| Tooltip::text("Match a pattern", window, cx))
+                        .with_tooltip(|window, cx| Tooltip::text("Match a pattern", window, cx))
                         .on_click(cx.listener(|this, _, _, cx| {
                             cx.stop_propagation();
                             this.toggle_find_pattern(cx);
@@ -415,7 +420,7 @@ impl Tab {
                                 .size(px(12.))
                                 .text_color(theme.text_faint),
                         )
-                        .tooltip(|window, cx| Tooltip::text("Stop finding", window, cx))
+                        .with_tooltip(|window, cx| Tooltip::text("Stop finding", window, cx))
                         .on_click(cx.listener(|this, _, window, cx| {
                             cx.stop_propagation();
                             this.dismiss_text_find(window, cx);

@@ -15,7 +15,7 @@ use bezel::{
     ui::{
         context_menu::{ContextMenu, Place},
         icons, popover, surface,
-        tooltip::Tooltip,
+        tooltip::{Tooltip, TooltipExt as _},
     },
 };
 use markdown::PictureMenu;
@@ -72,7 +72,7 @@ pub(super) fn frame(
                 .absolute()
                 .top(px(10.))
                 .right(px(10.))
-                .tooltip(|window, cx| Tooltip::text("Close", window, cx))
+                .with_tooltip(|window, cx| Tooltip::text("Close", window, cx))
                 .on_click(on_close),
         ))
 }
@@ -350,7 +350,7 @@ impl Preview {
                 .rounded(px(6.))
                 .cursor_pointer()
                 .hover(|button| button.bg(theme.surface_raised))
-                .tooltip(move |window, cx| Tooltip::text(tip, window, cx))
+                .with_tooltip(move |window, cx| Tooltip::text(tip, window, cx))
                 .child(icons::icon(icon).size(px(14.)).text_color(theme.text_muted))
         };
         let dots = (self.images.len() > 1).then(|| {
@@ -392,7 +392,7 @@ impl Preview {
                             .flex()
                             .justify_center()
                             .cursor_pointer()
-                            .tooltip(|window, cx| Tooltip::text("Fit", window, cx))
+                            .with_tooltip(|window, cx| Tooltip::text("Fit", window, cx))
                             .child(format!("{:.0}%", self.zoom * 100.))
                             .on_click(cx.listener(|this, _, _, cx| this.zoom_to(ZOOM_MIN, cx))),
                     )

@@ -6,7 +6,10 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bezel::{
     gpui::{App, Context, Div, ElementId, Entity, Global, Stateful, Task},
     theme::ControlSize,
-    ui::{icons, popover, tooltip::Tooltip},
+    ui::{
+        icons, popover,
+        tooltip::{Tooltip, TooltipExt as _},
+    },
 };
 use std::{
     collections::HashMap,
@@ -719,7 +722,7 @@ impl FileView {
         );
         button.main = button
             .main
-            .tooltip(move |window, cx| Tooltip::text(tooltip, window, cx))
+            .with_tooltip(move |window, cx| Tooltip::text(tooltip, window, cx))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.open_external(target.clone(), cx);
             }));

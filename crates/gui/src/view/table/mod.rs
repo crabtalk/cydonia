@@ -30,7 +30,7 @@ use bezel::{
         input::{Shape, TextField},
         menu::Item,
         scroll as scrollbars, table,
-        tooltip::Tooltip,
+        tooltip::{Tooltip, TooltipExt as _},
         widgets::{Buttons, Layout as _, SplitStyle},
     },
 };
@@ -1269,7 +1269,7 @@ impl TableView {
                         .ghost("table-open-url")
                         .flex_none()
                         .child(icons::icon(icons::arrows::ExternalLink).size(px(12.)))
-                        .tooltip(|window, cx| Tooltip::text("Open link", window, cx))
+                        .with_tooltip(|window, cx| Tooltip::text("Open link", window, cx))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(move |_, window, cx| {
                             cx.stop_propagation();
@@ -1372,7 +1372,7 @@ impl TableView {
                             .p(px(3.))
                             .text_color(theme.text_faint)
                             .child(icons::icon(icons::arrows::ArrowUpDown).size(px(12.)))
-                            .tooltip(|window, cx| Tooltip::text("Move row", window, cx)),
+                            .with_tooltip(|window, cx| Tooltip::text("Move row", window, cx)),
                     ),
                 )
             })

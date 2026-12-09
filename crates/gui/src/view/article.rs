@@ -39,7 +39,7 @@ use bezel::{
         input::TextField,
         menu::Item,
         popover, scroll as scrollbars, surface,
-        tooltip::Tooltip,
+        tooltip::{Tooltip, TooltipExt as _},
         widgets::{ButtonStyle, Buttons as _, Status as _},
     },
 };
@@ -1794,7 +1794,7 @@ impl Note {
             theme
                 .icon_button(icon, ButtonStyle::Ghost, None)
                 .id((key, id))
-                .tooltip(move |window, cx| Tooltip::text(label, window, cx))
+                .with_tooltip(move |window, cx| Tooltip::text(label, window, cx))
         };
         div()
             .flex()

@@ -11,7 +11,11 @@ use bezel::{
         MouseUpEvent, Pixels, Point, ScrollEvent, Stateful, Window, div, prelude::*, px,
     },
     theme::Theme,
-    ui::{menu::Item, tooltip::Tooltip, widgets::Controls as _},
+    ui::{
+        menu::Item,
+        tooltip::{Tooltip, TooltipExt as _},
+        widgets::Controls as _,
+    },
 };
 use canvas::{CONTEXT, CanvasView, Opening, keys};
 
@@ -149,7 +153,7 @@ pub(crate) fn zoom_button(id: &'static str, theme: &Theme, scale: f32) -> Statef
         .py(px(0.))
         .h(px(Theme::BUTTON_HEIGHT + 4.))
         .w(px(76.))
-        .tooltip(|window, cx| Tooltip::text("Zoom", window, cx))
+        .with_tooltip(|window, cx| Tooltip::text("Zoom", window, cx))
 }
 
 /// The zoom menu's rows, each taking its step through `zoom` and showing the

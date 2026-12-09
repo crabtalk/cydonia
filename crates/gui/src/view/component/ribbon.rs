@@ -23,18 +23,17 @@ use crate::view::{
 use artifact::reference;
 use bezel::{
     gpui::{
-        self, Anchor, AnyElement, App, Bounds, Context, Entity, Focusable as _, KeyBinding, Pixels,
-        Point, SharedString, Window, actions, div, point, prelude::*, px,
+        self, AnyElement, App, Bounds, Context, Entity, Focusable as _, KeyBinding, Pixels, Point,
+        SharedString, Window, actions, div, point, prelude::*, px,
     },
-    motion,
     theme::{TextStyle, Theme, Typeset},
     ui::{
         context_menu::Place,
         icons::{self, Icon},
         input::TextField,
         menu::Item,
-        popover, surface,
-        tooltip::Tooltip,
+        popover::{self, MenuCorner},
+        tooltip::{Tooltip, TooltipExt as _},
         widgets::Buttons as _,
     },
 };
@@ -573,7 +572,7 @@ impl Tab {
             .h(px(BUTTON))
             .justify_center()
             .child(icons::icon(icon).size(px(15.)).text_color(tint))
-            .tooltip(move |window, cx| match key.clone() {
+            .with_tooltip(move |window, cx| match key.clone() {
                 Some(key) => Tooltip::with_keystroke(label, key, window, cx),
                 None => Tooltip::text(label, window, cx),
             })
@@ -609,7 +608,7 @@ impl Tab {
                     .size(px(15.))
                     .text_color(tint),
             )
-            .tooltip(move |window, cx| Tooltip::text(label, window, cx))
+            .with_tooltip(move |window, cx| Tooltip::text(label, window, cx))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_link(held.clone(), window, cx);
             }))
@@ -759,31 +758,10 @@ fn divider(theme: &Theme) -> impl IntoElement {
 
 /// The bar's own layer: over everything, at a window position, with its
 /// **bottom** left corner at `at` so it stands above the line rather than on
-/// it. The transcript's selection bar stands on this too.
-///
-/// Its own rather than [`popover::menu_at`], which pins a card's top-left —
-/// the one corner a bar over a line of text must not be pinned by. Near the
-/// top of the window gpui's `anchored` switches the corner itself and the bar
-/// drops below the line, which is where Notion's goes there too.
+/// it, and below the line where there is no room above. The transcript's
+/// selection bar stands on this too.
 pub(crate) fn floated(id: &'static str, at: Point<Pixels>, content: AnyElement) -> AnyElement {
-    gpui::deferred(
-        gpui::anchored()
-            .position(at)
-            .anchor(Anchor::BottomLeft)
-            .child(motion::menu_in(
-                id,
-                // Hitboxes are paint order only, so without this a press on a
-                // button would also land on the document underneath it and
-                // move the caret out of the run being formatted.
-                div().occlude().child(surface::popover(
-                    id,
-                    Theme::surface_radius(),
-                    move |_, _, _| content,
-                )),
-            )),
-    )
-    .priority(1)
-    .into_any_element()
+    popover::menu_at_with_corner(id, at, MenuCorner::BottomLeft, content, None)
 }
 
 /// What the URL field files for `typed`. A bare host, `example.com`, gets

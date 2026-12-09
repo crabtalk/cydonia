@@ -13,7 +13,7 @@ use bezel::{
     theme::{TextStyle, Theme, Typeset},
     ui::{
         icons, stack,
-        tooltip::Tooltip,
+        tooltip::{Tooltip, TooltipExt as _},
         widgets::{ButtonStyle, Buttons as _},
     },
 };
@@ -84,7 +84,7 @@ impl Render for ThreadView {
                     .id("thread-new-chat")
                     .debug_selector(|| "thread-new-chat".into())
                     .flex_none()
-                    .tooltip(|window, cx| Tooltip::text("New chat", window, cx))
+                    .with_tooltip(|window, cx| Tooltip::text("New chat", window, cx))
                     .on_click(move |_, _, cx| {
                         let _ = root.update(cx, |root, cx| root.new_thread(&article, cx));
                     }),

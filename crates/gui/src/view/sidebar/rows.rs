@@ -44,7 +44,7 @@ use bezel::{
         icons::{self, Icon},
         menu::Item,
         multi_select, popover, surface,
-        tooltip::Tooltip,
+        tooltip::{Tooltip, TooltipExt as _},
         widgets::{ButtonStyle, Buttons, Content, Layout},
     },
 };
@@ -506,7 +506,7 @@ impl Sidebar {
                     };
                     Some(
                         button
-                            .tooltip(|window, cx| Tooltip::text("New session", window, cx))
+                            .with_tooltip(|window, cx| Tooltip::text("New session", window, cx))
                             .children(self.menu_here(
                                 &SidebarMenu::Launch(id.clone()),
                                 SharedString::from(format!("agent-launch-{id}")),
@@ -937,7 +937,7 @@ impl Sidebar {
             // still falls either side of a child with no width, so the margin
             // that cancels it comes back with the width.
             .overflow_hidden()
-            .tooltip(move |window, cx| Tooltip::text(label, window, cx))
+            .with_tooltip(move |window, cx| Tooltip::text(label, window, cx))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 let entry = entry.clone();
@@ -993,7 +993,7 @@ impl Sidebar {
                 let chord = keymap::label(Command::OpenProject, &workspace.settings.shortcuts, cx);
                 Some(
                     plus("open-project")
-                        .tooltip(move |window, cx| match chord.clone() {
+                        .with_tooltip(move |window, cx| match chord.clone() {
                             Some(chord) => {
                                 Tooltip::with_keystroke("Open project", chord, window, cx)
                             }
@@ -1009,7 +1009,7 @@ impl Sidebar {
             }
             Heading::Agents => Some(
                 plus("new-agent")
-                    .tooltip(|window, cx| Tooltip::text("New agent", window, cx))
+                    .with_tooltip(|window, cx| Tooltip::text("New agent", window, cx))
                     .on_click(cx.listener(|this, _, window, cx| {
                         cx.stop_propagation();
                         this.defer_window(window, cx, |root, window, cx| {
@@ -1447,7 +1447,7 @@ impl Sidebar {
                     // What it opens is said in the tooltip. The chord is read
                     // off the table the keymap was built from rather than
                     // typed beside the label: it is the reader's to move.
-                    .tooltip(move |window, cx| match chord.clone() {
+                    .with_tooltip(move |window, cx| match chord.clone() {
                         Some(chord) => Tooltip::with_keystroke("Settings", chord, window, cx),
                         None => Tooltip::text("Settings", window, cx),
                     })
@@ -1486,7 +1486,7 @@ impl Sidebar {
                 // at rest would have to be quieter than that to leave the hover
                 // anything to say. What gives the line its weight is the mark,
                 // which is the only accent-coloured thing in the column.
-                .tooltip(move |window, cx| Tooltip::text(ready.clone(), window, cx))
+                .with_tooltip(move |window, cx| Tooltip::text(ready.clone(), window, cx))
                 .child(
                     icons::icon(icons::development::CircleFadingArrowUp)
                         .size(px(13.))

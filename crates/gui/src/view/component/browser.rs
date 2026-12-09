@@ -17,7 +17,7 @@ use bezel::{
         icons,
         input::TextField,
         menu::Item,
-        tooltip::Tooltip,
+        tooltip::{Tooltip, TooltipExt as _},
         widgets::{ButtonStyle, Buttons as _},
     },
 };
@@ -379,7 +379,7 @@ impl Render for Browser {
                 )
                 .id(id)
                 .flex_none()
-                .tooltip(move |window, cx| Tooltip::text(tip, window, cx))
+                .with_tooltip(move |window, cx| Tooltip::text(tip, window, cx))
         };
         let (can_back, can_forward) = {
             let page = page.read(cx);

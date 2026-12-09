@@ -29,7 +29,7 @@ use bezel::{
         input::{self, Chip, FieldEvent, Shape, TextField},
         menu::{self, Cursor, Hit, Item},
         popover, scroll as scrollbars, surface,
-        tooltip::Tooltip,
+        tooltip::{Tooltip, TooltipExt as _},
         widgets::Controls as _,
     },
 };
@@ -643,7 +643,7 @@ impl Composer {
                         .absolute()
                         .top(px(-REMOVE / 2.))
                         .right(px(-REMOVE / 2.))
-                        .tooltip(|window, cx| Tooltip::text("Remove image", window, cx))
+                        .with_tooltip(|window, cx| Tooltip::text("Remove image", window, cx))
                         .on_click(cx.listener(move |composer, _, _, cx| {
                             if ix < composer.attachments.len() {
                                 composer.attachments.remove(ix);
@@ -1141,7 +1141,7 @@ impl Composer {
         row
             // The raw counts would be noise in a row of words, and the tooltip
             // has them for whoever wants them.
-            .tooltip(move |window, cx| {
+            .with_tooltip(move |window, cx| {
                 Tooltip::text(format!("{used} of {size} tokens"), window, cx)
             })
             .child(
@@ -1195,7 +1195,7 @@ impl Composer {
             div()
                 .id("composer-send")
                 .flex_none()
-                .tooltip(move |window, cx| {
+                .with_tooltip(move |window, cx| {
                     Tooltip::text(
                         if streaming {
                             "Stop response"
@@ -1223,7 +1223,7 @@ impl Composer {
         let button = surface::of("composer-tools-glass", SURFACE, move |theme, _, cx| {
             composer.update(cx, |_, cx| {
                 let button = side_button("composer-tools", theme)
-                    .tooltip(|window, cx| Tooltip::text("Session tools", window, cx))
+                    .with_tooltip(|window, cx| Tooltip::text("Session tools", window, cx))
                     .on_click(cx.listener(|this, _, window, cx| {
                         ContextMenu::toggle(
                             this,
@@ -1313,7 +1313,7 @@ impl Composer {
             composer.update(cx, |this, cx| {
                 let open = this.thread_open;
                 side_button("composer-thread", theme)
-                    .tooltip(move |window, cx| {
+                    .with_tooltip(move |window, cx| {
                         Tooltip::text(if open { "Hide chat" } else { "Show chat" }, window, cx)
                     })
                     .on_click(cx.listener(|this, _, _, cx| {

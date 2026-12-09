@@ -23,7 +23,7 @@ use bezel::{
     theme::{TextStyle, Theme, Typeset},
     ui::{
         icons, popover, surface,
-        tooltip::Tooltip,
+        tooltip::{Tooltip, TooltipExt as _},
         widgets::{ButtonStyle, Buttons, Content, Controls},
     },
 };
@@ -625,7 +625,7 @@ impl Tab {
                                             .size(px(12.))
                                             .text_color(theme.text_muted),
                                     )
-                                    .tooltip(|window, cx| {
+                                    .with_tooltip(|window, cx| {
                                         Tooltip::text("Edit queued message", window, cx)
                                     })
                                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -653,7 +653,7 @@ impl Tab {
                                             .size(px(12.))
                                             .text_color(theme.text_muted),
                                     )
-                                    .tooltip(|window, cx| {
+                                    .with_tooltip(|window, cx| {
                                         Tooltip::text("Cancel queued message", window, cx)
                                     })
                                     .on_click(cx.listener(move |this, _, _, cx| {

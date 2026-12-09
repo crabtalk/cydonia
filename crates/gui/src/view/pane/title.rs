@@ -20,7 +20,12 @@ use artifact::reference::Reference;
 use bezel::{
     gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px},
     theme::{TextStyle, Theme, Typeset},
-    ui::{context_menu::Place, icons, tooltip::Tooltip, widgets::Content as _},
+    ui::{
+        context_menu::Place,
+        icons,
+        tooltip::{Tooltip, TooltipExt as _},
+        widgets::Content as _,
+    },
 };
 
 impl Tab {
@@ -80,7 +85,7 @@ impl Tab {
         let title = Title::name(&theme)
             .id("tab-title")
             .when_some(described, |title, line| {
-                title.tooltip(move |window, cx| Tooltip::text(line.clone(), window, cx))
+                title.with_tooltip(move |window, cx| Tooltip::text(line.clone(), window, cx))
             })
             .child(toolbar.title)
             // A board's name opens its identity panel; the other kinds have
@@ -169,7 +174,7 @@ impl Tab {
                     false => (icons::arrows::Maximize2, "Expand"),
                 };
                 menu::button("tab-zoom-pane", mark, reveal, false, cx)
-                    .tooltip(move |window, cx| Tooltip::text(tip, window, cx))
+                    .with_tooltip(move |window, cx| Tooltip::text(tip, window, cx))
                     .on_click(cx.listener(|this, _, window, cx| {
                         cx.stop_propagation();
                         let entry = this.entry.clone();
@@ -190,7 +195,7 @@ impl Tab {
                 let (side, label) = (*side, *label);
                 Some(
                     menu::button("tab-move-pane", *mark, reveal, false, cx)
-                        .tooltip(move |window, cx| Tooltip::text(label, window, cx))
+                        .with_tooltip(move |window, cx| Tooltip::text(label, window, cx))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             let entry = this.entry.clone();
@@ -203,7 +208,7 @@ impl Tab {
             _ => {
                 let open = self.menu.key() == Some(&TabMenu::Move);
                 let button = menu::button("tab-move-pane", icons::arrows::Move, reveal, open, cx)
-                    .tooltip(|window, cx| Tooltip::text("Move", window, cx))
+                    .with_tooltip(|window, cx| Tooltip::text("Move", window, cx))
                     .on_click(cx.listener(|this, _, window, cx| {
                         cx.stop_propagation();
                         let entry = this.entry.clone();
@@ -229,7 +234,7 @@ impl Tab {
         let close = !(alone && workspace.settings.appearance.spaces_in_sidebar);
         let close = close.then(|| {
             menu::button("tab-close-pane", icons::notifications::X, reveal, false, cx)
-                .tooltip(|window, cx| Tooltip::text("Close", window, cx))
+                .with_tooltip(|window, cx| Tooltip::text("Close", window, cx))
                 .on_click(cx.listener(|this, _, window, cx| {
                     cx.stop_propagation();
                     let entry = this.entry.clone();

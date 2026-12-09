@@ -25,7 +25,7 @@ use bezel::{
         icons, input,
         menu::Item,
         tabs,
-        tooltip::Tooltip,
+        tooltip::{Tooltip, TooltipExt as _},
     },
 };
 use std::{path::Path, time::Duration};
@@ -1031,7 +1031,7 @@ impl Render for TerminalPanel {
                             .cursor_pointer()
                             .rounded(px(4.))
                             .hover(|s| s.bg(theme.element_hover))
-                            .tooltip(|window, cx| Tooltip::text("New terminal", window, cx))
+                            .with_tooltip(|window, cx| Tooltip::text("New terminal", window, cx))
                             .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)))
                             .child(
                                 icons::icon(icons::math::Plus)
@@ -1050,7 +1050,9 @@ impl Render for TerminalPanel {
                             .cursor_pointer()
                             .rounded(px(4.))
                             .hover(|s| s.bg(theme.element_hover))
-                            .tooltip(|window, cx| Tooltip::text("Hide terminal panel", window, cx))
+                            .with_tooltip(|window, cx| {
+                                Tooltip::text("Hide terminal panel", window, cx)
+                            })
                             .on_click(|_, window, cx| {
                                 window.dispatch_action(
                                     Box::new(crate::view::window::root::ToggleTerminal),

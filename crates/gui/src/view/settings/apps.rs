@@ -13,7 +13,7 @@ use bezel::{
     theme::{TextStyle, Theme, Typeset},
     ui::{
         icons,
-        tooltip::Tooltip,
+        tooltip::{Tooltip, TooltipExt as _},
         widgets::{ButtonStyle, Buttons, Layout, Scaffolding},
     },
 };
@@ -267,7 +267,7 @@ impl SettingsWindow {
                 .flex_none()
                 .invisible()
                 .group_hover(group.clone(), |el| el.visible())
-                .tooltip(move |window, cx| {
+                .with_tooltip(move |window, cx| {
                     let tip = match hidden {
                         true => "Show in the Open with menu",
                         false => "Hide from the Open with menu",

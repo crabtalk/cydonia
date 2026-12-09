@@ -15,7 +15,7 @@ use bezel::{
     theme::{TextStyle, Theme, Typeset},
     ui::{
         icons,
-        tooltip::Tooltip,
+        tooltip::{Tooltip, TooltipExt as _},
         widgets::{ButtonStyle, Buttons, Scaffolding},
     },
 };
@@ -85,9 +85,9 @@ impl SettingsWindow {
             false,
         );
         let version = backup.version.clone();
-        let controls =
-            match asking {
-                Some(ask) => div()
+        let controls = match asking {
+            Some(ask) => {
+                div()
                     .flex_none()
                     .flex()
                     .flex_row()
@@ -115,44 +115,45 @@ impl SettingsWindow {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.answer_backup(&version, ask, cx)
                             })),
-                    ),
-                None => {
-                    let dir = backup.dir.clone();
-                    let (delete, roll) = (backup.version.clone(), backup.version.clone());
-                    div()
-                        .flex_none()
-                        .flex()
-                        .flex_row()
-                        .gap(px(2.))
-                        .child(
-                            theme
-                                .icon_button(icons::files::FolderOpen, ButtonStyle::Ghost, None)
-                                .id(("backup-reveal", ix))
-                                .tooltip(|window, cx| Tooltip::text(external::REVEAL, window, cx))
-                                .on_click(move |_, _, cx| external::reveal(dir.clone(), cx)),
-                        )
-                        .children(self.can_roll_back(cx).then(|| {
-                            theme
-                                .icon_button(icons::files::ArchiveRestore, ButtonStyle::Ghost, None)
-                                .id(("backup-roll-back", ix))
-                                .tooltip(|window, cx| Tooltip::text("Roll back", window, cx))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.backup_ask = Some((roll.clone(), Ask::RollBack));
-                                    cx.notify();
-                                }))
-                        }))
-                        .child(
-                            theme
-                                .icon_button(icons::files::Trash, ButtonStyle::Ghost, None)
-                                .id(("backup-delete", ix))
-                                .tooltip(|window, cx| Tooltip::text("Delete", window, cx))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.backup_ask = Some((delete.clone(), Ask::Delete));
-                                    cx.notify();
-                                })),
-                        )
-                }
-            };
+                    )
+            }
+            None => {
+                let dir = backup.dir.clone();
+                let (delete, roll) = (backup.version.clone(), backup.version.clone());
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_row()
+                    .gap(px(2.))
+                    .child(
+                        theme
+                            .icon_button(icons::files::FolderOpen, ButtonStyle::Ghost, None)
+                            .id(("backup-reveal", ix))
+                            .with_tooltip(|window, cx| Tooltip::text(external::REVEAL, window, cx))
+                            .on_click(move |_, _, cx| external::reveal(dir.clone(), cx)),
+                    )
+                    .children(self.can_roll_back(cx).then(|| {
+                        theme
+                            .icon_button(icons::files::ArchiveRestore, ButtonStyle::Ghost, None)
+                            .id(("backup-roll-back", ix))
+                            .with_tooltip(|window, cx| Tooltip::text("Roll back", window, cx))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.backup_ask = Some((roll.clone(), Ask::RollBack));
+                                cx.notify();
+                            }))
+                    }))
+                    .child(
+                        theme
+                            .icon_button(icons::files::Trash, ButtonStyle::Ghost, None)
+                            .id(("backup-delete", ix))
+                            .with_tooltip(|window, cx| Tooltip::text("Delete", window, cx))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.backup_ask = Some((delete.clone(), Ask::Delete));
+                                cx.notify();
+                            })),
+                    )
+            }
+        };
         theme
             .card_row(ix == 0)
             .child(text)

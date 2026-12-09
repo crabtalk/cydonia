@@ -16,7 +16,7 @@ use bezel::{
     gpui::{self, AnyElement, App, Context, Global, Hsla, SharedString, Task, div, prelude::*, px},
     theme::{Appearance, TextStyle, Theme, Typeset},
     ui::{
-        tooltip::Tooltip,
+        tooltip::{Tooltip, TooltipExt as _},
         widgets::{Controls, Scaffolding},
     },
 };
@@ -429,7 +429,7 @@ fn heatmap(theme: &Theme, summary: &Summary) -> gpui::Div {
                     ));
                     cell.id(SharedString::from(format!("heat-{}", day.date)))
                         .bg(fill)
-                        .tooltip(move |window, cx| Tooltip::text(tip.clone(), window, cx))
+                        .with_tooltip(move |window, cx| Tooltip::text(tip.clone(), window, cx))
                         .into_any_element()
                 }))
         }))
@@ -474,7 +474,7 @@ fn bar_chart(bars: Vec<Bar>, theme: &Theme) -> gpui::Stateful<gpui::Div> {
                         div().flex_none().h(px(value as f32 * scale)).bg(color)
                     }),
                 )
-                .tooltip(move |window, cx| Tooltip::text(tip.clone(), window, cx))
+                .with_tooltip(move |window, cx| Tooltip::text(tip.clone(), window, cx))
         }))
 }
 

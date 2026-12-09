@@ -27,7 +27,7 @@ use bezel::{
         combobox::{Combobox, ComboboxEvent},
         input::TextField,
         popover,
-        tooltip::Tooltip,
+        tooltip::{Tooltip, TooltipExt as _},
         widgets::{ButtonStyle, Buttons, Layout},
     },
 };
@@ -483,7 +483,7 @@ impl Render for AgentModal {
                 .id("agent-avatar")
                 .size(px(AVATAR_SIZE))
                 .cursor_pointer()
-                .tooltip(|window, cx| Tooltip::text("Reroll", window, cx))
+                .with_tooltip(|window, cx| Tooltip::text("Reroll", window, cx))
                 .on_click(cx.listener(|this, _, _, cx| this.reroll(cx)))
                 .child(mascot(&Face::from(self.draft.avatar.0), 0.)),
         );
@@ -493,7 +493,7 @@ impl Render for AgentModal {
             form::labelled(&theme, LABEL_WIDTH, "Program", self.program.clone()),
             form::labelled(&theme, LABEL_WIDTH, "Session",
                 div().id("agent-session-mode").child(self.creation.clone())
-                    .tooltip(|window, cx| Tooltip::text("Choose on creation: the add button offers GUI or Terminal. Dragging creates a GUI session.", window, cx))),
+                    .with_tooltip(|window, cx| Tooltip::text("Choose on creation: the add button offers GUI or Terminal. Dragging creates a GUI session.", window, cx))),
         ];
         let terminal_required = self.draft.creation != Creation::Gui
             && self

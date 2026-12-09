@@ -17,7 +17,7 @@ use bezel::{
     theme::{TextStyle, Theme, Typeset as _},
     ui::{
         icons,
-        tooltip::Tooltip,
+        tooltip::{Tooltip, TooltipExt as _},
         widgets::{ButtonStyle, Buttons as _},
     },
 };
@@ -335,7 +335,9 @@ impl DesignView {
                                 .id("artboard-expand")
                                 .w(px(22.))
                                 .flex_none()
-                                .tooltip(|window, cx| Tooltip::text("Expand artboard", window, cx))
+                                .with_tooltip(|window, cx| {
+                                    Tooltip::text("Expand artboard", window, cx)
+                                })
                                 .on_click(move |_, window, cx| {
                                     let _ = expand
                                         .update(cx, |view, cx| view.expand(id.clone(), window, cx));
@@ -347,7 +349,9 @@ impl DesignView {
                                 .id("artboard-browser")
                                 .w(px(22.))
                                 .flex_none()
-                                .tooltip(|window, cx| Tooltip::text("Open in browser", window, cx))
+                                .with_tooltip(|window, cx| {
+                                    Tooltip::text("Open in browser", window, cx)
+                                })
                                 .on_click(move |_, _, cx| {
                                     if let Some(url) = external
                                         .upgrade()

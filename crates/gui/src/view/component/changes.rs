@@ -16,7 +16,7 @@ use bezel::{
     ui::{
         icons::{self, Icon},
         scroll as scrollbars,
-        tooltip::Tooltip,
+        tooltip::{Tooltip, TooltipExt as _},
         widgets::Layout as _,
     },
 };
@@ -209,7 +209,7 @@ impl Changes {
                     .min_w_0()
                     .truncate()
                     .child(label.clone())
-                    .tooltip(move |window, cx| Tooltip::text(label.clone(), window, cx)),
+                    .with_tooltip(move |window, cx| Tooltip::text(label.clone(), window, cx)),
             )
             .child(
                 div()
@@ -428,7 +428,7 @@ fn tool(
         .justify_center()
         .cursor_pointer()
         .hover(|style| style.bg(theme.element_hover))
-        .tooltip(move |window, cx| Tooltip::text(label, window, cx))
+        .with_tooltip(move |window, cx| Tooltip::text(label, window, cx))
         .child(icons::icon(icon).size(px(13.)).text_color(theme.text_muted))
 }
 

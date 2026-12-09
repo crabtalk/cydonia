@@ -15,7 +15,11 @@ use crate::{
 use bezel::{
     gpui::{AnyElement, App, Context, Window, prelude::*, px},
     theme::Theme,
-    ui::{icons, tooltip::Tooltip, widgets::Content as _},
+    ui::{
+        icons,
+        tooltip::{Tooltip, TooltipExt as _},
+        widgets::Content as _,
+    },
 };
 
 /// What a tab puts in its strip and its title row.
@@ -145,7 +149,7 @@ impl Cydonia {
             false,
             cx,
         )
-        .tooltip(|window, cx| Tooltip::text("Close", window, cx))
+        .with_tooltip(|window, cx| Tooltip::text("Close", window, cx))
         .on_click(cx.listener(|this, _, window, cx| {
             cx.stop_propagation();
             this.close_library(window, cx);
