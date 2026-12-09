@@ -99,7 +99,7 @@ impl Tab {
                             |this| &mut this.menu,
                             TabMenu::Sessions,
                             Place::Below,
-                            move |root, _, cx| root.session_switch_rows(&entry, cx),
+                            move |root, window, cx| root.session_switch_rows(&entry, window, cx),
                             window,
                             cx,
                         );

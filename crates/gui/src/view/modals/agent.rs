@@ -484,15 +484,6 @@ impl Render for AgentModal {
             true => format!("Edit {}", self.draft.name),
             false => "New agent".to_owned(),
         };
-        let avatar = div().flex().justify_center().py(px(AVATAR_PAD)).child(
-            div()
-                .id("agent-avatar")
-                .size(px(AVATAR_SIZE))
-                .cursor_pointer()
-                .with_tooltip(|window, cx| Tooltip::text("Reroll", window, cx))
-                .on_click(cx.listener(|this, _, _, cx| this.reroll(cx)))
-                .child(mascot(&Face::from(self.draft.avatar.0), 0.)),
-        );
         // Fixed once the agent is made: a new one's is its name's, suffixed
         // where another agent holds it already.
         let handle = match self.kept {
@@ -511,9 +502,24 @@ impl Render for AgentModal {
                     cx,
                 )
             });
+        let avatar = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(4.))
+            .py(px(AVATAR_PAD))
+            .child(
+                div()
+                    .id("agent-avatar")
+                    .size(px(AVATAR_SIZE))
+                    .cursor_pointer()
+                    .with_tooltip(|window, cx| Tooltip::text("Reroll", window, cx))
+                    .on_click(cx.listener(|this, _, _, cx| this.reroll(cx)))
+                    .child(mascot(&Face::from(self.draft.avatar.0), 0.)),
+            )
+            .child(handle);
         let fields = [
             form::labelled(&theme, LABEL_WIDTH, "Name", self.name.clone()),
-            form::labelled(&theme, LABEL_WIDTH, "Handle", handle),
             form::labelled(&theme, LABEL_WIDTH, "Workspace", self.workspace.clone()),
             form::labelled(&theme, LABEL_WIDTH, "Program", self.program.clone()),
             form::labelled(&theme, LABEL_WIDTH, "Session",

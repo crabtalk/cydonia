@@ -1299,8 +1299,10 @@ impl Cydonia {
         }
     }
 
-    /// Start a session as the agent [`Workspace::session_identity`] resolves,
-    /// where the focus is — see [`Cydonia::land_session`]. With no agent, the
+    /// In a session run as an agent, a new session of that agent in its
+    /// place — see [`Cydonia::new_session_in`]. Elsewhere, a session as the
+    /// agent [`Workspace::session_identity`] resolves, where the focus is —
+    /// see [`Cydonia::land_session`]. With no agent, the
     /// New agent form on the focused project and an installed program; with
     /// no program installed either, the notice that offers the install.
     pub(crate) fn new_session_action(
@@ -1310,6 +1312,14 @@ impl Cydonia {
         cx: &mut Context<Self>,
     ) {
         let workspace = self.workspace.read(cx);
+        // In a session run as an agent, a new session of that agent takes its
+        // place.
+        if let Some(focused) = self.focused_entry(cx)
+            && let Some(identity) = workspace.identity_shown(&focused, cx)
+        {
+            self.new_session_in(&focused, &identity, window, cx);
+            return;
+        }
         let identity = workspace
             .session_identity(cx)
             .map(|identity| identity.id.clone());

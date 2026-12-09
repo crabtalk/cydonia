@@ -9,7 +9,7 @@ use crate::{
         keymap::{self, Command},
         kit::{menu, rename::Renaming, stamp, text},
         sidebar::{Group, Lit, Row},
-        window::root::{Cydonia, EditAgent},
+        window::root::{Cydonia, EditAgent, NewSession},
     },
 };
 use artifact::{
@@ -39,7 +39,12 @@ impl Cydonia {
     /// as an agent: "New session", then the agent's sessions still in use,
     /// most recently touched first, the one `entry` shows checked. Picking
     /// one shows it in `entry`'s place.
-    pub(crate) fn session_switch_rows(&self, entry: &Member, cx: &App) -> Vec<(Item, menu::Act)> {
+    pub(crate) fn session_switch_rows(
+        &self,
+        entry: &Member,
+        window: &Window,
+        cx: &App,
+    ) -> Vec<(Item, menu::Act)> {
         let workspace = self.workspace.read(cx);
         let Some(identity) = workspace.identity_shown(entry, cx) else {
             return Vec::new();
@@ -50,7 +55,7 @@ impl Cydonia {
         let new = (entry.clone(), identity);
         let mut rows = vec![
             menu::row::<Cydonia>(
-                Item::action("New session").with_icon(icons::math::Plus),
+                Item::action("New session").with_shortcut(&NewSession, window, cx),
                 move |root, window, cx| root.new_session_in(&new.0, &new.1, window, cx),
             ),
             menu::row::<Cydonia>(Item::Separator, |_, _, _| {}),
@@ -58,9 +63,7 @@ impl Cydonia {
         rows.extend(sessions.into_iter().map(|chat| {
             let (from, to) = (entry.clone(), chat.id);
             menu::row::<Cydonia>(
-                Item::action(chat.label())
-                    .with_inline_description(stamp::coarse(chat.touched()))
-                    .checked(shown == Some(Showing::Session(chat.id))),
+                Item::action(chat.label()).checked(shown == Some(Showing::Session(chat.id))),
                 move |root, window, cx| root.switch_session(&from, to, window, cx),
             )
         }));
