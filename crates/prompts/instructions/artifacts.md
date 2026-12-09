@@ -1,7 +1,7 @@
 ## Entries
 
 - Project entries have stable numeric references such as #12, scoped to the current project.
-- Use project_entries to discover them and project_read_entry to read one. Article and board tools also accept #12.
+- Use project_entries to discover them and project_read_entry to read one. Article and board tools also accept #12. project_entries does not list sessions; find them with session_search.
 - `#12`, `foo#12` and the link `cydonia://foo#12` are Cydonia entry references, not GitHub issues or pull requests. `foo` is the directory name of an open project; without it the entry is in the current project. Read one with project_read_entry.
 - `#43:5-7` names turns 5 to 7 of session #43. Read them with session_read, which takes every form above.
 - `#12:5-7` names lines 5 to 7 of article #12, and `#12#setup` the section under its heading whose anchor is `setup` (GitHub's anchor: lowercased, punctuation dropped, spaces as `-`). Read either with article_read.

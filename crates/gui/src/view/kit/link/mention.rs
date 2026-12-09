@@ -116,9 +116,19 @@ pub(crate) fn read(workspace: &Workspace, cx: &App) -> Linkables {
     Linkables(held)
 }
 
-/// The mention source cydonia installs, in [`Query::rank_named`]'s order, the
-/// cards whose text holds the query last.
+/// The `@` source: every entry and card, in [`Query::rank_named`]'s order,
+/// the cards whose text holds the query last.
 pub(crate) fn source(query: &str, cx: &App) -> Vec<Mention> {
+    rows(query, true, cx)
+}
+
+/// The `#` source: [`source`]'s rows but the sessions.
+pub(crate) fn entries(query: &str, cx: &App) -> Vec<Mention> {
+    rows(query, false, cx)
+}
+
+/// The rows `query` lists, sessions among them where `sessions`.
+fn rows(query: &str, sessions: bool, cx: &App) -> Vec<Mention> {
     let held = cx
         .try_global::<Linkables>()
         .map_or(&[][..], |Linkables(held)| held.as_slice());
@@ -130,6 +140,10 @@ pub(crate) fn source(query: &str, cx: &App) -> Vec<Mention> {
     let (named, holding) = Query::parse(query).rank_named(held, &cards);
     named
         .into_iter()
+        .filter(|named| match named {
+            Named::Entry(ix) => sessions || held[*ix].kind != Kind::Session,
+            Named::Card(_) => true,
+        })
         .map(|named| match named {
             Named::Entry(ix) => {
                 let linkable = &held[ix];
