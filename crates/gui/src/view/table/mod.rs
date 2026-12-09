@@ -20,8 +20,9 @@ use artifact::table::{
 use bezel::{
     gpui::{
         self, AnyElement, App, Axis, ClickEvent, Context, Div, DragMoveEvent, Empty, Entity,
-        EntityId, Focusable as _, Font, FontWeight, KeyBinding, MouseButton, Pixels, ScrollHandle,
-        SharedString, Stateful, TextRun, WeakEntity, Window, actions, div, font, prelude::*, px,
+        EntityId, Focusable as _, Font, FontWeight, KeyBinding, ListAlignment, ListOffset,
+        ListSizingBehavior, ListState, MouseButton, Pixels, ScrollHandle, SharedString, Stateful,
+        TextRun, WeakEntity, Window, actions, div, font, prelude::*, px,
     },
     theme::{Selection, TextStyle, Theme, Typeset},
     ui::{
@@ -39,6 +40,7 @@ use protocol::table::{Answer, Sort, Write};
 use serde_json::Value;
 use std::{
     collections::{BTreeSet, HashMap},
+    ops::RangeInclusive,
     rc::Rc,
 };
 
@@ -68,6 +70,9 @@ const SORT_MARK: f32 = 15.;
 /// Room a value keeps beside it for a select's chevron or a link's button.
 const VALUE_MARK: f32 = 20.;
 const COLUMN_RESIZE_HIT: f32 = 12.;
+/// How far past the viewport the list builds rows, so a short scroll or a
+/// keyboard move lands on rows already laid out.
+const LIST_OVERDRAW: f32 = 500.;
 const INSET: f32 = 24.;
 const PREVIEW_INSET: f32 = 16.;
 
@@ -178,6 +183,34 @@ impl Sizing {
             self.fitted.insert(column.name.clone(), width);
         }
     }
+}
+
+/// What a render reads for the rows, shared with the rows the list builds as
+/// they come into view.
+struct Frame {
+    columns: Vec<Column>,
+    order: Vec<usize>,
+    declared: Vec<table::Column>,
+    rows: Vec<(i64, Vec<Value>)>,
+    /// `None` while the first page is read.
+    revision: Option<Revision>,
+    /// The cell the grid selection is on.
+    active: Option<grid::Address>,
+    /// The selection's rows and display columns.
+    limits: Option<(RangeInclusive<i64>, RangeInclusive<usize>)>,
+    /// The cell a move asked to be scrolled into view.
+    reveal: Option<grid::Address>,
+    /// Whether rows can be dragged: the table is in its own order.
+    manual: bool,
+}
+
+/// What a list's row heights depend on beyond its row count.
+#[derive(PartialEq)]
+struct Listed {
+    offset: i64,
+    revision: Option<Revision>,
+    sort: Option<Sort>,
+    widths: Vec<Pixels>,
 }
 
 struct Resizing {
@@ -467,7 +500,12 @@ pub(crate) struct TableView {
     source: Entity<Table>,
     sizing: Sizing,
     horizontal: ScrollHandle,
-    vertical: ScrollHandle,
+    /// The page's rows, built only while in view, then the New row button.
+    list: ListState,
+    /// What the list's measured heights were taken at.
+    listed: Option<Listed>,
+    /// What the rows the list builds are drawn from, as the last render read it.
+    frame: Option<Rc<Frame>>,
     offset: i64,
     /// The page asked to be shown before it was held.
     wanted: Option<i64>,
@@ -525,7 +563,9 @@ impl TableView {
             source,
             sizing: Sizing::default(),
             horizontal: ScrollHandle::new(),
-            vertical: ScrollHandle::new(),
+            list: ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW)),
+            listed: None,
+            frame: None,
             offset: 0,
             wanted: None,
             resizing: None,
@@ -573,7 +613,7 @@ impl TableView {
     fn land(&mut self, offset: i64) {
         self.offset = offset;
         self.grid.range = None;
-        self.vertical.set_offset(gpui::point(px(0.), px(0.)));
+        self.list.scroll_to(ListOffset::default());
     }
 
     fn sort_rows(&mut self, sort: Option<Sort>, cx: &mut Context<Self>) {
@@ -880,7 +920,7 @@ impl TableView {
                 };
                 this.show_page(this.source.read(cx).last_page(), cx);
                 this.horizontal.set_offset(gpui::point(px(0.), px(0.)));
-                this.vertical.scroll_to_bottom();
+                this.list.scroll_to_end();
                 this.edit_cell(Cell::Value { rowid, column }, window, cx);
             });
         })
@@ -1377,7 +1417,7 @@ impl TableView {
                         && this.cell.is_none()
                         && event.bounds.contains(&position)
                         && this.horizontal.bounds().contains(&position)
-                        && this.vertical.bounds().contains(&position)
+                        && this.list.viewport_bounds().contains(&position)
                         && this
                             .grid
                             .range
@@ -1395,6 +1435,60 @@ impl TableView {
         } else {
             cell.into_any_element()
         }
+    }
+
+    /// Row `ix` of the page on screen, or the New row button after the last.
+    fn grid_row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let theme = Theme::of(cx).clone();
+        let Some(frame) = self.frame.clone() else {
+            return Empty.into_any_element();
+        };
+        let Some((rowid, held)) = frame.rows.get(ix) else {
+            return add::row("add-row", "New row", theme.text_muted, &theme)
+                .mt(px(6.))
+                .px(px(10.))
+                .py(px(7.))
+                .on_click(cx.listener(|this, _, window, cx| this.add_row(window, cx)))
+                .into_any_element();
+        };
+        let row = self.offset + ix as i64;
+        let mut cells: Vec<AnyElement> = Vec::with_capacity(frame.order.len() + 1);
+        for (display_ix, &column_ix) in frame.order.iter().enumerate() {
+            let column = &frame.columns[column_ix];
+            let address = grid::Address {
+                rowid: *rowid,
+                row,
+                column: column.name.clone(),
+            };
+            let paint =
+                if frame.active.as_ref() == Some(&address) {
+                    grid::Paint::Active {
+                        reveal: frame.reveal.as_ref() == Some(&address),
+                    }
+                } else if frame.limits.as_ref().is_some_and(|(rows, columns)| {
+                    rows.contains(&row) && columns.contains(&display_ix)
+                }) {
+                    grid::Paint::Selected
+                } else {
+                    grid::Paint::Plain
+                };
+            cells.push(self.value(address, column, held.get(column_ix), paint, window, cx));
+        }
+        // Rows come with a page, and a page with its revision.
+        if let Some(revision) = frame.revision {
+            cells.push(self.row_actions(*rowid, revision, frame.manual, &theme, cx));
+        }
+        let wraps = wrapping(&self.source.read(cx).record.column_layout, &frame.columns);
+        table::row_with_wrapping(
+            &theme,
+            &frame.declared,
+            ix == 0,
+            Selection::None,
+            cells,
+            &wraps,
+        )
+        .group("grid-row")
+        .into_any_element()
     }
 
     fn row_actions(
@@ -1502,13 +1596,12 @@ impl Render for TableView {
 
         let layout = &self.source.read(cx).record.column_layout;
         let order = layout.order(&columns);
-        let wraps = wrapping(layout, &columns);
         let selection = self.grid.range.as_ref().filter(|range| {
             revision
                 .is_some_and(|revision| range.current(revision, self.source.read(cx).sort.as_ref()))
         });
         let limits = selection.and_then(|range| range.limits(&columns, &order));
-        let reveal = self.grid.reveal.take();
+        let reveal = self.grid.reveal.clone();
         let cells: Vec<&[Value]> = rows.iter().map(|(_, cells)| cells.as_slice()).collect();
         self.sizing.fit(
             &columns,
@@ -1614,40 +1707,55 @@ impl Render for TableView {
                 .into_any_element(),
         );
 
-        let mut body = div().relative().flex().flex_col();
         let manual = self.source.read(cx).sort.is_none();
-        for (n, (rowid, held)) in rows.iter().enumerate() {
-            let mut cells: Vec<AnyElement> = Vec::with_capacity(count + 1);
-            let row = self.offset + n as i64;
-            for (display_ix, &ix) in order.iter().enumerate() {
-                let column = &columns[ix];
-                let address = grid::Address {
-                    rowid: *rowid,
-                    row,
-                    column: column.name.clone(),
-                };
-                let paint = if selection.is_some_and(|range| range.active == address) {
-                    grid::Paint::Active {
-                        reveal: reveal.as_ref() == Some(&address),
-                    }
-                } else if limits.as_ref().is_some_and(|(rows, columns)| {
-                    rows.contains(&row) && columns.contains(&display_ix)
-                }) {
-                    grid::Paint::Selected
-                } else {
-                    grid::Paint::Plain
-                };
-                cells.push(self.value(address, column, held.get(ix), paint, window, cx));
-            }
-            // Rows come with a page, and a page with its revision.
-            if let Some(revision) = revision {
-                cells.push(self.row_actions(*rowid, revision, manual, &theme, cx));
-            }
-            body = body.child(
-                table::row_with_wrapping(&theme, &declared, n == 0, Selection::None, cells, &wraps)
-                    .group("grid-row"),
-            );
+        let widths: Vec<Pixels> = declared[..count]
+            .iter()
+            .filter_map(|column| match column.width {
+                table::Width::Fixed(width) => Some(width),
+                table::Width::Flex(_) => None,
+            })
+            .collect();
+        // The list keeps the heights it measured until what a row holds or
+        // how wide its columns are changes.
+        let listed = Listed {
+            offset: self.offset,
+            revision,
+            sort: self.source.read(cx).sort.clone(),
+            widths,
+        };
+        let items = rows.len() + 1;
+        if self.list.item_count() != items {
+            let top = self.list.logical_scroll_top();
+            self.list.reset(items);
+            self.list.scroll_to(top);
+        } else if self.listed.as_ref() != Some(&listed) {
+            self.list.remeasure();
         }
+        self.listed = Some(listed);
+        self.frame = Some(Rc::new(Frame {
+            columns: columns.clone(),
+            order: order.clone(),
+            declared: declared.clone(),
+            rows,
+            revision,
+            active: selection.map(|range| range.active.clone()),
+            limits,
+            reveal,
+            manual,
+        }));
+        let list = gpui::list(
+            self.list.clone(),
+            cx.processor(|this, ix: usize, window, cx| this.grid_row(ix, window, cx)),
+        )
+        .with_sizing_behavior(ListSizingBehavior::Infer)
+        .min_h_0();
+        let mut body = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(list);
         let mut edge = px(0.);
         for column in &declared[..count] {
             let table::Width::Fixed(width) = column.width else {
@@ -1673,6 +1781,7 @@ impl Render for TableView {
             );
         }
         let grid = table::table(&theme)
+            .debug_selector(|| "table-grid".into())
             .w(width)
             .min_w_full()
             .max_h_full()
@@ -1689,26 +1798,18 @@ impl Render for TableView {
                     .track_scroll(&self.horizontal)
                     .on_drop(cx.listener(Self::move_column)),
             )
+            // The region wraps the rows in a box of its own, sized here so
+            // the list is held to what the table leaves it and scrolls.
             .child(
-                scrollbars::pane("table-rows", scrollbars::Axes::Vertical)
+                self.row_drag
+                    .region("table-row-order", (), Axis::Vertical, body)
+                    .flex_1()
                     .min_h_0()
-                    .track_scroll(&self.vertical)
-                    .child(
-                        self.row_drag
-                            .region("table-row-order", (), Axis::Vertical, body)
-                            .track_scroll(&self.vertical)
-                            .feedback(drag::Feedback::Indicator)
-                            .on_drop(cx.listener(Self::move_row)),
-                    )
-                    .child(
-                        add::row("add-row", "New row", theme.text_muted, &theme)
-                            .mt(px(6.))
-                            .px(px(10.))
-                            .py(px(7.))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.add_row(window, cx);
-                            })),
-                    ),
+                    .flex()
+                    .flex_col()
+                    .track_scroll(&self.list)
+                    .feedback(drag::Feedback::Indicator)
+                    .on_drop(cx.listener(Self::move_row)),
             );
 
         div()
@@ -1779,7 +1880,7 @@ impl Render for TableView {
                             .pb(px(20.))
                             .child(grid),
                     )
-                    .child(scrollbars::Overlay::new("table-vertical", &self.vertical, Axis::Vertical))
+                    .child(scrollbars::Overlay::new("table-vertical", &self.list, Axis::Vertical))
                     .child(scrollbars::Overlay::new("table-horizontal", &self.horizontal, Axis::Horizontal)),
             )
             .into_any_element()
