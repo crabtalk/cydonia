@@ -1268,8 +1268,9 @@ impl Cydonia {
         self.new_session_as(&action.identity, None, window, cx);
     }
 
-    /// Show the current session of the identity with this id, or start one
-    /// where it has none.
+    /// Show the current session of the identity with this id, as its own row
+    /// would: in the space holding it, else as a tab. Start one where it has
+    /// none.
     pub(crate) fn open_agent(
         &mut self,
         identity: &str,
@@ -1277,7 +1278,7 @@ impl Cydonia {
         cx: &mut Context<Self>,
     ) {
         match self.workspace.read(cx).current_session(identity, cx) {
-            Some(id) => self.land_session(id, window, cx),
+            Some(id) => self.select_session(id, Opening::Preview, window, cx),
             None => self.new_session_as(identity, None, window, cx),
         }
     }

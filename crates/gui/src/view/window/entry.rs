@@ -67,7 +67,8 @@ impl Cydonia {
         rows
     }
 
-    /// Show session `to` where `from` stands: in its tab, or its pane.
+    /// Show session `to` where `from` stands: in its tab, or its pane. A
+    /// session a space already holds is shown there instead.
     pub(crate) fn switch_session(
         &mut self,
         from: &Member,
@@ -82,6 +83,10 @@ impl Cydonia {
         let Some(member) = member else {
             return;
         };
+        if member != *from && self.workspace.read(cx).space_holding(&member).is_some() {
+            self.select_session(to, Opening::Preview, window, cx);
+            return;
+        }
         if member != *from {
             self.workspace
                 .update(cx, |workspace, cx| workspace.repoint_tab(from, member, cx));
@@ -175,7 +180,7 @@ impl Cydonia {
                 }
             }
             Row::App(id) => self.open_app(id, opening, window, cx),
-            Row::Group(Group::Agent(id)) => {
+            Row::Agent(id) => {
                 if let Some(session) = workspace.current_session(id, cx) {
                     self.select_session(session, opening, window, cx);
                 }
@@ -551,7 +556,7 @@ impl Cydonia {
                     let _ = workspace.delete_app(id, cx);
                 }
                 (Row::Entry { .. }, None)
-                | (Row::Group(Group::Project(_) | Group::Agent(_)) | Row::Heading(_), _) => {}
+                | (Row::Group(Group::Project(_)) | Row::Agent(_) | Row::Heading(_), _) => {}
             }
         });
         if let Some(project) = landing_project

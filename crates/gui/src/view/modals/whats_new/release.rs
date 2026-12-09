@@ -2,71 +2,83 @@
 //! that has something to show; a release that leaves this file alone raises
 //! nothing on launch.
 
-use crate::{
-    model::workspace::Workspace,
-    view::{
-        canvas::chrome::{CanvasTool, NOTE_COLOR, TOOLS},
-        window::root::NewCanvas,
-    },
-};
 use bezel::{
-    gpui::{Context, Div, Entity, Hsla, Subscription, Task, Window, div, prelude::*, px, relative},
+    gpui::{Context, Div, Hsla, Task, Window, div, prelude::*, px, relative},
     theme::{TextStyle, Theme, Typeset},
-    ui::{
-        icons,
-        widgets::{ButtonStyle, Buttons},
-    },
+    ui::icons,
 };
 use std::time::Duration;
 
 /// The release these notes are for.
-pub(crate) const VERSION: &str = "0.2.15";
+pub(crate) const VERSION: &str = "0.2.18";
 
 /// Each page's line under the title, in page order.
 pub(super) const HEADLINES: [&str; 2] = [
-    "Canvases are whiteboards: put down notes, shapes, arrows and frames from the dock, and give any card an outline. Agents draw them too.",
-    "Export a design, or one artboard, as a folder, a ZIP, one HTML page or a PDF, and a table as an Excel workbook.",
+    "Each agent is one row on the left: click it for its current session, and switch to its others from the session's title.",
+    "Type @ for an agent and # for an entry or a card. Each agent numbers its own sessions, so its third is @claude#3.",
 ];
 
-/// The tools the whiteboard puts its pieces down with, in the order it does;
-/// a step past the last shows them all under Select.
-const PLACED: [CanvasTool; 4] = [
-    CanvasTool::Note,
-    CanvasTool::Shape,
-    CanvasTool::Arrow,
-    CanvasTool::Frame,
+/// The agents on the rail, by name.
+const AGENTS: [&str; 3] = ["Claude", "Codex", "Reviewer"];
+
+/// The lit agent's sessions under its title, newest first.
+const SESSIONS: [(&str, &str); 3] = [
+    ("Fix the login redirect", "@claude#3"),
+    ("Release notes", "@claude#2"),
+    ("Set up the board", "@claude#1"),
 ];
 
-/// What a design is written out as, in the order the exports light up.
-const PACKAGES: [(&str, &[u8]); 4] = [
-    ("Folder", icons::glyph::Folder),
-    ("ZIP", icons::glyph::FileArchive),
-    ("HTML", icons::glyph::FileCode),
-    ("PDF", icons::glyph::FileText),
+/// One row a picker lists: its mark, its name and what it is.
+type Listed = (&'static [u8], &'static str, &'static str);
+
+/// What the picker shows at each step: the text typed, and its rows.
+const TYPED: [(&str, &[Listed]); 3] = [
+    (
+        "@cl",
+        &[
+            (icons::glyph::Bot, "Claude", "@claude"),
+            (icons::glyph::Bot, "Claude Review", "@claude-review"),
+        ],
+    ),
+    (
+        "@claude#",
+        &[
+            (
+                icons::glyph::MessageSquare,
+                "Fix the login redirect",
+                "@claude#3",
+            ),
+            (icons::glyph::MessageSquare, "Release notes", "@claude#2"),
+        ],
+    ),
+    (
+        "#14",
+        &[
+            (icons::glyph::FileText, "Roadmap", "#14"),
+            (icons::glyph::Kanban, "Ship the beta", "DEV-142"),
+            (icons::glyph::Hash, "#142", "Plain text"),
+        ],
+    ),
 ];
 
 /// How long a step holds before the next.
-const STEP: Duration = Duration::from_millis(1200);
+const STEP: Duration = Duration::from_millis(1400);
 
 /// How tall each page's picture stands.
 const PICTURE_HEIGHT: f32 = 168.;
 
-/// What follows the headline: the page's picture, stepped through in turn, and
-/// for the whiteboard the way to make a canvas.
+/// What follows the headline: the page's picture, stepped through in turn.
 pub(super) struct Body {
-    workspace: Entity<Workspace>,
     /// Which of [`HEADLINES`]' pages is shown.
     pub(super) page: usize,
     /// How many steps the pictures have taken; each page reads its own step
     /// from it.
     at: usize,
     _loop: Task<()>,
-    _watch: Subscription,
 }
 
 impl Body {
-    pub(super) fn new(workspace: Entity<Workspace>, cx: &mut Context<Self>) -> Self {
-        let _watch = cx.observe(&workspace, |_, _, cx| cx.notify());
+    pub(super) fn new(cx: &mut Context<Self>) -> Self {
         let _loop = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(STEP).await;
@@ -80,11 +92,9 @@ impl Body {
             }
         });
         Self {
-            workspace,
             page: 0,
             at: 0,
             _loop,
-            _watch,
         }
     }
 }
@@ -93,25 +103,10 @@ impl Render for Body {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(cx).clone();
         let picture = match self.page {
-            0 => whiteboard(self.at % (PLACED.len() + 1), &theme),
-            _ => exports(self.at % PACKAGES.len(), &theme),
+            0 => rail(self.at % SESSIONS.len(), &theme),
+            _ => picker(self.at % TYPED.len(), &theme),
         };
-        let canvases = self.workspace.read(cx).settings.features.canvases;
-        let make = (self.page == 0 && canvases).then(|| {
-            div().flex().justify_center().child(
-                theme
-                    .button("New canvas", ButtonStyle::Ghost, None)
-                    .id("whats-new-canvas")
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(NewCanvas), cx)),
-            )
-        });
-        div()
-            .py_2()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .child(picture)
-            .children(make)
+        div().py_2().child(picture)
     }
 }
 
@@ -128,218 +123,152 @@ fn picture(theme: &Theme) -> Div {
         .bg(theme.content_bg())
 }
 
-/// A whiteboard in miniature at `step`: a note, an arrow, a shape and a frame
-/// around them, each shown once its tool has been used, over the dock with
-/// that tool lit. Every piece holds its place while it is hidden.
-fn whiteboard(step: usize, theme: &Theme) -> Div {
-    let lit = PLACED.get(step).copied().unwrap_or(CanvasTool::Select);
-    let shown = |tool: CanvasTool| PLACED.iter().position(|placed| *placed == tool) <= Some(step);
-    let reveal = |piece: Div, tool: CanvasTool| piece.opacity(if shown(tool) { 1. } else { 0. });
-    let yellow = canvas::paint::color(theme, NOTE_COLOR).unwrap_or(theme.warning);
-    let note = div()
-        .size(px(52.))
-        .p(px(6.))
+/// The rail in miniature at `step`: the agents, the first lit, beside its
+/// session's title with the menu of its sessions open, `step`'s highlighted.
+fn rail(step: usize, theme: &Theme) -> Div {
+    let marks = [theme.accent, theme.success, theme.warning];
+    let agents = div()
+        .w(px(124.))
+        .h_full()
         .flex()
         .flex_col()
-        .gap(px(4.))
-        .rounded(px(4.))
-        .border_1()
-        .border_color(yellow)
-        .bg(yellow.opacity(0.22))
-        .child(line(0.8, yellow))
-        .child(line(0.5, yellow));
-    let arrow = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .child(div().w(px(44.)).h(px(1.5)).bg(theme.text_muted))
-        .child(
-            icons::icon(icons::glyph::ChevronRight)
-                .size(px(12.))
-                .ml(px(-5.))
-                .text_color(theme.text_muted),
-        );
-    let shape = div()
-        .w(px(72.))
-        .h(px(44.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .border_1()
+        .gap(px(2.))
+        .p(px(8.))
+        .border_r_1()
         .border_color(theme.border)
-        .bg(theme.surface_card)
-        .child(div().w(px(32.)).child(line(1., theme.element_hover)));
-    let frame = div()
-        .relative()
-        .px(px(18.))
-        .pt(px(22.))
-        .pb(px(16.))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(10.))
-        .rounded(px(6.))
-        .border_1()
-        .border_color(match shown(CanvasTool::Frame) {
-            true => theme.border,
-            false => Hsla::transparent_black(),
-        })
-        .child(reveal(
+        .child(
             div()
-                .absolute()
-                .top(px(4.))
-                .left(px(8.))
+                .px(px(6.))
+                .pb(px(4.))
                 .text_style(TextStyle::Caption)
                 .text_color(theme.text_muted)
-                .child("Frame"),
-            CanvasTool::Frame,
-        ))
-        .child(reveal(note, CanvasTool::Note))
-        .child(reveal(arrow, CanvasTool::Arrow))
-        .child(reveal(shape, CanvasTool::Shape));
-    let dock = div()
-        .absolute()
-        .left_0()
-        .right_0()
-        .bottom(px(10.))
+                .child("Agents"),
+        )
+        .children(
+            AGENTS
+                .iter()
+                .zip(marks)
+                .enumerate()
+                .map(|(at, (name, mark))| {
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.))
+                        .px(px(6.))
+                        .py(px(3.))
+                        .rounded(px(6.))
+                        .when(at == 0, |row| row.bg(theme.element_active))
+                        .text_style(TextStyle::Caption)
+                        .text_color(match at == 0 {
+                            true => theme.text,
+                            false => theme.text_muted,
+                        })
+                        .child(div().size(px(10.)).rounded_full().bg(mark))
+                        .child(*name)
+                }),
+        );
+    let (title, _) = SESSIONS[step];
+    let menu = div()
+        .w(px(196.))
         .flex()
-        .justify_center()
+        .flex_col()
+        .p(px(4.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.surface_card)
+        .child(row(icons::glyph::Plus, "New session", None, false, theme))
+        .child(div().my(px(3.)).h(px(1.)).bg(theme.border))
+        .children(SESSIONS.iter().enumerate().map(|(at, (name, number))| {
+            row(icons::glyph::Check, name, Some(number), at == step, theme)
+        }));
+    let pane = div()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .p(px(10.))
         .child(
             div()
                 .flex()
                 .flex_row()
-                .gap(px(2.))
-                .p(px(3.))
-                .rounded_full()
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.surface_card)
-                .children(TOOLS.map(|(tool, _, _, _, glyph)| {
-                    div()
-                        .p(px(4.))
-                        .rounded_full()
-                        .when(tool == lit, |mark| mark.bg(theme.element_active))
-                        .child(
-                            icons::icon(glyph)
-                                .size(px(12.))
-                                .text_color(match tool == lit {
-                                    true => theme.text,
-                                    false => theme.text_muted,
-                                }),
-                        )
-                })),
+                .items_center()
+                .gap(px(4.))
+                .text_style(TextStyle::Caption)
+                .text_color(theme.text)
+                .child(title)
+                .child(
+                    icons::icon(icons::glyph::ChevronDown)
+                        .size(px(12.))
+                        .text_color(theme.text_muted),
+                ),
+        )
+        .child(menu);
+    picture(theme).flex().flex_row().child(agents).child(pane)
+}
+
+/// The pickers in miniature at `step`: what was typed, and the rows it lists,
+/// the first highlighted.
+fn picker(step: usize, theme: &Theme) -> Div {
+    let (typed, rows) = TYPED[step];
+    let line = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(4.))
+        .text_style(TextStyle::Caption)
+        .text_color(theme.text)
+        .child("Ask")
+        .child(div().text_color(theme.accent).child(typed))
+        .child(div().w(px(1.)).h(px(12.)).bg(theme.text));
+    let menu = div()
+        .w(px(260.))
+        .flex()
+        .flex_col()
+        .p(px(4.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.surface_card)
+        .children(
+            rows.iter()
+                .enumerate()
+                .map(|(at, (glyph, name, about))| row(glyph, name, Some(about), at == 0, theme)),
         );
     picture(theme)
         .flex()
-        .justify_center()
-        .pt(px(18.))
-        .child(frame)
-        .child(dock)
+        .flex_col()
+        .gap(px(8.))
+        .px(px(24.))
+        .pt(px(22.))
+        .child(line)
+        .child(menu)
 }
 
-/// The exports in miniature at `step`: an artboard beside what a design is
-/// written out as, `step`'s lit, and a table beside its workbook.
-fn exports(step: usize, theme: &Theme) -> Div {
-    let page = div()
-        .w(px(84.))
-        .h(px(56.))
-        .flex()
-        .flex_col()
-        .gap(px(5.))
-        .p(px(6.))
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.surface_card)
-        .child(
-            div()
-                .h(px(8.))
-                .w_full()
-                .rounded(px(2.))
-                .bg(theme.element_active),
-        )
-        .child(line(0.9, theme.element_hover))
-        .child(line(0.6, theme.element_hover));
-    let table = div()
-        .w(px(84.))
-        .flex()
-        .flex_col()
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.surface_card)
-        .children((0..3).map(|row| {
-            div()
-                .flex()
-                .flex_row()
-                .when(row > 0, |cells| {
-                    cells.border_t_1().border_color(theme.border)
-                })
-                .children((0..3).map(|column| {
-                    div()
-                        .flex_1()
-                        .h(px(12.))
-                        .when(column > 0, |cell| {
-                            cell.border_l_1().border_color(theme.border)
-                        })
-                        .when(row == 0, |cell| cell.bg(theme.element_hover))
-                }))
-        }));
-    let packages = div().flex().flex_row().gap(px(6.)).children(
-        PACKAGES
-            .iter()
-            .enumerate()
-            .map(|(at, (label, glyph))| chip(label, glyph, at == step, theme)),
-    );
-    let row = |from: Div, to: Div| {
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(12.))
-            .child(from)
-            .child(
-                icons::icon(icons::glyph::ArrowRight)
-                    .size(px(14.))
-                    .text_color(theme.text_muted),
-            )
-            .child(to)
+/// One row of a menu: its mark, its name and what it is, lit where `lit`.
+fn row(
+    glyph: &'static [u8],
+    name: &'static str,
+    about: Option<&'static str>,
+    lit: bool,
+    theme: &Theme,
+) -> Div {
+    let ink: Hsla = match lit {
+        true => theme.text,
+        false => theme.text_muted,
     };
-    picture(theme)
-        .flex()
-        .flex_col()
-        .justify_center()
-        .px(px(20.))
-        .gap(px(16.))
-        .child(row(page, packages))
-        .child(row(table, chip("XLSX", icons::glyph::Sheet, true, theme)))
-}
-
-/// One file an export writes: its mark and its name, lit while it is the one
-/// written.
-fn chip(label: &'static str, glyph: &'static [u8], lit: bool, theme: &Theme) -> Div {
     div()
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(4.))
+        .gap(px(6.))
         .px(px(6.))
         .py(px(3.))
-        .rounded(px(6.))
-        .border_1()
-        .border_color(match lit {
-            true => theme.accent,
-            false => theme.border,
-        })
+        .rounded(px(5.))
+        .when(lit, |row| row.bg(theme.element_hover))
         .text_style(TextStyle::Caption)
-        .text_color(match lit {
-            true => theme.text,
-            false => theme.text_muted,
-        })
-        .child(icons::icon(glyph).size(px(12.)))
-        .child(label)
-}
-
-/// A line of text standing in for words, `share` of its row wide.
-fn line(share: f32, color: Hsla) -> Div {
-    div().h(px(4.)).w(relative(share)).rounded_full().bg(color)
+        .child(icons::icon(glyph).size(px(12.)).text_color(ink))
+        .child(div().flex_1().truncate().text_color(ink).child(name))
+        .children(about.map(|about| div().text_color(theme.text_muted).child(about)))
 }

@@ -99,7 +99,7 @@ impl Renaming {
                 id: id.clone(),
             })),
             Row::Group(Group::Space(id)) => Some(Self::Space(id.clone())),
-            Row::Group(Group::Agent(id)) => Some(Self::Agent(id.clone())),
+            Row::Agent(id) => Some(Self::Agent(id.clone())),
             Row::Entry {
                 showing: Showing::Article(_) | Showing::Board(_),
                 ..

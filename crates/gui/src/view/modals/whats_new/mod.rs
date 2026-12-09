@@ -5,7 +5,7 @@
 pub(crate) mod release;
 
 use crate::{
-    model::{version::Version, workspace::Workspace},
+    model::version::Version,
     view::{
         kit::{
             dialog::{Press, answers, dialog},
@@ -36,8 +36,7 @@ impl Cydonia {
             workspace.saw_release(Version::new(release::VERSION))
         });
         self.close_menu(cx);
-        let workspace = self.workspace.clone();
-        self.toggle_modal(window, cx, |_, cx| Notes::new(workspace, cx));
+        self.toggle_modal(window, cx, |_, cx| Notes::new(cx));
     }
 
     pub(crate) fn whats_new_action(
@@ -59,9 +58,9 @@ impl Cydonia {
 }
 
 impl Notes {
-    fn new(workspace: Entity<Workspace>, cx: &mut Context<Self>) -> Self {
+    fn new(cx: &mut Context<Self>) -> Self {
         Self {
-            body: cx.new(|cx| release::Body::new(workspace, cx)),
+            body: cx.new(release::Body::new),
             focus: cx.focus_handle(),
         }
     }

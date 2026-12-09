@@ -22,10 +22,10 @@ use bezel::{
         self, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
         SharedString, Subscription, WeakEntity, Window, actions, div, prelude::*, px,
     },
-    theme::Theme,
+    theme::{TextStyle, Theme, Typeset as _},
     ui::{
         combobox::{Combobox, ComboboxEvent},
-        input::TextField,
+        input::{FieldEvent, TextField},
         popover,
         tooltip::{Tooltip, TooltipExt as _},
         widgets::{ButtonStyle, Buttons, Layout},
@@ -86,7 +86,7 @@ pub(crate) struct AgentModal {
     error: Option<SharedString>,
     workspace_model: Entity<Workspace>,
     root: WeakEntity<Cydonia>,
-    _pickers: [Subscription; 3],
+    _pickers: [Subscription; 4],
     _switches: Vec<Subscription>,
 }
 
@@ -227,6 +227,12 @@ impl AgentModal {
             cx,
         );
         let pickers = [
+            // A new agent's handle follows its name as it is typed.
+            cx.subscribe(&name, |_, _, event: &FieldEvent, cx| {
+                if matches!(event, FieldEvent::Changed(_)) {
+                    cx.notify();
+                }
+            }),
             cx.subscribe_in(&creation, window, |this, _, event, _, cx| {
                 let ComboboxEvent::Selected(at) = event;
                 this.draft.creation = Creation::ALL[*at];
@@ -487,8 +493,27 @@ impl Render for AgentModal {
                 .on_click(cx.listener(|this, _, _, cx| this.reroll(cx)))
                 .child(mascot(&Face::from(self.draft.avatar.0), 0.)),
         );
+        // Fixed once the agent is made: a new one's is its name's, suffixed
+        // where another agent holds it already.
+        let handle = match self.kept {
+            true => self.draft.handle.clone(),
+            false => Identity::handle_for(self.name.read(cx).content()),
+        };
+        let handle = div()
+            .id("agent-handle")
+            .text_style(TextStyle::Caption)
+            .text_color(theme.text_muted)
+            .child(format!("@{handle}"))
+            .with_tooltip(|window, cx| {
+                Tooltip::text(
+                    "What @ and the agent's session numbers name it by. It does not change.",
+                    window,
+                    cx,
+                )
+            });
         let fields = [
             form::labelled(&theme, LABEL_WIDTH, "Name", self.name.clone()),
+            form::labelled(&theme, LABEL_WIDTH, "Handle", handle),
             form::labelled(&theme, LABEL_WIDTH, "Workspace", self.workspace.clone()),
             form::labelled(&theme, LABEL_WIDTH, "Program", self.program.clone()),
             form::labelled(&theme, LABEL_WIDTH, "Session",
