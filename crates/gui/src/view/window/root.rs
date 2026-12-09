@@ -1268,6 +1268,20 @@ impl Cydonia {
         self.new_session_as(&action.identity, None, window, cx);
     }
 
+    /// Show the current session of the identity with this id, or start one
+    /// where it has none.
+    pub(crate) fn open_agent(
+        &mut self,
+        identity: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.workspace.read(cx).current_session(identity, cx) {
+            Some(id) => self.land_session(id, window, cx),
+            None => self.new_session_as(identity, None, window, cx),
+        }
+    }
+
     /// Start a session as the identity with this id, and show it.
     pub(crate) fn new_session_as(
         &mut self,

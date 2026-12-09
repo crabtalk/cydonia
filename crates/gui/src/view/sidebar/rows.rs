@@ -180,7 +180,7 @@ impl Sidebar {
                 Group::Agent(id) => match workspace.identity(id) {
                     Some(identity) => (
                         identity.name.clone(),
-                        workspace.agent_folded(id),
+                        false,
                         (
                             icons::development::Bot.into(),
                             icons::development::Bot.into(),
@@ -259,6 +259,21 @@ impl Sidebar {
             };
             mascot(&face, t)
         });
+        // An agent's row is lit while one of its sessions is the focused tab.
+        let selected = match &group {
+            Group::Agent(id) => {
+                let workspace = self.workspace.read(cx);
+                let focused = self.lit.focused.as_ref();
+                !self.lit.library
+                    && workspace.identity_sessions(id, cx).iter().any(|chat| {
+                        focused.is_some_and(|focused| {
+                            workspace.member_of_session(chat.id, cx).as_ref() == Some(focused)
+                        })
+                    })
+            }
+            Group::Project(_) | Group::Space(_) => false,
+        };
+        let selection = Selection::new(selected, self.emphasized);
         let key = key_of(&Row::Group(group.clone()));
         let (menu, add) = match &group {
             Group::Project(project) => (
@@ -341,6 +356,9 @@ impl Sidebar {
                     .rounded(px(Shape::Line.radius()))
             })
             .when(lifted, |el| el.m_0())
+            .when_some(selection.fill(&theme).filter(|_| !lifted), |el, fill| {
+                el.bg(fill).shadow(selection.shadows())
+            })
             .flex()
             .flex_row()
             .items_center()
@@ -378,7 +396,7 @@ impl Sidebar {
                         let group = group.clone();
                         move |this, _, window, cx| {
                             cx.stop_propagation();
-                            this.fold_group(&group, window, cx);
+                            this.press_group(&group, window, cx);
                         }
                     })),
             )
@@ -507,7 +525,7 @@ impl Sidebar {
                 let group = group.clone();
                 move |this, _, window, cx| match pinned {
                     true => this.scroll_to_group(&group, cx),
-                    false => this.fold_group(&group, window, cx),
+                    false => this.press_group(&group, window, cx),
                 }
             }));
         // A project's menu opens on the press rather than the click, so the

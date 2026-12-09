@@ -71,6 +71,12 @@ impl Tab {
                     .into_any_element(),
             );
         }
+        // A session run as an agent: its name opens the agent's sessions.
+        let switches = self
+            .workspace
+            .read(cx)
+            .identity_shown(&self.entry, cx)
+            .is_some();
         let title = Title::name(&theme)
             .id("tab-title")
             .when_some(described, |title, line| {
@@ -79,6 +85,22 @@ impl Tab {
             .child(toolbar.title)
             // A board's name opens its identity panel; the other kinds have
             // one field and rename from the `···`.
+            .when(switches, |title| {
+                title
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
+                        let entry = this.entry.clone();
+                        this.window_menu(
+                            |this| &mut this.menu,
+                            TabMenu::Sessions,
+                            Place::Below,
+                            move |root, _, cx| root.session_switch_rows(&entry, cx),
+                            window,
+                            cx,
+                        );
+                    }))
+            })
             .when_some(board.clone(), |title, id| {
                 // Noted on the way down, ahead of the panel's own dismiss —
                 // see [`Tab::toggle_info`].
@@ -108,6 +130,11 @@ impl Tab {
             .slot()
             .relative()
             .child(label)
+            .children(
+                switches
+                    .then(|| self.menu_here(&TabMenu::Sessions, "tab-sessions-menu", window, cx))
+                    .flatten(),
+            )
             .children(board.as_deref().and_then(|id| self.info_panel(id, cx)));
         let menu = toolbar.entry.map(|entry| {
             let open = self.menu.key() == Some(&TabMenu::Entry);

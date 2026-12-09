@@ -109,9 +109,6 @@ pub struct State {
     /// Spaces whose members the sidebar hides, by id.
     #[serde(default)]
     pub folded_spaces: Vec<String>,
-    /// Agent identities whose sessions the sidebar hides, by id.
-    #[serde(default)]
-    pub folded_agents: Vec<String>,
     /// The sidebar's manual order of agent identities, by id.
     #[serde(default)]
     pub agent_order: Vec<String>,

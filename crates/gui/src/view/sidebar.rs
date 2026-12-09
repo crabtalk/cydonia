@@ -278,7 +278,9 @@ impl Row {
                 ..
             } => *id,
             Row::Group(Group::Agent(identity)) => workspace.update(cx, |workspace, cx| {
-                workspace.new_session_as(identity, None, None, true, cx)
+                workspace
+                    .current_session(identity, cx)
+                    .or_else(|| workspace.new_session_as(identity, None, None, true, cx))
             })?,
             _ => return None,
         };
@@ -1054,7 +1056,20 @@ impl Sidebar {
         tops.get(at.item_ix.min(last)).copied().unwrap_or(0.) + f32::from(at.offset_in_item)
     }
 
-    /// Fold a group's rows away, or bring them back.
+    /// A press on a group's head: an agent's shows its current session, or
+    /// starts one; any other folds its rows away, or brings them back.
+    fn press_group(&mut self, group: &Group, window: &mut Window, cx: &mut Context<Self>) {
+        if let Group::Agent(id) = group {
+            let id = id.clone();
+            self.defer_window(window, cx, move |root, window, cx| {
+                root.open_agent(&id, window, cx)
+            });
+            return;
+        }
+        self.fold_group(group, window, cx);
+    }
+
+    /// Fold a group's rows away, or bring them back. Agents do not fold.
     fn fold_group(&mut self, group: &Group, window: &mut Window, cx: &mut Context<Self>) {
         if self.search.read(cx).query().is_some() {
             return;
@@ -1069,7 +1084,7 @@ impl Sidebar {
                 }
             }
             Group::Space(id) => workspace.toggle_space(id, cx),
-            Group::Agent(id) => workspace.toggle_agent(id, cx),
+            Group::Agent(_) => {}
         });
     }
 

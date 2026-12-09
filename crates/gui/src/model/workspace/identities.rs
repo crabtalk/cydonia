@@ -3,6 +3,7 @@
 use super::*;
 use crate::model::host::Host;
 use artifact::session::mode::Mode;
+use protocol::session::State;
 use runtime::{Runtime, identity::Store as _};
 
 impl Workspace {
@@ -218,25 +219,27 @@ impl Workspace {
             .collect()
     }
 
+    /// The identity the session `entry` shows runs as. Nothing for any other
+    /// entry, or a session no identity owns.
+    pub fn identity_shown(&self, entry: &Member, cx: &App) -> Option<String> {
+        let (_, Showing::Session(id)) = self.showing_of(entry, cx)? else {
+            return None;
+        };
+        self.session(id, cx)?.identity.clone()
+    }
+
+    /// The identity's current session — see [`State::current`].
+    pub fn current_session(&self, id: &str, cx: &App) -> Option<u64> {
+        let sessions = self.identity_sessions(id, cx);
+        State::current(sessions.into_iter().map(|chat| &**chat), id).map(|state| state.id)
+    }
+
     /// The identity's sessions that are not archived.
     pub fn identity_open_sessions<'a>(&self, id: &str, cx: &'a App) -> Vec<&'a ChatSession> {
         self.identity_sessions(id, cx)
             .into_iter()
             .filter(|chat| !chat.closed)
             .collect()
-    }
-
-    /// Whether the sidebar hides the sessions of the identity with this id.
-    pub fn agent_folded(&self, id: &str) -> bool {
-        self.folded_agents.contains(id)
-    }
-
-    pub fn toggle_agent(&mut self, id: &str, cx: &mut Context<Self>) {
-        if !self.folded_agents.remove(id) {
-            self.folded_agents.insert(id.to_owned());
-        }
-        self.save();
-        cx.notify();
     }
 
     /// Change the identity with this id and write it back. Every session held

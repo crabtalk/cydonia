@@ -35,6 +35,77 @@ pub(crate) enum Host {
 }
 
 impl Cydonia {
+    /// The menu under a session's title, where the session `entry` shows runs
+    /// as an agent: "New session", then the agent's sessions still in use,
+    /// most recently touched first, the one `entry` shows checked. Picking
+    /// one shows it in `entry`'s place.
+    pub(crate) fn session_switch_rows(&self, entry: &Member, cx: &App) -> Vec<(Item, menu::Act)> {
+        let workspace = self.workspace.read(cx);
+        let Some(identity) = workspace.identity_shown(entry, cx) else {
+            return Vec::new();
+        };
+        let mut sessions = workspace.identity_open_sessions(&identity, cx);
+        sessions.sort_by_key(|chat| std::cmp::Reverse(chat.touched()));
+        let shown = workspace.showing_of(entry, cx).map(|(_, showing)| showing);
+        let new = (entry.clone(), identity);
+        let mut rows = vec![
+            menu::row::<Cydonia>(
+                Item::action("New session").with_icon(icons::math::Plus),
+                move |root, window, cx| root.new_session_in(&new.0, &new.1, window, cx),
+            ),
+            menu::row::<Cydonia>(Item::Separator, |_, _, _| {}),
+        ];
+        rows.extend(sessions.into_iter().map(|chat| {
+            let (from, to) = (entry.clone(), chat.id);
+            menu::row::<Cydonia>(
+                Item::action(chat.label())
+                    .with_inline_description(stamp::coarse(chat.touched()))
+                    .checked(shown == Some(Showing::Session(chat.id))),
+                move |root, window, cx| root.switch_session(&from, to, window, cx),
+            )
+        }));
+        rows
+    }
+
+    /// Show session `to` where `from` stands: in its tab, or its pane.
+    pub(crate) fn switch_session(
+        &mut self,
+        from: &Member,
+        to: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let member = self.workspace.update(cx, |workspace, cx| {
+            workspace.mint_record(to, cx)?;
+            workspace.member_of_session(to, cx)
+        });
+        let Some(member) = member else {
+            return;
+        };
+        if member != *from {
+            self.workspace
+                .update(cx, |workspace, cx| workspace.repoint_tab(from, member, cx));
+        }
+        self.land_session(to, window, cx);
+    }
+
+    /// Start a session as the identity with this id, shown where `from`
+    /// stands.
+    pub(crate) fn new_session_in(
+        &mut self,
+        from: &Member,
+        identity: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = self.workspace.update(cx, |workspace, cx| {
+            workspace.new_session_as(identity, None, None, true, cx)
+        });
+        if let Some(id) = id {
+            self.switch_session(from, id, window, cx);
+        }
+    }
+
     /// What the window is showing, as the sidebar's rows light against it.
     pub(crate) fn lit(&self, cx: &App) -> Lit {
         Lit {
@@ -104,9 +175,13 @@ impl Cydonia {
                 }
             }
             Row::App(id) => self.open_app(id, opening, window, cx),
-            // A heading over a section or an agent's sessions, and nothing to
-            // open.
-            Row::Heading(_) | Row::Group(Group::Agent(_)) => {}
+            Row::Group(Group::Agent(id)) => {
+                if let Some(session) = workspace.current_session(id, cx) {
+                    self.select_session(session, opening, window, cx);
+                }
+            }
+            // A heading over a section, and nothing to open.
+            Row::Heading(_) => {}
         }
     }
 

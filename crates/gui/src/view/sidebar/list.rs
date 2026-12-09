@@ -136,8 +136,9 @@ impl<'a> List<'a> {
         entries
     }
 
-    /// Whether `row` is a session filed as an agent identity: listed under the
-    /// identity while it is held, and nowhere in the sidebar once it is gone.
+    /// Whether `row` is a session filed as an agent identity: reached through
+    /// the identity's row, listed under it only in a search, and nowhere in
+    /// the sidebar once the identity is gone.
     fn claimed(&self, row: &Row) -> bool {
         let Some(Showing::Session(id)) = row.showing() else {
             return false;
@@ -313,7 +314,7 @@ impl<'a> List<'a> {
                 .project_ix(*path)
                 .is_some_and(|ix| !workspace.projects[ix].expanded),
             Group::Space(id) => workspace.space_folded(id),
-            Group::Agent(id) => workspace.agent_folded(id),
+            Group::Agent(_) => false,
         }
     }
 
@@ -416,6 +417,12 @@ impl<'a> List<'a> {
             }
             for group in groups {
                 if self.emptied(&group) {
+                    continue;
+                }
+                // An agent's row stands for its current session: its
+                // sessions are switched from the session's title.
+                if matches!(group, Group::Agent(_)) {
+                    rows.push(Row::Group(group));
                     continue;
                 }
                 let open = !self.folded(&group);
