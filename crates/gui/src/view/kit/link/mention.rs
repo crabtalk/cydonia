@@ -1,4 +1,4 @@
-//! The rows of the `@` and `#` pickers and the previews for entry links.
+//! The rows of the `@` picker and the previews for entry links.
 
 use crate::{
     model::{
@@ -62,7 +62,7 @@ pub(crate) struct Linkable {
     pub(crate) row: Row,
 }
 
-/// The entries `#` can link, most recently touched first. Rebuilt whenever
+/// The entries `@` can link, most recently touched first. Rebuilt whenever
 /// the workspace changes.
 #[derive(Default)]
 pub(crate) struct Linkables(pub(crate) Vec<Linkable>);
@@ -120,28 +120,37 @@ pub(crate) fn read(workspace: &Workspace, cx: &App) -> Linkables {
     Linkables(held)
 }
 
-/// The `@` source: the agent identities whose name or handle holds the
-/// query, the active project's first, each linked as `cydonia://foo@handle`.
-/// `handle#` and what follows list that agent's sessions still in use whose
-/// title holds it, newest first.
-pub(crate) fn agents(query: &str, cx: &App) -> Vec<Mention> {
-    let Some(workspace) = references::current(cx) else {
-        return Vec::new();
-    };
+/// The `@` source: the agents whose name or handle holds the query, the
+/// active project's first, then every entry but the sessions and every card
+/// in [`Query::rank_named`]'s order, the cards whose text holds the query
+/// last. An agent's handle and `#` list that agent's sessions instead.
+pub(crate) fn source(query: &str, cx: &App) -> Vec<Mention> {
+    if let Some(sessions) = sessions(query, cx) {
+        return sessions;
+    }
+    let mut rows = agents(query, cx);
+    rows.extend(entries(query, cx));
+    rows.truncate(SHOWN);
+    rows
+}
+
+/// The sessions still in use of the agent `query` names before its `#`,
+/// newest first, whose title holds what follows. Nothing where no agent of
+/// the active project has that handle.
+fn sessions(query: &str, cx: &App) -> Option<Vec<Mention>> {
+    let (handle, rest) = query.split_once('#')?;
+    let workspace = references::current(cx)?;
     let workspace = workspace.read(cx);
     let active = workspace.active_project().map(|project| &project.path);
-    if let Some((handle, rest)) = query.split_once('#') {
-        let Some(identity) = workspace
-            .listed_identities()
-            .into_iter()
-            .find(|identity| identity.handle == handle && Some(&identity.workspace) == active)
-        else {
-            return Vec::new();
-        };
-        let rest = rest.to_lowercase();
-        let mut sessions = workspace.identity_open_sessions(&identity.id, cx);
-        sessions.sort_by_key(|chat| std::cmp::Reverse(chat.touched()));
-        return sessions
+    let identity = workspace
+        .listed_identities()
+        .into_iter()
+        .find(|identity| identity.handle == handle && Some(&identity.workspace) == active)?;
+    let rest = rest.to_lowercase();
+    let mut sessions = workspace.identity_open_sessions(&identity.id, cx);
+    sessions.sort_by_key(|chat| std::cmp::Reverse(chat.touched()));
+    Some(
+        sessions
             .into_iter()
             .filter(|chat| chat.label().to_lowercase().contains(&rest))
             .filter_map(|chat| {
@@ -160,8 +169,18 @@ pub(crate) fn agents(query: &str, cx: &App) -> Vec<Mention> {
                 })
             })
             .take(SHOWN)
-            .collect();
-    }
+            .collect(),
+    )
+}
+
+/// The agents whose name or handle holds `query`, the active project's
+/// first, each linked as `cydonia://foo@handle`.
+fn agents(query: &str, cx: &App) -> Vec<Mention> {
+    let Some(workspace) = references::current(cx) else {
+        return Vec::new();
+    };
+    let workspace = workspace.read(cx);
+    let active = workspace.active_project().map(|project| &project.path);
     let query = query.to_lowercase();
     let mut held: Vec<_> = workspace
         .listed_identities()
@@ -192,33 +211,12 @@ pub(crate) fn agents(query: &str, cx: &App) -> Vec<Mention> {
                 insertion: MentionInsertion::Chip(url),
             })
         })
-        .take(SHOWN)
         .collect()
 }
 
-/// The `#` source: every entry and card but the sessions, in
-/// [`Query::rank_named`]'s order, the cards whose text holds the query last.
-/// A query of digits ends with a row writing `#` and them as plain text.
+/// Every entry but the sessions and every card `query` names, in
+/// [`Query::rank_named`]'s order, the cards whose text holds it last.
 pub(crate) fn entries(query: &str, cx: &App) -> Vec<Mention> {
-    let plain = (!query.is_empty() && query.bytes().all(|b| b.is_ascii_digit())).then(|| {
-        let text = format!("#{query}");
-        Mention {
-            icon: None,
-            label: SharedString::from(text.clone()),
-            description: Some(SharedString::from("Plain text")),
-            insertion: MentionInsertion::Text(text),
-        }
-    });
-    let mut rows = linked(query, cx);
-    if let Some(plain) = plain {
-        rows.truncate(SHOWN - 1);
-        rows.push(plain);
-    }
-    rows
-}
-
-/// [`entries`]' linked rows.
-fn linked(query: &str, cx: &App) -> Vec<Mention> {
     let held = cx
         .try_global::<Linkables>()
         .map_or(&[][..], |Linkables(held)| held.as_slice());
@@ -259,7 +257,7 @@ pub(crate) enum Named {
     Card(usize),
 }
 
-/// A card `#` can link: one with a handle, on a board with a key.
+/// A card `@` can link: one with a handle, on a board with a key.
 pub(crate) struct Carded<'a> {
     /// The directory name of the project it is in.
     pub(crate) project: String,
@@ -275,7 +273,7 @@ pub(crate) struct Carded<'a> {
     pub(crate) handle: String,
 }
 
-/// Every open project's cards `#` can link, in board and column order.
+/// Every open project's cards `@` can link, in board and column order.
 /// Read per query rather than kept in [`Linkables`]: that is rebuilt on
 /// every workspace change, and a project's cards run to hundreds.
 impl Carded<'_> {
@@ -318,7 +316,7 @@ pub(crate) fn carded<'a>(workspace: &'a Workspace, cx: &'a App) -> Vec<Carded<'a
     cards
 }
 
-/// What `#` or the search palette is asked for: a kind's prefix, `s:`, `a:` or
+/// What `@` or the search palette is asked for: a kind's prefix, `s:`, `a:` or
 /// `b:` in either case, then a label's, `l:` and the label, then the rest.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Query<'a> {

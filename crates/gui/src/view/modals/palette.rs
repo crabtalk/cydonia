@@ -10,7 +10,7 @@
 //! `s:`, `a:` or `b:`, that kind's entries alone. A label's prefix, `l:` and
 //! the label, after it or alone, lists the entries carrying that label.
 //!
-//! A query lists the cards and entries `#` would name for it first — see
+//! A query lists the cards and entries `@` would name for it first — see
 //! [`mention::Query::rank_named`] — then the ones it is found in. A card opens in the drawer, as its chip does.
 //!
 //! An empty query lists what was touched last. Opening a hit in an entry's body

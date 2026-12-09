@@ -38,24 +38,23 @@ Sessions made before agents numbered their own keep the number they had, such as
 
 ## Finding an entry
 
-`#` in an article or a message, and the search palette, list the entries and cards what you type names, in this order. `#` leaves sessions out; the search palette lists them.
+`@` in an article or a message lists the agents whose name or handle holds what you type, this project's first, and then the entries and cards it names. The search palette lists the entries and cards alone. Both follow this order; `@` leaves sessions out, which the search palette lists.
 
 1. The entry whose number or board key you typed exactly: `#43`, `cydonia#43`, `43`, `DEV`.
 2. Cards whose handle starts with what you typed, the exact one first: `DEV-12`, `DEV-1`, `bezel#DEV-12`. A number alone, such as `12`, names this project's cards of that number on every board.
 3. Entries whose title or one of whose labels starts with what you typed.
 4. Entries whose title or one of whose labels contains it, and entries whose number or board key starts with it: `#4`, `DE`.
 5. Sessions whose agent's name contains it.
-6. In `#` alone, cards whose text contains it: this project's first, archived boards last.
+6. In `@` alone, cards whose text contains it: this project's first, archived boards last.
 
 - Titles, labels and card text are matched in every open project; numbers, keys and handles in this project, or in the one named before the `#`.
 - What you type is matched against labels as a label is written, so `Machine Learning` finds `machine-learning`.
 - With a `#` in what you typed, only numbers, keys and handles are matched: `#12` names entry 12 and no card.
 - Within each step, this project's entries come first, then the most recently changed.
 - Archived entries come after every other match, unless named exactly.
-- With nothing typed, `#` lists this project's entries.
-- With digits typed, `#` ends with a row that writes them as plain text, such as `#142` for a GitHub issue.
+- With nothing typed, `@` lists the agents and then this project's entries.
 
-`@` lists the agents, this project's first, and writes the one you pick as a chip. `@claude#` lists that agent's sessions, newest first.
+Picking an agent writes it as a chip. `@claude#` lists that agent's sessions, newest first. `#` opens nothing, so `#142` for a GitHub issue stays as you typed it.
 
 Start with a kind's prefix to list that kind alone:
 

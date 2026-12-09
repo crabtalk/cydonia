@@ -125,17 +125,8 @@ fn a_table_mention_resolves_to_its_entry(cx: &mut gpui::TestAppContext) {
             let entries = mention::read(workspace, cx);
             cx.set_global(entries);
 
-            let plain = mention::entries(&number.to_string(), cx);
-            assert_eq!(
-                plain.last().map(|row| &row.insertion),
-                Some(&editor::MentionInsertion::Text(format!("#{number}"))),
-                "digits end with the plain-text row"
-            );
             for query in ["Prices".to_owned(), number.to_string()] {
-                let matches: Vec<_> = mention::entries(&query, cx)
-                    .into_iter()
-                    .filter(|row| matches!(row.insertion, editor::MentionInsertion::Chip(_)))
-                    .collect();
+                let matches = mention::source(&query, cx);
                 assert_eq!(matches.len(), 1);
                 assert_eq!(matches[0].label.as_ref(), "Prices");
                 let editor::MentionInsertion::Chip(url) = &matches[0].insertion else {

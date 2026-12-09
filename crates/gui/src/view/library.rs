@@ -963,18 +963,7 @@ impl Library {
             false => self.library_bar(window, cx),
         };
         let filters = self.filter_strip(cx);
-        let body = match listings.is_empty() {
-            true => div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_style(TextStyle::Callout)
-                .text_color(theme.text_faint)
-                .child("Nothing here")
-                .into_any_element(),
-            false => self.library_list(listings, window, cx),
-        };
+        let body = self.library_list(listings, window, cx);
         div()
             .track_focus(&self.focus)
             .on_mouse_down(
@@ -1488,18 +1477,32 @@ impl Library {
                 }
             })
             .collect();
-        let rows = uniform_list(
-            "library-list",
-            listings.len(),
-            cx.processor(move |this, range: Range<usize>, window, cx| {
-                range
-                    .map(|ix| this.library_row(&listings[ix], ix, tab, &columns, window, cx))
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .track_scroll(&scroll)
-        .flex_1()
-        .min_h_0();
+        // An empty list keeps its headings: the Status one is how archived
+        // entries are reached.
+        let rows = match listings.is_empty() {
+            true => div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_style(TextStyle::Callout)
+                .text_color(theme.text_faint)
+                .child("Nothing here")
+                .into_any_element(),
+            false => uniform_list(
+                "library-list",
+                listings.len(),
+                cx.processor(move |this, range: Range<usize>, window, cx| {
+                    range
+                        .map(|ix| this.library_row(&listings[ix], ix, tab, &columns, window, cx))
+                        .collect::<Vec<_>>()
+                }),
+            )
+            .track_scroll(&scroll)
+            .flex_1()
+            .min_h_0()
+            .into_any_element(),
+        };
         table::table(&theme)
             .flex_1()
             .min_h_0()

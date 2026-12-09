@@ -161,8 +161,8 @@ pub(crate) fn blockquote(quote: &str) -> String {
 enum Completing {
     /// A slash command, from the filter over the agent's commands.
     Command,
-    /// An entry link: `at` is the `@` or `#`, `rows` what its source gave
-    /// for the text after it.
+    /// An entry or agent link: `at` is the `@`, `rows` what
+    /// [`mention::source`] gave for the text after it.
     Mention {
         at: usize,
         rows: Vec<Mention>,
@@ -170,20 +170,16 @@ enum Completing {
     },
 }
 
-/// The `@` or `#` the caret is completing, and which: the one opening the
-/// word the caret ends.
-fn mention_at(content: &str, caret: usize) -> Option<(usize, char)> {
+/// The `@` the caret is completing: the one opening the word the caret
+/// ends.
+fn mention_at(content: &str, caret: usize) -> Option<usize> {
     let before = &content[..caret];
     let at = before
         .char_indices()
         .rev()
         .find(|(_, c)| c.is_whitespace())
         .map_or(0, |(ix, c)| ix + c.len_utf8());
-    let trigger = before[at..]
-        .chars()
-        .next()
-        .filter(|c| matches!(c, '@' | '#'))?;
-    Some((at, trigger))
+    before[at..].starts_with('@').then_some(at)
 }
 
 /// The chips in `text`: each `[label](cydonia://… "chip")` that names an
@@ -671,7 +667,7 @@ impl Composer {
 
     /// The picker trigger, and it is a *read* of the text rather than a key
     /// handler: a `/` opening the first line with no whitespace since, or an
-    /// `@` or `#` opening a word with no whitespace between it and the caret. Typing,
+    /// `@` opening a word with no whitespace between it and the caret. Typing,
     /// pasting, arrowing back into the word and deleting the `/` or `@` all
     /// agree without any of them being special-cased.
     fn reread(&mut self, cx: &mut Context<Self>) {
@@ -687,12 +683,9 @@ impl Composer {
             self.commands.refilter(typed);
             Some(Completing::Command)
         } else {
-            mention_at(&content, caret).map(|(at, trigger)| {
+            mention_at(&content, caret).map(|at| {
                 let typed = &content[at + 1..caret];
-                let rows = match trigger {
-                    '#' => mention::entries(typed, cx),
-                    _ => mention::agents(typed, cx),
-                };
+                let rows = mention::source(typed, cx);
                 Completing::Mention {
                     at,
                     active: (!rows.is_empty()).then_some(0),
