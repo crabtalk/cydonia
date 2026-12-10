@@ -14,6 +14,7 @@ use crate::{
 use artifact::session::{
     chat::{self, ChatItem, PlanStatus, ToolStatus},
     mode::Mode,
+    number::Number,
     record::{ForkOrigin, Record},
     summary::Summary,
 };
@@ -52,8 +53,11 @@ pub struct Settled {
 pub struct Started {
     /// Its [`State::navigation_key`].
     pub id: String,
-    /// Terminal runs have no project entry number.
-    pub number: Option<u64>,
+    /// What it is called by. Terminal runs have none.
+    pub number: Option<Number>,
+    /// The message went to the agent's current session rather than a new one.
+    #[serde(default)]
+    pub resumed: bool,
 }
 
 /// How much of the context window the conversation has taken, as the agent
@@ -131,7 +135,8 @@ pub struct History {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct State {
     pub id: u64,
-    pub number: Option<u64>,
+    /// What it is called by, `#43` or `@claude#3`, once it has a file.
+    pub number: Option<Number>,
     /// The program it runs.
     pub entry: Agent,
     /// The directory the agent runs in, which is its project's.
@@ -245,7 +250,7 @@ pub enum Event {
     /// is on.
     Chose(Choices),
     Filed(String),
-    Numbered(u64),
+    Numbered(Number),
     Written,
     Rewound(usize),
     Archived,
@@ -378,7 +383,7 @@ impl State {
     /// The session as its file holds it. The history must be loaded.
     pub fn to_record(&self) -> Record {
         Record {
-            number: self.number,
+            number: self.number.clone(),
             id: self.record.clone().unwrap_or_default(),
             agent: self.entry.name.clone(),
             agent_id: self.entry.id.clone(),
@@ -404,17 +409,24 @@ impl State {
     }
 
     /// The link to turns `from..=to` of this session, from 1:
-    /// `cydonia://<project>#43:5-7`. Nothing for a session without a number
-    /// yet.
+    /// `cydonia://<project>#43:5-7`, `cydonia://<project>@claude#3:5-7`.
+    /// Nothing for a session without a number yet.
     pub fn turn_link(&self, from: usize, to: usize) -> Option<String> {
-        use artifact::reference::{self, Reference, Span, Within};
-        let number = self.number?;
+        use artifact::reference::{self, Span};
+        let number = self.number.as_ref()?;
         let name = reference::project_name(&self.cwd)?;
         let turns = Span {
             from: from.min(to) as u64,
             to: from.max(to) as u64,
         };
-        Some(Reference::entry(Some(&name), number, Some(Within::Span(turns))).link())
+        Some(number.reference(Some(&name), Some(turns)).link())
+    }
+
+    /// The link to this session: `cydonia://<project>#43`,
+    /// `cydonia://<project>@claude#3`. Nothing without a number yet.
+    pub fn link(&self) -> Option<String> {
+        let name = artifact::reference::project_name(&self.cwd)?;
+        Some(self.number.as_ref()?.reference(Some(&name), None).link())
     }
 
     /// Whether the transcript is in memory, rather than left on disk.
@@ -437,6 +449,22 @@ impl State {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis()
+    }
+
+    /// The current session of the agent identity `identity` among `held`:
+    /// its unarchived session with the latest submission. Terminal runs are
+    /// never current.
+    pub fn current<'a>(
+        held: impl IntoIterator<Item = &'a Self>,
+        identity: &str,
+    ) -> Option<&'a Self> {
+        held.into_iter()
+            .filter(|state| {
+                state.identity.as_deref() == Some(identity)
+                    && !state.closed
+                    && state.mode != Mode::Terminal
+            })
+            .max_by_key(|state| state.touched())
     }
 
     pub fn navigation_key(&self) -> Option<Cow<'_, str>> {
@@ -608,7 +636,7 @@ impl State {
             }
             Event::Chose(choices) => self.preferences = choices.clone(),
             Event::Filed(record) => self.record = Some(record.clone()),
-            Event::Numbered(number) => self.number = Some(*number),
+            Event::Numbered(number) => self.number = Some(number.clone()),
             Event::Written => self.written = true,
             Event::Rewound(at) => {
                 self.items.truncate(*at);

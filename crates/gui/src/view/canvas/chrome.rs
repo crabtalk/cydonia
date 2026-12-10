@@ -15,7 +15,12 @@ use bezel::{
     },
     theme::{Glass, SurfaceStyle, Theme},
     ui::{
-        context_menu::Place, icons, menu::Item, surface, tooltip::Tooltip, widgets::Controls as _,
+        context_menu::Place,
+        icons,
+        menu::Item,
+        surface,
+        tooltip::{Tooltip, TooltipExt as _},
+        widgets::Controls as _,
     },
 };
 use canvas::{
@@ -178,7 +183,7 @@ impl CanvasView {
             self.menu.key() == Some(&Menu::Actions),
             cx,
         )
-        .tooltip(|window, cx| Tooltip::text("Canvas actions", window, cx))
+        .with_tooltip(|window, cx| Tooltip::text("Canvas actions", window, cx))
         .on_click(cx.listener(|this, _, window, cx| {
             this.at = this.surface.read(cx).editor().center();
             this.toggle_menu(
@@ -200,7 +205,7 @@ impl CanvasView {
                 let button = theme
                     .toggle_group_icon(icon, tool == current)
                     .id(id)
-                    .tooltip(move |window, cx| Tooltip::with_keystroke(label, key, window, cx))
+                    .with_tooltip(move |window, cx| Tooltip::with_keystroke(label, key, window, cx))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         match tool == CanvasTool::Shape && this.tool(cx) == CanvasTool::Shape {
                             true => this.toggle_shape_menu(window, cx),

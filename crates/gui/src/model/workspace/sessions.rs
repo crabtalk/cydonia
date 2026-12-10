@@ -597,12 +597,12 @@ impl Workspace {
         }
     }
 
-    /// The kept agent identity session `id` runs as, if any.
+    /// The kept agent identity whose choices session `id` takes, if any: the
+    /// one it runs as, while it runs that identity's program.
     fn session_owner(&self, id: u64, cx: &App) -> Option<String> {
-        self.session(id, cx)?
-            .identity
-            .clone()
-            .filter(|identity| self.identity(identity).is_some())
+        let session = self.session(id, cx)?;
+        let identity = self.identity(session.identity.as_deref()?)?;
+        identity.runs(&session.entry).then(|| identity.id.clone())
     }
 
     /// The session the chat pane would show. Gated, and it is the gate that

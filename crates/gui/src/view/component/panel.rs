@@ -30,7 +30,7 @@ use bezel::{
         icons,
         menu::Item,
         tabs,
-        tooltip::Tooltip,
+        tooltip::{Tooltip, TooltipExt as _},
         widgets::{ButtonStyle, Buttons as _},
     },
 };
@@ -937,7 +937,7 @@ impl Render for Panel {
                                                 ));
                                         let tab =
                                             tabs::tab(&theme, key, label.with_close(close), state)
-                                                .tooltip(move |window, cx| {
+                                                .with_tooltip(move |window, cx| {
                                                     Tooltip::text(path.clone(), window, cx)
                                                 })
                                                 .on_click(cx.listener(
@@ -971,7 +971,7 @@ impl Render for Panel {
                                     )
                                     .id("panel-add")
                                     .flex_none()
-                                    .tooltip(|window, cx| Tooltip::text("New tab", window, cx))
+                                    .with_tooltip(|window, cx| Tooltip::text("New tab", window, cx))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         ContextMenu::toggle(
                                             this,
@@ -1426,6 +1426,6 @@ pub(crate) fn changes_toggle<T: 'static>(open: bool, cx: &Context<T>) -> impl In
         )
         .id("toggle-changes")
         .flex_none()
-        .tooltip(move |window, cx| Tooltip::text(label, window, cx))
+        .with_tooltip(move |window, cx| Tooltip::text(label, window, cx))
         .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleChanges), cx))
 }

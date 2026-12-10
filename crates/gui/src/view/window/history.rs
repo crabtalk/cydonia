@@ -13,7 +13,7 @@ use bezel::{
     theme::Theme,
     ui::{
         icons,
-        tooltip::Tooltip,
+        tooltip::{Tooltip, TooltipExt as _},
         widgets::{ButtonStyle, Buttons},
     },
 };
@@ -255,7 +255,7 @@ impl Cydonia {
                 .id(id)
                 .flex_none()
                 .when(!open, |button| button.opacity(0.4))
-                .tooltip(move |window, cx| Tooltip::text(label, window, cx))
+                .with_tooltip(move |window, cx| Tooltip::text(label, window, cx))
         };
         div()
             .flex_none()
@@ -313,7 +313,7 @@ impl Cydonia {
             )
             .id("toggle-sidebar")
             .flex_none()
-            .tooltip(move |window, cx| Tooltip::text(label, window, cx))
+            .with_tooltip(move |window, cx| Tooltip::text(label, window, cx))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
     }
 

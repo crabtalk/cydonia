@@ -6,8 +6,8 @@ use std::{collections::HashMap, path::Path};
 
 #[test]
 fn an_agent_can_land_last_when_the_last_session_also_appears_in_a_space() {
-    let moving = Row::Group(Group::Agent("moving".into()));
-    let other = Row::Group(Group::Agent("other".into()));
+    let moving = Row::Agent("moving".into());
+    let other = Row::Agent("other".into());
     let last_session = Row::Entry {
         project: ProjectIds::default().intern(Path::new("workspace")),
         showing: Showing::Session(1),

@@ -23,7 +23,7 @@ use mcp::rail::{self, ArticleWrite, Browse, Change, PageTarget, Request, Start, 
 use protocol::{
     agent::Agent,
     artboards, browser, editors, focus, project, projects,
-    session::{Connection, Opening, Started},
+    session::{Connection, Opening, Started, State},
     sessions::{self, Handler as _},
 };
 use std::{
@@ -428,9 +428,10 @@ impl Runtime {
         }
     }
 
-    /// Open the session `start` asks for and announce it, answering `start`
-    /// once it is filed, or for a terminal run once a window says whether it
-    /// started.
+    /// Send `start`'s message to the current session of the agent identity
+    /// it names, or where that agent has none, open the session it asks for
+    /// and announce it, answering `start` once it is filed, or for a terminal
+    /// run once a window says whether it started.
     fn start_asked(&mut self, start: Start) {
         let Start {
             project,
@@ -438,6 +439,19 @@ impl Runtime {
             message,
             reply,
         } = start;
+        if let Some(id) = self.current_of(&project, &agent) {
+            let sent = self.deliver(id, message).and_then(|()| {
+                self.mint_record(id);
+                let state = self.session(id).ok_or("the session is no longer open")?;
+                Ok(Started {
+                    id: state.filed().ok_or("the session is not filed")?.to_owned(),
+                    number: state.number.clone(),
+                    resumed: true,
+                })
+            });
+            let _ = reply.send(sent);
+            return;
+        }
         let (project, opening) = match self.opening(&project, &agent, message) {
             Ok(opened) => opened,
             Err(refused) => {
@@ -468,13 +482,26 @@ impl Runtime {
             .and_then(|state| {
                 Some(Started {
                     id: state.filed()?.to_owned(),
-                    number: Some(state.number?),
+                    number: Some(state.number.clone()?),
+                    resumed: false,
                 })
             })
             .ok_or_else(|| {
                 "the session opened but its project reference could not be saved".to_owned()
             });
         let _ = reply.send(started);
+    }
+
+    /// The current session of the agent identity whose id is `agent`, where
+    /// that identity works in the open project at `project` — see
+    /// [`State::current`].
+    fn current_of(&self, project: &Path, agent: &str) -> Option<u64> {
+        let identity = Shelf::all().into_iter().find(|held| held.id == agent)?;
+        let ix = self.open_ix(project)?;
+        if self.open_ix(&identity.workspace) != Some(ix) {
+            return None;
+        }
+        State::current(self.sessions.values().map(|held| &held.state), agent).map(|state| state.id)
     }
 
     /// How a session on `agent` opens in the open project at `project`, with

@@ -18,7 +18,7 @@ use bezel::{
         context_menu::{ContextMenu, Place},
         icons,
         menu::Item,
-        tooltip::Tooltip,
+        tooltip::{Tooltip, TooltipExt as _},
     },
 };
 use std::path::Path;
@@ -191,7 +191,7 @@ impl CommentsButton {
             self.menu.showing(&()),
             cx,
         )
-        .tooltip(|window, cx| Tooltip::text("Comments", window, cx))
+        .with_tooltip(|window, cx| Tooltip::text("Comments", window, cx))
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
             let (path, editor) = (path.clone(), editor.clone());

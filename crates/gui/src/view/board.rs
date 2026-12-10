@@ -31,7 +31,7 @@ use crate::{
 };
 use artifact::{
     board::{Card, Page, View},
-    reference::Reference,
+    session::number::Number,
 };
 use bezel::{
     agent::orbs::engine::Frame,
@@ -48,7 +48,7 @@ use bezel::{
         menu::Item,
         scroll as scrollbars,
         scroll::{self, Axes, FollowState, Scroller},
-        tooltip::Tooltip,
+        tooltip::{Tooltip, TooltipExt as _},
         widgets::{Buttons, Layout as _},
     },
 };
@@ -558,7 +558,7 @@ impl Marks {
 struct CardMark {
     busy: bool,
     /// The linked session's project entry number, for the idle mark.
-    number: Option<u64>,
+    number: Option<Number>,
     session: Option<(u64, String)>,
     orb: orb::Working,
 }
@@ -854,7 +854,7 @@ fn card_session<'a>(card: &Card, workspace: &'a Workspace, cx: &'a App) -> Optio
 /// clock, which wants the app mutably.
 fn card_working(card: &Card, chat: Option<&ChatSession>, marks: &Marks) -> Option<CardMark> {
     let session = chat.map(|chat| (chat.id, chat.label()));
-    let number = chat.and_then(|chat| chat.number);
+    let number = chat.and_then(|chat| chat.number.clone());
     if !card.busy {
         return chat.map(|chat| CardMark {
             busy: false,
@@ -900,8 +900,8 @@ fn card_orb<V: 'static>(
             .text_style(TextStyle::Caption)
             .font_family(theme.font_mono.clone())
             .text_color(theme.text_faint)
-            .child(match at.number {
-                Some(number) => Reference::entry(None, number, None).to_string(),
+            .child(match &at.number {
+                Some(number) => number.to_string(),
                 None => "#".into(),
             })
             .into_any_element(),
@@ -914,7 +914,7 @@ fn card_orb<V: 'static>(
         .child(orb)
         .when_some(session, |el, (session, title)| {
             el.cursor_pointer()
-                .tooltip(move |window, cx| Tooltip::text(title.clone(), window, cx))
+                .with_tooltip(move |window, cx| Tooltip::text(title.clone(), window, cx))
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     let _ = root.update(cx, |root, cx| {

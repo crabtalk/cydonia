@@ -16,7 +16,7 @@ fn entry(project: &str, active: bool, number: u64, title: &str, key: Option<&str
         touched: 0,
         project: project.to_owned(),
         active,
-        number,
+        number: Number::project(number),
         key: key.map(str::to_owned),
         labels: Vec::new(),
         agent: None,

@@ -1,5 +1,6 @@
 //! The sidebar's lines: a section's heading, a project's or a space's heading,
-//! an entry, the archive's divider, and the rows above and below the list.
+//! an entry, an agent, an app, the archive's divider, and the rows above and
+//! below the list.
 
 use super::{
     BUTTON_SIZE, DETAIL_LINE, EXTENDED_PAD, Group, Heading, MenuRows, PINNED_BLEED, ROW_GAP,
@@ -44,7 +45,7 @@ use bezel::{
         icons::{self, Icon},
         menu::Item,
         multi_select, popover, surface,
-        tooltip::Tooltip,
+        tooltip::{Tooltip, TooltipExt as _},
         widgets::{ButtonStyle, Buttons, Content, Layout},
     },
 };
@@ -84,11 +85,12 @@ impl Sidebar {
             Row::Group(group) => self.group_head(group.clone(), false, lifted, window, cx),
             Row::Entry { .. } => self.entry_row(row, shape, lifted, window, cx),
             Row::App(id) => self.app_row(row, id, lifted, cx),
+            Row::Agent(id) => self.agent_row(row, id, shape, lifted, window, cx),
             Row::Heading(heading) => self.heading_row(*heading, cx),
         };
         let entry = !matches!(
             row,
-            Row::Group(Group::Project(_) | Group::Agent(_)) | Row::Heading(_)
+            Row::Group(Group::Project(_)) | Row::Agent(_) | Row::Heading(_)
         );
         let pinned = row.pinned(self.workspace.read(cx), cx);
         let pitch = shape.pitch();
@@ -177,18 +179,6 @@ impl Sidebar {
         let workspace = self.workspace.read(cx);
         let (name, folded, marks, space_id): (String, bool, (Icon, Icon), Option<String>) =
             match &group {
-                Group::Agent(id) => match workspace.identity(id) {
-                    Some(identity) => (
-                        identity.name.clone(),
-                        workspace.agent_folded(id),
-                        (
-                            icons::development::Bot.into(),
-                            icons::development::Bot.into(),
-                        ),
-                        None,
-                    ),
-                    None => return Empty.into_any_element(),
-                },
                 Group::Project(path) => match workspace
                     .project_ix(*path)
                     .and_then(|ix| workspace.projects.get(ix))
@@ -221,44 +211,8 @@ impl Sidebar {
             Group::Space(id) => {
                 status::Mark::of_most_pressing(self.workspace.read(cx).space_sessions(id, cx))
             }
-            Group::Agent(_) | Group::Project(_) => None,
+            Group::Project(_) => None,
         };
-        // An identity wears its blob where a group's mark goes, busy while one
-        // of its sessions has a turn in flight or a prompt open, and asleep
-        // while folded with none waiting on you.
-        let blob = match &group {
-            Group::Agent(id) => {
-                let workspace = self.workspace.read(cx);
-                let sessions = workspace.identity_sessions(id, cx);
-                let busy = sessions
-                    .iter()
-                    .filter(|chat| matches!(chat.status(), Status::Working | Status::Asking))
-                    .map(|chat| chat.elapsed().unwrap_or_default())
-                    .max();
-                let waiting = sessions
-                    .iter()
-                    .any(|chat| matches!(chat.status(), Status::Failed | Status::Review));
-                workspace.identity(id).map(|identity| {
-                    let face = Face::from(identity.avatar.0).motion(match busy {
-                        Some(_) => Motion::BUSY,
-                        None if folded && !waiting => Motion::ASLEEP,
-                        None => Motion::ALIVE,
-                    });
-                    (face, busy)
-                })
-            }
-            Group::Project(_) | Group::Space(_) => None,
-        };
-        let blob = blob.map(|(face, busy)| {
-            let t = match busy {
-                Some(since) if !cx.reduce_motion() => {
-                    Painter::of(cx).lease(BLOB_FPS, BLOB_LEASE, cx);
-                    since.as_secs_f32()
-                }
-                _ => 0.,
-            };
-            mascot(&face, t)
-        });
         let key = key_of(&Row::Group(group.clone()));
         let (menu, add) = match &group {
             Group::Project(project) => (
@@ -266,7 +220,6 @@ impl Sidebar {
                 Some(SidebarMenu::Add(*project)),
             ),
             Group::Space(_) => (SidebarMenu::Entry(Row::Group(group.clone())), None),
-            Group::Agent(id) => (SidebarMenu::Agent(id.clone()), None),
         };
         // The buttons stay on show while either one's menu is open. They are
         // revealed by the row's hover, and the pointer leaves the row the
@@ -274,12 +227,9 @@ impl Sidebar {
         // menu standing open beside it.
         let held = self.menu_open(&menu) || add.as_ref().is_some_and(|add| self.menu_open(add));
         let reveal = (!held).then_some("group-head");
-        let renaming = match &group {
-            Group::Agent(id) => matches!(&self.rename.what, Some(Renaming::Agent(at)) if at == id),
-            _ => space_id.as_ref().is_some_and(
-                |id| matches!(&self.rename.what, Some(Renaming::Space(at)) if at == id),
-            ),
-        };
+        let renaming = space_id
+            .as_ref()
+            .is_some_and(|id| matches!(&self.rename.what, Some(Renaming::Space(at)) if at == id));
         let label = match renaming {
             true => self.rename.field.clone().into_any_element(),
             false => div()
@@ -300,10 +250,6 @@ impl Sidebar {
             Group::Space(_) => {
                 let row = Row::Group(group.clone());
                 Rc::new(move |this, cx| this.entry_rows(&row, cx))
-            }
-            Group::Agent(id) => {
-                let id = id.clone();
-                Rc::new(move |this, cx| this.agent_menu_rows(&id, cx))
             }
         };
         let head = div()
@@ -356,16 +302,15 @@ impl Sidebar {
                     .ghost(SharedString::from(format!("group-fold-{key}")))
                     .flex_none()
                     .p(px(2.))
-                    .child(match (status, blob) {
-                        (Some(status), _) => div()
+                    .child(match status {
+                        Some(status) => div()
                             .size(px(14.))
                             .flex()
                             .items_center()
                             .justify_center()
                             .child(status.draw(cx))
                             .into_any_element(),
-                        (None, Some(blob)) => div().size(px(14.)).child(blob).into_any_element(),
-                        (None, None) => icons::icon(match folded {
+                        None => icons::icon(match folded {
                             false => marks.0,
                             true => marks.1,
                         })
@@ -385,7 +330,7 @@ impl Sidebar {
             .child(label)
             .children(match &group {
                 Group::Project(project) => self.label_filter_chip(*project, cx),
-                Group::Space(_) | Group::Agent(_) => None,
+                Group::Space(_) => None,
             })
             // Ahead of the `+`, which is the one that gets pressed: sorting
             // and the rest are settled once and left alone.
@@ -406,12 +351,6 @@ impl Sidebar {
                 // [`Self::sidebar_row`].
                 .children(match &group {
                     Group::Project(project) => self.project_menu(*project, window, cx),
-                    Group::Agent(id) => self.menu_here(
-                        &SidebarMenu::Agent(id.clone()),
-                        SharedString::from(format!("agent-menu-{id}")),
-                        window,
-                        cx,
-                    ),
                     Group::Space(_) => None,
                 }),
             )
@@ -431,72 +370,6 @@ impl Sidebar {
                     )
                     .children(self.add_menu(*project, window, cx)),
                 ),
-                Group::Agent(id) => {
-                    let choose = self
-                        .workspace
-                        .read(cx)
-                        .identity(id)
-                        .is_some_and(|agent| agent.creation == Creation::Choose);
-                    let button_id = SharedString::from(format!("group-add-{key}"));
-                    let button = if choose {
-                        self.menu_button(
-                            button_id,
-                            reveal,
-                            icons::math::Plus,
-                            SidebarMenu::Launch(id.clone()),
-                            MenuPlace::Below,
-                            Rc::new({
-                                let id = id.clone();
-                                move |_, _| {
-                                    [("GUI", Mode::Gui), ("Terminal", Mode::Terminal)]
-                                        .into_iter()
-                                        .map(|(label, mode)| {
-                                            let id = id.clone();
-                                            menu::row(
-                                                Item::action(label),
-                                                move |root: &mut Cydonia, window, cx| {
-                                                    root.new_session_as(&id, Some(mode), window, cx)
-                                                },
-                                            )
-                                        })
-                                        .collect()
-                                }
-                            }),
-                            cx,
-                        )
-                    } else {
-                        menu::button(
-                            button_id,
-                            icons::math::Plus,
-                            match reveal {
-                                Some(group) => menu::Reveal::Group(group),
-                                None => menu::Reveal::Always,
-                            },
-                            false,
-                            cx,
-                        )
-                        .on_click(cx.listener({
-                            let id = id.clone();
-                            move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                let id = id.clone();
-                                this.defer_window(window, cx, move |root, window, cx| {
-                                    root.new_session_as(&id, None, window, cx)
-                                });
-                            }
-                        }))
-                    };
-                    Some(
-                        button
-                            .tooltip(|window, cx| Tooltip::text("New session", window, cx))
-                            .children(self.menu_here(
-                                &SidebarMenu::Launch(id.clone()),
-                                SharedString::from(format!("agent-launch-{id}")),
-                                window,
-                                cx,
-                            )),
-                    )
-                }
                 Group::Space(_) => None,
             })
             // A press on the copy is a press on where it came from: the list
@@ -531,27 +404,223 @@ impl Sidebar {
                         }
                     }),
                 ),
-            Group::Agent(id) => self
-                .menu_trigger(head, SidebarMenu::Agent(id.clone()), cx)
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener({
-                        let id = id.clone();
-                        move |this, press: &gpui::MouseDownEvent, window, cx| {
-                            let id = id.clone();
-                            this.toggle_menu(
-                                SidebarMenu::Agent(id.clone()),
-                                MenuPlace::At(press.position),
-                                move |this, _, cx| Self::through(this.agent_menu_rows(&id, cx)),
-                                window,
-                                cx,
-                            );
-                        }
-                    }),
-                ),
             Group::Space(_) => head,
         };
         head.into_any_element()
+    }
+
+    /// An agent: its blob, its name, its `+` and its `···`. A press shows its
+    /// current session, or starts one. Lit while one of its sessions is the
+    /// focused tab. The blob is busy while one of its sessions has a turn in
+    /// flight or a prompt open.
+    fn agent_row(
+        &self,
+        entry: &Row,
+        id: &str,
+        shape: Shape,
+        lifted: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = Theme::of(cx).clone();
+        let trail = self.trail(cx);
+        let workspace = self.workspace.read(cx);
+        let title = matches!(shape, Shape::Extended { detail: true })
+            .then(|| workspace.current_title(id, cx))
+            .flatten();
+        let Some(identity) = workspace.identity(id) else {
+            return Empty.into_any_element();
+        };
+        let sessions = workspace.identity_sessions(id, cx);
+        let busy = sessions
+            .iter()
+            .filter(|chat| matches!(chat.status(), Status::Working | Status::Asking))
+            .map(|chat| chat.elapsed().unwrap_or_default())
+            .max();
+        let face = Face::from(identity.avatar.0).motion(match busy {
+            Some(_) => Motion::BUSY,
+            None => Motion::ALIVE,
+        });
+        let selected = !self.lit.library
+            && self.lit.focused.as_ref().is_some_and(|focused| {
+                sessions
+                    .iter()
+                    .any(|chat| workspace.member_of_session(chat.id, cx).as_ref() == Some(focused))
+            });
+        let name = identity.name.clone();
+        let t = match busy {
+            Some(since) if !cx.reduce_motion() => {
+                Painter::of(cx).lease(BLOB_FPS, BLOB_LEASE, cx);
+                since.as_secs_f32()
+            }
+            _ => 0.,
+        };
+        let tint = tint(selected, false, &theme);
+        let key = key_of(entry);
+        let menu = SidebarMenu::Agent(id.to_owned());
+        let launch = SidebarMenu::Launch(id.to_owned());
+        // The buttons stay on show while either one's menu is open, as a
+        // heading's do.
+        let held = self.menu_open(&menu) || self.menu_open(&launch);
+        let reveal = (!held).then_some("agent-row");
+        let renaming = matches!(&self.rename.what, Some(Renaming::Agent(at)) if at == id);
+        let label = match renaming {
+            true => self.rename.field.clone().into_any_element(),
+            false => row_label(name, tint),
+        };
+        let more = {
+            let rows = id.to_owned();
+            self.menu_button(
+                SharedString::from(format!("agent-menu-button-{key}")),
+                reveal,
+                icons::layout::Ellipsis,
+                menu.clone(),
+                MenuPlace::Below,
+                Rc::new(move |this, cx| this.agent_menu_rows(&rows, cx)),
+                cx,
+            )
+            .children(self.menu_here(
+                &menu,
+                SharedString::from(format!("agent-menu-{id}")),
+                window,
+                cx,
+            ))
+        };
+        let add = {
+            let id = id.to_owned();
+
+            let choose = self
+                .workspace
+                .read(cx)
+                .identity(&id)
+                .is_some_and(|agent| agent.creation == Creation::Choose);
+            let button_id = SharedString::from(format!("agent-add-{key}"));
+            let button = if choose {
+                self.menu_button(
+                    button_id,
+                    reveal,
+                    icons::math::Plus,
+                    SidebarMenu::Launch(id.clone()),
+                    MenuPlace::Below,
+                    Rc::new({
+                        let id = id.clone();
+                        move |_, _| {
+                            [("GUI", Mode::Gui), ("Terminal", Mode::Terminal)]
+                                .into_iter()
+                                .map(|(label, mode)| {
+                                    let id = id.clone();
+                                    menu::row(
+                                        Item::action(label),
+                                        move |root: &mut Cydonia, window, cx| {
+                                            root.new_session_as(&id, Some(mode), window, cx)
+                                        },
+                                    )
+                                })
+                                .collect()
+                        }
+                    }),
+                    cx,
+                )
+            } else {
+                menu::button(
+                    button_id,
+                    icons::math::Plus,
+                    match reveal {
+                        Some(group) => menu::Reveal::Group(group),
+                        None => menu::Reveal::Always,
+                    },
+                    false,
+                    cx,
+                )
+                .on_click(cx.listener({
+                    let id = id.clone();
+                    move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        let id = id.clone();
+                        this.defer_window(window, cx, move |root, window, cx| {
+                            root.new_session_as(&id, None, window, cx)
+                        });
+                    }
+                }))
+            };
+            button
+                .with_tooltip(|window, cx| Tooltip::text("New session", window, cx))
+                .children(self.menu_here(
+                    &SidebarMenu::Launch(id.clone()),
+                    SharedString::from(format!("agent-launch-{id}")),
+                    window,
+                    cx,
+                ))
+        };
+        let open = id.to_owned();
+        let frame = row(
+            SharedString::from(key.clone()),
+            "agent-row",
+            Selection::new(selected, self.emphasized),
+            lifted,
+            self.list(cx).indent_of(entry),
+            trail,
+            &theme,
+        );
+        let mark = div().size(px(14.)).flex_none().child(mascot(&face, t));
+        let frame = match shape {
+            Shape::Line => frame.child(mark).child(label).child(more).child(add),
+            // Laid out as an extended entry row is, its second line the
+            // current session's title.
+            Shape::Extended { detail: has_detail } => frame
+                .h(px(shape.pill()))
+                .rounded(px(shape.radius()))
+                .py(px(EXTENDED_PAD))
+                .flex_col()
+                .items_start()
+                .when(!has_detail, |el| el.justify_center())
+                .gap_0()
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(TITLE_LINE))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(ROW_GAP))
+                        .child(mark)
+                        .child(label)
+                        .child(more)
+                        .child(add),
+                )
+                .when_some(title, |frame, title| {
+                    frame.child(
+                        div()
+                            .w_full()
+                            .h(px(DETAIL_LINE))
+                            .flex()
+                            .items_center()
+                            .child(detail(title, &theme).flex_1()),
+                    )
+                }),
+        };
+        let row = frame.on_click(cx.listener(move |this, _, window, cx| {
+            let open = open.clone();
+            this.defer_window(window, cx, move |root, window, cx| {
+                root.open_agent(&open, window, cx)
+            });
+        }));
+        let id = id.to_owned();
+        self.menu_trigger(row, menu, cx)
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, press: &gpui::MouseDownEvent, window, cx| {
+                    let id = id.clone();
+                    this.toggle_menu(
+                        SidebarMenu::Agent(id.clone()),
+                        MenuPlace::At(press.position),
+                        move |this, _, cx| Self::through(this.agent_menu_rows(&id, cx)),
+                        window,
+                        cx,
+                    );
+                }),
+            )
+            .into_any_element()
     }
 
     /// What the sidebar needs of a session, read when its row comes on screen.
@@ -919,7 +988,7 @@ impl Sidebar {
             // still falls either side of a child with no width, so the margin
             // that cancels it comes back with the width.
             .overflow_hidden()
-            .tooltip(move |window, cx| Tooltip::text(label, window, cx))
+            .with_tooltip(move |window, cx| Tooltip::text(label, window, cx))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
                 let entry = entry.clone();
@@ -975,7 +1044,7 @@ impl Sidebar {
                 let chord = keymap::label(Command::OpenProject, &workspace.settings.shortcuts, cx);
                 Some(
                     plus("open-project")
-                        .tooltip(move |window, cx| match chord.clone() {
+                        .with_tooltip(move |window, cx| match chord.clone() {
                             Some(chord) => {
                                 Tooltip::with_keystroke("Open project", chord, window, cx)
                             }
@@ -991,7 +1060,7 @@ impl Sidebar {
             }
             Heading::Agents => Some(
                 plus("new-agent")
-                    .tooltip(|window, cx| Tooltip::text("New agent", window, cx))
+                    .with_tooltip(|window, cx| Tooltip::text("New agent", window, cx))
                     .on_click(cx.listener(|this, _, window, cx| {
                         cx.stop_propagation();
                         this.defer_window(window, cx, |root, window, cx| {
@@ -1429,7 +1498,7 @@ impl Sidebar {
                     // What it opens is said in the tooltip. The chord is read
                     // off the table the keymap was built from rather than
                     // typed beside the label: it is the reader's to move.
-                    .tooltip(move |window, cx| match chord.clone() {
+                    .with_tooltip(move |window, cx| match chord.clone() {
                         Some(chord) => Tooltip::with_keystroke("Settings", chord, window, cx),
                         None => Tooltip::text("Settings", window, cx),
                     })
@@ -1468,7 +1537,7 @@ impl Sidebar {
                 // at rest would have to be quieter than that to leave the hover
                 // anything to say. What gives the line its weight is the mark,
                 // which is the only accent-coloured thing in the column.
-                .tooltip(move |window, cx| Tooltip::text(ready.clone(), window, cx))
+                .with_tooltip(move |window, cx| Tooltip::text(ready.clone(), window, cx))
                 .child(
                     icons::icon(icons::development::CircleFadingArrowUp)
                         .size(px(13.))

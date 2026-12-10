@@ -559,8 +559,8 @@ fn a_follow_up_answer_joins_the_notes_thread() {
     assert_eq!(replies[0].text, "Because.");
 }
 
-/// An article answers the sessions opened under it, and the entry list
-/// names the article each is under.
+/// An article answers the sessions opened under it, which the entry list
+/// leaves out.
 #[test]
 fn an_article_names_its_sessions() {
     use artifact::project::Project as _;
@@ -595,14 +595,14 @@ fn an_article_names_its_sessions() {
         json!({ "project": scratch.path(), "article": "Notes" }),
         None,
     ));
-    let number = read["sessions"][0].as_u64().expect("the session's number");
+    let number = read["sessions"][0]
+        .as_str()
+        .expect("the session's reference")
+        .to_owned();
     let listed = said(server.call(
         "project_entries",
         json!({ "project": scratch.path() }),
         None,
     ));
-    assert!(
-        listed.contains(&format!("#{number} [session]")) && listed.contains("under #1"),
-        "{listed}"
-    );
+    assert!(!listed.contains(&format!("{number} ")), "{listed}");
 }

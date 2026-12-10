@@ -50,6 +50,9 @@ pub(crate) enum TabMenu {
     Move,
     /// The title row's deck: the entries the pane's stack holds.
     Stack,
+    /// A session's title: its agent's sessions — see
+    /// [`crate::view::window::root::Cydonia::session_switch_rows`].
+    Sessions,
 }
 
 /// One entry of a pane's stack: what it shows, and what it holds while it

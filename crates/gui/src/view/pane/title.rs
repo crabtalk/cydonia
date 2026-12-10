@@ -16,11 +16,15 @@ use crate::view::{
     },
     window::{chrome, entry::Host, reach::InWindow as _},
 };
-use artifact::reference::Reference;
 use bezel::{
     gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px},
     theme::{TextStyle, Theme, Typeset},
-    ui::{context_menu::Place, icons, tooltip::Tooltip, widgets::Content as _},
+    ui::{
+        context_menu::Place,
+        icons,
+        tooltip::{Tooltip, TooltipExt as _},
+        widgets::Content as _,
+    },
 };
 
 impl Tab {
@@ -71,14 +75,37 @@ impl Tab {
                     .into_any_element(),
             );
         }
+        // A session run as an agent: its name opens the agent's sessions.
+        let switches = self
+            .workspace
+            .read(cx)
+            .identity_shown(&self.entry, cx)
+            .is_some();
         let title = Title::name(&theme)
             .id("tab-title")
             .when_some(described, |title, line| {
-                title.tooltip(move |window, cx| Tooltip::text(line.clone(), window, cx))
+                title.with_tooltip(move |window, cx| Tooltip::text(line.clone(), window, cx))
             })
             .child(toolbar.title)
             // A board's name opens its identity panel; the other kinds have
             // one field and rename from the `···`.
+            .when(switches, |title| {
+                title
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
+                        let entry = this.entry.clone();
+                        this.window_menu(
+                            |this| &mut this.menu,
+                            TabMenu::Sessions,
+                            Place::Below,
+                            move |root, window, cx| root.session_switch_rows(&entry, window, cx),
+                            Some("Search sessions…"),
+                            window,
+                            cx,
+                        );
+                    }))
+            })
             .when_some(board.clone(), |title, id| {
                 // Noted on the way down, ahead of the panel's own dismiss —
                 // see [`Tab::toggle_info`].
@@ -102,12 +129,17 @@ impl Tab {
                     .text_style(TextStyle::Caption)
                     .font_weight(FontWeight::NORMAL)
                     .text_color(theme.text_muted)
-                    .child(Reference::entry(None, number, None).to_string())
+                    .child(number.to_string())
             }));
         let name = heading
             .slot()
             .relative()
             .child(label)
+            .children(
+                switches
+                    .then(|| self.menu_here(&TabMenu::Sessions, "tab-sessions-menu", window, cx))
+                    .flatten(),
+            )
             .children(board.as_deref().and_then(|id| self.info_panel(id, cx)));
         let menu = toolbar.entry.map(|entry| {
             let open = self.menu.key() == Some(&TabMenu::Entry);
@@ -124,6 +156,7 @@ impl Tab {
                         TabMenu::Entry,
                         Place::BelowEnd,
                         move |root, _, cx| root.entry_rows(host, &row, archived, cx),
+                        None,
                         window,
                         cx,
                     );
@@ -142,7 +175,7 @@ impl Tab {
                     false => (icons::arrows::Maximize2, "Expand"),
                 };
                 menu::button("tab-zoom-pane", mark, reveal, false, cx)
-                    .tooltip(move |window, cx| Tooltip::text(tip, window, cx))
+                    .with_tooltip(move |window, cx| Tooltip::text(tip, window, cx))
                     .on_click(cx.listener(|this, _, window, cx| {
                         cx.stop_propagation();
                         let entry = this.entry.clone();
@@ -163,7 +196,7 @@ impl Tab {
                 let (side, label) = (*side, *label);
                 Some(
                     menu::button("tab-move-pane", *mark, reveal, false, cx)
-                        .tooltip(move |window, cx| Tooltip::text(label, window, cx))
+                        .with_tooltip(move |window, cx| Tooltip::text(label, window, cx))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             let entry = this.entry.clone();
@@ -176,7 +209,7 @@ impl Tab {
             _ => {
                 let open = self.menu.key() == Some(&TabMenu::Move);
                 let button = menu::button("tab-move-pane", icons::arrows::Move, reveal, open, cx)
-                    .tooltip(|window, cx| Tooltip::text("Move", window, cx))
+                    .with_tooltip(|window, cx| Tooltip::text("Move", window, cx))
                     .on_click(cx.listener(|this, _, window, cx| {
                         cx.stop_propagation();
                         let entry = this.entry.clone();
@@ -185,6 +218,7 @@ impl Tab {
                             TabMenu::Move,
                             Place::BelowEnd,
                             move |root, _, cx| root.move_rows(&entry, cx),
+                            None,
                             window,
                             cx,
                         );
@@ -202,7 +236,7 @@ impl Tab {
         let close = !(alone && workspace.settings.appearance.spaces_in_sidebar);
         let close = close.then(|| {
             menu::button("tab-close-pane", icons::notifications::X, reveal, false, cx)
-                .tooltip(|window, cx| Tooltip::text("Close", window, cx))
+                .with_tooltip(|window, cx| Tooltip::text("Close", window, cx))
                 .on_click(cx.listener(|this, _, window, cx| {
                     cx.stop_propagation();
                     let entry = this.entry.clone();
@@ -252,6 +286,7 @@ impl Tab {
                     TabMenu::Stack,
                     Place::Below,
                     move |root, _, cx| root.stack_rows(&entry, cx),
+                    None,
                     window,
                     cx,
                 );

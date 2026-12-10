@@ -16,7 +16,7 @@ use bezel::{
     theme::{TextStyle, Theme, Typeset},
     ui::{
         icons, loaders, popover,
-        tooltip::Tooltip,
+        tooltip::{Tooltip, TooltipExt as _},
         widgets::{ButtonStyle, Buttons, Content, Scaffolding, Status},
     },
 };
@@ -342,7 +342,7 @@ impl SettingsWindow {
                 .text_style(TextStyle::Subheadline)
                 .text_color(theme.text)
                 .hover(|el| el.text_color(theme.accent))
-                .tooltip({
+                .with_tooltip({
                     let whole = SharedString::from(url.clone());
                     move |window, cx| Tooltip::text(whole.clone(), window, cx)
                 })
@@ -538,7 +538,7 @@ impl SettingsWindow {
                                         .size(px(10.))
                                         .text_color(theme.accent),
                                 )
-                                .tooltip(move |window, cx| {
+                                .with_tooltip(move |window, cx| {
                                     Tooltip::text(format!("Update to v{to}"), window, cx)
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| this.install(ix, cx)))
@@ -551,7 +551,7 @@ impl SettingsWindow {
                                 .id(("version", ix))
                                 .cursor_pointer()
                                 .hover(|el| el.text_color(theme.accent))
-                                .tooltip({
+                                .with_tooltip({
                                     let address = SharedString::from(url.clone());
                                     move |window, cx| Tooltip::text(address.clone(), window, cx)
                                 })
@@ -597,7 +597,7 @@ impl SettingsWindow {
                                 )
                                 .id(("remove", ix))
                                 .flex_none()
-                                .tooltip(|window, cx| Tooltip::text("Remove", window, cx))
+                                .with_tooltip(|window, cx| Tooltip::text("Remove", window, cx))
                                 .on_click(cx.listener(move |this, _, _, cx| this.remove(ix, cx)))
                                 .into_any_element(),
                             (false, None, true) => theme
@@ -608,7 +608,7 @@ impl SettingsWindow {
                                 )
                                 .id(("install", ix))
                                 .flex_none()
-                                .tooltip(|window, cx| Tooltip::text("Install", window, cx))
+                                .with_tooltip(|window, cx| Tooltip::text("Install", window, cx))
                                 .on_click(cx.listener(move |this, _, _, cx| this.install(ix, cx)))
                                 .into_any_element(),
                             // Published, but with no build this machine can run.

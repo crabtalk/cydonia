@@ -3,6 +3,7 @@
 use crate::{
     kind::Kind,
     project::{Project, fs},
+    session::number::Number,
     table::store::Data,
 };
 use anyhow::Result;
@@ -22,6 +23,12 @@ impl Registry {
                 kind TEXT NOT NULL,
                 id TEXT,
                 UNIQUE(kind, id)
+            );
+            CREATE TABLE IF NOT EXISTS agent_sessions (
+                handle TEXT NOT NULL,
+                number INTEGER NOT NULL,
+                id TEXT UNIQUE,
+                PRIMARY KEY (handle, number)
             )",
         )?;
         Ok(Self(connection))
@@ -55,6 +62,86 @@ impl Registry {
         Ok(number)
     }
 
+    /// The number `id` was issued, issuing none.
+    pub fn issued(&self, kind: Kind, id: &str) -> Result<Option<u64>> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT number FROM entries WHERE kind = ?1 AND id = ?2",
+                [kind.key(), id],
+                |row| row.get::<_, i64>(0).map(|number| number as u64),
+            )
+            .optional()?)
+    }
+
+    /// What session `id` is called by: its agent number, else its project
+    /// number. A session holding neither is issued a project number where it
+    /// has no agent, and left without one where it has.
+    pub fn session(&mut self, id: &str, agent: bool) -> Result<Option<Number>> {
+        let held = self
+            .0
+            .query_row(
+                "SELECT handle, number FROM agent_sessions WHERE id = ?1",
+                [id],
+                |row| {
+                    Ok(Number::agent(
+                        row.get::<_, String>(0)?,
+                        row.get::<_, i64>(1)? as u64,
+                    ))
+                },
+            )
+            .optional()?;
+        if held.is_some() {
+            return Ok(held);
+        }
+        if let Some(n) = self.issued(Kind::Session, id)? {
+            return Ok(Some(Number::project(n)));
+        }
+        match agent {
+            true => Ok(None),
+            false => Ok(Some(Number::project(self.number(Kind::Session, id)?))),
+        }
+    }
+
+    /// Issue session `id` the agent `handle`'s next number: one past the
+    /// highest it ever issued, retired ones included. A session already
+    /// numbered keeps its number.
+    pub fn number_agent_session(&mut self, handle: &str, id: &str) -> Result<Number> {
+        if let Some(number) = self.session(id, true)? {
+            return Ok(number);
+        }
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let n: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(number), 0) + 1 FROM agent_sessions WHERE handle = ?1",
+            [handle],
+            |row| row.get(0),
+        )?;
+        tx.execute(
+            "INSERT INTO agent_sessions (handle, number, id) VALUES (?1, ?2, ?3)",
+            params![handle, n, id],
+        )?;
+        tx.commit()?;
+        Ok(Number::agent(handle, n as u64))
+    }
+
+    /// The session `number` was issued to, or `None` for one never issued or
+    /// retired.
+    pub fn resolve_session(&self, number: &Number) -> Result<Option<String>> {
+        let Some(handle) = &number.agent else {
+            return self.resolve(Kind::Session, number.n);
+        };
+        Ok(self
+            .0
+            .query_row(
+                "SELECT id FROM agent_sessions WHERE handle = ?1 AND number = ?2 AND id IS NOT NULL",
+                params![handle, i64::try_from(number.n)?],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     pub fn resolve(&self, kind: Kind, number: u64) -> Result<Option<String>> {
         Ok(self
             .0
@@ -80,6 +167,10 @@ impl Registry {
             "UPDATE entries SET id = NULL WHERE kind = ?1 AND id = ?2",
             [kind.key(), id],
         )?;
+        if kind == Kind::Session {
+            self.0
+                .execute("UPDATE agent_sessions SET id = NULL WHERE id = ?1", [id])?;
+        }
         Ok(())
     }
 }
@@ -161,8 +252,14 @@ pub fn catalog(store: &impl Project) -> Result<Vec<Entry>> {
             Some(article) => Some(store.number(Kind::Article, article)?),
             None => None,
         };
+        // A session named through its agent has no number among the entries.
+        let Some(Number { agent: None, n }) =
+            store.session_number(&session.id, session.identity.is_some())?
+        else {
+            continue;
+        };
         entries.push(Entry {
-            number: store.number(Kind::Session, &session.id)?,
+            number: n,
             kind: Kind::Session,
             title: session.label().to_owned(),
             id: session.id,

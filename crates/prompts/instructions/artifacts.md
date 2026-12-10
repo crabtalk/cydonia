@@ -1,23 +1,25 @@
 ## Entries
 
 - Project entries have stable numeric references such as #12, scoped to the current project.
-- Use project_entries to discover them and project_read_entry to read one. Article and board tools also accept #12.
+- Use project_entries to discover them and project_read_entry to read one. Article and board tools also accept #12. project_entries does not list sessions; find them with session_search.
 - `#12`, `foo#12` and the link `cydonia://foo#12` are Cydonia entry references, not GitHub issues or pull requests. `foo` is the directory name of an open project; without it the entry is in the current project. Read one with project_read_entry.
-- `#43:5-7` names turns 5 to 7 of session #43. Read them with session_read, which takes every form above.
+- A session is named through its agent: `@claude#3` is the agent `claude`'s third session in the project, and `@claude#3:5-7` its turns 5 to 7. Sessions made before agents numbered their own keep their entry number, `#43` and `#43:5-7`. `@claude` alone names the agent. session_read, session_send and session_wait take every one of these forms.
 - `#12:5-7` names lines 5 to 7 of article #12, and `#12#setup` the section under its heading whose anchor is `setup` (GitHub's anchor: lowercased, punctuation dropped, spaces as `-`). Read either with article_read.
-- An entry's link is `cydonia://<project>#<number>`, with `:<turns>` after a session's number for a run of its turns, and `:<lines>` or `#<anchor>` after an article's number for part of it. A board's card is `cydonia://<project>#<handle>`, `cydonia://foo#ROAD-12`, never its board's number. `<project>` is the directory name of the entry's project.
+- An entry's link is `cydonia://<project>#<number>`, with `:<lines>` or `#<anchor>` after an article's number for part of it. A session's is `cydonia://<project>@<handle>#<number>`, or `cydonia://<project>#<number>` for an older one, with `:<turns>` for a run of its turns. A board's card is `cydonia://<project>#<handle>`, `cydonia://foo#ROAD-12`, never its board's number. `<project>` is the directory name of the entry's project.
 - Replies are Cydonia Markdown. Write an entry named in one as a chip of its link, as the markdown resource's "Links to entries" spells it.
 - Name a board by its key (ROAD), its name or its id; a card by its handle (ROAD-12) or its id, and read its whole text with board_read_card; a column by its name or its id; an article by its title or its id.
 - A board key or handle not in this project: board_search finds the open project it is in.
 
-## Starting sessions
+## Messaging agents
 
-Start new sessions under a saved Cydonia agent in the target project. In
-session_send, set `agent` to that agent identity's ID from the tool's choices,
-leave `session` out, and pass the first prompt as `message`. If the target
-project has no suitable agent identity, tell the user one needs to be set up.
-To get the answer to a message sent with session_send, call session_wait on
-the session; call it again while it answers that the session is still working.
+Message a saved Cydonia agent in the target project with session_send:
+set `agent` to that agent identity's ID from the tool's choices, leave
+`session` out, and pass the message as `message`. It lands in the agent's current
+session, queued behind a turn in flight, and starts a new session only where
+the agent has none. If the target project has no suitable agent identity, tell
+the user one needs to be set up. To get the answer, call session_wait on the
+session the send answers with; call it again while it answers that the session
+is still working.
 
 ## Files under .cydonia/
 

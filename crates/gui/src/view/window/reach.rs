@@ -32,7 +32,9 @@ pub(crate) trait InWindow: Sized + 'static {
     }
 
     /// Open this view's menu `key` at `place` with the rows the window builds
-    /// for it, or shut it where it is the one up.
+    /// for it, or shut it where it is the one up. With `search`, a query field
+    /// showing it narrows the rows.
+    #[allow(clippy::too_many_arguments)]
     fn window_menu<K: PartialEq + 'static>(
         &self,
         slot: Slot<Self, K>,
@@ -40,6 +42,7 @@ pub(crate) trait InWindow: Sized + 'static {
         place: Place,
         rows: impl FnOnce(&mut Cydonia, &mut Window, &mut Context<Cydonia>) -> Vec<(Item, Act<Cydonia>)>
         + 'static,
+        search: Option<&'static str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -55,7 +58,10 @@ pub(crate) trait InWindow: Sized + 'static {
                     move |_, _, _| menu::chooser(rows.borrow_mut().take().unwrap_or_default()),
                     window,
                     cx,
-                )
+                );
+                if let Some(search) = search {
+                    slot(this).search(search);
+                }
             });
         });
     }

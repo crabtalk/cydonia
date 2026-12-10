@@ -136,8 +136,9 @@ impl<'a> List<'a> {
         entries
     }
 
-    /// Whether `row` is a session filed as an agent identity: listed under the
-    /// identity while it is held, and nowhere in the sidebar once it is gone.
+    /// Whether `row` is a session filed as an agent identity: reached through
+    /// the identity's row, listed under it only in a search, and nowhere in
+    /// the sidebar once the identity is gone.
     fn claimed(&self, row: &Row) -> bool {
         let Some(Showing::Session(id)) = row.showing() else {
             return false;
@@ -235,11 +236,6 @@ impl<'a> List<'a> {
                 .into_iter()
                 .filter(|row| !self.filtered_out(row))
                 .collect(),
-            Group::Agent(id) => self
-                .agent_rows(id)
-                .into_iter()
-                .filter(|row| !self.filtered_out(row))
-                .collect(),
         }
     }
 
@@ -284,7 +280,7 @@ impl<'a> List<'a> {
 
     /// Whether a filter hides rows from the order this row would be dragged in.
     pub(super) fn narrowed(&self, row: &Row) -> bool {
-        if matches!(row, Row::Group(Group::Agent(_))) {
+        if matches!(row, Row::Agent(_)) {
             return self.search.query().is_some();
         }
         let Row::Entry { project, .. } = row else {
@@ -313,7 +309,6 @@ impl<'a> List<'a> {
                 .project_ix(*path)
                 .is_some_and(|ix| !workspace.projects[ix].expanded),
             Group::Space(id) => workspace.space_folded(id),
-            Group::Agent(id) => workspace.agent_folded(id),
         }
     }
 
@@ -328,7 +323,7 @@ impl<'a> List<'a> {
             // A space is not inside a project — it can hold panes from
             // several — so its row starts at the column's edge, where the
             // project headings are.
-            Row::Group(Group::Space(_) | Group::Agent(_)) | Row::Heading(_) | Row::App(_) => 0,
+            Row::Group(Group::Space(_)) | Row::Agent(_) | Row::Heading(_) | Row::App(_) => 0,
             _ => u8::from(self.workspace.indent_project_rows),
         }
     }
@@ -341,10 +336,10 @@ impl<'a> List<'a> {
         let projects = workspace
             .projects
             .iter()
-            .map(|open| Group::Project(open.id));
+            .map(|open| Row::Group(Group::Project(open.id)));
         let spaces = workspace
             .space_tabs()
-            .map(|space| Group::Space(space.to_owned()));
+            .map(|space| Row::Group(Group::Space(space.to_owned())));
         // The projects' heading whether or not any are open: it holds the way
         // to open one. After the projects, the spaces, because a space is not
         // inside one.
@@ -355,7 +350,7 @@ impl<'a> List<'a> {
             let agents = workspace
                 .listed_identities()
                 .into_iter()
-                .map(|identity| Group::Agent(identity.id.clone()))
+                .map(|identity| Row::Agent(identity.id.clone()))
                 .collect();
             sections.push((Heading::Agents, agents));
         }
@@ -365,12 +360,13 @@ impl<'a> List<'a> {
         let apps = self.apps();
         let mut rows = Vec::new();
         if let Some(matches) = self.search.rows(self.cx) {
-            for (heading, groups) in sections {
+            for (heading, heads) in sections {
                 let start = rows.len();
                 rows.push(Row::Heading(heading));
-                for group in groups {
-                    let members = match &group {
-                        Group::Project(path) => self.ungrouped(
+                for head in heads {
+                    // An agent's sessions the search finds are listed under it.
+                    let members = match &head {
+                        Row::Group(Group::Project(path)) => self.ungrouped(
                             workspace
                                 .project_ix(*path)
                                 .map(|ix| self.ranked(ix))
@@ -380,18 +376,21 @@ impl<'a> List<'a> {
                                 .map(|e| e.row)
                                 .collect(),
                         ),
-                        Group::Space(_) | Group::Agent(_) => self.members(&group),
+                        Row::Group(group) => self.members(group),
+                        Row::Agent(id) => self.agent_rows(id),
+                        _ => Vec::new(),
                     };
+                    let agent = matches!(head, Row::Agent(_));
                     let members: Vec<_> = members
                         .into_iter()
                         .filter(|row| {
                             matches.contains(row)
                                 && !self.filtered_out(row)
-                                && (matches!(group, Group::Agent(_)) || !self.claimed(row))
+                                && (agent || !self.claimed(row))
                         })
                         .collect();
                     if !members.is_empty() {
-                        rows.push(Row::Group(group));
+                        rows.push(head);
                         rows.extend(members);
                     }
                 }
@@ -409,18 +408,21 @@ impl<'a> List<'a> {
             }
             return rows;
         }
-        for (heading, groups) in sections {
+        for (heading, heads) in sections {
             rows.push(Row::Heading(heading));
             if workspace.section_folded(heading.key()) {
                 continue;
             }
-            for group in groups {
-                if self.emptied(&group) {
+            for head in heads {
+                let Row::Group(group) = &head else {
+                    rows.push(head);
+                    continue;
+                };
+                if self.emptied(group) {
                     continue;
                 }
-                let open = !self.folded(&group);
-                let members = open.then(|| self.members(&group));
-                rows.push(Row::Group(group));
+                let members = (!self.folded(group)).then(|| self.members(group));
+                rows.push(head);
                 rows.extend(members.into_iter().flatten());
             }
         }
@@ -449,7 +451,7 @@ impl<'a> List<'a> {
     /// they are listed in — the pins, the rest, the archive — and a space's
     /// within that space.
     pub(super) fn row_places(&self, rows: &[Row]) -> HashMap<Row, Place> {
-        let mut group: Option<&Group> = None;
+        let mut under: Option<&Row> = None;
         let mut section = Heading::Projects;
         rows.iter()
             .enumerate()
@@ -458,16 +460,16 @@ impl<'a> List<'a> {
                 let kind = match row {
                     Row::Heading(heading) => {
                         section = *heading;
-                        group = None;
+                        under = None;
                         "heading".into()
                     }
                     Row::Group(Group::Project(_)) => "projects".into(),
                     Row::Group(Group::Space(_)) => "spaces".into(),
-                    Row::Group(Group::Agent(_)) => "agents".into(),
+                    Row::Agent(_) => "agents".into(),
                     Row::App(_) => "apps".into(),
-                    Row::Entry { project, .. } => match group {
-                        Some(Group::Space(id)) => format!("space-{id}").into(),
-                        Some(Group::Agent(id)) => format!("agent-{id}").into(),
+                    Row::Entry { project, .. } => match under {
+                        Some(Row::Group(Group::Space(id))) => format!("space-{id}").into(),
+                        Some(Row::Agent(id)) => format!("agent-{id}").into(),
                         _ => format!(
                             "entries-{}-{}",
                             project,
@@ -476,8 +478,8 @@ impl<'a> List<'a> {
                         .into(),
                     },
                 };
-                if let Row::Group(at) = row {
-                    group = Some(at);
+                if matches!(row, Row::Group(_) | Row::Agent(_)) {
+                    under = Some(row);
                 }
                 (
                     row.clone(),

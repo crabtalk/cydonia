@@ -70,6 +70,17 @@ fn a_taken_handle_is_suffixed() {
 }
 
 #[test]
+fn a_chosen_handle_is_kept_apart_from_the_name() {
+    let made = Shelf::create(Identity {
+        handle: "Reviewer Bot".into(),
+        ..Identity::new("Neon", PathBuf::from("/repos/a"), "claude-acp", choices())
+    })
+    .unwrap();
+    assert_eq!(made.handle, "reviewer-bot");
+    assert_eq!(made.name, "Neon");
+}
+
+#[test]
 fn renaming_moves_the_identity_and_keeps_its_id() {
     let alice = Shelf::create(Identity::new(
         "Alice",
@@ -115,4 +126,19 @@ fn an_avatar_is_written_as_hex_and_rerolls_to_another() {
     assert_eq!(String::from(avatar), "ffffffffffffffff");
     assert_eq!(Avatar::try_from(String::from(avatar)), Ok(avatar));
     assert_ne!(Avatar::random(), Avatar::random());
+}
+
+#[test]
+fn an_identity_runs_the_program_its_acp_names_by_registry_id_or_name() {
+    let identity = Identity::new("Alice", PathBuf::from("/repos/a"), "claude-acp", choices());
+    let program = |name: &str, id: Option<&str>| protocol::agent::Agent {
+        name: name.into(),
+        id: id.map(Into::into),
+        command: String::new(),
+        args: Vec::new(),
+        env: Default::default(),
+    };
+    assert!(identity.runs(&program("Claude Agent", Some("claude-acp"))));
+    assert!(identity.runs(&program("claude-acp", None)));
+    assert!(!identity.runs(&program("Codex", Some("codex-acp"))));
 }

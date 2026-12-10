@@ -27,7 +27,7 @@ use crate::{
         window::{entry::Host, reach::InWindow, root::Cydonia},
     },
 };
-use artifact::{archive::Archived, kind::Kind, reference::Reference};
+use artifact::{archive::Archived, kind::Kind, session::number::Number};
 use bezel::{
     gpui::{
         self, AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, Pixels,
@@ -134,9 +134,11 @@ impl Tab {
             ],
             Self::Boards => &[Check, Name, Ref, Project, Edited, Status, Actions],
             Self::Tables => &[Check, Name, Ref, Project, Created, Edited, Status, Actions],
-            Self::Sessions => &[Check, Name, Ref, Project, Agent, Edited, Status, Actions],
+            Self::Sessions => &[
+                Check, Name, Ref, Project, Agent, Client, Edited, Status, Actions,
+            ],
             Self::Apps => &[Name, Actions],
-            Self::Skills => &[Name, Description, Project, Agent, Location, Enabled],
+            Self::Skills => &[Name, Description, Project, Client, Location, Enabled],
         }
     }
 
@@ -167,8 +169,10 @@ pub(crate) enum Field {
     Labels,
     Created,
     Edited,
-    /// The agent a session runs on.
+    /// The agent identity a session runs as.
     Agent,
+    /// The client a session talks to, or a skill belongs to.
+    Client,
     /// Whether it is archived.
     Status,
     Actions,
@@ -192,6 +196,7 @@ impl Field {
             Self::Created => ("Created", table::Width::Fixed(px(120.))),
             Self::Edited => ("Edited", table::Width::Fixed(px(120.))),
             Self::Agent => ("Agent", table::Width::Flex(140.)),
+            Self::Client => ("Client", table::Width::Flex(140.)),
             Self::Status => ("Status", table::Width::Fixed(px(100.))),
             Self::Actions => ("", table::Width::Fixed(px(44.))),
             Self::Description => ("Description", table::Width::Flex(280.)),
@@ -210,6 +215,7 @@ impl Field {
                 | Self::Created
                 | Self::Edited
                 | Self::Agent
+                | Self::Client
                 | Self::Location
         )
     }
@@ -252,6 +258,7 @@ pub(crate) struct Shelf {
     status: Archived,
     project: Option<ProjectId>,
     agent: Option<String>,
+    client: Option<String>,
     labels: Vec<String>,
     order: Order,
     query: String,
@@ -265,6 +272,7 @@ impl Shelf {
             status: Archived::Only,
             project: Some(project),
             agent: None,
+            client: None,
             labels: Vec::new(),
             order: Order::EDITED,
             query: String::new(),
@@ -287,6 +295,8 @@ pub(crate) enum LibraryMenu {
     Status,
     /// The Agent heading.
     Agent,
+    /// The Client heading.
+    Client,
 }
 
 /// The library, while it stands over the panes: what it lists and how, its
@@ -303,6 +313,8 @@ pub(crate) struct Library {
     project: Option<ProjectId>,
     /// The one agent whose sessions are listed, by name, or every one.
     agent: Option<String>,
+    /// The one client listed, by name, or every one.
+    client: Option<String>,
     /// The labels listed, any one of them; every listing while empty.
     pub(crate) labels: Vec<String>,
     order: Order,
@@ -336,6 +348,7 @@ impl Library {
             status: self.status,
             project: self.project,
             agent: self.agent.clone(),
+            client: self.client.clone(),
             labels: self.labels.clone(),
             order: self.order,
             query: self.query.read(cx).content().to_string(),
@@ -362,6 +375,7 @@ impl Library {
             status: shelf.status,
             project: shelf.project,
             agent: shelf.agent,
+            client: shelf.client,
             labels: shelf.labels,
             order: shelf.order,
             ..library
@@ -398,9 +412,10 @@ impl Library {
             menu: ContextMenu::default(),
             labels_picker: Labels::default(),
             tab: Tab::Articles,
-            status: Archived::Exclude,
+            status: Archived::Include,
             project: None,
             agent: None,
+            client: None,
             labels: Vec::new(),
             order: Order::EDITED,
             query,
@@ -426,9 +441,11 @@ struct Listing {
     reference: Option<SharedString>,
     /// What [`Listing::reference`] counts, where it is a number: what Ref
     /// sorts on, so `#9` comes before `#10`.
-    number: Option<u64>,
+    number: Option<Number>,
     project: SharedString,
+    /// The agent identity's name, for a session.
     agent: Option<SharedString>,
+    client: Option<SharedString>,
     /// Milliseconds, as are [`Listing::created`].
     touched: u128,
     created: Option<u128>,
@@ -543,6 +560,7 @@ impl Library {
                         number: None,
                         project: SharedString::default(),
                         agent: None,
+                        client: None,
                         touched: 0,
                         created: None,
                         archived: false,
@@ -582,9 +600,10 @@ impl Library {
                         None,
                     ),
                     _ => (
-                        facts.number.map(|n| {
-                            SharedString::from(Reference::entry(None, n, None).to_string())
-                        }),
+                        facts
+                            .number
+                            .as_ref()
+                            .map(|number| SharedString::from(number.to_string())),
                         facts.number,
                     ),
                 };
@@ -594,7 +613,12 @@ impl Library {
                     reference,
                     number,
                     project: project.clone(),
-                    agent: facts.agent.map(Into::into),
+                    agent: facts
+                        .identity
+                        .as_deref()
+                        .and_then(|id| workspace.identity(id))
+                        .map(|identity| identity.name.clone().into()),
+                    client: facts.client.map(Into::into),
                     touched: facts.touched,
                     created: facts
                         .created
@@ -643,7 +667,8 @@ impl Library {
                     reference: None,
                     number: None,
                     project,
-                    agent: workspace.harness_agent(skill.harness).map(Into::into),
+                    agent: None,
+                    client: workspace.harness_agent(skill.harness).map(Into::into),
                     touched: 0,
                     created: None,
                     archived: false,
@@ -667,9 +692,14 @@ impl Library {
             .into_iter()
             .filter(|listing| library.status.keeps(listing.archived))
             .filter(|listing| {
-                library.agent.is_none()
-                    || !library.tab.fields().contains(&Field::Agent)
-                    || listing.agent.as_deref() == library.agent.as_deref()
+                let fields = library.tab.fields();
+                let keeps = |field, picked: &Option<String>, value: &Option<SharedString>| {
+                    picked.is_none()
+                        || !fields.contains(&field)
+                        || value.as_deref() == picked.as_deref()
+                };
+                keeps(Field::Agent, &library.agent, &listing.agent)
+                    && keeps(Field::Client, &library.client, &listing.client)
             })
             .collect();
         let total = held.len();
@@ -711,13 +741,14 @@ impl Library {
                 }
             }
             let order = match sort.field {
-                Field::Ref => match (a.number, b.number) {
-                    (Some(a), Some(b)) => a.cmp(&b),
+                Field::Ref => match (&a.number, &b.number) {
+                    (Some(a), Some(b)) => a.cmp(b),
                     _ => folded(&a.reference).cmp(&folded(&b.reference)),
                 },
                 Field::Name => a.title.to_lowercase().cmp(&b.title.to_lowercase()),
                 Field::Project => a.project.cmp(&b.project),
                 Field::Agent => folded(&a.agent).cmp(&folded(&b.agent)),
+                Field::Client => folded(&a.client).cmp(&folded(&b.client)),
                 Field::Location => a
                     .skill
                     .as_ref()
@@ -755,6 +786,13 @@ impl Library {
     fn library_agent(&mut self, agent: Option<String>, cx: &mut Context<Self>) {
         let library = &mut *self;
         library.agent = agent;
+        library.selected.clear();
+        cx.notify();
+    }
+
+    fn library_client(&mut self, client: Option<String>, cx: &mut Context<Self>) {
+        let library = &mut *self;
+        library.client = client;
         library.selected.clear();
         cx.notify();
     }
@@ -881,7 +919,7 @@ impl Library {
         let open = workspace.project(*project)?;
         let number = open.facts(showing, cx)?.number?;
         let name = artifact::reference::project_name(&open.path)?;
-        Some(Reference::entry(Some(&name), number, None).to_string())
+        Some(number.reference(Some(&name), None).to_string())
     }
 
     // ── chrome ───────────────────────────────────────────────────
@@ -925,18 +963,7 @@ impl Library {
             false => self.library_bar(window, cx),
         };
         let filters = self.filter_strip(cx);
-        let body = match listings.is_empty() {
-            true => div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_style(TextStyle::Callout)
-                .text_color(theme.text_faint)
-                .child("Nothing here")
-                .into_any_element(),
-            false => self.library_list(listings, window, cx),
-        };
+        let body = self.library_list(listings, window, cx);
         div()
             .track_focus(&self.focus)
             .on_mouse_down(
@@ -1209,6 +1236,7 @@ impl Library {
             LibraryMenu::Project => self.library_project_rows(cx),
             LibraryMenu::Move => self.move_rows(cx),
             LibraryMenu::Agent => self.agent_rows(cx),
+            LibraryMenu::Client => self.client_rows(cx),
             LibraryMenu::Status => self.status_rows(),
             _ => Vec::new(),
         }
@@ -1301,35 +1329,59 @@ impl Library {
             .collect()
     }
 
-    /// The agents a session in an open project runs on, to list one's alone.
+    /// The agents the tab's listings run as, to list one's alone.
     fn agent_rows(&self, cx: &App) -> Vec<(MenuItem, Act<Self>)> {
-        let library = self;
-        let picked = library.agent.clone();
-        let mut names: Vec<String> = match library.tab {
-            Tab::Skills => self
-                .listings(cx)
-                .into_iter()
-                .filter_map(|listing| listing.agent.map(String::from))
-                .collect(),
-            _ => self
-                .workspace
-                .read(cx)
-                .chats(cx)
-                .map(|chat| chat.entry.name.clone())
-                .collect(),
-        };
+        let names = self
+            .listings(cx)
+            .into_iter()
+            .filter_map(|listing| listing.agent);
+        self.picker_rows(
+            Field::Agent,
+            "All agents",
+            names,
+            self.agent.clone(),
+            Self::library_agent,
+        )
+    }
+
+    /// The clients the tab's listings belong to, to list one's alone.
+    fn client_rows(&self, cx: &App) -> Vec<(MenuItem, Act<Self>)> {
+        let names = self
+            .listings(cx)
+            .into_iter()
+            .filter_map(|listing| listing.client);
+        self.picker_rows(
+            Field::Client,
+            "All clients",
+            names,
+            self.client.clone(),
+            Self::library_client,
+        )
+    }
+
+    /// A heading's sorts, then `all` and each of `names` once, by name, the
+    /// one `picked` checked; choosing one hands it to `pick`.
+    fn picker_rows(
+        &self,
+        field: Field,
+        all: &'static str,
+        names: impl Iterator<Item = SharedString>,
+        picked: Option<String>,
+        pick: fn(&mut Self, Option<String>, &mut Context<Self>),
+    ) -> Vec<(MenuItem, Act<Self>)> {
+        let mut names: Vec<String> = names.map(String::from).collect();
         names.sort();
         names.dedup();
-        let mut rows = self.sorts(Field::Agent);
+        let mut rows = self.sorts(field);
         rows.push(menu::row::<Self>(
-            MenuItem::action("All agents").checked(picked.is_none()),
-            |this, _, cx| this.library_agent(None, cx),
+            MenuItem::action(all).checked(picked.is_none()),
+            move |this, _, cx| pick(this, None, cx),
         ));
         rows.extend(names.into_iter().map(|name| {
             let checked = picked.as_ref() == Some(&name);
             menu::row::<Self>(
                 MenuItem::action(name.clone()).checked(checked),
-                move |this, _, cx| this.library_agent(Some(name.clone()), cx),
+                move |this, _, cx| pick(this, Some(name.clone()), cx),
             )
         }));
         rows
@@ -1391,6 +1443,17 @@ impl Library {
                             cx,
                         );
                     }
+                    Field::Client => {
+                        return self.heading_picker(
+                            column,
+                            sorted,
+                            "library-heading-client",
+                            LibraryMenu::Client,
+                            "library-client-menu",
+                            window,
+                            cx,
+                        );
+                    }
                     Field::Status => {
                         return self.heading_picker(
                             column,
@@ -1414,18 +1477,32 @@ impl Library {
                 }
             })
             .collect();
-        let rows = uniform_list(
-            "library-list",
-            listings.len(),
-            cx.processor(move |this, range: Range<usize>, window, cx| {
-                range
-                    .map(|ix| this.library_row(&listings[ix], ix, tab, &columns, window, cx))
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .track_scroll(&scroll)
-        .flex_1()
-        .min_h_0();
+        // An empty list keeps its headings: the Status one is how archived
+        // entries are reached.
+        let rows = match listings.is_empty() {
+            true => div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_style(TextStyle::Callout)
+                .text_color(theme.text_faint)
+                .child("Nothing here")
+                .into_any_element(),
+            false => uniform_list(
+                "library-list",
+                listings.len(),
+                cx.processor(move |this, range: Range<usize>, window, cx| {
+                    range
+                        .map(|ix| this.library_row(&listings[ix], ix, tab, &columns, window, cx))
+                        .collect::<Vec<_>>()
+                }),
+            )
+            .track_scroll(&scroll)
+            .flex_1()
+            .min_h_0()
+            .into_any_element(),
+        };
         table::table(&theme)
             .flex_1()
             .min_h_0()
@@ -1572,6 +1649,7 @@ impl Library {
                 Field::Created => muted(listing.created.map(|at| stamp::coarse(at).into())),
                 Field::Edited => muted(Some(stamp::coarse(listing.touched).into())),
                 Field::Agent => muted(listing.agent.clone()),
+                Field::Client => muted(listing.client.clone()),
                 Field::Status => muted(Some(
                     match listing.archived {
                         true => Archived::Only,

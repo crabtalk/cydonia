@@ -378,3 +378,29 @@ fn terminal_runs_have_navigation_keys_but_never_mint_or_write_conversations() {
     assert_eq!(state.navigation_key().as_deref(), Some(key.as_str()));
     assert!(!scratch.path().join(".cydonia").exists());
 }
+
+#[test]
+fn a_restored_session_takes_its_identitys_choices_only_when_given_them() {
+    let scratch = Scratch::new("session");
+    let mut runtime = Runtime::load();
+    let picked = Choices {
+        mode: Some("plan".into()),
+        ..Choices::default()
+    };
+    let restore = |runtime: &mut Runtime, choices: Option<Choices>| {
+        runtime.restore(
+            scratch.path().to_path_buf(),
+            agent("/bin/false", &[]),
+            Ok(record()),
+            Some(("alice".into(), choices)),
+        )
+    };
+    let taken = restore(&mut runtime, Some(picked.clone()));
+    let kept = restore(&mut runtime, None);
+    let taken = runtime.session(taken).unwrap();
+    assert_eq!(taken.identity.as_deref(), Some("alice"));
+    assert_eq!(taken.preferences, picked);
+    let kept = runtime.session(kept).unwrap();
+    assert_eq!(kept.identity.as_deref(), Some("alice"));
+    assert_eq!(kept.preferences, Choices::default());
+}

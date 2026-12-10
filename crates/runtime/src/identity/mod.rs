@@ -7,7 +7,10 @@
 
 use crate::{config, identity::launch::Creation};
 use mcp::rail;
-use protocol::{agent::Interactive, choices::Choices};
+use protocol::{
+    agent::{Agent, Interactive},
+    choices::Choices,
+};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -115,6 +118,13 @@ impl Identity {
             false => handle.to_owned(),
         }
     }
+
+    /// Whether `agent` is the program it runs, named as [`Agent::named`]
+    /// finds it: by registry id, else by name. Its choices are that program's
+    /// alone.
+    pub fn runs(&self, agent: &Agent) -> bool {
+        agent.id.as_deref() == Some(self.acp.as_str()) || agent.name == self.acp
+    }
 }
 
 /// The identity as the tools offer it for a new session.
@@ -150,14 +160,17 @@ pub trait Store {
     /// Ready to take a new identity; `false` where nothing can be written.
     fn prepare() -> bool;
 
-    /// Keep `identity`, under a handle made from its name and suffixed clear
-    /// of those already here.
+    /// Keep `identity`, under its handle, or with none one made from its name,
+    /// suffixed clear of those already here.
     fn create(mut identity: Identity) -> Option<Identity> {
         if !Self::prepare() {
             return None;
         }
-        identity.handle =
-            artifact::id::suffixed(&Identity::handle_for(&identity.name), Self::holds);
+        let asked = match identity.handle.is_empty() {
+            true => &identity.name,
+            false => &identity.handle,
+        };
+        identity.handle = artifact::id::suffixed(&Identity::handle_for(asked), Self::holds);
         Self::save(&identity);
         Some(identity)
     }

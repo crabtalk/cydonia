@@ -88,7 +88,7 @@ by scrolling. Press their marks to read them.
 
 ## Linking turns
 
-Each of these copies a link to turns of the session, such as `cydonia://cydonia#43:5-7`, to paste into an article — see [References](../working/references.md#as-a-link). A session that has not been saved yet is saved first, so the link has a number to name.
+Each of these copies a link to turns of the session, such as `cydonia://cydonia@claude#3:5-7`, to paste into an article — see [References](../working/references.md#as-a-link). A session that has not been saved yet is saved first, so the link has a number to name.
 
 - Hover one of your messages and press its link button for the turn it opens.
 - Shift-press a mark on the rail to select from the turn you are reading to that one; the menu over it copies the range.
@@ -122,12 +122,18 @@ of its own: ⌥⌘N opens it, typing narrows it by name or project, and Esc, or 
 in an empty search, goes back. A session started before agents stays under its
 project.
 
+- An agent's handle, shown as `@neon` under its blob, names it in links to its
+  sessions. It is set when the agent is made, from **Handle** or, left empty,
+  from the name, and does not change; the name can.
 - Each agent wears a pixel blob drawn from its id. Click the blob in the editor
   to draw another; **Save** keeps the one shown.
 - The modes and models on offer are the ones the program reported the last time
   a session ran on it in that project. Before then there are none to pick.
 - A mode or model picked in the message field of a session started as an agent
   is saved to that agent.
+- Changing an agent's program leaves its sessions on the program they started
+  on, with their own mode and model. A pick in one of them is that program's
+  default in the project, not the agent's.
 - **Remove** deletes the agent. Its sessions leave the sidebar; the library
   still lists them.
 
@@ -135,9 +141,10 @@ Agents are kept in `~/.config/cydonia/agents/`, one folder per agent.
 
 ## What it leaves behind
 
-An agent's edits land in the window you were writing in. Saved sessions are
-entries, numbered in the same sequence as articles and boards — see
-[Projects and entries](./../working/projects.md).
+An agent's edits land in the window you were writing in. Each agent numbers
+its own saved sessions in the project, `@claude#3` — see
+[References](./../working/references.md#agents-and-sessions). Sessions saved
+before agents numbered their own keep their entry number, such as `#43`.
 
 Through [MCP](./mcp.md), an agent in a session reads and writes the project's
 articles and boards directly. That is how a turn ends as an artifact on disk

@@ -40,7 +40,7 @@ const LABELS: Arg = Arg {
 pub static TOOLS: [Tool; 5] = [
     Tool {
         name: "project_entries",
-        description: "List articles, boards, canvases, designs, tables, and saved chats with stable project-wide numeric references and their labels, including archived entries.",
+        description: "List articles, boards, canvases, designs and tables with stable project-wide numeric references and their labels, including archived entries. Sessions are not listed: find them with session_search.",
         schema: |bound| fields(bound, &[PROJECT]),
         writes: false,
         deletes: false,
@@ -188,8 +188,9 @@ fn settled(path: PathBuf) -> PathBuf {
 }
 
 fn entries(args: Args<'_>) -> Outcome {
-    let entries =
+    let mut entries =
         artifact::entry::list(root(&args)?).map_err(|e| Trouble::Refused(e.to_string()))?;
+    entries.retain(|entry| entry.kind != Kind::Session);
     let text = if entries.is_empty() {
         "this project has no saved entries".to_owned()
     } else {
@@ -197,14 +198,10 @@ fn entries(args: Args<'_>) -> Outcome {
             .iter()
             .map(|entry| {
                 format!(
-                    "#{} [{}] {}{}{}{}",
+                    "#{} [{}] {}{}{}",
                     entry.number,
                     entry.kind,
                     entry.title,
-                    match entry.article {
-                        Some(article) => format!(" · under #{article}"),
-                        None => String::new(),
-                    },
                     match entry.labels.is_empty() {
                         true => String::new(),
                         false => format!(" · labels: {}", entry.labels.join(", ")),

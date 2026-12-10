@@ -271,7 +271,7 @@ impl Workspace {
     /// Put `to` in the place of `from` in the strip, the preview where that
     /// was and in front where that was, and in every space's panes and
     /// order.
-    pub(super) fn repoint_tab(&mut self, from: &Member, to: Member, cx: &mut Context<Self>) {
+    pub fn repoint_tab(&mut self, from: &Member, to: Member, cx: &mut Context<Self>) {
         for ix in 0..self.spaces.len() {
             if self.spaces[ix].replace(from, &to) {
                 self.write_space(ix);

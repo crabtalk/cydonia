@@ -29,12 +29,12 @@ use bezel::{
         input::{self, Chip, FieldEvent, Shape, TextField},
         menu::{self, Cursor, Hit, Item},
         popover, scroll as scrollbars, surface,
-        tooltip::Tooltip,
+        tooltip::{Tooltip, TooltipExt as _},
         widgets::Controls as _,
     },
 };
 use commands::Commands;
-use editor::Mention;
+use editor::{Mention, MentionInsertion};
 use protocol::session::{Command, Usage};
 use std::{collections::HashMap, sync::Arc};
 
@@ -161,8 +161,8 @@ pub(crate) fn blockquote(quote: &str) -> String {
 enum Completing {
     /// A slash command, from the filter over the agent's commands.
     Command,
-    /// An entry link: `at` is the `@`, `rows` what [`mention::source`] gave
-    /// for the text after it.
+    /// An entry or agent link: `at` is the `@`, `rows` what
+    /// [`mention::source`] gave for the text after it.
     Mention {
         at: usize,
         rows: Vec<Mention>,
@@ -170,16 +170,16 @@ enum Completing {
     },
 }
 
-/// The `@` the caret is completing: one at the start of the text or after
-/// whitespace, with no whitespace between it and the caret.
+/// The `@` the caret is completing: the one opening the word the caret
+/// ends.
 fn mention_at(content: &str, caret: usize) -> Option<usize> {
     let before = &content[..caret];
-    let at = before.rfind('@')?;
-    let opens_word = before[..at]
-        .chars()
-        .next_back()
-        .is_none_or(char::is_whitespace);
-    (opens_word && !before[at + 1..].contains(char::is_whitespace)).then_some(at)
+    let at = before
+        .char_indices()
+        .rev()
+        .find(|(_, c)| c.is_whitespace())
+        .map_or(0, |(ix, c)| ix + c.len_utf8());
+    before[at..].starts_with('@').then_some(at)
 }
 
 /// The chips in `text`: each `[label](cydonia://… "chip")` that names an
@@ -639,7 +639,7 @@ impl Composer {
                         .absolute()
                         .top(px(-REMOVE / 2.))
                         .right(px(-REMOVE / 2.))
-                        .tooltip(|window, cx| Tooltip::text("Remove image", window, cx))
+                        .with_tooltip(|window, cx| Tooltip::text("Remove image", window, cx))
                         .on_click(cx.listener(move |composer, _, _, cx| {
                             if ix < composer.attachments.len() {
                                 composer.attachments.remove(ix);
@@ -684,7 +684,8 @@ impl Composer {
             Some(Completing::Command)
         } else {
             mention_at(&content, caret).map(|at| {
-                let rows = mention::source(&content[at + 1..caret], cx);
+                let typed = &content[at + 1..caret];
+                let rows = mention::source(typed, cx);
                 Completing::Mention {
                     at,
                     active: (!rows.is_empty()).then_some(0),
@@ -726,7 +727,10 @@ impl Composer {
     fn accept_mention(&mut self, at: usize, row: &Mention, cx: &mut Context<Self>) {
         let content = self.field.read(cx).content().clone();
         let caret = self.field.read(cx).cursor().min(content.len());
-        let link = format!("{} ", mention_chip(&row.label, &row.url));
+        let link = match &row.insertion {
+            MentionInsertion::Chip(url) => format!("{} ", mention_chip(&row.label, url)),
+            MentionInsertion::Text(text) => text.clone(),
+        };
         let end = at + link.len();
         let text = format!("{}{link}{}", &content[..at], &content[caret..]);
         self.set_text(text, cx);
@@ -1130,7 +1134,7 @@ impl Composer {
         row
             // The raw counts would be noise in a row of words, and the tooltip
             // has them for whoever wants them.
-            .tooltip(move |window, cx| {
+            .with_tooltip(move |window, cx| {
                 Tooltip::text(format!("{used} of {size} tokens"), window, cx)
             })
             .child(
@@ -1184,7 +1188,7 @@ impl Composer {
             div()
                 .id("composer-send")
                 .flex_none()
-                .tooltip(move |window, cx| {
+                .with_tooltip(move |window, cx| {
                     Tooltip::text(
                         if streaming {
                             "Stop response"
@@ -1212,7 +1216,7 @@ impl Composer {
         let button = surface::of("composer-tools-glass", SURFACE, move |theme, _, cx| {
             composer.update(cx, |_, cx| {
                 let button = side_button("composer-tools", theme)
-                    .tooltip(|window, cx| Tooltip::text("Session tools", window, cx))
+                    .with_tooltip(|window, cx| Tooltip::text("Session tools", window, cx))
                     .on_click(cx.listener(|this, _, window, cx| {
                         ContextMenu::toggle(
                             this,
@@ -1302,7 +1306,7 @@ impl Composer {
             composer.update(cx, |this, cx| {
                 let open = this.thread_open;
                 side_button("composer-thread", theme)
-                    .tooltip(move |window, cx| {
+                    .with_tooltip(move |window, cx| {
                         Tooltip::text(if open { "Hide chat" } else { "Show chat" }, window, cx)
                     })
                     .on_click(cx.listener(|this, _, _, cx| {

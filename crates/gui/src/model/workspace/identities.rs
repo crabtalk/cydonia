@@ -3,6 +3,7 @@
 use super::*;
 use crate::model::host::Host;
 use artifact::session::mode::Mode;
+use protocol::session::State;
 use runtime::{Runtime, identity::Store as _};
 
 impl Workspace {
@@ -195,14 +196,21 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Make session `session` the identity's with this id: it takes the
-    /// identity's choices and is filed as it.
+    /// Make session `session` the identity's with this id: it is filed as it,
+    /// and takes its choices where it runs its program.
     pub fn give_session(&mut self, session: u64, identity: &str, cx: &mut Context<Self>) {
         let Some(identity) = self.identity(identity).cloned() else {
             return;
         };
+        let Some(chat) = self.session(session, cx) else {
+            return;
+        };
+        let choices = match identity.runs(&chat.entry) {
+            true => identity.choices.clone(),
+            false => chat.preferences.clone(),
+        };
         Host::run(cx, |runtime| {
-            runtime.adopt(session, identity.id.clone(), identity.choices.clone());
+            runtime.adopt(session, identity.id.clone(), choices);
             runtime.flush(session);
         });
         cx.notify();
@@ -218,6 +226,29 @@ impl Workspace {
             .collect()
     }
 
+    /// The identity the session `entry` shows runs as. Nothing for any other
+    /// entry, or a session no identity owns.
+    pub fn identity_shown(&self, entry: &Member, cx: &App) -> Option<String> {
+        let (_, Showing::Session(id)) = self.showing_of(entry, cx)? else {
+            return None;
+        };
+        self.session(id, cx)?.identity.clone()
+    }
+
+    /// The identity's current session — see [`State::current`].
+    pub fn current_session(&self, id: &str, cx: &App) -> Option<u64> {
+        let sessions = self.identity_sessions(id, cx);
+        State::current(sessions.into_iter().map(|chat| &**chat), id).map(|state| state.id)
+    }
+
+    /// The title of the identity's current session, where it has one with a
+    /// title.
+    pub fn current_title(&self, id: &str, cx: &App) -> Option<String> {
+        let session = self.current_session(id, cx)?;
+        let title = self.session(session, cx)?.label();
+        (!title.trim().is_empty()).then_some(title)
+    }
+
     /// The identity's sessions that are not archived.
     pub fn identity_open_sessions<'a>(&self, id: &str, cx: &'a App) -> Vec<&'a ChatSession> {
         self.identity_sessions(id, cx)
@@ -226,21 +257,8 @@ impl Workspace {
             .collect()
     }
 
-    /// Whether the sidebar hides the sessions of the identity with this id.
-    pub fn agent_folded(&self, id: &str) -> bool {
-        self.folded_agents.contains(id)
-    }
-
-    pub fn toggle_agent(&mut self, id: &str, cx: &mut Context<Self>) {
-        if !self.folded_agents.remove(id) {
-            self.folded_agents.insert(id.to_owned());
-        }
-        self.save();
-        cx.notify();
-    }
-
     /// Change the identity with this id and write it back. Every session held
-    /// as it takes its choices from then on.
+    /// as it on its program takes its choices from then on.
     pub(super) fn edit_identity(
         &mut self,
         id: &str,
@@ -260,7 +278,10 @@ impl Workspace {
         Host::run(cx, Runtime::reload_agents);
         for project in &self.projects {
             for held in &project.sessions {
-                if held.chat.read(cx).identity.as_deref() == Some(identity.id.as_str()) {
+                let chat = held.chat.read(cx);
+                if chat.identity.as_deref() == Some(identity.id.as_str())
+                    && identity.runs(&chat.entry)
+                {
                     let id = held.id;
                     Host::run(cx, |runtime| {
                         runtime.adopt(id, identity.id.clone(), identity.choices.clone())

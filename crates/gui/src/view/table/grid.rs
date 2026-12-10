@@ -219,8 +219,7 @@ impl TableView {
                 return;
             }
             self.offset = offset;
-            self.vertical
-                .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
+            self.list.scroll_to(gpui::ListOffset::default());
         }
         let Some(rowid) = self
             .page(cx)
@@ -231,6 +230,9 @@ impl TableView {
         };
         let address = Address { rowid, row, column };
         self.select_cell(address.clone(), step.extend, window, cx);
+        // The list scrolls the row into view, and the cell, once built there,
+        // its column.
+        self.list.scroll_to_reveal_item((row - offset) as usize);
         self.grid.reveal = Some(address);
     }
 
@@ -261,23 +263,27 @@ impl TableView {
 
     pub(super) fn reveal_cell(&self, cx: &Context<Self>) -> AnyElement {
         let horizontal = self.horizontal.clone();
-        let vertical = self.vertical.clone();
+        let list = self.list.clone();
         let view = cx.weak_entity();
         gpui::canvas(
             move |cell, window, cx| {
-                let offset = gpui::point(
-                    horizontal.offset().x
-                        + reveal_delta(cell, horizontal.bounds(), gpui::Axis::Horizontal),
-                    vertical.offset().y
-                        + reveal_delta(cell, vertical.bounds(), gpui::Axis::Vertical),
-                );
+                let x = horizontal.offset().x
+                    + reveal_delta(cell, horizontal.bounds(), gpui::Axis::Horizontal);
                 let horizontal = horizontal.clone();
-                let vertical = vertical.clone();
+                let list = list.clone();
                 let view = view.clone();
+                // The list is laid out by then: its viewport is not read while
+                // it is building the row this cell is in.
                 window.defer(cx, move |_, cx| {
-                    horizontal.set_offset(gpui::point(offset.x, gpui::px(0.)));
-                    vertical.set_offset(gpui::point(gpui::px(0.), offset.y));
-                    view.update(cx, |_, cx| cx.notify()).ok();
+                    horizontal.set_offset(gpui::point(x, gpui::px(0.)));
+                    // A row the list built only in part.
+                    let y = reveal_delta(cell, list.viewport_bounds(), gpui::Axis::Vertical);
+                    list.scroll_by(-y);
+                    view.update(cx, |this, cx| {
+                        this.grid.reveal = None;
+                        cx.notify();
+                    })
+                    .ok();
                 });
             },
             |_, _, _, _| {},

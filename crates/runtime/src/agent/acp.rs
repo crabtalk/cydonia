@@ -8,6 +8,7 @@ use crate::{
 };
 use ::mcp::Server;
 use anyhow::{Result, anyhow};
+use artifact::session::number::Number;
 use cydonia_acp::{
     AgentConn, Direction, Error, Tap,
     client::{HistoryEntry, HistoryFork, HistoryRole},
@@ -427,9 +428,10 @@ impl Session {
     /// Pictures the message points at go along as image blocks when the agent
     /// takes them, read and encoded off the UI thread. An agent that does not
     /// still has their paths in the text.
-    /// `number` is the session's entry number and `article` the entry number
-    /// of the article it was opened under, both named in the app's context.
-    pub fn prompt(&self, content: &str, number: Option<u64>, article: Option<u64>) {
+    /// `number` is what the session is called by and `article` the entry
+    /// number of the article it was opened under, both named in the app's
+    /// context.
+    pub fn prompt(&self, content: &str, number: Option<Number>, article: Option<u64>) {
         let capabilities = &self.init.agent_capabilities.prompt_capabilities;
         let pictures = match capabilities.image {
             true => attachment::attached(content),
@@ -450,7 +452,15 @@ impl Session {
             // The context asks a window what it shows, which may answer on
             // the thread this was called from.
             let mut blocks = tokio::task::spawn_blocking(move || {
-                context::prompt(&cwd, number, article, built_in_mcp, embedded, vec![message])
+                let number = number.map(|number| number.to_string());
+                context::prompt(
+                    &cwd,
+                    number.as_deref(),
+                    article,
+                    built_in_mcp,
+                    embedded,
+                    vec![message],
+                )
             })
             .await
             .unwrap_or_default();

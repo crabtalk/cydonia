@@ -19,6 +19,7 @@ use artifact::{
     design::Design,
     kind::Kind,
     project::fs::Touched,
+    session::number::Number,
     table::{Home, Table as TableRecord},
     text,
 };
@@ -38,14 +39,19 @@ pub struct Facts {
     pub showing: Showing,
     pub title: String,
     pub label: String,
-    pub number: Option<u64>,
+    /// What it is called by: `#12`, or `@claude#3` for a session numbered
+    /// among its agent's.
+    pub number: Option<Number>,
     pub touched: u128,
     pub created: Option<u128>,
     pub archived: bool,
     /// Empty for a table, which carries none.
     pub labels: Vec<String>,
-    /// The agent a session runs on; `None` for every other kind.
-    pub agent: Option<String>,
+    /// The id of the agent identity a session runs as; `None` for every
+    /// other kind, and for a session started before identities.
+    pub identity: Option<String>,
+    /// The client a session talks to, by name; `None` for every other kind.
+    pub client: Option<String>,
     /// The prefix on a board's card handles.
     pub board_key: Option<String>,
 }
@@ -87,7 +93,7 @@ impl HeldSession {
         cwd: PathBuf,
         entry: protocol::agent::Agent,
         stored: Result<artifact::session::record::Record, artifact::session::summary::Summary>,
-        identity: Option<(String, protocol::choices::Choices)>,
+        identity: Option<(String, Option<protocol::choices::Choices>)>,
         cx: &mut App,
     ) -> Option<Self> {
         let id = crate::model::host::Host::run(cx, |runtime| {
@@ -389,12 +395,13 @@ impl Project {
                     showing: Showing::Session(chat.id),
                     title: chat.title.clone(),
                     label: chat.label(),
-                    number: chat.number,
+                    number: chat.number.clone(),
                     touched: chat.touched(),
                     created: None,
                     archived: chat.closed,
                     labels: chat.labels.clone(),
-                    agent: Some(chat.entry.name.clone()),
+                    identity: chat.identity.clone(),
+                    client: Some(chat.entry.name.clone()),
                     board_key: None,
                 }
             }
@@ -404,12 +411,13 @@ impl Project {
                     showing: Showing::Board(board.id.clone()),
                     title: board.name.clone(),
                     label: board.label().to_owned(),
-                    number: board.number,
+                    number: board.number.map(Number::project),
                     touched: board.touched,
                     created: board.created,
                     archived: board.archived,
                     labels: board.labels.clone(),
-                    agent: None,
+                    identity: None,
+                    client: None,
                     board_key: (!board.key.is_empty()).then(|| board.key.clone()),
                 }
             }
@@ -419,12 +427,13 @@ impl Project {
                     showing: Showing::Article(article.id.clone()),
                     title: article.title.clone(),
                     label: article.label().to_owned(),
-                    number: article.number,
+                    number: article.number.map(Number::project),
                     touched: article.touched,
                     created: article.created,
                     archived: article.archived,
                     labels: article.labels.clone(),
-                    agent: None,
+                    identity: None,
+                    client: None,
                     board_key: None,
                 }
             }
@@ -434,12 +443,13 @@ impl Project {
                     showing: Showing::Table(table.key.clone()),
                     title: table.name.clone(),
                     label: table.name.clone(),
-                    number: table.number,
+                    number: table.number.map(Number::project),
                     touched: table.touched_ms(),
                     created: Some(table.created_ms()),
                     archived: table.archived,
                     labels: Vec::new(),
-                    agent: None,
+                    identity: None,
+                    client: None,
                     board_key: None,
                 }
             }
@@ -449,12 +459,13 @@ impl Project {
                     showing: Showing::Canvas(canvas.id.clone()),
                     title: canvas.label().to_owned(),
                     label: canvas.label().to_owned(),
-                    number: canvas.number,
+                    number: canvas.number.map(Number::project),
                     touched: canvas.touched,
                     created: canvas.created,
                     archived: canvas.archived,
                     labels: canvas.labels.clone(),
-                    agent: None,
+                    identity: None,
+                    client: None,
                     board_key: None,
                 }
             }
@@ -464,12 +475,13 @@ impl Project {
                     showing: Showing::Design(design.id.clone()),
                     title: design.label().to_owned(),
                     label: design.label().to_owned(),
-                    number: design.number,
+                    number: design.number.map(Number::project),
                     touched: design.touched,
                     created: design.created(),
                     archived: design.archived,
                     labels: design.labels.clone(),
-                    agent: None,
+                    identity: None,
+                    client: None,
                     board_key: None,
                 }
             }

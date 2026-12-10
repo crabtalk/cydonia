@@ -13,7 +13,7 @@ use bezel::{
     ui::{
         context_menu::{ContextMenu, Place},
         icons, surface,
-        tooltip::Tooltip,
+        tooltip::{Tooltip, TooltipExt as _},
         widgets::{ButtonStyle, Buttons as _, Controls as _},
     },
 };
@@ -97,7 +97,7 @@ impl Render for ViewportButton {
                         .py(px(0.))
                         .h(px(Theme::BUTTON_HEIGHT + 4.))
                         .w(px(124.))
-                        .tooltip(|window, cx| Tooltip::text("Artboard viewport", window, cx))
+                        .with_tooltip(|window, cx| Tooltip::text("Artboard viewport", window, cx))
                         .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx)));
                     ContextMenu::trigger(button, |this| &mut this.menu, (), cx)
                 })
@@ -140,12 +140,14 @@ impl DesignView {
         let all = theme
             .toggle_group_icon(icons::glyph::LayoutGrid, !open)
             .id("design-view-all")
-            .tooltip(|window, cx| Tooltip::with_keystroke("All artboards", "shift-1", window, cx))
+            .with_tooltip(|window, cx| {
+                Tooltip::with_keystroke("All artboards", "shift-1", window, cx)
+            })
             .on_click(cx.listener(|this, _, window, cx| this.close_artboard(window, cx)));
         let one = theme
             .toggle_group_icon(icons::glyph::Square, open)
             .id("design-view-one")
-            .tooltip(|window, cx| Tooltip::text("One artboard", window, cx))
+            .with_tooltip(|window, cx| Tooltip::text("One artboard", window, cx))
             .when_some(single.filter(|_| !open), |button, id| {
                 button.on_click(
                     cx.listener(move |this, _, window, cx| this.expand(id.clone(), window, cx)),
@@ -193,13 +195,13 @@ impl DesignView {
             theme
                 .toggle_group_icon(icon, tool == active)
                 .id(id)
-                .tooltip(move |window, cx| Tooltip::with_keystroke(label, key, window, cx))
+                .with_tooltip(move |window, cx| Tooltip::with_keystroke(label, key, window, cx))
                 .on_click(cx.listener(move |this, _, _, cx| this.set_tool(tool, cx)))
         });
         let add = theme
             .icon_button(icons::math::Plus, ButtonStyle::Ghost, None)
             .id("design-new-artboard")
-            .tooltip(|window, cx| Tooltip::text("New artboard", window, cx))
+            .with_tooltip(|window, cx| Tooltip::text("New artboard", window, cx))
             .on_click(cx.listener(|this, _, window, cx| this.new_artboard(window, cx)));
         canvas::tool_row()
             .children(tools)

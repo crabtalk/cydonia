@@ -11,7 +11,6 @@ use crate::{
         kit::{
             canvas::{self as canvas_kit, Zoom},
             menu::{self, Act, MenuHost},
-            rename::{Rename, Renaming},
         },
         window::{
             entry::export_rows,
@@ -104,7 +103,6 @@ pub(crate) struct DesignView {
     /// Redraws the zoom's reading when a pinch magnifies the open artboard.
     magnified: Option<Subscription>,
     menu: ContextMenu<Self, DesignMenu>,
-    rename: Rename,
     tool: Tool,
     /// Space is held: the hand stands in for the tool.
     space: bool,
@@ -241,7 +239,6 @@ impl DesignView {
             live: None,
             magnified: None,
             menu: ContextMenu::default(),
-            rename: Rename::new(workspace, |this: &mut Self| &mut this.rename, cx),
             tool: Tool::Select,
             space: false,
             pan_from: None,
@@ -260,11 +257,10 @@ impl DesignView {
         cx.notify();
     }
 
-    /// Put the name field over artboard `id`'s title.
+    /// Put the canvas's name field over artboard `id`'s title.
     fn rename_artboard(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.rename
-            .start(Renaming::Artboard(self.entry.clone(), id), window, cx);
-        cx.notify();
+        self.surface
+            .update(cx, |surface, cx| surface.edit_name(id, window, cx));
     }
 
     /// Artboard `id`'s menu, at the window point `at`.

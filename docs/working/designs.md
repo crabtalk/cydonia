@@ -25,13 +25,15 @@ tallest artboard.
 | Zoom in, out | ⌘= and ⌘- |
 | Zoom to fit | ⇧1 |
 | Actual size | ⌘0 |
-| Use an artboard's live page | **Expand artboard**; Esc goes back to all of them |
+| Use an artboard's live page | Double-click it, or **Expand** in its menu; Esc goes back to all of them |
 
 Zoom halves and doubles from 2%. An expanded artboard is its page at the
-design's size, to click and type in; pinch to zoom it. **Open in browser**
-opens it in the system browser. A design reopens where you last looked at it.
+design's size, to click and type in; pinch to zoom it. **Open in browser** in
+an artboard's menu opens it in the system browser. A design reopens where you
+last looked at it.
 
-An artboard's menu renames or deletes it, and **New artboard** adds one. An
+An artboard's title sits above it; double-click the title to rename it. An
+artboard's menu renames or deletes it too, and **New artboard** adds one. An
 artboard with no `index.html` yet says it is waiting for one.
 
 ## Exporting

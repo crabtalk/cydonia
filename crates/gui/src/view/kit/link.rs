@@ -33,10 +33,7 @@ use crate::{
     },
 };
 pub(crate) use artifact::reference::SCHEME;
-use artifact::{
-    kind::Kind,
-    reference::{Reference, Span},
-};
+use artifact::{kind::Kind, reference::Span, session::number::Number};
 use bezel::{
     gpui::{
         self, AnyElement, App, Context, MouseButton, SharedString, Window, div, prelude::*, px,
@@ -93,7 +90,17 @@ impl markdown::Links for Links {
             return;
         };
         if let Some(reference) = link.url.strip_prefix(SCHEME) {
-            root.update(cx, |root, cx| root.open_reference(reference, window, cx));
+            root.update(cx, |root, cx| {
+                let agent = root
+                    .workspace
+                    .read(cx)
+                    .agent_named(reference)
+                    .map(|identity| identity.id.clone());
+                match agent {
+                    Some(id) => root.open_agent(&id, window, cx),
+                    None => root.open_reference(reference, window, cx),
+                }
+            });
             return;
         }
         let shift = window.modifiers().shift;
@@ -155,6 +162,14 @@ impl markdown::Links for Links {
         }
         let root = window.root::<Cydonia>().flatten()?;
         if let Some(reference) = link.url.strip_prefix(SCHEME) {
+            let agent = root.read(cx).workspace.read(cx).agent_named(reference);
+            if let Some(identity) = agent {
+                return Some(Tooltip::card(
+                    format!("Agent · @{}", identity.handle),
+                    None,
+                    cx,
+                ));
+            }
             let reference = reference.to_owned();
             let card = root.update(cx, |root, cx| root.entry_hover(&reference, window, cx));
             return Some(div().w(px(HOVER_WIDTH)).child(card).into_any_element());
@@ -346,7 +361,7 @@ pub(crate) fn slash_items(workspace: &Workspace) -> Vec<SlashItem> {
 pub(crate) struct Named {
     pub(crate) row: Row,
     pub(crate) kind: Kind,
-    pub(crate) number: u64,
+    pub(crate) number: Number,
     pub(crate) part: Option<Part>,
 }
 
@@ -401,9 +416,9 @@ impl Cydonia {
                 height = stated;
                 match part {
                     Some(Part::Turns(turns)) => {
-                        self.session_excerpt(id, number, turns, stated, window, cx)
+                        self.session_excerpt(id, &number, turns, stated, window, cx)
                     }
-                    _ => self.session_whole(id, number, stated, window, cx),
+                    _ => self.session_whole(id, &number, stated, window, cx),
                 }
             }
             Ok(Named {
@@ -413,7 +428,7 @@ impl Cydonia {
                 ..
             }) if let Form::Embed(stated) = form => {
                 height = stated;
-                self.article_excerpt(row, number, passage, stated, window, cx)
+                self.article_excerpt(row, &number, passage, stated, window, cx)
             }
             Ok(Named {
                 row,
@@ -519,7 +534,7 @@ impl Cydonia {
                     .flex_none()
                     .text_style(TextStyle::Caption)
                     .text_color(theme.text_faint)
-                    .child(format!("{kind} · #{}", named.number)),
+                    .child(format!("{kind} · {}", named.number)),
             )
             .on_click(cx.listener(move |this, _, window, cx| match block {
                 Some(block) => this.open_passage(&row, block, window, cx),
@@ -551,7 +566,7 @@ impl Cydonia {
     fn article_excerpt(
         &mut self,
         row: Row,
-        number: u64,
+        number: &Number,
         passage: Passage,
         height: Option<u32>,
         window: &mut Window,
@@ -579,7 +594,7 @@ impl Cydonia {
     fn article_header(
         &self,
         row: Row,
-        number: u64,
+        number: &Number,
         passage: &Passage,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -587,13 +602,13 @@ impl Cydonia {
         let title = row.label(self.workspace.read(cx), cx);
         let block = passage.blocks.start;
         let named = match passage.label.as_str() {
-            "" => Reference::entry(None, number, None).to_string(),
-            label => format!("{} · {label}", Reference::entry(None, number, None)),
+            "" => number.to_string(),
+            label => format!("{number} · {label}"),
         };
         fence_band(&theme)
             .id(SharedString::from(format!(
-                "article-excerpt-head-{number}-{}",
-                passage.source.start
+                "article-excerpt-head-{}-{}",
+                number.n, passage.source.start
             )))
             .gap(px(8.))
             .cursor_pointer()
@@ -656,14 +671,14 @@ impl Cydonia {
                             part: Some(Part::Passage(passage)),
                             number,
                             ..
-                        }) => this.article_hover(row, number, passage, window, cx),
+                        }) => this.article_hover(row, &number, passage, window, cx),
                         Ok(Named {
                             row,
                             kind: Kind::Article,
                             number,
                             part: None,
                         }) => match this.opening(&row, cx) {
-                            Some(passage) => this.article_hover(row, number, passage, window, cx),
+                            Some(passage) => this.article_hover(row, &number, passage, window, cx),
                             None => this.entry_row(
                                 Named {
                                     row,
@@ -696,7 +711,7 @@ impl Cydonia {
     fn article_hover(
         &mut self,
         row: Row,
-        number: u64,
+        number: &Number,
         passage: Passage,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -770,7 +785,7 @@ impl Cydonia {
 
     /// A session's name, its agent and whether it is working, and the button
     /// that opens it in a pane.
-    fn session_header(&self, id: u64, number: u64, cx: &mut Context<Self>) -> AnyElement {
+    fn session_header(&self, id: u64, number: &Number, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::of(cx).clone();
         let (title, agent, streaming) = self
             .workspace
@@ -784,8 +799,8 @@ impl Cydonia {
                 &theme,
                 &title,
                 match streaming {
-                    true => format!("{agent} · #{number} · working"),
-                    false => format!("{agent} · #{number}"),
+                    true => format!("{agent} · {number} · working"),
+                    false => format!("{agent} · {number}"),
                 },
             ))
             .child(
@@ -805,7 +820,7 @@ impl Cydonia {
     fn session_whole(
         &mut self,
         id: u64,
-        number: u64,
+        number: &Number,
         height: Option<u32>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -876,7 +891,7 @@ impl Cydonia {
     fn session_excerpt(
         &mut self,
         id: u64,
-        number: u64,
+        number: &Number,
         turns: Span,
         height: Option<u32>,
         window: &mut Window,
@@ -928,8 +943,8 @@ impl Cydonia {
                 &theme,
                 &title,
                 match note {
-                    Some(note) => format!("{agent} · #{number} · {range} · {note}"),
-                    None => format!("{agent} · #{number} · {range}"),
+                    Some(note) => format!("{agent} · {number} · {range} · {note}"),
+                    None => format!("{agent} · {number} · {range}"),
                 },
             ))
             .on_click(cx.listener(move |this, _, window, cx| {

@@ -4,6 +4,7 @@
 //! `static` slice and mounting one costs nothing at all — see
 //! [`crate::Server::mount`].
 
+use artifact::session::number::Number;
 use protocol::window::{Image, Page};
 use serde_json::Value;
 use std::path::Path;
@@ -98,8 +99,8 @@ impl Answer {
 pub struct Turn {
     /// The session's record id.
     pub session: String,
-    /// Its entry number in its project.
-    pub number: u64,
+    /// What it is called by in its project.
+    pub number: Number,
 }
 
 /// The two ways a call does not work, which are not the same thing to whoever

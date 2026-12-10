@@ -14,7 +14,7 @@ use crate::{
         workspace::{Opening, Showing, Slot, Workspace},
     },
     view::{
-        sidebar::{self, Group, Row},
+        sidebar::{self, Row},
         window::root::NewSession,
     },
 };
@@ -516,7 +516,7 @@ fn an_agent_lands_as_a_session_started_as_it(cx: &mut gpui::TestAppContext) {
             let sessions = |cx: &App| root.workspace.read(cx).identity_sessions(&id, cx).len();
             assert_eq!(sessions(cx), 0, "nothing before the drop");
 
-            let landed = Row::Group(Group::Agent(id.clone())).landed(&root.workspace, cx);
+            let landed = Row::Agent(id.clone()).landed(&root.workspace, cx);
 
             assert!(landed.is_some(), "lands as a member");
             assert_eq!(sessions(cx), 1, "one session, started as the agent");

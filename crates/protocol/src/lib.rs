@@ -57,12 +57,14 @@ cupola::service! {
         /// [`terminals`], refused where no window serves it.
         fn open(opening: Opening) -> u64;
         /// Hold a filed session, idle. Its transcript is read when the record
-        /// is given, and left on disk otherwise.
+        /// is given, and left on disk otherwise. `identity` is the identity it
+        /// is filed as, with the choices it takes from it; without them it
+        /// keeps its own.
         fn restore(
             cwd: PathBuf,
             entry: Agent,
             stored: Result<Record, Summary>,
-            identity: Option<(String, Choices)>
+            identity: Option<(String, Option<Choices>)>
         ) -> u64;
         /// A new session holding `source`'s turns before `before`.
         fn fork(source: u64, before: usize) -> Option<u64>;

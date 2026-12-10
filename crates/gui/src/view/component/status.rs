@@ -2,7 +2,7 @@
 use bezel::{
     gpui::{self, ClipboardItem, Div, div, prelude::*, px},
     theme::{TextStyle, Theme, Typeset},
-    ui::tooltip::Tooltip,
+    ui::tooltip::{Tooltip, TooltipExt as _},
 };
 use std::path::Path;
 
@@ -29,7 +29,7 @@ pub fn path(path: &Path, label: String) -> gpui::Stateful<Div> {
         .min_w_0()
         .truncate()
         .cursor_pointer()
-        .tooltip(move |window, cx| {
+        .with_tooltip(move |window, cx| {
             Tooltip::text(format!("{tooltip}\nClick to copy path"), window, cx)
         })
         .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(full.clone())))
@@ -52,7 +52,7 @@ pub fn files_toggle(open: bool, theme: &Theme) -> gpui::Stateful<Div> {
         .rounded(px(4.))
         .cursor_pointer()
         .hover(|button| button.bg(theme.element_hover))
-        .tooltip(move |window, cx| {
+        .with_tooltip(move |window, cx| {
             Tooltip::text(if open { "Hide files" } else { "Show files" }, window, cx)
         })
         .on_click(|_, window, cx| window.dispatch_action(Box::new(super::panel::ToggleFiles), cx))

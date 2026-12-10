@@ -14,6 +14,7 @@ use artifact::{
     session::{
         chat::{self, ChatItem, ToolStatus},
         mode::Mode,
+        number::Number,
         record::Record,
     },
 };
@@ -22,14 +23,15 @@ use std::{collections::BTreeMap, path::Path, sync::mpsc};
 
 const SESSION: Arg = Arg {
     name: "session",
-    about: "The session's project entry reference, such as #43. Leave it out \
-to start a new session on `agent` instead.",
+    about: "The session's reference, such as @claude#3, or #43 for one made \
+before agents numbered their own. Leave it out to send to `agent` instead.",
 };
 
 const AGENT: Arg = Arg {
     name: "agent",
-    about: "The agent to start a new session on, by its configured name or id. \
-Used only when `session` is left out.",
+    about: "The agent to send to, by its configured name or id: an agent \
+identity's current session, its most recently used one, or a new session where it has \
+none or is an installed program. Used only when `session` is left out.",
 };
 
 const MESSAGE: Arg = Arg {
@@ -101,10 +103,11 @@ pub static TOOLS: [Tool; 5] = [
     Tool {
         name: "session_send",
         description: "Send a message to another agent session in the project, named by its entry \
-        reference (#43), or start a new session on a named agent with the message as its first \
-        prompt. Terminal agents launch a new CLI run with the initial prompt; existing terminal \
-        runs cannot receive messages through this tool. \
-        Returns the new session's ID and its entry reference when available. The call returns \
+        reference (#43), or to a named agent. An agent identity gets it in its current session, \
+        queued behind a turn in flight, and a new session starts with it as the first prompt \
+        only where the agent has none. Terminal agents launch a new CLI run with the initial \
+        prompt; existing terminal runs cannot receive messages through this tool. \
+        Returns the session's ID and its entry reference when available. The call returns \
         before the agent answers the prompt.",
         schema: |bound| {
             let mut schema = fields(bound, &[PROJECT, MESSAGE]);
@@ -205,15 +208,15 @@ fn send(args: Args<'_>) -> Outcome {
     let Some(named) = args.maybe(SESSION) else {
         return start(project, args.maybe(AGENT), message);
     };
-    let (number, entry) = session_entry(project, named)?;
-    if terminal(project, &entry.id) {
+    let found = found(&args, named)?;
+    if found.record.mode == Mode::Terminal {
         return Err(Trouble::Refused("Messages to terminal runs must be entered in the native CLI. Name an agent to start a new run with this message.".into()));
     }
-    rail::send(entry.id.clone(), message.to_owned())?;
+    rail::send(found.record.id.clone(), message.to_owned())?;
     Ok(
-        Answer::said(format!("sent to #{number} {}", entry.title)).starting(Turn {
-            session: entry.id,
-            number,
+        Answer::said(format!("sent to {} {}", found.number, found.title)).starting(Turn {
+            session: found.record.id,
+            number: found.number,
         }),
     )
 }
@@ -232,67 +235,46 @@ fn wait(args: Args<'_>) -> Outcome {
             .min(WAIT_MOST),
     };
     super::on_the_rail(project)?;
-    let (number, entry) = session_entry(project, named)?;
-    if args.session() == Some(entry.id.as_str()) {
+    let Found { number, record, .. } = found(&args, named)?;
+    if args.session() == Some(record.id.as_str()) {
         return Err(Trouble::Refused(
             "a session cannot wait on itself".to_owned(),
         ));
     }
-    if terminal(project, &entry.id) {
+    if record.mode == Mode::Terminal {
         return Err(Trouble::Refused(format!(
-            "#{number} is a terminal run; its turns are not recorded, so there is nothing to wait on"
+            "{number} is a terminal run; its turns are not recorded, so there is nothing to wait on"
         )));
     }
-    let Some(settled) = rail::wait(entry.id, std::time::Duration::from_secs(seconds))? else {
+    let Some(settled) = rail::wait(record.id, std::time::Duration::from_secs(seconds))? else {
         return Ok(Answer::said(format!(
-            "#{number} is still working after {seconds}s; call session_wait again to keep waiting"
+            "{number} is still working after {seconds}s; call session_wait again to keep waiting"
         ))
-        .with(json!({ "reference": format!("#{number}"), "settled": false })));
+        .with(json!({ "reference": number.to_string(), "settled": false })));
     };
-    Ok(answered(number, &settled))
+    Ok(answered(&number, &settled))
 }
 
 /// What a settled session answers: the last message its agent wrote in its
 /// last turn, or why that turn stopped. `session_wait`'s answer, and a session
 /// task's result.
-pub(crate) fn answered(number: u64, settled: &protocol::session::Settled) -> Answer {
-    let turn = format!("#{number}:{}", settled.turn);
+pub(crate) fn answered(number: &Number, settled: &protocol::session::Settled) -> Answer {
+    let turn = format!("{number}:{}", settled.turn);
     let text = match (&settled.notice, &settled.answer) {
-        (Some(notice), _) if settled.turn == 0 => format!("#{number} has no turns: {notice}"),
-        (None, _) if settled.turn == 0 => format!("#{number} has no turns"),
+        (Some(notice), _) if settled.turn == 0 => format!("{number} has no turns: {notice}"),
+        (None, _) if settled.turn == 0 => format!("{number} has no turns"),
         (Some(notice), Some(answer)) => format!("{turn} ended with: {notice}\n\n{answer}"),
         (Some(notice), None) => format!("{turn} ended with: {notice}"),
         (None, Some(answer)) => format!("{turn} answered:\n\n{answer}"),
         (None, None) => format!("{turn} ended without a message"),
     };
     Answer::said(text).with(json!({
-        "reference": format!("#{number}"),
+        "reference": number.to_string(),
         "settled": true,
         "turn": settled.turn,
         "answer": settled.answer,
         "notice": settled.notice,
     }))
-}
-
-/// The session entry `named` refers to in `project`, with its number.
-fn session_entry(project: &Path, named: &str) -> Result<(u64, artifact::entry::Entry), Trouble> {
-    let number = super::number_in(project, named)?
-        .ok_or_else(|| Trouble::Invalid("session must be a reference such as #43".to_owned()))?;
-    let entry = super::entry_numbered(project, number, named)?;
-    if entry.kind != Kind::Session {
-        return Err(Trouble::Refused(format!(
-            "{named} is a {}, not a session",
-            entry.kind
-        )));
-    }
-    Ok((number, entry))
-}
-
-/// Whether the session filed under `record` is a terminal run.
-fn terminal(project: &Path, record: &str) -> bool {
-    fs::Project::new(project)
-        .session(record)
-        .is_some_and(|record| record.mode == Mode::Terminal)
 }
 
 fn rename(args: Args<'_>) -> Outcome {
@@ -324,36 +306,36 @@ fn rename(args: Args<'_>) -> Outcome {
 }
 
 /// The calling session as a chip of the turn it is on,
-/// `[cydonia://foo#42:7](cydonia://foo#42:7 "chip")`. Nothing for a caller
+/// `[cydonia://foo@claude#3:7](cydonia://foo@claude#3:7 "chip")`. Nothing for a caller
 /// that is not a session, or one with no turn on disk yet.
 fn sender(args: &Args<'_>) -> Option<String> {
     let link = turn_link(args)?;
     Some(format!("[{link}]({link} \"chip\")"))
 }
 
-/// The turn the calling session is on, `cydonia://foo#42:7`. Nothing for a
+/// The turn the calling session is on, `cydonia://foo@claude#3:7`. Nothing for a
 /// caller that is not a session, or one with no turn on disk yet.
 pub(crate) fn turn_link(args: &Args<'_>) -> Option<String> {
     let (at, record) = (args.at()?, args.session()?);
-    let store = fs::Project::new(at);
-    let turn = chat::turns(&store.session(record)?.items).len();
-    let number = store.number(Kind::Session, record).ok()?;
+    let record = fs::Project::new(at).session(record)?;
+    let turn = chat::turns(&record.items).len() as u64;
+    let number = record.number?;
     let project = reference::project_name(at)?;
-    let turn = turn as u64;
     (turn > 0).then(|| {
-        Reference::entry(
-            Some(&project),
-            number,
-            Some(Within::Span(Span {
-                from: turn,
-                to: turn,
-            })),
-        )
-        .link()
+        number
+            .reference(
+                Some(&project),
+                Some(Span {
+                    from: turn,
+                    to: turn,
+                }),
+            )
+            .link()
     })
 }
 
-/// A new session on `agent`, seeded with `message`.
+/// `message` to `agent`'s current session, or a new session on it seeded
+/// with `message`.
 fn start(project: &Path, agent: Option<&str>, message: &str) -> Outcome {
     let named = agent
         .ok_or_else(|| Trouble::Invalid("session or agent is required, as a string".to_owned()))?;
@@ -379,8 +361,12 @@ fn start(project: &Path, agent: Option<&str>, message: &str) -> Outcome {
             })
         })?;
     let started = rail::start(project, agent.key().to_owned(), message.to_owned())?;
-    let reference = started.number.map(|number| format!("#{number}"));
+    let reference = started.number.as_ref().map(Number::to_string);
     let text = match &reference {
+        Some(reference) if started.resumed => format!(
+            "sent to {reference} (ID {}), {}'s current session",
+            started.id, agent.name
+        ),
         Some(reference) => format!(
             "started session {reference} (ID {}) on {}",
             started.id, agent.name
@@ -421,7 +407,7 @@ fn listed(agents: &[rail::Agent]) -> String {
 
 /// A session a reference names, read off disk.
 struct Found {
-    number: u64,
+    number: Number,
     title: String,
     record: Record,
     turns: Option<Span>,
@@ -431,36 +417,57 @@ struct Found {
 fn found(args: &Args<'_>, named: &str) -> Result<Found, Trouble> {
     let reference = reference::parse(named).ok_or_else(|| {
         Trouble::Invalid(format!(
-            "{named} is not a session reference — write #43, #43:5-7 or foo#43"
+            "{named} is not a session reference — write @claude#3, @claude#3:5-7, #43 or foo#43"
         ))
     })?;
-    let Reference {
-        target: Target::Entry { number, within },
-        ..
-    } = reference
-    else {
-        return Err(Trouble::Refused(format!(
-            "{named} is a card, not a session"
-        )));
-    };
-    reference::fits(named, Kind::Session, within)?;
-    let turns = match within {
-        Some(Within::Span(turns)) => Some(turns),
-        _ => None,
+    let (number, turns) = match reference.target {
+        Target::Entry { number, within } => {
+            reference::fits(named, Kind::Session, within)?;
+            let turns = match within {
+                Some(Within::Span(turns)) => Some(turns),
+                _ => None,
+            };
+            (Number::project(number), turns)
+        }
+        Target::Agent {
+            handle,
+            session: Some((number, turns)),
+        } => (Number::agent(handle, number), turns),
+        Target::Agent { session: None, .. } => {
+            return Err(Trouble::Refused(format!(
+                "{named} is an agent, not a session — write {named}#3 for its third session"
+            )));
+        }
+        Target::Card { .. } => {
+            return Err(Trouble::Refused(format!(
+                "{named} is a card, not a session"
+            )));
+        }
     };
     let project = project_of(args, &reference)?;
     // Resolved through the registry alone: listing the project's entries would
     // parse every session file to find one.
     let store = fs::Project::new(&project);
     let id = store
-        .resolve(Kind::Session, number)
-        .map_err(|e| Error::failed("this project's entries", Act::Read, e))?
-        .ok_or_else(|| Error::NotFound {
+        .resolve_session(&number)
+        .map_err(|e| Error::failed("this project's entries", Act::Read, e))?;
+    let Some(id) = id else {
+        if number.agent.is_none()
+            && let Ok(entry) = super::entry_numbered(&project, number.n, named)
+        {
+            return Err(Trouble::Refused(format!(
+                "{named} is a {}, not a session",
+                entry.kind
+            )));
+        }
+        return Err(Error::NotFound {
             what: "session",
-            named: format!("#{number}"),
-        })?;
+            named: number.to_string(),
+        }
+        .into());
+    };
     let record = store.session(&id).ok_or_else(|| Error::Gone {
-        named: format!("session #{number}"),
+        named: format!("session {number}"),
     })?;
     Ok(Found {
         number,
@@ -476,7 +483,7 @@ fn read(args: Args<'_>) -> Outcome {
     let found = found(&args, named)?;
     if found.record.mode == Mode::Terminal {
         return Ok(Answer::said(format!(
-            "#{} {} is a native terminal session; structured turns are not recorded.",
+            "{} {} is a native terminal session; structured turns are not recorded.",
             found.number, found.title
         )));
     }
@@ -488,7 +495,7 @@ fn read(args: Args<'_>) -> Outcome {
     let count = turns.len() as u64;
     if count == 0 {
         return Ok(Answer::said(format!(
-            "#{} {} has no turns yet",
+            "{} {} has no turns yet",
             found.number, found.title
         )));
     }
@@ -498,7 +505,7 @@ fn read(args: Args<'_>) -> Outcome {
     });
     if run.from > count {
         return Err(Trouble::Refused(format!(
-            "#{} has {count} turns, so there is no turn {}",
+            "{} has {count} turns, so there is no turn {}",
             found.number, run.from
         )));
     }
@@ -506,11 +513,11 @@ fn read(args: Args<'_>) -> Outcome {
         from: run.from,
         to: run.to.min(count),
     };
-    let number = found.number;
-    let mut text = format!("#{number} {} — turns {run} of {count}", found.title);
+    let number = &found.number;
+    let mut text = format!("{number} {} — turns {run} of {count}", found.title);
     for turn in run.from..=run.to {
         let items = &found.record.items[turns[turn as usize - 1].clone()];
-        text.push_str(&format!("\n\n## #{number}:{turn}\n"));
+        text.push_str(&format!("\n\n## {number}:{turn}\n"));
         for item in items {
             if let Some(line) = rendered(item, full) {
                 text.push('\n');
@@ -519,7 +526,7 @@ fn read(args: Args<'_>) -> Outcome {
         }
     }
     Ok(Answer::said(text).with(json!({
-        "session": number,
+        "session": number.to_string(),
         "title": found.title,
         "turns": { "from": run.from, "to": run.to },
         "count": count,
@@ -614,7 +621,7 @@ fn search(args: Args<'_>) -> Outcome {
             .entry(at)
             .or_insert(hit.line);
     }
-    let mut sessions: Vec<(u64, Record, BTreeMap<usize, String>)> = match store {
+    let mut sessions: Vec<(Number, Record, BTreeMap<usize, String>)> = match store {
         Searched::One(found) => lines
             .remove(&found.record.id)
             .map(|at| (found.number, found.record, at))
@@ -623,13 +630,12 @@ fn search(args: Args<'_>) -> Outcome {
         Searched::All(store) => lines
             .into_iter()
             .filter_map(|(id, at)| {
-                let number = store.number(Kind::Session, &id).ok()?;
                 let record = store.session(&id)?;
-                Some((number, record, at))
+                Some((record.number.clone()?, record, at))
             })
             .collect(),
     };
-    sessions.sort_by_key(|(number, ..)| *number);
+    sessions.sort_by(|(a, ..), (b, ..)| a.cmp(b));
     let mut hits = Vec::new();
     let mut more = false;
     let project = fs::Project::new(root(&args)?);
@@ -652,7 +658,7 @@ fn search(args: Args<'_>) -> Outcome {
                 break 'sessions;
             }
             hits.push(json!({
-                "reference": format!("#{number}:{}", turn + 1),
+                "reference": format!("{number}:{}", turn + 1),
                 "title": title,
                 "line": snippet(line),
             }));

@@ -17,7 +17,7 @@ use crate::{
     document, entry, id,
     kind::Kind,
     project::{self, Project as _, layout},
-    session::{index, record::Record, summary::Summary},
+    session::{index, number::Number, record::Record, summary::Summary},
     stamp,
 };
 use anyhow::Result;
@@ -651,7 +651,10 @@ impl super::Project for Project {
         if let Ok(draft) = std::fs::read_to_string(self.draft_file(id)) {
             record.draft = draft;
         }
-        record.number = self.number(Kind::Session, id).ok();
+        record.number = self
+            .session_number(id, record.identity.is_some())
+            .ok()
+            .flatten();
         Some(record)
     }
 
@@ -768,7 +771,10 @@ impl super::Project for Project {
             let _ = index.update(&fresh, &files);
         }
         for summary in &mut found {
-            summary.number = self.number(Kind::Session, &summary.id).ok();
+            summary.number = self
+                .session_number(&summary.id, summary.identity.is_some())
+                .ok()
+                .flatten();
         }
         found.sort_by_key(|summary| Reverse(summary.updated));
         found
@@ -1106,6 +1112,18 @@ impl super::Project for Project {
 
     fn retire(&self, kind: Kind, id: &str) -> super::Result<()> {
         Ok(self.with_registry(|registry| registry.remove(kind, id))?)
+    }
+
+    fn session_number(&self, id: &str, agent: bool) -> super::Result<Option<Number>> {
+        Ok(self.with_registry(|registry| registry.session(id, agent))?)
+    }
+
+    fn number_agent_session(&self, handle: &str, id: &str) -> super::Result<Number> {
+        Ok(self.with_registry(|registry| registry.number_agent_session(handle, id))?)
+    }
+
+    fn resolve_session(&self, number: &Number) -> super::Result<Option<String>> {
+        Ok(self.with_registry(|registry| registry.resolve_session(number))?)
     }
 }
 

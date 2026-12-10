@@ -32,7 +32,10 @@ use crate::{
         },
     },
 };
-use artifact::{kind::Kind, session::mode::Mode};
+use artifact::{
+    kind::Kind,
+    session::{mode::Mode, number::Number},
+};
 use bezel::{
     gpui::{
         self, AnyElement, App, Context, Div, Empty, Entity, FocusHandle, Hsla, ListAlignment,
@@ -107,7 +110,7 @@ struct Listed {
     status: Status,
     closed: bool,
     labels: Vec<String>,
-    number: Option<u64>,
+    number: Option<Number>,
     /// Read only while the rows are extended, which is where it is drawn.
     preview: Option<String>,
 }
@@ -119,7 +122,7 @@ impl Listed {
             status: chat.status(),
             closed: chat.closed,
             labels: chat.labels.clone(),
-            number: chat.number,
+            number: chat.number.clone(),
             preview: extended.then(|| chat.preview()),
         }
     }
@@ -141,6 +144,8 @@ pub(crate) enum Row {
     },
     /// An app, by its id.
     App(String),
+    /// An agent identity, by its id: a press shows its current session.
+    Agent(String),
 }
 
 /// The rows the sidebar lists and what is read off them, index for index.
@@ -191,7 +196,7 @@ impl Row {
         match self {
             Row::Group(Group::Project(project)) => Some(*project),
             Row::Entry { project, .. } => Some(*project),
-            Row::Group(Group::Space(_) | Group::Agent(_)) | Row::Heading(_) | Row::App(_) => None,
+            Row::Group(Group::Space(_)) | Row::Heading(_) | Row::App(_) | Row::Agent(_) => None,
         }
     }
 
@@ -209,7 +214,7 @@ impl Row {
     pub(crate) fn showing(&self) -> Option<&Showing> {
         match self {
             Row::Entry { showing, .. } => Some(showing),
-            Row::Group(_) | Row::Heading(_) | Row::App(_) => None,
+            Row::Group(_) | Row::Heading(_) | Row::App(_) | Row::Agent(_) => None,
         }
     }
 
@@ -239,7 +244,7 @@ impl Row {
                 workspace.member_of(workspace.project_ix(*project)?, showing.clone(), cx)
             }
             Row::App(id) => Some(Member::app(id.clone())),
-            Row::Group(_) | Row::Heading(_) => None,
+            Row::Group(_) | Row::Heading(_) | Row::Agent(_) => None,
         }
     }
 
@@ -277,8 +282,10 @@ impl Row {
                 showing: Showing::Session(id),
                 ..
             } => *id,
-            Row::Group(Group::Agent(identity)) => workspace.update(cx, |workspace, cx| {
-                workspace.new_session_as(identity, None, None, true, cx)
+            Row::Agent(identity) => workspace.update(cx, |workspace, cx| {
+                workspace
+                    .current_session(identity, cx)
+                    .or_else(|| workspace.new_session_as(identity, None, None, true, cx))
             })?,
             _ => return None,
         };
@@ -296,7 +303,7 @@ impl Row {
                 Row::Heading(_) => return None,
                 Row::App(id) => workspace.program(id, cx)?.read(cx).label(),
                 Row::Group(Group::Space(id)) => workspace.space_by_id(id)?.label().to_owned(),
-                Row::Group(Group::Agent(id)) => workspace.identity(id)?.name.clone(),
+                Row::Agent(id) => workspace.identity(id)?.name.clone(),
                 Row::Entry { showing, .. } => {
                     let (project, ix) = self.located(workspace)?;
                     workspace.projects[project]
@@ -402,8 +409,6 @@ pub(crate) enum Group {
     Project(ProjectId),
     /// A space, by its id.
     Space(String),
-    /// An agent identity, by its id.
-    Agent(String),
 }
 
 /// How a row's entry stands to what the window is showing.
@@ -493,7 +498,7 @@ pub(crate) struct Place {
 }
 
 /// Whether `item` may land between the painted rows `after` and `before`.
-/// An entry lands beside one of its kind. A group heading
+/// An entry lands beside one of its kind. A group heading or an agent
 /// lands in front of one of its kind, or at the end of its section.
 fn lands(
     places: &HashMap<Row, Place>,
@@ -506,7 +511,7 @@ fn lands(
         return false;
     };
     match item {
-        Row::Group(_) => {
+        Row::Group(_) | Row::Agent(_) => {
             place(before).is_some_and(|place| place.kind == own.kind)
                 || match before {
                     Some(Row::Heading(_)) => {
@@ -546,7 +551,7 @@ pub(crate) fn key_of(entry: &Row) -> String {
     match entry {
         Row::Group(Group::Project(project)) => format!("project-{project}"),
         Row::Group(Group::Space(id)) => format!("space-{id}"),
-        Row::Group(Group::Agent(id)) => format!("agent-{id}"),
+        Row::Agent(id) => format!("agent-{id}"),
         Row::Heading(Heading::Projects) => "projects".to_owned(),
         Row::Heading(Heading::Agents) => "agents".to_owned(),
         Row::Heading(Heading::Spaces) => "spaces".to_owned(),
@@ -835,13 +840,19 @@ impl Sidebar {
 
     /// How `row` is drawn.
     fn shape(&self, row: &Row, cx: &App) -> Shape {
-        let Row::Entry { showing, .. } = row else {
-            return Shape::Line;
-        };
         if !self.extended(cx) {
             return Shape::Line;
         }
         let workspace = self.workspace.read(cx);
+        // An agent's second line is its current session's title.
+        if let Row::Agent(id) = row {
+            return Shape::Extended {
+                detail: workspace.current_title(id, cx).is_some(),
+            };
+        }
+        let Row::Entry { showing, .. } = row else {
+            return Shape::Line;
+        };
         let Some((project, ix)) = row.located(workspace) else {
             return Shape::Line;
         };
@@ -1069,7 +1080,6 @@ impl Sidebar {
                 }
             }
             Group::Space(id) => workspace.toggle_space(id, cx),
-            Group::Agent(id) => workspace.toggle_agent(id, cx),
         });
     }
 
@@ -1226,10 +1236,8 @@ impl Sidebar {
                 self.workspace
                     .update(cx, |workspace, cx| workspace.move_space(id, to, cx));
             }
-            Row::Group(Group::Agent(id)) => {
-                let to = above
-                    .filter(|row| matches!(row, Row::Group(Group::Agent(_))))
-                    .count();
+            Row::Agent(id) => {
+                let to = above.filter(|row| matches!(row, Row::Agent(_))).count();
                 self.workspace
                     .update(cx, |workspace, cx| workspace.move_agent(id, to, cx));
             }
@@ -1245,15 +1253,16 @@ impl Sidebar {
                     .collect();
                 region.insert(at.min(region.len()), carried.clone());
                 let at = rows.iter().position(|row| row == carried).unwrap_or(0);
-                let group = rows[..at].iter().rev().find_map(|row| match row {
-                    Row::Group(group) => Some(group),
-                    _ => None,
-                });
-                match group {
-                    // An identity's sessions run by when they were touched.
-                    Some(Group::Agent(_)) => {}
+                let under = rows[..at]
+                    .iter()
+                    .rev()
+                    .find(|row| matches!(row, Row::Group(_) | Row::Agent(_)));
+                match under {
+                    // An identity's sessions, listed under it in a search, run
+                    // by when they were touched.
+                    Some(Row::Agent(_)) => {}
                     // The sidebar's order alone: the space's panes stay put.
-                    Some(Group::Space(id)) => {
+                    Some(Row::Group(Group::Space(id))) => {
                         let workspace = self.workspace.read(cx);
                         let members: Vec<Member> = region
                             .iter()

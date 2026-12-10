@@ -35,6 +35,7 @@ use artifact::{
     },
     text::{clip, one_line},
 };
+use bezel::ui::tooltip::TooltipExt as _;
 
 use bezel::{
     agent::orbs::engine::Frame,
@@ -1398,7 +1399,9 @@ fn rail<V: 'static>(
                         .p(px(MARK_PAD))
                         .cursor_pointer()
                         .when_some(asked, |mark, asked| {
-                            mark.tooltip(move |window, cx| Tooltip::text(asked.clone(), window, cx))
+                            mark.with_tooltip(move |window, cx| {
+                                Tooltip::text(asked.clone(), window, cx)
+                            })
                         })
                         .on_click(move |event, _, cx| {
                             // GitHub's line numbers: shift extends from the
@@ -1630,7 +1633,9 @@ fn asked(
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .tooltip(|window, cx| Tooltip::text("Edit message", window, cx))
+                                .with_tooltip(|window, cx| {
+                                    Tooltip::text("Edit message", window, cx)
+                                })
                                 .on_click(move |_, window, cx| rewind(first, window, cx))
                                 .child(
                                     theme
@@ -1654,7 +1659,7 @@ fn asked(
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .tooltip(|window, cx| {
+                                .with_tooltip(|window, cx| {
                                     Tooltip::text("Copy link to turn", window, cx)
                                 })
                                 .on_click({
@@ -1690,7 +1695,7 @@ fn asked(
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .tooltip(|window, cx| {
+                                .with_tooltip(|window, cx| {
                                     Tooltip::text("Fork session from here", window, cx)
                                 })
                                 .on_click({
@@ -1720,7 +1725,7 @@ fn asked(
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .tooltip(move |window, cx| {
+                                .with_tooltip(move |window, cx| {
                                     Tooltip::text(
                                         if copy_done { "Copied" } else { "Copy message" },
                                         window,

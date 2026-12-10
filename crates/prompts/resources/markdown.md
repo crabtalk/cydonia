@@ -139,10 +139,12 @@ The spelling controls whether a link stays text or becomes a rich preview:
 
 ## Links to entries
 
-`cydonia://<project>#<number>` links a session, an article, a board or a
-table in Cydonia, and `cydonia://<project>#<KEY-N>` a board's card. `<project>` is the
-project directory's name; `cydonia://#43` names the entry in the project
-shown. Spelled like a web link's forms:
+`cydonia://<project>#<number>` links an article, a board or a table in
+Cydonia, `cydonia://<project>#<KEY-N>` a board's card, and
+`cydonia://<project>@<handle>#<number>` an agent's session
+(`cydonia://<project>#<number>` for one made before agents numbered their
+own). `<project>` is the project directory's name; `cydonia://#43` names the
+entry in the project shown. Spelled like a web link's forms:
 
 ```markdown
 [Roadmap](cydonia://cydonia#12)
@@ -151,7 +153,7 @@ shown. Spelled like a web link's forms:
 
 [cydonia://cydonia#DEV-12](cydonia://cydonia#DEV-12 "chip")
 
-[cydonia://cydonia#43](cydonia://cydonia#43 "embed")
+[cydonia://cydonia@claude#3](cydonia://cydonia@claude#3 "embed")
 ```
 
 - An ordinary link stays a text link.

@@ -1,8 +1,9 @@
 use crate::view::{
     canvas::{CanvasView, GROUP_PADDING},
-    kit::menu,
+    kit::{menu, web::viewport_items},
     window::reach::InWindow,
 };
+use artifact::{canvas::web::Frame, web::Viewport};
 use bezel::{
     gpui::{App, Focusable},
     ui::{icons, menu::Item},
@@ -134,6 +135,49 @@ impl CanvasView {
         } else {
             Vec::new()
         };
+        if single
+            && let Some(node) = editor
+                .selected()
+                .and_then(|id| editor.canvas().node(id))
+                .filter(|node| node.kind == artifact::canvas::web::KIND)
+        {
+            let current = Frame::try_from(node).ok().map(|frame| frame.viewport);
+            let (interacted, renamed, sized, reloaded) =
+                (node.clone(), node.id.clone(), node.id.clone(), node.clone());
+            selection.extend([
+                menu::row(
+                    Item::action("Interact"),
+                    move |this: &mut Self, window, cx| {
+                        this.pages.interact(&interacted, true, window, cx)
+                    },
+                ),
+                menu::row(
+                    Item::action("Rename").disabled(read_only),
+                    move |this: &mut Self, window, cx| {
+                        this.surface.update(cx, |surface, cx| {
+                            surface.edit_name(renamed.clone(), window, cx)
+                        })
+                    },
+                ),
+                menu::submenu(
+                    "Viewport",
+                    icons::glyph::Monitor,
+                    viewport_items(current)
+                        .into_iter()
+                        .zip(Viewport::PRESETS)
+                        .map(|(item, viewport)| {
+                            let id = sized.clone();
+                            menu::row(item.disabled(read_only), move |this: &mut Self, _, cx| {
+                                this.set_web_viewport(&id, viewport, cx)
+                            })
+                        })
+                        .collect(),
+                ),
+                menu::row(Item::action("Reload"), move |this: &mut Self, _, cx| {
+                    this.pages.reload(&reloaded, cx)
+                }),
+            ]);
+        }
         if nodes > 0 {
             selection.push(menu::row(
                 Item::action("Group selection")

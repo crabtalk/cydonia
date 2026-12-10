@@ -152,13 +152,25 @@ fn a_column_header_opens_its_menu_by_click_or_keyboard(cx: &mut TestAppContext) 
 #[gpui::test]
 fn narrow_tables_keep_readable_columns_and_scroll_to_the_last_one(cx: &mut TestAppContext) {
     let (_directory, view, mut cx) = open(cx, 11, 600.);
-    assert!(cx.debug_bounds("table-heading-0").unwrap().size.width >= px(table::COLUMN_WIDTH));
+    // Fitted to their content, never below the minimum.
+    let heading = cx.debug_bounds("table-heading-0").unwrap().size.width;
+    assert!(heading >= px(table::MIN_COLUMN_WIDTH));
     let first = cx.debug_bounds("table-cell-1-Field 0").unwrap();
     let second = cx.debug_bounds("table-cell-1-Field 1").unwrap();
-    assert_eq!(second.left() - first.left(), px(table::COLUMN_WIDTH));
+    assert_eq!(second.left() - first.left(), heading);
     let (horizontal, vertical) = view.read_with(&cx, |view, _| {
-        (view.horizontal.clone(), view.vertical.clone())
+        (
+            view.horizontal.clone(),
+            bezel::ui::scroll::Scroller::from(&view.list),
+        )
     });
+    // Taller than its rows, the pane leaves the table as tall as they are.
+    cx.simulate_resize(size(px(600.), px(1400.)));
+    settle(&mut cx);
+    let grid = cx.debug_bounds("table-grid").unwrap();
+    assert!(grid.size.height < cx.debug_bounds("table-body").unwrap().size.height - px(100.));
+    cx.simulate_resize(size(px(600.), px(400.)));
+    settle(&mut cx);
     assert!(horizontal.max_offset().x > px(0.));
     assert!(vertical.max_offset().y > px(0.));
     let viewport = cx.debug_bounds("table-body").unwrap();
@@ -480,7 +492,7 @@ fn the_grid_selects_a_rectangle_and_pastes_and_undoes_atomically(cx: &mut TestAp
 
 #[gpui::test]
 fn moving_the_grid_selection_reveals_cells_and_drag_can_extend_it(cx: &mut TestAppContext) {
-    let (_directory, view, mut cx) = open(cx, 9, 600.);
+    let (_directory, view, mut cx) = open(cx, 9, 400.);
     let first = cx.debug_bounds("table-cell-1-Field 0").unwrap().center();
     let second = cx.debug_bounds("table-cell-2-Field 1").unwrap().center();
     cx.simulate_mouse_down(first, MouseButton::Left, Modifiers::default());
@@ -505,7 +517,7 @@ fn moving_the_grid_selection_reveals_cells_and_drag_can_extend_it(cx: &mut TestA
     view.read_with(&cx, |view, _| {
         assert_eq!(view.grid.range.as_ref().unwrap().active.column, "Field 5");
         assert!(view.horizontal.offset().x < px(0.));
-        assert!(view.vertical.offset().y < px(0.));
+        assert!(bezel::ui::scroll::Scroller::from(&view.list).offset().y < px(0.));
     });
 }
 
@@ -630,7 +642,7 @@ fn table_previews_scroll_instead_of_compressing_columns(cx: &mut TestAppContext)
     visual.simulate_resize(size(px(500.), px(300.)));
     settle(&mut visual);
     view.read_with(&visual, |view, _| {
-        assert!(view.scroll.max_offset().x > px(1400.));
+        assert!(view.scroll.max_offset().x > px(0.));
         assert!(view.scroll.max_offset().y > px(0.));
     });
 }

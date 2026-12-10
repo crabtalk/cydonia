@@ -2,7 +2,7 @@
 //! the preview line the transcript would give. Kept in the project's
 //! `state.db` by [`crate::session::index`].
 
-use crate::session::{chat, mode::Mode, record::Record};
+use crate::session::{chat, mode::Mode, number::Number, record::Record};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 pub struct Summary {
     pub id: String,
     #[serde(skip)]
-    pub number: Option<u64>,
+    pub number: Option<Number>,
     pub agent: String,
     pub agent_id: Option<String>,
     pub identity: Option<String>,
@@ -40,7 +40,7 @@ impl From<&Record> for Summary {
     fn from(record: &Record) -> Self {
         Self {
             id: record.id.clone(),
-            number: record.number,
+            number: record.number.clone(),
             agent: record.agent.clone(),
             agent_id: record.agent_id.clone(),
             identity: record.identity.clone(),
