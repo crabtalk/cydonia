@@ -96,7 +96,7 @@ impl Cydonia {
             self.workspace
                 .update(cx, |workspace, cx| workspace.repoint_tab(from, member, cx));
         }
-        self.land_session(to, window, cx);
+        self.select_session(to, Opening::Kept, window, cx);
     }
 
     /// Start a session as the identity with this id, shown where `from`
