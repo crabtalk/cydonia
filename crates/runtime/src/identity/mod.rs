@@ -160,14 +160,17 @@ pub trait Store {
     /// Ready to take a new identity; `false` where nothing can be written.
     fn prepare() -> bool;
 
-    /// Keep `identity`, under a handle made from its name and suffixed clear
-    /// of those already here.
+    /// Keep `identity`, under its handle, or with none one made from its name,
+    /// suffixed clear of those already here.
     fn create(mut identity: Identity) -> Option<Identity> {
         if !Self::prepare() {
             return None;
         }
-        identity.handle =
-            artifact::id::suffixed(&Identity::handle_for(&identity.name), Self::holds);
+        let asked = match identity.handle.is_empty() {
+            true => &identity.name,
+            false => &identity.handle,
+        };
+        identity.handle = artifact::id::suffixed(&Identity::handle_for(asked), Self::holds);
         Self::save(&identity);
         Some(identity)
     }

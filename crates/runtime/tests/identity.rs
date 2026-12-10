@@ -70,6 +70,17 @@ fn a_taken_handle_is_suffixed() {
 }
 
 #[test]
+fn a_chosen_handle_is_kept_apart_from_the_name() {
+    let made = Shelf::create(Identity {
+        handle: "Reviewer Bot".into(),
+        ..Identity::new("Neon", PathBuf::from("/repos/a"), "claude-acp", choices())
+    })
+    .unwrap();
+    assert_eq!(made.handle, "reviewer-bot");
+    assert_eq!(made.name, "Neon");
+}
+
+#[test]
 fn renaming_moves_the_identity_and_keeps_its_id() {
     let alice = Shelf::create(Identity::new(
         "Alice",

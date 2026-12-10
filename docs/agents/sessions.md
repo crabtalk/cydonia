@@ -122,6 +122,9 @@ of its own: ⌥⌘N opens it, typing narrows it by name or project, and Esc, or 
 in an empty search, goes back. A session started before agents stays under its
 project.
 
+- An agent's handle, shown as `@neon` under its blob, names it in links to its
+  sessions. It is set when the agent is made, from **Handle** or, left empty,
+  from the name, and does not change; the name can.
 - Each agent wears a pixel blob drawn from its id. Click the blob in the editor
   to draw another; **Save** keeps the one shown.
 - The modes and models on offer are the ones the program reported the last time
