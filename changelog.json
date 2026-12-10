@@ -2,14 +2,19 @@
   {
     "version": "0.2.18",
     "date": "2026-12-09",
-    "summary": "Each agent is one row on the left, opening its current session, with its other sessions under the session's title; @ names an agent, # an entry or a card, and each agent numbers its own sessions, @claude#3. A project's data is read and written off the window, so it no longer pauses on disk.",
+    "summary": "Each agent is one row on the left, opening its current session, with its other sessions under the session's title; @ names an agent, an entry or a card, and each agent numbers its own sessions, @claude#3. A project's data is read and written off the window, so it no longer pauses on disk.",
     "new": [
       "Each agent is one row on the left rail. Click it for its current session, the one you used last, or to start one where it has none",
       "Click a session's title for its agent's sessions, newest first, and New session; picking one shows it in the same tab",
-      "Type @ in an article or a message for an agent, written as a chip that opens its current session; @claude# lists that agent's sessions",
-      "Type # for an entry or a card. A number typed after # ends the list with a row that writes it as plain text, such as #142 for a GitHub issue",
+      "Type @ in an article or a message for an agent, listed before the entries and cards it lists already, and written as a chip that opens its current session; @claude# lists that agent's sessions",
       "Each agent numbers its own sessions in a project, @claude#3, and @claude#3:5-7 names their turns. An agent made again with a deleted agent's handle goes on from its sessions there",
-      "The library's Sessions tab shows each session's agent and its client in their own columns, each with its own filter"
+      "The library's Sessions tab shows each session's agent and its client in their own columns, each with its own filter",
+      "An agent's row shows the title of its current session as its second line",
+      "In a session run as an agent, ⌘N starts a new session of that agent in its place",
+      "Search an agent's sessions from the menu on a session's title",
+      "A new agent's handle is its own field, filled from its name when left empty; the name can change later, the handle does not",
+      "A web page on a canvas and an artboard in a design show their name above them: double-click the name to rename it, and the page to use it",
+      "A table fits its columns to their content when it opens"
     ],
     "changed": [
       "Sessions made before keep their number, such as #43, and every link to them still opens",
@@ -20,10 +25,15 @@
       "Boards, articles, tables, canvases, designs, sessions, git status, search and token usage are read and written off the window's thread, so typing and scrolling no longer wait on disk",
       "A change another program makes under a project's .cydonia/ shows up in the open window without reopening the entry",
       "An agent's edit to an article open in a pane arrives in place, keeping your cursor, selection and undo history",
-      "Text fields are 24pt tall and a default button's label is in the regular weight, as on macOS"
+      "Text fields are 24pt tall and a default button's label is in the regular weight, as on macOS",
+      "The library lists archived entries beside active ones by default, and an empty tab keeps its headings",
+      "A web page on a canvas sets its viewport, reloads and edits its address from its menu, and Esc or a click outside stops using it",
+      "A table scrolls its rows without redrawing the table around them",
+      "A session keeps its own mode and model when its agent is switched to another program, and a pick in it no longer changes the agent's"
     ],
     "fixed": [
-      "Antigravity installed on your PATH as agy is found and run through agy acp, without installing it again from the agent list"
+      "Antigravity installed on your PATH as agy is found and run through agy acp, without installing it again from the agent list",
+      "A table opens on its header and row count while its first page is read"
     ]
   },
   {

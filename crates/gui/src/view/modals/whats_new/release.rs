@@ -15,7 +15,7 @@ pub(crate) const VERSION: &str = "0.2.18";
 /// Each page's line under the title, in page order.
 pub(super) const HEADLINES: [&str; 2] = [
     "Each agent is one row on the left: click it for its current session, and switch to its others from the session's title.",
-    "Type @ for an agent and # for an entry or a card. Each agent numbers its own sessions, so its third is @claude#3.",
+    "Type @ for an agent, an entry or a card. Each agent numbers its own sessions, so its third is @claude#3.",
 ];
 
 /// The agents on the rail, by name.
@@ -52,11 +52,10 @@ const TYPED: [(&str, &[Listed]); 3] = [
         ],
     ),
     (
-        "#14",
+        "@14",
         &[
             (icons::glyph::FileText, "Roadmap", "#14"),
-            (icons::glyph::Kanban, "Ship the beta", "DEV-142"),
-            (icons::glyph::Hash, "#142", "Plain text"),
+            (icons::glyph::Kanban, "Ship the beta", "DEV-14"),
         ],
     ),
 ];
