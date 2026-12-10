@@ -128,6 +128,9 @@ project.
   a session ran on it in that project. Before then there are none to pick.
 - A mode or model picked in the message field of a session started as an agent
   is saved to that agent.
+- Changing an agent's program leaves its sessions on the program they started
+  on, with their own mode and model. A pick in one of them is that program's
+  default in the project, not the agent's.
 - **Remove** deletes the agent. Its sessions leave the sidebar; the library
   still lists them.
 

@@ -7,7 +7,10 @@
 
 use crate::{config, identity::launch::Creation};
 use mcp::rail;
-use protocol::{agent::Interactive, choices::Choices};
+use protocol::{
+    agent::{Agent, Interactive},
+    choices::Choices,
+};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -114,6 +117,13 @@ impl Identity {
             true => FALLBACK_HANDLE.to_owned(),
             false => handle.to_owned(),
         }
+    }
+
+    /// Whether `agent` is the program it runs, named as [`Agent::named`]
+    /// finds it: by registry id, else by name. Its choices are that program's
+    /// alone.
+    pub fn runs(&self, agent: &Agent) -> bool {
+        agent.id.as_deref() == Some(self.acp.as_str()) || agent.name == self.acp
     }
 }
 

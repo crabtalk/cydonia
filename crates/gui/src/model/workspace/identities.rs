@@ -196,14 +196,21 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Make session `session` the identity's with this id: it takes the
-    /// identity's choices and is filed as it.
+    /// Make session `session` the identity's with this id: it is filed as it,
+    /// and takes its choices where it runs its program.
     pub fn give_session(&mut self, session: u64, identity: &str, cx: &mut Context<Self>) {
         let Some(identity) = self.identity(identity).cloned() else {
             return;
         };
+        let Some(chat) = self.session(session, cx) else {
+            return;
+        };
+        let choices = match identity.runs(&chat.entry) {
+            true => identity.choices.clone(),
+            false => chat.preferences.clone(),
+        };
         Host::run(cx, |runtime| {
-            runtime.adopt(session, identity.id.clone(), identity.choices.clone());
+            runtime.adopt(session, identity.id.clone(), choices);
             runtime.flush(session);
         });
         cx.notify();
@@ -251,7 +258,7 @@ impl Workspace {
     }
 
     /// Change the identity with this id and write it back. Every session held
-    /// as it takes its choices from then on.
+    /// as it on its program takes its choices from then on.
     pub(super) fn edit_identity(
         &mut self,
         id: &str,
@@ -271,7 +278,10 @@ impl Workspace {
         Host::run(cx, Runtime::reload_agents);
         for project in &self.projects {
             for held in &project.sessions {
-                if held.chat.read(cx).identity.as_deref() == Some(identity.id.as_str()) {
+                let chat = held.chat.read(cx);
+                if chat.identity.as_deref() == Some(identity.id.as_str())
+                    && identity.runs(&chat.entry)
+                {
                     let id = held.id;
                     Host::run(cx, |runtime| {
                         runtime.adopt(id, identity.id.clone(), identity.choices.clone())

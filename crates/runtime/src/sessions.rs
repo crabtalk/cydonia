@@ -195,7 +195,10 @@ impl Runtime {
                 .identity
                 .as_deref()
                 .and_then(|id| identities.iter().find(|identity| identity.id == id))
-                .map(|identity| (identity.id.clone(), identity.choices.clone()));
+                .map(|identity| {
+                    let choices = identity.runs(&entry).then(|| identity.choices.clone());
+                    (identity.id.clone(), choices)
+                });
             let stored = match (!summary.closed)
                 .then(|| store.session(&summary.id))
                 .flatten()
@@ -403,7 +406,7 @@ impl Runtime {
         let Some(state) = self.session(id) else {
             return;
         };
-        let Some(record) = state.record.clone().filter(|_| state.identity.is_none()) else {
+        let Some(record) = state.record.clone() else {
             return;
         };
         let (cwd, entry, choices) = (
@@ -699,7 +702,7 @@ impl Handler for Runtime {
         cwd: PathBuf,
         entry: Agent,
         stored: Result<Record, Summary>,
-        identity: Option<(String, Choices)>,
+        identity: Option<(String, Option<Choices>)>,
     ) -> u64 {
         let id = self.mint();
         let record = match &stored {
@@ -713,7 +716,9 @@ impl Handler for Runtime {
         };
         if let Some((identity, choices)) = identity {
             state.identity = Some(identity);
-            state.preferences = choices;
+            if let Some(choices) = choices {
+                state.preferences = choices;
+            }
         }
         self.sessions.insert(id, Held::new(state));
         id

@@ -93,7 +93,7 @@ impl HeldSession {
         cwd: PathBuf,
         entry: protocol::agent::Agent,
         stored: Result<artifact::session::record::Record, artifact::session::summary::Summary>,
-        identity: Option<(String, protocol::choices::Choices)>,
+        identity: Option<(String, Option<protocol::choices::Choices>)>,
         cx: &mut App,
     ) -> Option<Self> {
         let id = crate::model::host::Host::run(cx, |runtime| {
