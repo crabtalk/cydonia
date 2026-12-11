@@ -20,6 +20,11 @@ pub(crate) fn grouped(n: u64) -> String {
     out
 }
 
+/// `title` as a file name an export suggests: path separators and `:` as `-`.
+pub(crate) fn file_name(title: &str) -> String {
+    title.replace(['/', '\\', ':'], "-")
+}
+
 /// `n` of a thing, its thousands grouped, named `one` or `many` as the count
 /// takes it: `1 entry`, `1,204 entries`.
 pub(crate) fn count(n: usize, one: &str, many: &str) -> String {
