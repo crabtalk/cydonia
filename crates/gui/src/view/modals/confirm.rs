@@ -5,7 +5,7 @@ use crate::{
     model::workspace::{Entry, Showing},
     view::{
         kit::{
-            dialog::{answers, dialog},
+            dialog::{Dialog, answers},
             text::{self, ShownPath as _},
         },
         sidebar::{Group, Row},
@@ -69,16 +69,17 @@ impl Focusable for Confirm {
 impl Render for Confirm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(cx).clone();
-        let dialog = dialog(
-            "delete-dialog",
-            &theme,
-            false,
-            window,
-            [popover::dialog_title(&theme, format!("Delete {}?", self.label)).into_any_element()]
-                .into_iter()
-                // Quoted rather than spoken: the mono face says this is a
-                // thing on disk, not a turn of phrase.
-                .chain(self.goes.clone().map(|goes| {
+        let dialog = Dialog {
+            id: "delete-dialog",
+            wide: false,
+            title: popover::dialog_title(&theme, format!("Delete {}?", self.label))
+                .into_any_element(),
+            // Quoted rather than spoken: the mono face says this is a thing on
+            // disk, not a turn of phrase.
+            body: self
+                .goes
+                .clone()
+                .map(|goes| {
                     div()
                         .px(px(8.))
                         .py(px(5.))
@@ -91,24 +92,28 @@ impl Render for Confirm {
                         .text_color(theme.text_muted)
                         .child(goes)
                         .into_any_element()
-                }))
-                .chain([
-                    popover::dialog_body(&theme, self.note.clone()).into_any_element(),
-                    answers(
-                        &theme,
-                        "delete",
-                        Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
-                        "Delete",
-                        Box::new(cx.listener(|this, _, window, cx| {
-                            let doomed = this.doomed.clone();
-                            let _ = this
-                                .root
-                                .update(cx, |root, cx| root.delete_doomed(&doomed, window, cx));
-                            cx.emit(DismissEvent);
-                        })),
-                    )
-                    .into_any_element(),
-                ]),
+                })
+                .into_iter()
+                .chain([popover::dialog_body(&theme, self.note.clone()).into_any_element()])
+                .collect(),
+            answers: answers(
+                &theme,
+                "delete",
+                Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
+                "Delete",
+                Box::new(cx.listener(|this, _, window, cx| {
+                    let doomed = this.doomed.clone();
+                    let _ = this
+                        .root
+                        .update(cx, |root, cx| root.delete_doomed(&doomed, window, cx));
+                    cx.emit(DismissEvent);
+                })),
+            )
+            .into_any_element(),
+        }
+        .show(
+            &theme,
+            window,
             cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
         );
         div().track_focus(&self.focus).child(dialog)

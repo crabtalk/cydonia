@@ -6,7 +6,7 @@ use crate::{
     model::{host::Host, workspace::Workspace},
     view::{
         kit::{
-            dialog::{answers, dialog},
+            dialog::{Dialog, answers},
             form,
             switch::{Switch, SwitchId},
         },
@@ -608,26 +608,36 @@ impl Render for AgentModal {
                 "Save",
                 Box::new(cx.listener(|this, _, window, cx| this.save(&SaveAgent, window, cx))),
             ));
-        let dialog = dialog(
-            "agent-dialog",
-            &theme,
-            true,
-            window,
-            [
-                popover::dialog_title(&theme, title).into_any_element(),
-                avatar.into_any_element(),
-            ]
-            .into_iter()
-            .chain(fields.into_iter().flatten())
-            .chain([terminal.into_any_element()])
-            .chain((!self.switches.is_empty()).then(|| popover::divider(&theme).into_any_element()))
-            .chain(switches)
-            .chain(
+        // Over the buttons, so it shows however far the body is scrolled.
+        let answers = div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .children(
                 self.error
                     .clone()
                     .map(|why| form::error(&theme, why).into_any_element()),
             )
-            .chain([answers.into_any_element()]),
+            .child(answers);
+        let dialog = Dialog {
+            id: "agent-dialog",
+            wide: true,
+            title: popover::dialog_title(&theme, title).into_any_element(),
+            body: [avatar.into_any_element()]
+                .into_iter()
+                .chain(fields.into_iter().flatten())
+                .chain([terminal.into_any_element()])
+                .chain(
+                    (!self.switches.is_empty())
+                        .then(|| popover::divider(&theme).into_any_element()),
+                )
+                .chain(switches)
+                .collect(),
+            answers: answers.into_any_element(),
+        }
+        .show(
+            &theme,
+            window,
             cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
         );
         div().on_action(cx.listener(Self::save)).child(dialog)

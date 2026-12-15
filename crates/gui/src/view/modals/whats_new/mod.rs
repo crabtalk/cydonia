@@ -8,7 +8,7 @@ use crate::{
     model::version::Version,
     view::{
         kit::{
-            dialog::{Press, answers, dialog},
+            dialog::{Dialog, Press, answers},
             pager,
         },
         window::root::{Cydonia, WhatsNew},
@@ -17,7 +17,7 @@ use crate::{
 use bezel::{
     gpui::{
         App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, Window, div,
-        prelude::*, px,
+        prelude::*,
     },
     theme::Theme,
     ui::popover,
@@ -108,13 +108,16 @@ impl Render for Notes {
             true => Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
             false => Box::new(cx.listener(move |this, _, _, cx| this.show(page + 1, cx))),
         };
-        let content = vec![
-            popover::dialog_title(&theme, format!("What's new in {}", release::VERSION))
+        let dialog = Dialog {
+            id: "whats-new-dialog",
+            wide: true,
+            title: popover::dialog_title(&theme, format!("What's new in {}", release::VERSION))
                 .into_any_element(),
-            popover::dialog_body(&theme, release::HEADLINES[page]).into_any_element(),
-            self.body.clone().into_any_element(),
-            div()
-                .mt(px(4.))
+            body: vec![
+                popover::dialog_body(&theme, release::HEADLINES[page]).into_any_element(),
+                self.body.clone().into_any_element(),
+            ],
+            answers: div()
                 .flex()
                 .flex_row()
                 .items_center()
@@ -131,13 +134,10 @@ impl Render for Notes {
                     .flex_1(),
                 )
                 .into_any_element(),
-        ];
-        let dialog = dialog(
-            "whats-new-dialog",
+        }
+        .show(
             &theme,
-            true,
             window,
-            content,
             cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
         );
         div().track_focus(&self.focus).child(dialog)

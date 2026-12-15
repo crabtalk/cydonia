@@ -10,7 +10,7 @@ use crate::{
     model::workspace::{Opening, Workspace},
     view::{
         kit::{
-            dialog::{answers, dialog},
+            dialog::{Dialog, answers},
             form,
         },
         window::root::Cydonia,
@@ -166,13 +166,11 @@ impl Focusable for NewBoard {
 impl Render for NewBoard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(cx).clone();
-        let dialog = dialog(
-            "new-board-dialog",
-            &theme,
-            false,
-            window,
-            [
-                popover::dialog_title(&theme, "New board").into_any_element(),
+        let dialog = Dialog {
+            id: "new-board-dialog",
+            wide: false,
+            title: popover::dialog_title(&theme, "New board").into_any_element(),
+            body: [
                 form::row(&theme, "Name", self.name.clone()),
                 form::row(&theme, "Key", self.key.clone()),
             ]
@@ -184,14 +182,19 @@ impl Render for NewBoard {
                     .clone()
                     .map(|why| form::error(&theme, why).into_any_element()),
             )
-            .chain([answers(
+            .collect(),
+            answers: answers(
                 &theme,
                 "new-board",
                 Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
                 "Create",
                 Box::new(cx.listener(|this, _, window, cx| this.make(&CommitBoard, window, cx))),
             )
-            .into_any_element()]),
+            .into_any_element(),
+        }
+        .show(
+            &theme,
+            window,
             cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
         );
         div().on_action(cx.listener(Self::make)).child(dialog)

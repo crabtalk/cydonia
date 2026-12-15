@@ -38,15 +38,13 @@ impl Cydonia {
 impl Render for ErrorModal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(cx).clone();
-        div().track_focus(&self.focus).child(dialog::dialog(
-            "error-dialog",
-            &theme,
-            false,
-            window,
-            [
-                popover::dialog_title(&theme, self.title.clone()).into_any_element(),
-                popover::dialog_body(&theme, self.message.clone()).into_any_element(),
-                dialog::answers(
+        div().track_focus(&self.focus).child(
+            dialog::Dialog {
+                id: "error-dialog",
+                wide: false,
+                title: popover::dialog_title(&theme, self.title.clone()).into_any_element(),
+                body: vec![popover::dialog_body(&theme, self.message.clone()).into_any_element()],
+                answers: dialog::answers(
                     &theme,
                     "error",
                     None,
@@ -54,8 +52,12 @@ impl Render for ErrorModal {
                     Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
                 )
                 .into_any_element(),
-            ],
-            cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
-        ))
+            }
+            .show(
+                &theme,
+                window,
+                cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+            ),
+        )
     }
 }

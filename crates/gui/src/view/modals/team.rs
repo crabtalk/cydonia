@@ -5,7 +5,7 @@ use crate::{
     model::workspace::Workspace,
     view::{
         kit::{
-            dialog::{answers, dialog},
+            dialog::{Dialog, answers},
             form,
             icon::{self, TeamMark as _},
         },
@@ -200,13 +200,11 @@ impl Render for TeamModal {
                     .text_color(theme.text),
             )
             .children(picker);
-        let dialog = dialog(
-            "team-dialog",
-            &theme,
-            true,
-            window,
-            [
-                popover::dialog_title(&theme, title).into_any_element(),
+        let dialog = Dialog {
+            id: "team-dialog",
+            wide: true,
+            title: popover::dialog_title(&theme, title).into_any_element(),
+            body: vec![
                 form::preview(icon, None::<Div>).into_any_element(),
                 form::labelled(&theme, form::WIDE_LABEL, "Name", self.name.clone()),
                 form::labelled(
@@ -215,15 +213,19 @@ impl Render for TeamModal {
                     "Description",
                     self.description.clone(),
                 ),
-                answers(
-                    &theme,
-                    "team",
-                    Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
-                    answer,
-                    Box::new(cx.listener(|this, _, window, cx| this.save(&SaveTeam, window, cx))),
-                )
-                .into_any_element(),
             ],
+            answers: answers(
+                &theme,
+                "team",
+                Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
+                answer,
+                Box::new(cx.listener(|this, _, window, cx| this.save(&SaveTeam, window, cx))),
+            )
+            .into_any_element(),
+        }
+        .show(
+            &theme,
+            window,
             cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
         );
         div().on_action(cx.listener(Self::save)).child(dialog)

@@ -3,7 +3,7 @@
 
 use crate::view::{
     detail::{adrift, agent_missing},
-    kit::dialog::{answers, dialog},
+    kit::dialog::{Dialog, answers},
     window::{root::Cydonia, section::Section},
 };
 use bezel::{
@@ -44,32 +44,32 @@ impl Focusable for NoAgent {
 impl Render for NoAgent {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(cx).clone();
-        let dialog = dialog(
-            "no-agent-dialog",
+        let dialog = Dialog {
+            id: "no-agent-dialog",
+            wide: false,
+            title: popover::dialog_title(&theme, agent_missing(None)).into_any_element(),
+            body: vec![popover::dialog_body(&theme, adrift(None, false)).into_any_element()],
+            answers: answers(
+                &theme,
+                "no-agent",
+                Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
+                "Install an agent…",
+                Box::new(cx.listener(|this, _, window, cx| {
+                    cx.emit(DismissEvent);
+                    let root = this.root.clone();
+                    window.defer(cx, move |window, cx| {
+                        root.update(cx, |root, cx| {
+                            root.open_settings(Some(Section::Agents), window, cx)
+                        })
+                        .ok();
+                    });
+                })),
+            )
+            .into_any_element(),
+        }
+        .show(
             &theme,
-            false,
             window,
-            [
-                popover::dialog_title(&theme, agent_missing(None)).into_any_element(),
-                popover::dialog_body(&theme, adrift(None, false)).into_any_element(),
-                answers(
-                    &theme,
-                    "no-agent",
-                    Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
-                    "Install an agent…",
-                    Box::new(cx.listener(|this, _, window, cx| {
-                        cx.emit(DismissEvent);
-                        let root = this.root.clone();
-                        window.defer(cx, move |window, cx| {
-                            root.update(cx, |root, cx| {
-                                root.open_settings(Some(Section::Agents), window, cx)
-                            })
-                            .ok();
-                        });
-                    })),
-                )
-                .into_any_element(),
-            ],
             cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
         );
         div().track_focus(&self.focus).child(dialog)
