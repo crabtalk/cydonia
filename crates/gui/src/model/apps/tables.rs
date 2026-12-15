@@ -89,6 +89,8 @@ impl Wire for ColType {
             ColType::Check => wire::ColType::Check,
             ColType::Url => wire::ColType::Url,
             ColType::Select => wire::ColType::Select,
+            // An app reads an article column as its text.
+            ColType::Article => wire::ColType::Text,
         }
     }
 }

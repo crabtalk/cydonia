@@ -344,7 +344,7 @@ fn paste_value(raw: &str, kind: ColType, options: &[String]) -> Option<Value> {
     }
     let trimmed = raw.trim();
     match kind {
-        ColType::Text | ColType::Url => Some(Value::String(raw.to_owned())),
+        ColType::Text | ColType::Url | ColType::Article => Some(Value::String(raw.to_owned())),
         ColType::Select => options
             .iter()
             .any(|option| option == raw)

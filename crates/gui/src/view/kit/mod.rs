@@ -5,6 +5,7 @@ pub mod bubble;
 pub(crate) mod canvas;
 pub mod dialog;
 pub mod document;
+pub mod entry_picker;
 pub mod entry_search;
 pub mod form;
 pub mod icon;

@@ -1,10 +1,9 @@
+//! A popover that finds an entry by its title, its reference or what it
+//! holds, and answers its link: `cydonia://project#12`.
+
 use crate::{
-    model::{
-        project::ProjectId,
-        workspace::{Workspace, references},
-    },
+    model::{project::ProjectId, workspace::Workspace},
     view::{
-        canvas::CanvasView,
         kit::{
             entry_search::Hit,
             link::mention::{self, Linkables},
@@ -12,11 +11,11 @@ use crate::{
         search::{self, SETTLE},
     },
 };
-use artifact::{reference, search::Query};
+use artifact::{kind::Kind, reference, search::Query};
 use bezel::{
     gpui::{
-        AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
-        ScrollHandle, Task, Window, actions, div, point, prelude::*, px,
+        App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, ScrollHandle, Task,
+        Window, actions, div, prelude::*, px,
     },
     theme::{TextStyle, Theme, Typeset as _},
     ui::{
@@ -26,10 +25,10 @@ use bezel::{
     },
 };
 
-const CONTEXT: &str = "CanvasEntryPicker";
+const CONTEXT: &str = "EntryPicker";
 const SHOWN: usize = 20;
 
-actions!(canvas_entry_picker, [Next, Previous, Choose, Dismiss]);
+actions!(entry_picker, [Next, Previous, Choose, Dismiss]);
 
 pub(crate) fn bindings() -> Vec<KeyBinding> {
     [
@@ -43,12 +42,17 @@ pub(crate) fn bindings() -> Vec<KeyBinding> {
     .into()
 }
 
-pub(super) struct ReferencePicker {
-    picker: Entity<EntryPicker>,
-    at: (i64, i64),
+/// What the picker asks of its host.
+pub(crate) enum EntryPickerEvent {
+    /// An entry was taken, by its link; or a reference typed in full.
+    Picked(String),
+    /// Escape, or a press outside the card.
+    Dismissed,
 }
 
-struct EntryPicker {
+pub(crate) struct EntryPicker {
+    /// The one kind it offers, where it offers one.
+    kind: Option<Kind>,
     field: Entity<TextField>,
     workspace: Entity<Workspace>,
     project: ProjectId,
@@ -60,81 +64,9 @@ struct EntryPicker {
     error: Option<String>,
 }
 
-enum Event {
-    Pick(String),
-    Dismiss,
-}
-
-impl CanvasView {
-    pub(crate) fn pick_reference(
-        &mut self,
-        replace: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.surface.read(cx).editor().options().read_only {
-            return;
-        }
-        let Some(workspace) = references::current(cx) else {
-            return;
-        };
-        let node = replace
-            .as_ref()
-            .and_then(|id| self.surface.read(cx).editor().canvas().node(id));
-        let initial = node
-            .and_then(|node| node.url.as_ref().or(node.file.as_ref()))
-            .cloned()
-            .unwrap_or_default();
-        let at = node.map_or(self.at, |node| (node.x + node.width + 8, node.y));
-        let project = self.canvas.project;
-        let insertion = self.at;
-        let picker = cx.new(|cx| EntryPicker::new(workspace, project, initial, cx));
-        cx.subscribe_in(
-            &picker,
-            window,
-            move |this, picker, event: &Event, window, cx| {
-                this.at = insertion;
-                if let Event::Pick(url) = event
-                    && let Err(error) = this.reference(url, replace.clone(), cx)
-                {
-                    picker.update(cx, |picker, cx| {
-                        picker.error = Some(error);
-                        cx.notify();
-                    });
-                    return;
-                }
-                popover::close_popup(this, cx, |this| &mut this.reference_picker);
-                window.focus(&this.focus_handle(cx), cx);
-            },
-        )
-        .detach();
-        window.focus(&picker.focus_handle(cx), cx);
-        self.reference_picker.open(ReferencePicker { picker, at });
-        cx.notify();
-    }
-
-    pub(super) fn reference_picker(&self, cx: &App) -> Option<AnyElement> {
-        let opened = self.reference_picker.get()?;
-        let surface = self.surface.read(cx);
-        let origin = surface.bounds()?.origin;
-        let editor = surface.editor();
-        let pan = editor.pan();
-        let zoom = editor.zoom();
-        let position = point(
-            origin.x + px(pan.x + opened.at.0 as f32 * zoom),
-            origin.y + px(pan.y + opened.at.1 as f32 * zoom),
-        );
-        Some(popover::menu_at(
-            "canvas-entry-picker",
-            position,
-            opened.picker.clone().into_any_element(),
-            self.reference_picker.closing_since(),
-        ))
-    }
-}
-
 impl EntryPicker {
-    fn new(
+    /// The picker in `project`, its field holding `initial`.
+    pub(crate) fn new(
         workspace: Entity<Workspace>,
         project: ProjectId,
         initial: String,
@@ -155,6 +87,7 @@ impl EntryPicker {
         })
         .detach();
         let mut this = Self {
+            kind: None,
             field,
             workspace,
             project,
@@ -169,6 +102,27 @@ impl EntryPicker {
         this
     }
 
+    /// Offer entries of `kind` alone, the field asking for them as
+    /// `placeholder` does.
+    pub(crate) fn only(
+        mut self,
+        kind: Kind,
+        placeholder: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        self.kind = Some(kind);
+        self.field
+            .update(cx, |field, cx| field.set_placeholder(placeholder, cx));
+        self.refresh(cx);
+        self
+    }
+
+    /// Show why what was picked was refused, and stay open.
+    pub(crate) fn refuse(&mut self, error: String, cx: &mut Context<Self>) {
+        self.error = Some(error);
+        cx.notify();
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.task = None;
         self.error = None;
@@ -181,6 +135,7 @@ impl EntryPicker {
             let mut entries = cx
                 .try_global::<Linkables>()
                 .map_or(Vec::new(), |held| held.0.iter().collect::<Vec<_>>());
+            entries.retain(|entry| self.kind.is_none_or(|kind| entry.kind == kind));
             entries.sort_by_key(|entry| {
                 (
                     entry.row.project() != Some(self.project),
@@ -238,7 +193,9 @@ impl EntryPicker {
 
     fn retain_linkable(&mut self, cx: &App) {
         let workspace = self.workspace.read(cx);
-        let kind = mention::Query::parse(self.field.read(cx).content()).kind;
+        let kind = self
+            .kind
+            .or(mention::Query::parse(self.field.read(cx).content()).kind);
         self.hits.retain(|hit| {
             kind.is_none_or(|kind| hit.row.kind() == Some(kind))
                 && hit.link(workspace, cx).is_some()
@@ -261,14 +218,16 @@ impl EntryPicker {
             .get(ix)
             .and_then(|hit| hit.link(self.workspace.read(cx), cx));
         if let Some(url) = url {
-            cx.emit(Event::Pick(url));
+            cx.emit(EntryPickerEvent::Picked(url));
         } else if reference::parse(self.field.read(cx).content().trim()).is_some() {
-            cx.emit(Event::Pick(self.field.read(cx).content().trim().to_owned()));
+            cx.emit(EntryPickerEvent::Picked(
+                self.field.read(cx).content().trim().to_owned(),
+            ));
         }
     }
 }
 
-impl EventEmitter<Event> for EntryPicker {}
+impl EventEmitter<EntryPickerEvent> for EntryPicker {}
 impl Focusable for EntryPicker {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         self.field.focus_handle(cx)
@@ -297,13 +256,13 @@ impl Render for EntryPicker {
             .flex_col()
             .overflow_hidden()
             .on_mouse_down_out(cx.listener(|_, _, _, cx| {
-                cx.emit(Event::Dismiss);
+                cx.emit(EntryPickerEvent::Dismissed);
                 cx.stop_propagation();
             }))
             .on_action(cx.listener(|this, _: &Next, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &Previous, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &Choose, _, cx| this.choose(this.selected, cx)))
-            .on_action(cx.listener(|_, _: &Dismiss, _, cx| cx.emit(Event::Dismiss)))
+            .on_action(cx.listener(|_, _: &Dismiss, _, cx| cx.emit(EntryPickerEvent::Dismissed)))
             .child(
                 div()
                     .flex_none()

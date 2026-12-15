@@ -22,8 +22,8 @@ use crate::{
         article::{self, ToggleOutline, TogglePlainText},
         board,
         board::info,
-        canvas::entry_picker,
         component::{composer, ribbon},
+        kit::entry_picker,
         pane::find::{FindCard, FindNext, FindPrev},
         table,
         window::{

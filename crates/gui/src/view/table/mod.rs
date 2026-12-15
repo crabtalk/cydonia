@@ -10,7 +10,10 @@ use crate::{
             add, link,
             menu::{self, MenuHost},
         },
-        window::root::{Cydonia, NewTable},
+        window::{
+            reach::InWindow,
+            root::{Cydonia, NewTable},
+        },
     },
 };
 use artifact::table::{
@@ -30,6 +33,7 @@ use bezel::{
         drag, focus, icons,
         input::{Shape, TextField},
         menu::Item,
+        popover::Popup,
         scroll as scrollbars, table,
         tooltip::{Tooltip, TooltipExt as _},
         widgets::{Buttons, Layout as _, SplitStyle},
@@ -45,6 +49,7 @@ use std::{
     rc::Rc,
 };
 
+mod article;
 mod clipboard;
 mod grid;
 
@@ -553,6 +558,14 @@ pub(crate) struct TableView {
     original: Option<String>,
     pub(crate) cell_field: Entity<TextField>,
     menu: ContextMenu<Self, TableMenu>,
+    /// The article picker, open under an article column's cell.
+    picking: Popup<article::Picking>,
+}
+
+impl InWindow for TableView {
+    fn root(&self) -> &WeakEntity<Cydonia> {
+        &self.root
+    }
 }
 
 impl MenuHost for TableView {
@@ -626,6 +639,7 @@ impl TableView {
             original: None,
             cell_field: field(cx),
             menu: ContextMenu::default(),
+            picking: Popup::default(),
         }
     }
 
@@ -688,6 +702,7 @@ impl TableView {
             self.open_select(*rowid, column, window, cx);
             return;
         }
+        let article = self.is_article(&at, cx);
         let text = match &at {
             Cell::Value { rowid, column } => self
                 .page(cx)
@@ -704,6 +719,10 @@ impl TableView {
             Cell::Head(name) => name.clone(),
             Cell::Option { previous, .. } => previous.clone().unwrap_or_default(),
         };
+        if article && let Cell::Value { rowid, column } = &at {
+            self.pick_article(*rowid, column, text, window, cx);
+            return;
+        }
         self.original = Some(text.clone());
         self.cell_field
             .update(cx, |field, cx| field.set_content(text, cx));
@@ -1368,6 +1387,7 @@ impl TableView {
             })
             .clone();
         let select = column.kind == ColType::Select;
+        let article = column.kind == ColType::Article;
         let column = column.name.clone();
         let id = SharedString::from(format!("cell-{rowid}-{column}"));
         let key = TableMenu::Select {
@@ -1403,12 +1423,20 @@ impl TableView {
             )
             .flex()
             .items_center()
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .when(!wrap, |value| value.truncate())
-                    .child(contents),
+            .map(|cell| match article && !contents.is_empty() {
+                true => cell.child(self.article_chip(rowid, &column, contents.clone(), cx)),
+                false => cell.child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .when(!wrap, |value| value.truncate())
+                        .child(contents),
+                ),
+            })
+            .children(
+                article
+                    .then(|| self.article_picker(rowid, &column))
+                    .flatten(),
             )
             .when(select, |cell| {
                 cell.child(
@@ -1436,7 +1464,7 @@ impl TableView {
                 this.commit_cell(cx);
                 let extend = event.modifiers().shift;
                 this.select_cell(address.clone(), extend, window, cx);
-                if !extend && (event.click_count() > 1 || select) {
+                if !extend && (event.click_count() > 1 || select || article) {
                     this.edit_cell(
                         Cell::Value {
                             rowid,
@@ -1948,6 +1976,7 @@ fn glyph(kind: ColType) -> &'static [u8] {
         ColType::Check => icons::text::ListChecks,
         ColType::Url => icons::arrows::ExternalLink,
         ColType::Select => icons::text::ListFilter,
+        ColType::Article => icons::files::FileText,
     }
 }
 

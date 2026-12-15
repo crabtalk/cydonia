@@ -524,3 +524,35 @@ fn table_reference_survives_key_changes_and_is_retired_on_delete() {
     assert!(data.read(&reference, None, false, 200, 0).is_err());
     drop(data);
 }
+
+#[test]
+fn an_article_column_keeps_its_type_and_holds_the_reference_as_text() {
+    let scratch = Scratch::new("article");
+    let path = scratch.path().to_path_buf();
+    let mut data = Data::open(&Home::App(path.clone())).unwrap();
+    let key = data
+        .create(
+            "Roadmap",
+            None,
+            &[Column {
+                name: "Spec".into(),
+                kind: ColType::Article,
+            }],
+            None,
+        )
+        .unwrap()
+        .key;
+    let row = serde_json::json!({ "Spec": "#426" })
+        .as_object()
+        .unwrap()
+        .clone();
+    data.insert(&key, &[row]).unwrap();
+
+    let reopened = Data::open(&Home::App(path)).unwrap();
+    assert_eq!(
+        reopened.table(&key).unwrap().columns[0].kind,
+        ColType::Article
+    );
+    let page = reopened.read(&key, None, false, 10, 0).unwrap();
+    assert_eq!(page.rows[0].cells[0], "#426");
+}

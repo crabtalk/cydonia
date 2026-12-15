@@ -30,16 +30,19 @@ pub enum ColType {
     Check,
     Url,
     Select,
+    /// One article of the table's project, held as its reference: `#12`.
+    Article,
 }
 
 impl ColType {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Text,
         Self::Number,
         Self::Date,
         Self::Check,
         Self::Url,
         Self::Select,
+        Self::Article,
     ];
 
     /// The wire name — what the tools take and hand back.
@@ -51,6 +54,7 @@ impl ColType {
             Self::Check => "check",
             Self::Url => "url",
             Self::Select => "select",
+            Self::Article => "article",
         }
     }
 
@@ -65,6 +69,7 @@ impl ColType {
             Self::Check => "BOOLEAN",
             Self::Url => "URL TEXT",
             Self::Select => "CHOICE TEXT",
+            Self::Article => "ARTICLE TEXT",
         }
     }
 }

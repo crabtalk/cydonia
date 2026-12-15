@@ -42,7 +42,7 @@ const COLUMN: Arg = Arg {
 };
 const TYPE: Arg = Arg {
     name: "type",
-    about: "The column type.",
+    about: "The column type. An article column's cells each hold one article's reference, such as #12.",
 };
 const RENAME: Arg = Arg {
     name: "rename",
