@@ -2806,6 +2806,7 @@ impl BoardView {
                 SharedString::from(format!("list-add-card-{id}")),
                 "Add a card",
                 theme.text_faint,
+                TextStyle::Callout,
                 &theme,
             )
             .flex_none()
@@ -3089,14 +3090,20 @@ impl BoardView {
     fn new_column_row(&self, on: &str, cx: &mut Context<Self>) -> AnyElement {
         let on = on.to_owned();
         let theme = Theme::of(cx).clone();
-        add::row("list-add-column", "Add a column", theme.text_faint, &theme)
-            .flex_none()
-            .px(px(BOARD_INSET))
-            .py(px(8.))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.new_column(&on, window, cx);
-            }))
-            .into_any_element()
+        add::row(
+            "list-add-column",
+            "Add a column",
+            theme.text_faint,
+            TextStyle::Callout,
+            &theme,
+        )
+        .flex_none()
+        .px(px(BOARD_INSET))
+        .py(px(8.))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.new_column(&on, window, cx);
+        }))
+        .into_any_element()
     }
 
     fn column(&self, lane: Lane<'_>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -3347,6 +3354,7 @@ impl BoardView {
                     SharedString::from(format!("add-card-{}", at.column)),
                     "Add a card",
                     theme.text_faint,
+                    TextStyle::Callout,
                     &theme,
                 )
                 .flex_none()
@@ -3464,13 +3472,19 @@ impl BoardView {
             .w(px(COLUMN_WIDTH))
             .h_full()
             .child(
-                add::row("add-column", "Add a column", theme.text_faint, &theme)
-                    .flex_none()
-                    .px(px(8.))
-                    .py(px(6.))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.new_column(&on, window, cx);
-                    })),
+                add::row(
+                    "add-column",
+                    "Add a column",
+                    theme.text_faint,
+                    TextStyle::Callout,
+                    &theme,
+                )
+                .flex_none()
+                .px(px(8.))
+                .py(px(6.))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.new_column(&on, window, cx);
+                })),
             )
             .into_any_element()
     }

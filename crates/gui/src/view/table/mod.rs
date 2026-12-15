@@ -1525,12 +1525,22 @@ impl TableView {
             .and_then(|page| page.rows.get(ix))
             .map(|row| (row.rowid, row.cells.clone()));
         let Some((rowid, held)) = held.as_ref() else {
-            return add::row("add-row", "New row", theme.text_muted, &theme)
-                .mt(px(6.))
-                .px(px(10.))
-                .py(px(7.))
-                .on_click(cx.listener(|this, _, window, cx| this.add_row(window, cx)))
-                .into_any_element();
+            return add::row(
+                "add-row",
+                "New row",
+                theme.text_muted,
+                TextStyle::Body,
+                &theme,
+            )
+            .w_full()
+            .rounded(px(0.))
+            .px(px(table::CELL_X))
+            .h(px(LINE + 2. * table::CELL_Y))
+            .when(ix > 0, |row| {
+                row.border_t_1().border_color(theme.border.opacity(0.6))
+            })
+            .on_click(cx.listener(|this, _, window, cx| this.add_row(window, cx)))
+            .into_any_element();
         };
         let row = self.offset + ix as i64;
         let mut cells: Vec<AnyElement> = Vec::with_capacity(frame.order.len() + 1);
@@ -1569,7 +1579,41 @@ impl TableView {
             &wraps,
         )
         .group("grid-row")
+        .relative()
+        .children(self.column_lines(&frame.declared, &theme))
         .into_any_element()
+    }
+
+    /// The line at the right edge of each column but the row actions', drawn
+    /// in a row so it ends with the rows. The column being resized shows its
+    /// line in the caret's colour.
+    fn column_lines(&self, declared: &[table::Column], theme: &Theme) -> Vec<AnyElement> {
+        let mut edge = px(0.);
+        declared[..declared.len().saturating_sub(1)]
+            .iter()
+            .map(|column| {
+                let table::Width::Fixed(width) = column.width else {
+                    unreachable!("table columns have measured widths");
+                };
+                edge += width;
+                let dragging = self
+                    .resizing
+                    .as_ref()
+                    .is_some_and(|resize| resize.column == column.label.as_ref());
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(edge - px(1.))
+                    .w(px(1.))
+                    .bg(if dragging {
+                        theme.caret
+                    } else {
+                        theme.border.opacity(0.6)
+                    })
+                    .into_any_element()
+            })
+            .collect()
     }
 
     fn row_actions(
@@ -1828,37 +1872,13 @@ impl Render for TableView {
             reveal,
             manual,
         }));
-        let mut body = div()
+        let body = div()
             .relative()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
             .child(self.rows.clone());
-        let mut edge = px(0.);
-        for column in &declared[..count] {
-            let table::Width::Fixed(width) = column.width else {
-                unreachable!("table columns have measured widths");
-            };
-            edge += width;
-            let dragging = self
-                .resizing
-                .as_ref()
-                .is_some_and(|resize| resize.column == column.label.as_ref());
-            body = body.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(edge - px(1.))
-                    .w(px(1.))
-                    .bg(if dragging {
-                        theme.caret
-                    } else {
-                        theme.border.opacity(0.6)
-                    }),
-            );
-        }
         let grid = table::table(&theme)
             .debug_selector(|| "table-grid".into())
             .w(width)
