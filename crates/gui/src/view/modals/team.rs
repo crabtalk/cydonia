@@ -7,7 +7,7 @@ use crate::{
         kit::{
             dialog::{answers, dialog},
             form,
-            icon::TeamMark as _,
+            icon::{self, TeamMark as _},
         },
         sidebar::{Group, Row},
         window::root::Cydonia,
@@ -118,7 +118,7 @@ impl TeamModal {
     /// Open the icon picker under the team's icon, on the glyph it has.
     fn pick_icon(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = self.draft.icon.clone().map(Into::into);
-        let picker = cx.new(|cx| IconPicker::new(chosen.clone(), cx));
+        let picker = cx.new(|cx| IconPicker::new(icon::TEAM_ICONS, chosen.clone(), cx));
         picker.update(cx, |picker, cx| picker.reset(chosen, window, cx));
         let events = cx.subscribe_in(
             &picker,

@@ -1,12 +1,171 @@
-//! The marks entries wear.
+//! The marks entries and teams wear.
 
 use crate::model::workspace::{Member, Showing, Workspace};
 use artifact::kind::Kind;
 use bezel::{
     gpui::App,
-    ui::icons::{self, Icon},
+    ui::icons::{self, Icon, Icons, glyph},
 };
 use runtime::team::Team;
+
+/// What a team's icon is picked from, in sections: the glyphs a team is likely
+/// to be named after. Only these are linked into the binary.
+pub(crate) const TEAM_ICONS: &[(&str, Icons)] = &[
+    (
+        "People & roles",
+        &[
+            ("users", glyph::Users),
+            ("user", glyph::User),
+            ("contact", glyph::Contact),
+            ("briefcase", glyph::Briefcase),
+            ("graduation-cap", glyph::GraduationCap),
+            ("crown", glyph::Crown),
+            ("handshake", glyph::Handshake),
+            ("heart-handshake", glyph::HeartHandshake),
+            ("hand-helping", glyph::HandHelping),
+        ],
+    ),
+    (
+        "Build & code",
+        &[
+            ("code", glyph::Code),
+            ("terminal", glyph::Terminal),
+            ("git-branch", glyph::GitBranch),
+            ("git-pull-request", glyph::GitPullRequest),
+            ("bug", glyph::Bug),
+            ("wrench", glyph::Wrench),
+            ("hammer", glyph::Hammer),
+            ("settings", glyph::Settings),
+            ("cpu", glyph::Cpu),
+            ("database", glyph::Database),
+            ("server", glyph::Server),
+            ("cloud", glyph::Cloud),
+            ("package", glyph::Package),
+            ("blocks", glyph::Blocks),
+            ("puzzle", glyph::Puzzle),
+            ("layers", glyph::Layers),
+            ("workflow", glyph::Workflow),
+        ],
+    ),
+    (
+        "Ship & run",
+        &[
+            ("rocket", glyph::Rocket),
+            ("zap", glyph::Zap),
+            ("gauge", glyph::Gauge),
+            ("activity", glyph::Activity),
+            ("shield", glyph::Shield),
+            ("shield-check", glyph::ShieldCheck),
+            ("lock", glyph::Lock),
+            ("key", glyph::Key),
+            ("bell", glyph::Bell),
+            ("flag", glyph::Flag),
+            ("target", glyph::Target),
+            ("radar", glyph::Radar),
+        ],
+    ),
+    (
+        "Think & research",
+        &[
+            ("lightbulb", glyph::Lightbulb),
+            ("brain", glyph::Brain),
+            ("flask-conical", glyph::FlaskConical),
+            ("microscope", glyph::Microscope),
+            ("telescope", glyph::Telescope),
+            ("atom", glyph::Atom),
+            ("calculator", glyph::Calculator),
+            ("chart-line", glyph::ChartLine),
+            ("chart-pie", glyph::ChartPie),
+            ("search", glyph::Search),
+            ("scan-eye", glyph::ScanEye),
+            ("eye", glyph::Eye),
+            ("compass", glyph::Compass),
+            ("map", glyph::Map),
+        ],
+    ),
+    (
+        "Write & design",
+        &[
+            ("pen-tool", glyph::PenTool),
+            ("feather", glyph::Feather),
+            ("palette", glyph::Palette),
+            ("brush", glyph::Brush),
+            ("book-open", glyph::BookOpen),
+            ("notebook-pen", glyph::NotebookPen),
+            ("file-text", glyph::FileText),
+            ("newspaper", glyph::Newspaper),
+            ("message-square", glyph::MessageSquare),
+            ("megaphone", glyph::Megaphone),
+            ("mic", glyph::Mic),
+            ("camera", glyph::Camera),
+        ],
+    ),
+    (
+        "Plan & organise",
+        &[
+            ("calendar", glyph::Calendar),
+            ("clock", glyph::Clock),
+            ("list-checks", glyph::ListChecks),
+            ("clipboard-list", glyph::ClipboardList),
+            ("kanban", glyph::Kanban),
+            ("inbox", glyph::Inbox),
+            ("archive", glyph::Archive),
+            ("folder", glyph::Folder),
+            ("tag", glyph::Tag),
+            ("bookmark", glyph::Bookmark),
+            ("route", glyph::Route),
+        ],
+    ),
+    (
+        "Nature & places",
+        &[
+            ("sun", glyph::Sun),
+            ("moon", glyph::Moon),
+            ("star", glyph::Star),
+            ("sparkles", glyph::Sparkles),
+            ("flame", glyph::Flame),
+            ("leaf", glyph::Leaf),
+            ("sprout", glyph::Sprout),
+            ("tree-pine", glyph::TreePine),
+            ("flower", glyph::Flower),
+            ("mountain", glyph::Mountain),
+            ("droplet", glyph::Droplet),
+            ("globe", glyph::Globe),
+            ("building", glyph::Building),
+            ("house", glyph::House),
+            ("anchor", glyph::Anchor),
+        ],
+    ),
+    (
+        "Animals",
+        &[
+            ("bird", glyph::Bird),
+            ("cat", glyph::Cat),
+            ("dog", glyph::Dog),
+            ("fish", glyph::Fish),
+            ("rabbit", glyph::Rabbit),
+            ("squirrel", glyph::Squirrel),
+            ("turtle", glyph::Turtle),
+            ("panda", glyph::Panda),
+        ],
+    ),
+    (
+        "Things",
+        &[
+            ("coffee", glyph::Coffee),
+            ("gem", glyph::Gem),
+            ("trophy", glyph::Trophy),
+            ("medal", glyph::Medal),
+            ("gift", glyph::Gift),
+            ("gamepad-2", glyph::Gamepad2),
+            ("ghost", glyph::Ghost),
+            ("bot", glyph::Bot),
+            ("heart", glyph::Heart),
+            ("hexagon", glyph::Hexagon),
+            ("shapes", glyph::Shapes),
+        ],
+    ),
+];
 
 /// The mark an entry of `kind` wears wherever it is listed or linked.
 pub(crate) fn kind_icon(kind: Kind) -> Icon {
@@ -32,7 +191,7 @@ impl TeamMark for Team {
     fn mark(&self) -> Icon {
         self.icon
             .as_deref()
-            .and_then(Icon::named)
+            .and_then(|name| Icon::named_in(TEAM_ICONS, name))
             .unwrap_or(icons::account::Users.into())
     }
 }
