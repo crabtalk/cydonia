@@ -63,10 +63,10 @@ const KEY_CONTEXT: &str = "CydoniaCell";
 /// The line box every cell keeps, focused or not. It is what `TextField`
 /// renders at and cannot be told otherwise, so a cell that sized itself to its
 /// own text would grow the row the moment you clicked into it.
-const LINE: f32 = 18.;
+pub(super) const LINE: f32 = 18.;
 
 /// The column after the data columns, which the header's `+` stands in.
-const TAIL: f32 = 44.;
+const TAIL: f32 = 48.;
 
 /// A column's width before it is fitted: one whose rows are still being read.
 const COLUMN_WIDTH: f32 = 180.;
@@ -1553,14 +1553,14 @@ impl TableView {
                 };
             cells.push(self.value(address, column, held.get(column_ix), paint, cx));
         }
-        // The tail column the header's `+` stands in.
-        cells.push(Empty.into_any_element());
-        let wraps = wrapping(&self.source.read(cx).record.column_layout, &frame.columns);
         let (rowid, manual) = (*rowid, frame.manual);
-        // Rows come with a page, and a page with its revision.
-        let handle = frame
-            .revision
-            .map(|revision| self.row_handle(rowid, revision, manual, window, cx));
+        // In the tail column, under the header's `+`. Rows come with a page,
+        // and a page with its revision.
+        cells.push(match frame.revision {
+            Some(revision) => self.row_handle(rowid, revision, manual, window, cx),
+            None => Empty.into_any_element(),
+        });
+        let wraps = wrapping(&self.source.read(cx).record.column_layout, &frame.columns);
         table::row_with_wrapping(
             &theme,
             &frame.declared,
@@ -1572,7 +1572,6 @@ impl TableView {
         .group("grid-row")
         .relative()
         .children(self.column_lines(&frame.declared, &theme))
-        .children(handle)
         .when(frame.revision.is_some(), |row| {
             row.on_mouse_down(
                 MouseButton::Right,

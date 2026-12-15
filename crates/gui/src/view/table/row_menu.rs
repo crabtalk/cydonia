@@ -1,21 +1,17 @@
-//! A row's handle at its leading edge, which moves the row and opens its
+//! A row's `···` at its trailing edge, which moves the row and opens its
 //! menu, and what the menu does.
 
 use crate::view::{
     kit::menu::{self, MenuHost as _},
-    table::{RowDrag, TableMenu, TableView},
+    table::{LINE, RowDrag, TableMenu, TableView},
 };
 use artifact::table::rows::{Edit, Revision};
 use bezel::{
-    gpui::{AnyElement, Context, MouseButton, SharedString, Window, div, prelude::*, px},
+    gpui::{AnyElement, Context, MouseButton, Window, prelude::*, px},
     theme::Theme,
-    ui::{context_menu::Place, icons, menu::Item, table, widgets::Buttons as _},
+    ui::{context_menu::Place, icons, menu::Item},
 };
 use protocol::table::Write;
-
-/// The handle's height; its width is the first cell's leading padding, so it
-/// covers none of the cell's text.
-const HANDLE: f32 = 18.;
 
 /// Where a new row goes beside the row it was asked from.
 #[derive(Clone, Copy)]
@@ -25,9 +21,9 @@ enum Side {
 }
 
 impl TableView {
-    /// The handle of the row `rowid`, read at `revision`, shown while the row
-    /// is hovered or its menu is open. Dragging it moves the row where the
-    /// order is the table's own (`manual`); a press opens the row's menu.
+    /// The `···` of the row `rowid`, read at `revision`, shown while the row is
+    /// hovered or its menu is open. Dragging it moves the row where the order
+    /// is the table's own (`manual`); a press opens the row's menu.
     pub(super) fn row_handle(
         &self,
         rowid: i64,
@@ -36,28 +32,26 @@ impl TableView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = Theme::of(cx).clone();
         let key = TableMenu::Row(rowid);
         let open = self.menu.key() == Some(&key);
-        let handle = theme
-            .ghost(SharedString::from(format!("row-handle-{rowid}")))
-            .debug_selector(move || format!("table-row-handle-{rowid}"))
-            .w(px(table::CELL_X))
-            .h(px(HANDLE))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                icons::icon(icons::layout::GripVertical)
-                    .size(px(12.))
-                    .text_color(theme.text_faint),
-            )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                this.open_row_menu(rowid, manual, Place::Below, window, cx);
-            }));
-        let handle = self.menu_trigger(handle, key.clone(), cx);
-        let handle = match manual {
+        let handle = menu::button(
+            format!("row-handle-{rowid}"),
+            icons::layout::Ellipsis,
+            menu::Reveal::Group("grid-row"),
+            open,
+            cx,
+        )
+        .debug_selector(move || format!("table-row-handle-{rowid}"))
+        // Square at a button's height, taller than the line a row keeps: it
+        // stands over the cell's padding rather than growing the row.
+        .my(px((LINE - Theme::BUTTON_HEIGHT) / 2.))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            this.open_row_menu(rowid, manual, Place::Below, window, cx);
+        }))
+        .children(self.menu_here(&key, format!("row-menu-{rowid}"), window, cx));
+        let handle = self.menu_trigger(handle, key, cx);
+        match manual {
             true => self
                 .row_drag
                 .handle(
@@ -69,20 +63,7 @@ impl TableView {
                 )
                 .into_any_element(),
             false => handle.into_any_element(),
-        };
-        div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left_0()
-            .flex()
-            .items_center()
-            .when(!open, |el| {
-                el.invisible().group_hover("grid-row", |el| el.visible())
-            })
-            .child(handle)
-            .children(self.menu_here(&key, format!("row-menu-{rowid}"), window, cx))
-            .into_any_element()
+        }
     }
 
     /// Open the menu of the row `rowid` at `place`, or shut it where it is the
