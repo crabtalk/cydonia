@@ -155,7 +155,8 @@ Three layers, from general to specific:
   `ModalLayer`, raised from more than one screen: `agent` (an agent identity,
   new or kept), `confirm` (the delete question), `new_board`, `install_app`
   (the reference an app is installed from), `palette` (search and commands),
-  `no_agent` (a session asked for with no agent installed), `whats_new` (the
+  `no_agent` (a session asked for with no agent installed), `team` (a
+  team's icon, name and description, new or kept), `whats_new` (the
   latest release's notes, raised once per notes version; `release.rs` holds
   them and the version they are for).
 - **`crates/gui/src/view/component/`**: feature pieces a screen hangs in itself

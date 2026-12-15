@@ -17,6 +17,7 @@ use crate::{
     view::{
         keymap::{self, Command},
         kit::{
+            icon::TeamMark as _,
             menu::{self, Act, MenuHost},
             new::{self, New},
             rename::Renaming,
@@ -204,7 +205,7 @@ impl Sidebar {
                 Some(team) => (
                     team.name.clone(),
                     workspace.team_folded(id),
-                    (icons::account::Users.into(), icons::account::Contact.into()),
+                    (team.mark(), team.mark()),
                 ),
                 None => return Empty.into_any_element(),
             },
@@ -236,10 +237,11 @@ impl Sidebar {
         let reveal = (!held).then_some("group-head");
         let renaming = self.rename.what.is_some()
             && self.rename.what == Renaming::of(&Row::Group(group.clone()));
+        let team = matches!(group, Group::Team(_));
         let label = match renaming {
             true => self.rename.field.clone().into_any_element(),
             false => div()
-                .flex_1()
+                .when(!team, |el| el.flex_1())
                 .min_w_0()
                 .truncate()
                 .text_style(TextStyle::Callout)
@@ -334,6 +336,16 @@ impl Sidebar {
                     })),
             )
             .child(label)
+            .when(team && !renaming, |el| {
+                el.child(
+                    div()
+                        .flex_none()
+                        .invisible()
+                        .group_hover("group-head", |el| el.visible())
+                        .child(theme.disclosure(!folded).text_color(theme.text_muted)),
+                )
+                .child(div().flex_1())
+            })
             .children(match &group {
                 Group::Project(project) => self.label_filter_chip(*project, cx),
                 Group::Space(_) | Group::Team(_) => None,
@@ -1308,22 +1320,14 @@ impl Sidebar {
             ),
             menu::row::<Cydonia>(
                 Item::action("New team").with_icon(icons::account::Users),
-                |root, window, cx| {
-                    let id = root
-                        .workspace
-                        .update(cx, |workspace, cx| workspace.new_team(cx));
-                    root.sidebar.update(cx, |sidebar, cx| {
-                        sidebar.reveal(&Row::Group(Group::Team(id.clone())), cx);
-                        sidebar.start_rename(Renaming::Team(id), window, cx);
-                    });
-                },
+                |root, window, cx| root.edit_team(None, window, cx),
             ),
         ]
     }
 
     /// What a team's `···` holds.
     pub(super) fn team_rows(&self, id: &str) -> Vec<(Item, Act<Cydonia>)> {
-        let (new, rename, delete) = (id.to_owned(), id.to_owned(), id.to_owned());
+        let (new, edit, delete) = (id.to_owned(), id.to_owned(), id.to_owned());
         vec![
             menu::row::<Cydonia>(
                 Item::action("New agent…").with_icon(icons::development::Bot),
@@ -1338,12 +1342,8 @@ impl Sidebar {
                 },
             ),
             menu::row::<Cydonia>(
-                Item::action("Rename").with_icon(icons::text::SquarePen),
-                move |root, window, cx| {
-                    let what = Renaming::Team(rename.clone());
-                    root.sidebar
-                        .update(cx, |sidebar, cx| sidebar.start_rename(what, window, cx));
-                },
+                Item::action("Edit team…").with_icon(icons::text::SquarePen),
+                move |root, window, cx| root.edit_team(Some(edit.clone()), window, cx),
             ),
             menu::row::<Cydonia>(
                 Item::action("Delete team").with_icon(icons::files::Trash),

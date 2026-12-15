@@ -56,18 +56,6 @@ impl From<Written> for Entry {
     }
 }
 
-/// A team of agent identities in the sidebar. An identity is in one team at
-/// a time; one in none is listed ahead of the teams.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Team {
-    /// A UUIDv7, minted when the team is made.
-    pub id: String,
-    pub name: String,
-    /// Its identities by id, in the order the sidebar lists them.
-    #[serde(default)]
-    pub agents: Vec<String>,
-}
-
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
@@ -124,9 +112,6 @@ pub struct State {
     /// The sidebar's manual order of agent identities, by id.
     #[serde(default)]
     pub agent_order: Vec<String>,
-    /// The sidebar's teams of agent identities, in the order it lists them.
-    #[serde(default)]
-    pub teams: Vec<Team>,
     /// Teams whose agents the sidebar hides, by id.
     #[serde(default)]
     pub folded_teams: Vec<String>,

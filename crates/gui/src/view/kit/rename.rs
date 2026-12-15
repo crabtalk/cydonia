@@ -62,8 +62,6 @@ pub(crate) enum Renaming {
     Space(String),
     /// An agent identity's display name, by its id. Its handle stays.
     Agent(String),
-    /// A team of agent identities, by its id.
-    Team(String),
 }
 
 impl Renaming {
@@ -99,14 +97,13 @@ impl Renaming {
                 id: id.clone(),
             })),
             Row::Group(Group::Space(id)) => Some(Self::Space(id.clone())),
-            Row::Group(Group::Team(id)) => Some(Self::Team(id.clone())),
             Row::Agent(id) => Some(Self::Agent(id.clone())),
             Row::Entry {
                 showing: Showing::Article(_) | Showing::Board(_),
                 ..
             }
             | Row::App(_)
-            | Row::Group(Group::Project(_))
+            | Row::Group(Group::Project(_) | Group::Team(_))
             | Row::Heading(_) => None,
         }
     }
@@ -138,10 +135,6 @@ impl Renaming {
                 .identity(id)
                 .map(|identity| identity.name.clone())
                 .unwrap_or_default(),
-            Self::Team(id) => workspace
-                .team(id)
-                .map(|team| team.name.clone())
-                .unwrap_or_default(),
         }
     }
 
@@ -164,7 +157,6 @@ impl Renaming {
             }
             Self::Space(id) => workspace.rename_space(&id, name, cx),
             Self::Agent(id) => workspace.rename_identity(&id, name, cx),
-            Self::Team(id) => workspace.rename_team(&id, name, cx),
         }
         Named::Now(Ok(()))
     }

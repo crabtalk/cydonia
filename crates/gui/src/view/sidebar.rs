@@ -680,6 +680,7 @@ pub(crate) struct Sidebar {
     /// The row or heading under the pointer, as the menu it would open.
     hovered: Option<SidebarMenu>,
     rename: Rename,
+    /// The icon picker, while it is open on a team.
     /// The drag domain of the list: a row moves within it, or out onto a pane.
     pub(crate) sort: drag::Domain<(), Row>,
     rail: ListState,

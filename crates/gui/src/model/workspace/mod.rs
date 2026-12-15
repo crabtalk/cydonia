@@ -184,7 +184,7 @@ pub struct Workspace {
     folded_spaces: std::collections::HashSet<String>,
     agent_order: Vec<String>,
     /// The sidebar's teams of agent identities, in its order.
-    teams: Vec<crate::model::state::Team>,
+    teams: runtime::team::Teams,
     folded_teams: std::collections::HashSet<String>,
     /// Identities whose sessions the sidebar lists under them, by id.
     open_agents: std::collections::HashSet<String>,
@@ -290,7 +290,7 @@ impl Workspace {
             preview: None,
             folded_spaces: state.folded_spaces.iter().cloned().collect(),
             agent_order: state.agent_order,
-            teams: state.teams,
+            teams: runtime::team::Teams::load(),
             folded_teams: state.folded_teams.into_iter().collect(),
             open_agents: state.open_agents.into_iter().collect(),
             space_order,
@@ -362,8 +362,8 @@ impl Workspace {
                 .map(|space| space.id.clone())
                 .collect(),
             agent_order: self.agent_order.clone(),
-            teams: self.teams.clone(),
             folded_teams: self
+                .teams
                 .teams
                 .iter()
                 .filter(|team| self.folded_teams.contains(&team.id))

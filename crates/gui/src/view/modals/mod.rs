@@ -9,4 +9,5 @@ pub mod install_app;
 pub mod new_board;
 pub mod no_agent;
 pub mod palette;
+pub mod team;
 pub mod whats_new;

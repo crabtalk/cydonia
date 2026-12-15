@@ -601,6 +601,10 @@ impl Cydonia {
             }
             return;
         }
+        if let Row::Group(Group::Team(id)) = entry {
+            self.edit_team(Some(id.clone()), window, cx);
+            return;
+        }
         let Some(what) = Renaming::of(entry) else {
             return;
         };

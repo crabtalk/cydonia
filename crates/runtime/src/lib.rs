@@ -52,6 +52,7 @@ pub mod sessions;
 pub mod settings;
 mod shelves;
 mod tables;
+pub mod team;
 mod terminals;
 #[cfg(feature = "test-support")]
 pub mod testing;

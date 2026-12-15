@@ -6,6 +6,7 @@ use bezel::{
     gpui::App,
     ui::icons::{self, Icon},
 };
+use runtime::team::Team;
 
 /// The mark an entry of `kind` wears wherever it is listed or linked.
 pub(crate) fn kind_icon(kind: Kind) -> Icon {
@@ -17,6 +18,22 @@ pub(crate) fn kind_icon(kind: Kind) -> Icon {
         Kind::Canvas => icons::layout::PanelsTopLeft.into(),
         Kind::Table => icons::files::Table2.into(),
         Kind::App => icons::development::AppWindow.into(),
+    }
+}
+
+/// The mark a team of agents wears.
+pub(crate) trait TeamMark {
+    /// The glyph its icon names, or `users` where it names none the icon set
+    /// has.
+    fn mark(&self) -> Icon;
+}
+
+impl TeamMark for Team {
+    fn mark(&self) -> Icon {
+        self.icon
+            .as_deref()
+            .and_then(Icon::named)
+            .unwrap_or(icons::account::Users.into())
     }
 }
 

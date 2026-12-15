@@ -47,12 +47,6 @@ use std::path::PathBuf;
 
 /// Claimed on the name field, so `enter` saves.
 const AGENT_CONTEXT: &str = "CydoniaAgent";
-/// How wide the labels run.
-const LABEL_WIDTH: f32 = 72.;
-/// How wide the blob is drawn.
-const AVATAR_SIZE: f32 = 48.;
-/// The room above and below the blob.
-const AVATAR_PAD: f32 = 16.;
 
 actions!(cydonia_agent, [SaveAgent]);
 
@@ -520,29 +514,23 @@ impl Render for AgentModal {
                 .text_color(theme.text_muted)
                 .child(format!("@{}", self.draft.handle))
         });
-        let avatar = div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(4.))
-            .py(px(AVATAR_PAD))
-            .child(
-                div()
-                    .id("agent-avatar")
-                    .size(px(AVATAR_SIZE))
-                    .cursor_pointer()
-                    .with_tooltip(|window, cx| Tooltip::text("Reroll", window, cx))
-                    .on_click(cx.listener(|this, _, _, cx| this.reroll(cx)))
-                    .child(mascot(&Face::from(self.draft.avatar.0), 0.)),
-            )
-            .children(handle);
+        let avatar = form::preview(
+            div()
+                .id("agent-avatar")
+                .size(px(form::PREVIEW_SIZE))
+                .cursor_pointer()
+                .with_tooltip(|window, cx| Tooltip::text("Reroll", window, cx))
+                .on_click(cx.listener(|this, _, _, cx| this.reroll(cx)))
+                .child(mascot(&Face::from(self.draft.avatar.0), 0.)),
+            handle,
+        );
         let fields = [
-            Some(form::labelled(&theme, LABEL_WIDTH, "Name", self.name.clone())),
+            Some(form::labelled(&theme, form::WIDE_LABEL, "Name", self.name.clone())),
             (!self.kept)
-                .then(|| form::labelled(&theme, LABEL_WIDTH, "Handle", self.handle.clone())),
-            Some(form::labelled(&theme, LABEL_WIDTH, "Workspace", self.workspace.clone())),
-            Some(form::labelled(&theme, LABEL_WIDTH, "Program", self.program.clone())),
-            Some(form::labelled(&theme, LABEL_WIDTH, "Session",
+                .then(|| form::labelled(&theme, form::WIDE_LABEL, "Handle", self.handle.clone())),
+            Some(form::labelled(&theme, form::WIDE_LABEL, "Workspace", self.workspace.clone())),
+            Some(form::labelled(&theme, form::WIDE_LABEL, "Program", self.program.clone())),
+            Some(form::labelled(&theme, form::WIDE_LABEL, "Session",
                 div().id("agent-session-mode").child(self.creation.clone())
                     .with_tooltip(|window, cx| Tooltip::text("Choose on creation: the add button offers GUI or Terminal. Dragging creates a GUI session.", window, cx)))),
         ];
@@ -560,7 +548,7 @@ impl Render for AgentModal {
             .when(terminal_required, |section| {
                 section.child(form::labelled(
                     &theme,
-                    LABEL_WIDTH,
+                    form::WIDE_LABEL,
                     "Terminal",
                     self.terminal_command.clone(),
                 ))
@@ -580,26 +568,26 @@ impl Render for AgentModal {
                     .when(!terminal_required, |section| {
                         section.child(form::labelled(
                             &theme,
-                            LABEL_WIDTH,
+                            form::WIDE_LABEL,
                             "Terminal",
                             self.terminal_command.clone(),
                         ))
                     })
                     .child(form::labelled(
                         &theme,
-                        LABEL_WIDTH,
+                        form::WIDE_LABEL,
                         "Arguments",
                         self.terminal_args.clone(),
                     ))
                     .child(form::labelled(
                         &theme,
-                        LABEL_WIDTH,
+                        form::WIDE_LABEL,
                         "Environment",
                         self.terminal_env.clone(),
                     ))
             });
         let switches = self.switches.iter().map(|(switch, combobox)| {
-            form::labelled(&theme, LABEL_WIDTH, &switch.name, combobox.clone())
+            form::labelled(&theme, form::WIDE_LABEL, &switch.name, combobox.clone())
         });
         let remove = self.kept.then(|| {
             theme
