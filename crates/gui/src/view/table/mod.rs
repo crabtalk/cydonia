@@ -9,6 +9,7 @@ use crate::{
         kit::{
             add, link,
             menu::{self, MenuHost},
+            text,
         },
         window::{
             reach::InWindow,
@@ -50,6 +51,7 @@ use std::{
 };
 
 mod article;
+mod cells;
 mod clipboard;
 mod grid;
 
@@ -73,6 +75,8 @@ const MIN_COLUMN_WIDTH: f32 = 80.;
 const MAX_FIT_WIDTH: f32 = 320.;
 /// Room a heading keeps beside its label for the sort arrow.
 const SORT_MARK: f32 = 15.;
+/// The type mark before a header's name, and the gap after it.
+const TYPE_MARK: f32 = 16.;
 /// Room a value keeps beside it for a select's chevron or a link's button.
 const VALUE_MARK: f32 = 20.;
 const COLUMN_RESIZE_HIT: f32 = 12.;
@@ -117,7 +121,8 @@ impl Sizing {
                     .unwrap_or(px(COLUMN_WIDTH));
                 width += measure;
                 let declared =
-                    table::Column::new(column.name.clone(), table::Width::Fixed(measure));
+                    table::Column::new(column.name.clone(), table::Width::Fixed(measure))
+                        .with_icon(glyph(column.kind));
                 match column.kind {
                     ColType::Number => declared.align_end(),
                     _ => declared,
@@ -165,7 +170,7 @@ impl Sizing {
                 column.name.clone(),
                 TextStyle::Subheadline,
                 FontWeight::MEDIUM,
-            ) + px(SORT_MARK);
+            ) + px(SORT_MARK + TYPE_MARK);
             let content = match (column.kind, rows) {
                 (ColType::Check, _) => px(0.),
                 (_, None) => continue,
@@ -226,9 +231,9 @@ struct TableRows {
 impl Render for TableRows {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let table = self.table.clone();
-        gpui::list(self.list.clone(), move |ix, window, cx| {
+        gpui::list(self.list.clone(), move |ix, _, cx| {
             table
-                .update(cx, |table, cx| table.grid_row(ix, window, cx))
+                .update(cx, |table, cx| table.grid_row(ix, cx))
                 .unwrap_or_else(|_| Empty.into_any_element())
         })
         .with_sizing_behavior(ListSizingBehavior::Infer)
@@ -304,7 +309,6 @@ pub enum Cell {
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum TableMenu {
     Column(String),
-    Select { rowid: i64, column: String },
 }
 
 impl Cydonia {
@@ -482,7 +486,7 @@ impl Render for TablePreview {
             ));
         }
         let count = match page.total as usize == page.rows.len() {
-            true => format!("{} rows", page.total),
+            true => text::count(page.total as usize, "row", "rows"),
             false => format!("{} of {} rows", page.rows.len(), page.total),
         };
         div()
@@ -560,6 +564,12 @@ pub(crate) struct TableView {
     menu: ContextMenu<Self, TableMenu>,
     /// The article picker, open under an article column's cell.
     picking: Popup<article::Picking>,
+    /// Why the last value written to a cell was refused.
+    refused: Option<String>,
+    /// The date picker, open in a Date column's cell.
+    dating: Option<cells::Picking>,
+    /// The option picker, open under a Select column's cell.
+    choosing: Popup<cells::Choosing>,
 }
 
 impl InWindow for TableView {
@@ -602,6 +612,21 @@ impl TableView {
         })
         .detach();
         source.update(cx, |table, cx| table.load(cx));
+        // The workspace notifies when an entry is renamed or deleted, which an
+        // article column's chips draw.
+        cx.observe(&workspace, |this, _, cx| {
+            let articles = this
+                .source
+                .read(cx)
+                .record
+                .columns
+                .iter()
+                .any(|column| column.kind == ColType::Article);
+            if articles {
+                cx.notify();
+            }
+        })
+        .detach();
         let list = ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW));
         let rows = {
             let (table, list) = (cx.weak_entity(), list.clone());
@@ -640,6 +665,9 @@ impl TableView {
             cell_field: field(cx),
             menu: ContextMenu::default(),
             picking: Popup::default(),
+            refused: None,
+            dating: None,
+            choosing: Popup::default(),
         }
     }
 
@@ -690,19 +718,44 @@ impl TableView {
     }
 
     fn start_edit(&mut self, at: Cell, window: &mut Window, cx: &mut Context<Self>) {
-        if let Cell::Value { rowid, column } = &at
-            && self
+        let article = self.is_article(&at, cx);
+        if let Cell::Value { rowid, column } = &at {
+            let kind = self
                 .source
                 .read(cx)
                 .record
                 .columns
                 .iter()
-                .any(|held| held.name == *column && held.kind == ColType::Select)
-        {
-            self.open_select(*rowid, column, window, cx);
-            return;
+                .find(|held| held.name == *column)
+                .map(|held| held.kind);
+            let held = self.page(cx).and_then(|page| {
+                let ix = page.columns.iter().position(|held| held.name == *column)?;
+                page.rows
+                    .iter()
+                    .find(|record| record.rowid == *rowid)?
+                    .cells
+                    .get(ix)
+                    .cloned()
+            });
+            match kind {
+                Some(ColType::Check) => {
+                    let on = cells::checked(held.as_ref());
+                    self.toggle_check(*rowid, column, on, cx);
+                    return;
+                }
+                Some(ColType::Select) => {
+                    let held = held.as_ref().and_then(Value::as_str).map(str::to_owned);
+                    self.pick_option(*rowid, column, held.as_deref(), window, cx);
+                    return;
+                }
+                Some(ColType::Date) => {
+                    let seconds = held.as_ref().and_then(Value::as_i64);
+                    self.pick_date(*rowid, column, seconds, window, cx);
+                    return;
+                }
+                _ => {}
+            }
         }
-        let article = self.is_article(&at, cx);
         let text = match &at {
             Cell::Value { rowid, column } => self
                 .page(cx)
@@ -771,9 +824,11 @@ impl TableView {
         };
         let written = self.written(write, cx);
         self.drop_cell(cx);
+        self.refused = None;
         cx.spawn(async move |this, cx| {
-            if written.await.is_err() {
+            if let Err(why) = written.await {
                 let _ = this.update(cx, |this, cx| {
+                    this.refused = Some(why);
                     this.reopen(at, original, draft, revision, cx);
                 });
             }
@@ -868,77 +923,6 @@ impl TableView {
         cx.notify();
     }
 
-    fn open_select(
-        &mut self,
-        rowid: i64,
-        column: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(page) = self.page(cx) else { return };
-        let Some(column_index) = page.columns.iter().position(|held| held.name == column) else {
-            return;
-        };
-        let Some(row) = page.rows.iter().find(|held| held.rowid == rowid) else {
-            return;
-        };
-        let revision = page.revision;
-        let current = row.cells.get(column_index).and_then(Value::as_str);
-        let options = self
-            .source
-            .read(cx)
-            .record
-            .column_layout
-            .settings
-            .get(column)
-            .map(|display| display.select_options.as_slice())
-            .unwrap_or_default();
-        let mut rows = vec![menu::row::<Self>(
-            Item::action("Clear selection").disabled(current.is_none()),
-            {
-                let column = column.to_owned();
-                move |this, _, cx| this.choose_option(rowid, &column, "", revision, cx)
-            },
-        )];
-        rows.extend(options.iter().map(|option| {
-            let column = column.to_owned();
-            let option = option.clone();
-            menu::row::<Self>(
-                Item::action(option.clone()).checked(current == Some(option.as_str())),
-                move |this, _, cx| this.choose_option(rowid, &column, &option, revision, cx),
-            )
-        }));
-        self.toggle_menu(
-            TableMenu::Select {
-                rowid,
-                column: column.to_owned(),
-            },
-            Place::Below,
-            move |_, _, _| rows,
-            window,
-            cx,
-        );
-    }
-
-    fn choose_option(
-        &mut self,
-        rowid: i64,
-        column: &str,
-        option: &str,
-        revision: Revision,
-        cx: &mut Context<Self>,
-    ) {
-        let write = Write::Cells {
-            edits: vec![Table::cell_edit(
-                rowid,
-                column.to_owned(),
-                option.to_owned(),
-            )],
-            revision: Some(revision),
-        };
-        self.write(write, cx);
-    }
-
     fn commit_cell_action(&mut self, _: &CommitCell, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_cell(cx);
         if self.grid.range.is_some() {
@@ -948,6 +932,7 @@ impl TableView {
 
     /// Drop the edit and leave what was there.
     fn dismiss_cell(&mut self, _: &DismissCell, window: &mut Window, cx: &mut Context<Self>) {
+        self.refused = None;
         self.drop_cell(cx);
         if self.grid.range.is_some() {
             window.focus(&self.grid.focus, cx);
@@ -1249,7 +1234,7 @@ impl TableView {
                 let declared = *declared;
                 let column = column.clone();
                 menu::row::<Self>(
-                    Item::action(declared.name())
+                    Item::action(declared.label())
                         .with_icon(glyph(declared))
                         .checked(declared == kind),
                     move |this, _, cx| this.retype_column(&column, declared, cx),
@@ -1283,18 +1268,14 @@ impl TableView {
                 rows.push(menu::submenu("Decimal places", icons::text::Hash, decimals));
             }
             ColType::Date => {
+                let long = display.date_format == Some(DateFormat::Long);
                 let formats = [
-                    ("Stored value", None),
-                    ("YYYY-MM-DD", Some(DateFormat::Iso)),
-                    ("Month D, YYYY", Some(DateFormat::Long)),
+                    ("YYYY-MM-DD", Some(DateFormat::Iso), !long),
+                    ("Month D, YYYY", Some(DateFormat::Long), long),
                 ]
                 .into_iter()
-                .map(|(label, date)| {
-                    format(
-                        label.into(),
-                        date == display.date_format,
-                        ColumnFormat::Date(date),
-                    )
+                .map(|(label, date, current)| {
+                    format(label.into(), current, ColumnFormat::Date(date))
                 })
                 .collect();
                 rows.push(menu::submenu("Date format", icons::time::Calendar, formats));
@@ -1349,7 +1330,6 @@ impl TableView {
         column: &Column,
         held: Option<&Value>,
         paint: grid::Paint,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = Theme::of(cx).clone();
@@ -1388,12 +1368,10 @@ impl TableView {
             .clone();
         let select = column.kind == ColType::Select;
         let article = column.kind == ColType::Article;
+        let date = column.kind == ColType::Date;
+        let check = (column.kind == ColType::Check).then(|| cells::checked(held));
         let column = column.name.clone();
         let id = SharedString::from(format!("cell-{rowid}-{column}"));
-        let key = TableMenu::Select {
-            rowid,
-            column: column.clone(),
-        };
         let dragging = address.clone();
         let target = address.clone();
         let view = cx.weak_entity();
@@ -1411,11 +1389,23 @@ impl TableView {
             .text_style(TextStyle::Body)
             .line_height(px(LINE))
             .text_color(theme.text)
-            .when(matches!(paint, grid::Paint::Selected), |cell| {
-                cell.bg(theme.accent.opacity(0.13))
-            })
-            .when(matches!(paint, grid::Paint::Active { .. }), |cell| {
-                cell.bg(theme.accent.opacity(0.22))
+            // Over the whole cell, past the padding its frame keeps around
+            // this: a ring on the active cell, a wash on the rest of a range.
+            .when(!matches!(paint, grid::Paint::Plain), |cell| {
+                cell.child(
+                    div()
+                        .absolute()
+                        .top(px(-table::CELL_Y))
+                        .bottom(px(-table::CELL_Y))
+                        .left(px(-table::CELL_X))
+                        .right(px(-table::CELL_X))
+                        .map(|mark| match paint {
+                            grid::Paint::Active { .. } => {
+                                mark.border_2().border_color(theme.accent)
+                            }
+                            _ => mark.bg(theme.accent.opacity(0.12)),
+                        }),
+                )
             })
             .when(
                 matches!(paint, grid::Paint::Active { reveal: true }),
@@ -1423,21 +1413,31 @@ impl TableView {
             )
             .flex()
             .items_center()
-            .map(|cell| match article && !contents.is_empty() {
-                true => cell.child(self.article_chip(rowid, &column, contents.clone(), cx)),
-                false => cell.child(
+            .map(|cell| {
+                if let Some(picker) = self.date_picker(rowid, &column) {
+                    return cell.child(picker);
+                }
+                match check {
+                    Some(on) => return cell.child(self.checkbox(rowid, &column, on, cx)),
+                    None if article && !contents.is_empty() => {
+                        return cell.child(self.article_chip(rowid, &column, contents.clone(), cx));
+                    }
+                    None => {}
+                }
+                cell.child(
                     div()
                         .min_w_0()
                         .flex_1()
                         .when(!wrap, |value| value.truncate())
                         .child(contents),
-                ),
+                )
             })
             .children(
                 article
                     .then(|| self.article_picker(rowid, &column))
                     .flatten(),
             )
+            .children(select.then(|| self.option_picker(rowid, &column)).flatten())
             .when(select, |cell| {
                 cell.child(
                     icons::icon(icons::arrows::ChevronDown)
@@ -1468,7 +1468,7 @@ impl TableView {
                 this.commit_cell(cx);
                 let extend = event.modifiers().shift;
                 this.select_cell(address.clone(), extend, window, cx);
-                if !extend && (event.click_count() > 1 || select || article) {
+                if !extend && (event.click_count() > 1 || select || article || date) {
                     this.edit_cell(
                         Cell::Value {
                             rowid,
@@ -1508,17 +1508,11 @@ impl TableView {
                     }
                 },
             ));
-        if select {
-            self.menu_trigger(cell, key.clone(), cx)
-                .children(self.menu_here(&key, id, window, cx))
-                .into_any_element()
-        } else {
-            cell.into_any_element()
-        }
+        cell.into_any_element()
     }
 
     /// Row `ix` of the page on screen, or the New row button after the last.
-    fn grid_row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn grid_row(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::of(cx).clone();
         let Some(frame) = self.frame.clone() else {
             return Empty.into_any_element();
@@ -1567,7 +1561,7 @@ impl TableView {
                 } else {
                     grid::Paint::Plain
                 };
-            cells.push(self.value(address, column, held.get(column_ix), paint, window, cx));
+            cells.push(self.value(address, column, held.get(column_ix), paint, cx));
         }
         // Rows come with a page, and a page with its revision.
         if let Some(revision) = frame.revision {
@@ -1768,7 +1762,7 @@ impl Render for TableView {
                     // From the count and the page size rather than the rows
                     // held, so it reads the same before they land.
                     .child(match total <= model::PAGE {
-                        true => format!("{total} rows"),
+                        true => text::count(total as usize, "row", "rows"),
                         false => format!(
                             "{}–{} of {total} rows",
                             self.offset + 1,
@@ -1957,7 +1951,7 @@ impl Render for TableView {
                     .child(div().text_style(TextStyle::Callout).text_color(theme.danger).child("This cell is no longer shown. Copy your text or press Escape to discard it."))
                     .child(self.cell_editor(cx))
             ))
-            .when_some(self.clipboard.error.clone().or_else(|| self.source.read(cx).error.clone()), |element, error| {
+            .when_some(self.refused.clone().or_else(|| self.clipboard.error.clone()).or_else(|| self.source.read(cx).error.clone()), |element, error| {
                 element.child(
                     div()
                         .px(px(INSET))
@@ -2018,40 +2012,37 @@ pub(crate) fn text(value: &Value) -> String {
 }
 
 fn display_text(value: &Value, kind: ColType, display: Option<&ColumnDisplay>) -> String {
-    if let Some(display) = display {
-        match kind {
-            ColType::Number => {
-                if let Some(places) = display.decimal_places
-                    && let Value::Number(number) = value
-                {
-                    let places = usize::from(places.min(MAX_DECIMAL_PLACES));
-                    if number.is_i64() || number.is_u64() {
-                        return match places {
-                            0 => number.to_string(),
-                            _ => format!("{number}.{}", "0".repeat(places)),
-                        };
-                    }
-                    if let Some(number) = number.as_f64() {
-                        return format!("{number:.places$}");
-                    }
+    match kind {
+        ColType::Number => {
+            if let Some(places) = display.and_then(|display| display.decimal_places)
+                && let Value::Number(number) = value
+            {
+                let places = usize::from(places.min(MAX_DECIMAL_PLACES));
+                if number.is_i64() || number.is_u64() {
+                    return match places {
+                        0 => number.to_string(),
+                        _ => format!("{number}.{}", "0".repeat(places)),
+                    };
+                }
+                if let Some(number) = number.as_f64() {
+                    return format!("{number:.places$}");
                 }
             }
-            ColType::Date => {
-                if let Some(format) = display.date_format
-                    && let Some(date) = value
-                        .as_i64()
-                        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
-                {
-                    return date
-                        .format(match format {
-                            DateFormat::Iso => "%Y-%m-%d",
-                            DateFormat::Long => "%B %-d, %Y",
-                        })
-                        .to_string();
-                }
-            }
-            _ => {}
         }
+        ColType::Date => {
+            if let Some(date) = value
+                .as_i64()
+                .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+            {
+                return date
+                    .format(match display.and_then(|display| display.date_format) {
+                        Some(DateFormat::Long) => "%B %-d, %Y",
+                        Some(DateFormat::Iso) | None => "%Y-%m-%d",
+                    })
+                    .to_string();
+            }
+        }
+        _ => {}
     }
     text(value)
 }

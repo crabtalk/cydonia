@@ -317,13 +317,13 @@ fn rowid_named_columns_keep_reads_edits_deletes_and_retyping_usable() {
             &[Edit {
                 rowid: id,
                 column: alias.into(),
-                value: "updated".into(),
+                value: "42".into(),
             }],
         )
         .unwrap();
         let page = data.read(&key, None, false, 10, 0).unwrap();
         assert_eq!(page.rows[0].rowid, id);
-        assert_eq!(page.rows[0].cells[0], "updated");
+        assert_eq!(page.rows[0].cells[0], 42);
         data.delete_rows(&key, &[id]).unwrap();
         assert!(data.read(&key, None, false, 10, 0).unwrap().rows.is_empty());
     }
@@ -555,4 +555,56 @@ fn an_article_column_keeps_its_type_and_holds_the_reference_as_text() {
     );
     let page = reopened.read(&key, None, false, 10, 0).unwrap();
     assert_eq!(page.rows[0].cells[0], "#426");
+}
+
+#[test]
+fn text_written_to_a_typed_column_is_read_as_its_type_or_refused() {
+    let scratch = Scratch::new("typed");
+    let mut data = Data::open(&Home::App(scratch.path().to_path_buf())).unwrap();
+    let column = |name: &str, kind| Column {
+        name: name.into(),
+        kind,
+    };
+    let key = data
+        .create(
+            "Typed",
+            None,
+            &[
+                column("Count", ColType::Number),
+                column("Day", ColType::Date),
+                column("Done", ColType::Check),
+            ],
+            None,
+        )
+        .unwrap()
+        .key;
+    let row = data.add_rows(&key, 1).unwrap()[0];
+    let edit = |column: &str, text: &str| Edit {
+        rowid: row,
+        column: column.into(),
+        value: serde_json::Value::String(text.into()),
+    };
+    data.write_cells(
+        &key,
+        &[
+            edit("Count", "12"),
+            edit("Day", "2026-12-16"),
+            edit("Done", "yes"),
+        ],
+    )
+    .unwrap();
+    let page = data.read(&key, None, false, 10, 0).unwrap();
+    let cells = &page.rows[0].cells;
+    assert_eq!(cells[0], 12);
+    assert_eq!(cells[1], 1_797_379_200i64);
+    assert_eq!(cells[2], 1);
+
+    // Nothing of a refused batch is written.
+    assert!(
+        data.write_cells(&key, &[edit("Count", "7"), edit("Done", "maybe")])
+            .is_err()
+    );
+    assert!(data.write_cells(&key, &[edit("Count", "abc")]).is_err());
+    let page = data.read(&key, None, false, 10, 0).unwrap();
+    assert_eq!(page.rows[0].cells[0], 12);
 }

@@ -8,7 +8,7 @@ use bezel::{
     ui::input,
 };
 use protocol::table::Write;
-use serde_json::{Number, Value};
+use serde_json::Value;
 
 #[derive(Default)]
 pub(super) struct Clipboard {
@@ -338,39 +338,12 @@ fn read_block(raw: &str) -> Result<(Vec<Option<csv::StringRecord>>, usize), Stri
     Ok((records, width))
 }
 
+/// What a pasted `raw` puts in a cell of `kind`: its value as [`ColType::value`]
+/// reads it, and for a select column one of its `options` alone. Nothing where
+/// it does not read.
 fn paste_value(raw: &str, kind: ColType, options: &[String]) -> Option<Value> {
-    if raw.is_empty() {
-        return Some(Value::Null);
+    if kind == ColType::Select && !raw.is_empty() && !options.iter().any(|option| option == raw) {
+        return None;
     }
-    let trimmed = raw.trim();
-    match kind {
-        ColType::Text | ColType::Url | ColType::Article => Some(Value::String(raw.to_owned())),
-        ColType::Select => options
-            .iter()
-            .any(|option| option == raw)
-            .then(|| Value::String(raw.to_owned())),
-        ColType::Number => trimmed
-            .parse::<i64>()
-            .ok()
-            .map(Number::from)
-            .or_else(|| trimmed.parse::<f64>().ok().and_then(Number::from_f64))
-            .map(Value::Number),
-        ColType::Date => trimmed
-            .parse::<i64>()
-            .ok()
-            .or_else(|| {
-                chrono::NaiveDate::parse_from_str(trimmed, "%Y-%m-%d")
-                    .ok()
-                    .and_then(|date| date.and_hms_opt(0, 0, 0))
-                    .map(|date| date.and_utc().timestamp())
-            })
-            .map(Value::from),
-        ColType::Check if trimmed == "1" || trimmed.eq_ignore_ascii_case("true") => {
-            Some(Value::Bool(true))
-        }
-        ColType::Check if trimmed == "0" || trimmed.eq_ignore_ascii_case("false") => {
-            Some(Value::Bool(false))
-        }
-        ColType::Check => None,
-    }
+    kind.value(&Value::String(raw.to_owned())).ok()
 }

@@ -45,6 +45,19 @@ impl ColType {
         Self::Article,
     ];
 
+    /// What the type is called where a person chooses it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Text => "Text",
+            Self::Number => "Number",
+            Self::Date => "Date",
+            Self::Check => "Check",
+            Self::Url => "URL",
+            Self::Select => "Select",
+            Self::Article => "Article",
+        }
+    }
+
     /// The wire name — what the tools take and hand back.
     pub fn name(self) -> &'static str {
         match self {
@@ -70,6 +83,72 @@ impl ColType {
             Self::Url => "URL TEXT",
             Self::Select => "CHOICE TEXT",
             Self::Article => "ARTICLE TEXT",
+        }
+    }
+}
+
+impl ColType {
+    /// `value` as a cell of this type holds it: text the type reads parsed into
+    /// it, and blank text as no value. A number is a number; a day is unix
+    /// seconds, from seconds or `YYYY-MM-DD` (midnight UTC) or an RFC 3339
+    /// time; a check is a boolean, from `true`/`false`, `yes`/`no` or `1`/`0`.
+    /// Text, URL, select and article cells keep text as written.
+    pub fn value(self, value: &serde_json::Value) -> Result<serde_json::Value, String> {
+        use serde_json::Value;
+        let text = match value {
+            Value::String(text) if text.trim().is_empty() => return Ok(Value::Null),
+            Value::String(text) => text.trim(),
+            Value::Null => return Ok(Value::Null),
+            other => {
+                return match (self, other) {
+                    (Self::Number | Self::Date, Value::Number(_))
+                    | (Self::Check, Value::Bool(_)) => Ok(other.clone()),
+                    (Self::Check, Value::Number(number)) => match number.as_i64() {
+                        Some(0) => Ok(Value::Bool(false)),
+                        Some(1) => Ok(Value::Bool(true)),
+                        _ => Err(format!("{number} is not a check")),
+                    },
+                    (Self::Text | Self::Url | Self::Select | Self::Article, _) => {
+                        Ok(Value::String(other.to_string()))
+                    }
+                    _ => Err(format!("{other} is not a {}", self.name())),
+                };
+            }
+        };
+        match self {
+            Self::Text | Self::Url | Self::Select | Self::Article => Ok(value.clone()),
+            Self::Number => text
+                .parse::<i64>()
+                .ok()
+                .map(serde_json::Number::from)
+                .or_else(|| {
+                    text.parse::<f64>()
+                        .ok()
+                        .and_then(serde_json::Number::from_f64)
+                })
+                .map(Value::Number)
+                .ok_or_else(|| format!("“{text}” is not a number")),
+            Self::Date => text
+                .parse::<i64>()
+                .ok()
+                .or_else(|| {
+                    chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d")
+                        .ok()
+                        .and_then(|date| date.and_hms_opt(0, 0, 0))
+                        .map(|date| date.and_utc().timestamp())
+                })
+                .or_else(|| {
+                    chrono::DateTime::parse_from_rfc3339(text)
+                        .ok()
+                        .map(|time| time.timestamp())
+                })
+                .map(Value::from)
+                .ok_or_else(|| format!("“{text}” is not a date: write it as YYYY-MM-DD")),
+            Self::Check => match text.to_ascii_lowercase().as_str() {
+                "true" | "yes" | "1" => Ok(Value::Bool(true)),
+                "false" | "no" | "0" => Ok(Value::Bool(false)),
+                _ => Err(format!("“{text}” is not a check: write true or false")),
+            },
         }
     }
 }

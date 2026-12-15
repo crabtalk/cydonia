@@ -123,9 +123,14 @@ impl Data {
         let key = self.resolve(table)?;
         let columns = data::columns_of(&self.writer, &key)?;
         let rowid = Identity::for_table(&self.writer, &key, None)?.0;
+        let mut values = Vec::with_capacity(edits.len());
         for edit in edits {
-            if !columns.iter().any(|col| col.name == edit.column) {
+            let Some(column) = columns.iter().find(|col| col.name == edit.column) else {
                 bail!("no column {} on {key}", edit.column);
+            };
+            match column.kind.value(&edit.value) {
+                Ok(value) => values.push(value),
+                Err(why) => bail!("{}: {why}", edit.column),
             }
         }
         let tx = Transaction::new_unchecked(&self.writer, TransactionBehavior::Immediate)?;
@@ -134,14 +139,14 @@ impl Data {
         {
             bail!("table data changed while editing; reopen the cell to retry");
         }
-        for edit in edits {
+        for (edit, value) in edits.iter().zip(&values) {
             let changed = tx.execute(
                 &format!(
                     "UPDATE {} SET {} = ?1 WHERE {rowid} = ?2",
                     table::quote(&key),
                     table::quote(&edit.column)
                 ),
-                rusqlite::params![data::bind(&edit.value), edit.rowid],
+                rusqlite::params![data::bind(value), edit.rowid],
             )?;
             if changed != 1 {
                 bail!("no row {} on {key}", edit.rowid);
@@ -171,14 +176,21 @@ impl Data {
         let key = self.resolve(table)?;
         let columns = data::columns_of(&self.writer, &key)?;
         Identity::for_table(&self.writer, &key, None)?;
+        let mut typed = Vec::with_capacity(rows.len());
         for row in rows {
-            if let Some(name) = row
-                .keys()
-                .find(|name| !columns.iter().any(|col| &col.name == *name))
-            {
-                bail!("no column {name} on {key}");
+            let mut values = Map::new();
+            for (name, value) in row {
+                let Some(column) = columns.iter().find(|col| &col.name == name) else {
+                    bail!("no column {name} on {key}");
+                };
+                match column.kind.value(value) {
+                    Ok(value) => values.insert(name.clone(), value),
+                    Err(why) => bail!("{name}: {why}"),
+                };
             }
+            typed.push(values);
         }
+        let rows = typed.as_slice();
         let tx = self.writer.transaction()?;
         let mut ids = Vec::with_capacity(rows.len());
         for row in rows {

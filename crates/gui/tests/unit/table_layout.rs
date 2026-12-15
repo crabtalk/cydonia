@@ -386,10 +386,7 @@ fn select_options_are_shared_and_rename_existing_choices(cx: &mut TestAppContext
     settle(&mut cx);
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
-            assert!(matches!(
-                view.menu.key(),
-                Some(table::TableMenu::Select { rowid: 1, .. })
-            ));
+            assert!(view.choosing.get().is_some_and(|open| open.rowid == 1));
             let revision = view.page(cx).unwrap().revision;
             view.choose_option(1, "Field 0", "Done", revision, cx);
         });
@@ -838,7 +835,7 @@ fn unchanged_cells_preserve_spaces_empty_strings_nulls_and_storage_types(cx: &mu
                 cx,
             );
             view.cell_field
-                .update(cx, |field, cx| field.set_content("  changed  ", cx));
+                .update(cx, |field, cx| field.set_content("  12  ", cx));
             view.commit_cell(cx);
             view.start_edit(
                 Cell::Value {
@@ -849,12 +846,12 @@ fn unchanged_cells_preserve_spaces_empty_strings_nulls_and_storage_types(cx: &mu
                 cx,
             );
             view.cell_field
-                .update(cx, |field, cx| field.set_content("queued", cx));
+                .update(cx, |field, cx| field.set_content("13", cx));
             view.commit_cell(cx);
         })
     });
     settle(&mut cx);
     let rows = directory.read(&mut cx, 10).rows;
-    assert_eq!(rows[0].cells[0], "  changed  ");
-    assert_eq!(rows[1].cells[0], "queued");
+    assert_eq!(rows[0].cells[0], 12);
+    assert_eq!(rows[1].cells[0], 13);
 }

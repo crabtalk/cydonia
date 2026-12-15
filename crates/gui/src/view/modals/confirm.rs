@@ -498,12 +498,10 @@ impl Cydonia {
                 let table = open
                     .and_then(|open| open.tables.get(ix))
                     .map(|held| &held.table.read(cx).record);
-                let rows = table.map_or(0, |table| table.rows);
+                let rows = text::count(table.map_or(0, |table| table.rows) as usize, "row", "rows");
                 (
                     table.map(|table| format!("{} in .cydonia/{}", table.key, fs::DATA)),
-                    format!(
-                        "Its {rows} rows are dropped; other tables and the database stay. {UNDONE}"
-                    ),
+                    format!("Its {rows} are dropped; other tables and the database stay. {UNDONE}"),
                 )
             }
             Row::App(id) => (
