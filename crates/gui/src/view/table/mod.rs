@@ -1451,7 +1451,11 @@ impl TableView {
                     theme
                         .ghost("table-open-url")
                         .flex_none()
-                        .child(icons::icon(icons::arrows::ExternalLink).size(px(12.)))
+                        .child(
+                            icons::icon(icons::arrows::ExternalLink)
+                                .size(px(12.))
+                                .text_color(theme.text_muted),
+                        )
                         .with_tooltip(|window, cx| Tooltip::text("Open link", window, cx))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(move |_, window, cx| {
@@ -1654,10 +1658,13 @@ impl TableView {
                             .ghost(SharedString::from(format!("move-row-{rowid}")))
                             .debug_selector(move || format!("table-move-row-{rowid}"))
                             .flex_none()
-                            .group_hover("grid-row", |el| el.text_color(theme.text))
                             .p(px(3.))
-                            .text_color(theme.text_faint)
-                            .child(icons::icon(icons::arrows::ArrowUpDown).size(px(12.)))
+                            .child(
+                                icons::icon(icons::arrows::ArrowUpDown)
+                                    .size(px(12.))
+                                    .text_color(theme.text_faint)
+                                    .group_hover("grid-row", |el| el.text_color(theme.text)),
+                            )
                             .with_tooltip(|window, cx| Tooltip::text("Move row", window, cx)),
                     ),
                 )

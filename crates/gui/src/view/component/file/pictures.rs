@@ -222,7 +222,7 @@ impl Pictures {
         let mut split = theme.split_button(
             ("picture-open", ix),
             ("picture-apps", ix),
-            app.icon(px(16.)),
+            app.icon(px(16.), theme.text_muted),
             app.name().to_owned(),
             ControlSize::Regular,
         );
