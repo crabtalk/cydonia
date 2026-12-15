@@ -303,6 +303,7 @@ fn file_menu(cx: &App) -> Vec<MenuItem> {
                     id: None,
                     from: None,
                     workspace: Some(path),
+                    team: None,
                 },
             )
         });
@@ -313,6 +314,7 @@ fn file_menu(cx: &App) -> Vec<MenuItem> {
                     id: None,
                     from: None,
                     workspace: None,
+                    team: None,
                 },
             )]),
         )));

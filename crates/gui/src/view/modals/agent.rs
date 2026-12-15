@@ -69,6 +69,8 @@ pub(crate) struct AgentModal {
     kept: bool,
     /// The session a new identity is made from, which saving makes its.
     from: Option<u64>,
+    /// The sidebar's team a new identity is put in.
+    team: Option<String>,
     name: Entity<TextField>,
     /// A new identity's handle as typed; left empty, the one its name makes.
     handle: Entity<TextField>,
@@ -110,8 +112,11 @@ impl Cydonia {
         let workspace = self.workspace.clone();
         let root = cx.entity().downgrade();
         let (id, from, home) = (edit.id.clone(), edit.from, edit.workspace.clone());
+        let team = edit.team.clone();
         self.toggle_modal(window, cx, |window, cx| {
-            AgentModal::new(id.as_deref(), from, home, workspace, root, window, cx)
+            let mut modal = AgentModal::new(id.as_deref(), from, home, workspace, root, window, cx);
+            modal.team = team;
+            modal
         });
     }
 }
@@ -267,6 +272,7 @@ impl AgentModal {
             draft,
             kept,
             from: from.filter(|_| !kept),
+            team: None,
             name,
             handle,
             workspaces,
@@ -433,7 +439,7 @@ impl AgentModal {
             },
             ..self.draft.clone()
         };
-        let (kept, from) = (self.kept, self.from);
+        let (kept, from, team) = (self.kept, self.from, self.team.clone());
         let saved = self.workspace_model.update(cx, |workspace, cx| match kept {
             true => {
                 workspace.update_identity(identity, cx);
@@ -445,6 +451,9 @@ impl AgentModal {
                 };
                 if let Some(session) = from {
                     workspace.give_session(session, &made, cx);
+                }
+                if let Some(team) = team {
+                    workspace.place_agent(&made, Some(&team), usize::MAX, cx);
                 }
                 true
             }

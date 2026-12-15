@@ -191,6 +191,7 @@ impl Cydonia {
                 }
             }
             // A heading over a section, and nothing to open.
+            Row::Group(Group::Team(_)) => {}
             Row::Heading(_) => {}
         }
     }
@@ -375,6 +376,7 @@ impl Cydonia {
                         id: None,
                         from: Some(from),
                         workspace: None,
+                        team: None,
                     };
                     this.edit_agent_action(&edit, window, cx)
                 },
@@ -562,6 +564,7 @@ impl Cydonia {
                 }
                 (Row::Entry { .. }, None)
                 | (Row::Group(Group::Project(_)) | Row::Agent(_) | Row::Heading(_), _) => {}
+                (Row::Group(Group::Team(id)), _) => workspace.delete_team(id, cx),
             }
         });
         if let Some(project) = landing_project

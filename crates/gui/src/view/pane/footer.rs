@@ -354,6 +354,7 @@ impl Tab {
                             id: None,
                             from: None,
                             workspace: cwd.clone(),
+                            team: None,
                         };
                         window.dispatch_action(Box::new(new), cx);
                     }),

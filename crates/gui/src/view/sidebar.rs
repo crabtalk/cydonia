@@ -196,7 +196,10 @@ impl Row {
         match self {
             Row::Group(Group::Project(project)) => Some(*project),
             Row::Entry { project, .. } => Some(*project),
-            Row::Group(Group::Space(_)) | Row::Heading(_) | Row::App(_) | Row::Agent(_) => None,
+            Row::Group(Group::Space(_) | Group::Team(_))
+            | Row::Heading(_)
+            | Row::App(_)
+            | Row::Agent(_) => None,
         }
     }
 
@@ -303,6 +306,7 @@ impl Row {
                 Row::Heading(_) => return None,
                 Row::App(id) => workspace.program(id, cx)?.read(cx).label(),
                 Row::Group(Group::Space(id)) => workspace.space_by_id(id)?.label().to_owned(),
+                Row::Group(Group::Team(id)) => workspace.team(id)?.name.clone(),
                 Row::Agent(id) => workspace.identity(id)?.name.clone(),
                 Row::Entry { showing, .. } => {
                     let (project, ix) = self.located(workspace)?;
@@ -409,6 +413,8 @@ pub(crate) enum Group {
     Project(ProjectId),
     /// A space, by its id.
     Space(String),
+    /// A team of agent identities, by its id.
+    Team(String),
 }
 
 /// How a row's entry stands to what the window is showing.
@@ -499,7 +505,8 @@ pub(crate) struct Place {
 
 /// Whether `item` may land between the painted rows `after` and `before`.
 /// An entry lands beside one of its kind. A group heading or an agent
-/// lands in front of one of its kind, or at the end of its section.
+/// lands in front of one of its kind, or at the end of its section; an agent
+/// in front of a team's row too, which ends the team above it.
 fn lands(
     places: &HashMap<Row, Place>,
     item: &Row,
@@ -513,6 +520,8 @@ fn lands(
     match item {
         Row::Group(_) | Row::Agent(_) => {
             place(before).is_some_and(|place| place.kind == own.kind)
+                || matches!(item, Row::Agent(_))
+                    && matches!(before, Some(Row::Group(Group::Team(_))))
                 || match before {
                     Some(Row::Heading(_)) => {
                         place(before).is_some_and(|place| place.section_above == Some(own.section))
@@ -551,6 +560,7 @@ pub(crate) fn key_of(entry: &Row) -> String {
     match entry {
         Row::Group(Group::Project(project)) => format!("project-{project}"),
         Row::Group(Group::Space(id)) => format!("space-{id}"),
+        Row::Group(Group::Team(id)) => format!("team-{id}"),
         Row::Agent(id) => format!("agent-{id}"),
         Row::Heading(Heading::Projects) => "projects".to_owned(),
         Row::Heading(Heading::Agents) => "agents".to_owned(),
@@ -652,6 +662,8 @@ pub(crate) enum SidebarMenu {
     Entry(Row),
     /// An agent identity's heading, by its id.
     Agent(String),
+    /// The `+` on the Agents heading: a new agent or a new team.
+    NewAgent,
     Launch(String),
 }
 
@@ -990,7 +1002,11 @@ impl Sidebar {
     }
 
     /// The rows of an entry's menu, as the window builds them for a row here.
+    /// A team's are the sidebar's own: a team is nothing the window shows.
     fn entry_rows(&self, entry: &Row, cx: &App) -> Vec<(Item, Act)> {
+        if let Row::Group(Group::Team(id)) = entry {
+            return self.team_rows(id);
+        }
         let archived = entry.archived(self.workspace.read(cx), cx);
         self.root
             .upgrade()
@@ -1080,6 +1096,7 @@ impl Sidebar {
                 }
             }
             Group::Space(id) => workspace.toggle_space(id, cx),
+            Group::Team(id) => workspace.toggle_team(id, cx),
         });
     }
 
@@ -1236,10 +1253,28 @@ impl Sidebar {
                 self.workspace
                     .update(cx, |workspace, cx| workspace.move_space(id, to, cx));
             }
-            Row::Agent(id) => {
-                let to = above.filter(|row| matches!(row, Row::Agent(_))).count();
+            Row::Group(Group::Team(id)) => {
+                let to = above
+                    .filter(|row| matches!(row, Row::Group(Group::Team(_))))
+                    .count();
                 self.workspace
-                    .update(cx, |workspace, cx| workspace.move_agent(id, to, cx));
+                    .update(cx, |workspace, cx| workspace.move_team(id, to, cx));
+            }
+            // Into the team whose row is the nearest above it, or among the
+            // identities in no team where none is.
+            Row::Agent(id) => {
+                let (mut team, mut to) = (None, 0);
+                for row in above {
+                    match row {
+                        Row::Heading(_) => (team, to) = (None, 0),
+                        Row::Group(Group::Team(at)) => (team, to) = (Some(at.clone()), 0),
+                        Row::Agent(_) => to += 1,
+                        _ => {}
+                    }
+                }
+                self.workspace.update(cx, |workspace, cx| {
+                    workspace.place_agent(id, team.as_deref(), to, cx)
+                });
             }
             _ => {
                 let places = self.list(cx).row_places(&rows);

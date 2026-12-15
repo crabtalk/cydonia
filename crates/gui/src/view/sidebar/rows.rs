@@ -86,7 +86,7 @@ impl Sidebar {
             Row::Entry { .. } => self.entry_row(row, shape, lifted, window, cx),
             Row::App(id) => self.app_row(row, id, lifted, cx),
             Row::Agent(id) => self.agent_row(row, id, shape, lifted, window, cx),
-            Row::Heading(heading) => self.heading_row(*heading, cx),
+            Row::Heading(heading) => self.heading_row(*heading, window, cx),
         };
         let entry = !matches!(
             row,
@@ -177,33 +177,38 @@ impl Sidebar {
         let theme = Theme::of(cx).clone();
         let trail = self.trail(cx);
         let workspace = self.workspace.read(cx);
-        let (name, folded, marks, space_id): (String, bool, (Icon, Icon), Option<String>) =
-            match &group {
-                Group::Project(path) => match workspace
-                    .project_ix(*path)
-                    .and_then(|ix| workspace.projects.get(ix))
-                {
-                    Some(project) => (
-                        project.name.clone(),
-                        !project.expanded,
-                        (icons::files::FolderOpen.into(), icons::files::Folder.into()),
-                        None,
+        let (name, folded, marks): (String, bool, (Icon, Icon)) = match &group {
+            Group::Project(path) => match workspace
+                .project_ix(*path)
+                .and_then(|ix| workspace.projects.get(ix))
+            {
+                Some(project) => (
+                    project.name.clone(),
+                    !project.expanded,
+                    (icons::files::FolderOpen.into(), icons::files::Folder.into()),
+                ),
+                None => return Empty.into_any_element(),
+            },
+            Group::Space(id) => match workspace.space_by_id(id) {
+                Some(space) => (
+                    space.label().to_owned(),
+                    workspace.space_folded(&space.id),
+                    (
+                        icons::layout::LayoutFreeform.into(),
+                        icons::layout::LayoutDashboard.into(),
                     ),
-                    None => return Empty.into_any_element(),
-                },
-                Group::Space(id) => match workspace.space_by_id(id) {
-                    Some(space) => (
-                        space.label().to_owned(),
-                        workspace.space_folded(&space.id),
-                        (
-                            icons::layout::LayoutFreeform.into(),
-                            icons::layout::LayoutDashboard.into(),
-                        ),
-                        Some(space.id.clone()),
-                    ),
-                    None => return Empty.into_any_element(),
-                },
-            };
+                ),
+                None => return Empty.into_any_element(),
+            },
+            Group::Team(id) => match workspace.team(id) {
+                Some(team) => (
+                    team.name.clone(),
+                    workspace.team_folded(id),
+                    (icons::account::Users.into(), icons::account::Contact.into()),
+                ),
+                None => return Empty.into_any_element(),
+            },
+        };
         let folded = folded && self.search.read(cx).query().is_none();
         // A space's mark is its most pressing session's, while one is not
         // idle.
@@ -211,7 +216,7 @@ impl Sidebar {
             Group::Space(id) => {
                 status::Mark::of_most_pressing(self.workspace.read(cx).space_sessions(id, cx))
             }
-            Group::Project(_) => None,
+            Group::Project(_) | Group::Team(_) => None,
         };
         let key = key_of(&Row::Group(group.clone()));
         let (menu, add) = match &group {
@@ -219,7 +224,9 @@ impl Sidebar {
                 SidebarMenu::Project(*project),
                 Some(SidebarMenu::Add(*project)),
             ),
-            Group::Space(_) => (SidebarMenu::Entry(Row::Group(group.clone())), None),
+            Group::Space(_) | Group::Team(_) => {
+                (SidebarMenu::Entry(Row::Group(group.clone())), None)
+            }
         };
         // The buttons stay on show while either one's menu is open. They are
         // revealed by the row's hover, and the pointer leaves the row the
@@ -227,9 +234,8 @@ impl Sidebar {
         // menu standing open beside it.
         let held = self.menu_open(&menu) || add.as_ref().is_some_and(|add| self.menu_open(add));
         let reveal = (!held).then_some("group-head");
-        let renaming = space_id
-            .as_ref()
-            .is_some_and(|id| matches!(&self.rename.what, Some(Renaming::Space(at)) if at == id));
+        let renaming = self.rename.what.is_some()
+            && self.rename.what == Renaming::of(&Row::Group(group.clone()));
         let label = match renaming {
             true => self.rename.field.clone().into_any_element(),
             false => div()
@@ -247,7 +253,7 @@ impl Sidebar {
                 let project = *project;
                 Rc::new(move |this, cx| this.project_rows(project, cx))
             }
-            Group::Space(_) => {
+            Group::Space(_) | Group::Team(_) => {
                 let row = Row::Group(group.clone());
                 Rc::new(move |this, cx| this.entry_rows(&row, cx))
             }
@@ -330,7 +336,7 @@ impl Sidebar {
             .child(label)
             .children(match &group {
                 Group::Project(project) => self.label_filter_chip(*project, cx),
-                Group::Space(_) => None,
+                Group::Space(_) | Group::Team(_) => None,
             })
             // Ahead of the `+`, which is the one that gets pressed: sorting
             // and the rest are settled once and left alone.
@@ -351,7 +357,7 @@ impl Sidebar {
                 // [`Self::sidebar_row`].
                 .children(match &group {
                     Group::Project(project) => self.project_menu(*project, window, cx),
-                    Group::Space(_) => None,
+                    Group::Space(_) | Group::Team(_) => None,
                 }),
             )
             .children(match &group {
@@ -370,7 +376,7 @@ impl Sidebar {
                     )
                     .children(self.add_menu(*project, window, cx)),
                 ),
-                Group::Space(_) => None,
+                Group::Space(_) | Group::Team(_) => None,
             })
             // A press on the copy is a press on where it came from: the list
             // goes back to the heading it is standing in for, rather than
@@ -404,7 +410,7 @@ impl Sidebar {
                         }
                     }),
                 ),
-            Group::Space(_) => head,
+            Group::Space(_) | Group::Team(_) => head,
         };
         head.into_any_element()
     }
@@ -441,7 +447,9 @@ impl Sidebar {
             Some(_) => Motion::BUSY,
             None => Motion::ALIVE,
         });
+        // With its sessions listed, the session's own row is the lit one.
         let selected = !self.lit.library
+            && !workspace.agent_open(id)
             && self.lit.focused.as_ref().is_some_and(|focused| {
                 sessions
                     .iter()
@@ -1017,7 +1025,12 @@ impl Sidebar {
     /// the label, shown while the pointer is on the heading, says which way it
     /// stands. The projects' also holds the way to open another, shown while
     /// the pointer is on the heading.
-    fn heading_row(&self, heading: Heading, cx: &mut Context<Self>) -> AnyElement {
+    fn heading_row(
+        &self,
+        heading: Heading,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = Theme::of(cx).clone();
         let trail = self.trail(cx);
         let workspace = self.workspace.read(cx);
@@ -1058,24 +1071,32 @@ impl Sidebar {
                         })),
                 )
             }
-            Heading::Agents => Some(
-                plus("new-agent")
-                    .with_tooltip(|window, cx| Tooltip::text("New agent", window, cx))
+            // A new agent, or a new team.
+            Heading::Agents => {
+                let menu = SidebarMenu::NewAgent;
+                let open = self.menu_open(&menu);
+                let button = plus("new-agent")
+                    .when(open, |el| el.visible())
                     .on_click(cx.listener(|this, _, window, cx| {
                         cx.stop_propagation();
-                        this.defer_window(window, cx, |root, window, cx| {
-                            root.edit_agent_action(
-                                &EditAgent {
-                                    id: None,
-                                    from: None,
-                                    workspace: None,
-                                },
-                                window,
-                                cx,
-                            )
-                        });
-                    })),
-            ),
+                        this.toggle_menu(
+                            SidebarMenu::NewAgent,
+                            MenuPlace::Below,
+                            |_, _, _| Self::through(Self::new_rows()),
+                            window,
+                            cx,
+                        );
+                    }));
+                let button = match open {
+                    true => button,
+                    false => button
+                        .with_tooltip(|window, cx| Tooltip::text("New agent or team", window, cx)),
+                };
+                Some(
+                    self.menu_trigger(button, menu.clone(), cx)
+                        .children(self.menu_here(&menu, "new-agent-menu", window, cx)),
+                )
+            }
             Heading::Spaces | Heading::Apps => None,
         };
         // A row's frame without its washes, the label ahead of its chevron.
@@ -1148,6 +1169,7 @@ impl Sidebar {
                 id: None,
                 from: None,
                 workspace: Some(home),
+                team: None,
             };
             rows.insert(
                 0,
@@ -1268,18 +1290,120 @@ impl Sidebar {
         rows
     }
 
+    /// What the `+` on the Agents heading makes: an agent, in no team, or a
+    /// team, whose name field opens on its row.
+    fn new_rows() -> Vec<(Item, Act<Cydonia>)> {
+        vec![
+            menu::row::<Cydonia>(
+                Item::action("New agent…").with_icon(icons::development::Bot),
+                |root, window, cx| {
+                    let new = EditAgent {
+                        id: None,
+                        from: None,
+                        workspace: None,
+                        team: None,
+                    };
+                    root.edit_agent_action(&new, window, cx)
+                },
+            ),
+            menu::row::<Cydonia>(
+                Item::action("New team").with_icon(icons::account::Users),
+                |root, window, cx| {
+                    let id = root
+                        .workspace
+                        .update(cx, |workspace, cx| workspace.new_team(cx));
+                    root.sidebar.update(cx, |sidebar, cx| {
+                        sidebar.reveal(&Row::Group(Group::Team(id.clone())), cx);
+                        sidebar.start_rename(Renaming::Team(id), window, cx);
+                    });
+                },
+            ),
+        ]
+    }
+
+    /// What a team's `···` holds.
+    pub(super) fn team_rows(&self, id: &str) -> Vec<(Item, Act<Cydonia>)> {
+        let (new, rename, delete) = (id.to_owned(), id.to_owned(), id.to_owned());
+        vec![
+            menu::row::<Cydonia>(
+                Item::action("New agent…").with_icon(icons::development::Bot),
+                move |root, window, cx| {
+                    let edit = EditAgent {
+                        id: None,
+                        from: None,
+                        workspace: None,
+                        team: Some(new.clone()),
+                    };
+                    root.edit_agent_action(&edit, window, cx)
+                },
+            ),
+            menu::row::<Cydonia>(
+                Item::action("Rename").with_icon(icons::text::SquarePen),
+                move |root, window, cx| {
+                    let what = Renaming::Team(rename.clone());
+                    root.sidebar
+                        .update(cx, |sidebar, cx| sidebar.start_rename(what, window, cx));
+                },
+            ),
+            menu::row::<Cydonia>(
+                Item::action("Delete team").with_icon(icons::files::Trash),
+                move |root, _, cx| {
+                    root.workspace
+                        .update(cx, |workspace, cx| workspace.delete_team(&delete, cx));
+                },
+            ),
+        ]
+    }
+
     /// What an identity's `···` holds.
     fn agent_menu_rows(&self, id: &str, cx: &App) -> Vec<(Item, Act)> {
-        let Some(name) = self
-            .workspace
-            .read(cx)
-            .identity(id)
-            .map(|identity| identity.name.clone())
-        else {
+        let workspace = self.workspace.read(cx);
+        let Some(name) = workspace.identity(id).map(|identity| identity.name.clone()) else {
             return Vec::new();
         };
         let (edit, rename, remove) = (id.to_owned(), id.to_owned(), id.to_owned());
-        vec![
+        let sessions = {
+            let id = id.to_owned();
+            let item = match workspace.agent_open(&id) {
+                true => Item::action("Hide sessions").with_icon(icons::text::ListCollapse),
+                false => Item::action("Show sessions").with_icon(icons::text::List),
+            };
+            menu::row::<Cydonia>(item, move |root, _, cx| {
+                root.workspace
+                    .update(cx, |workspace, cx| workspace.toggle_agent(&id, cx));
+            })
+        };
+        // Every other team, and out of its own where it is in one.
+        let own = workspace.team_of(id).map(|team| team.id.clone());
+        let mut moves: Vec<(Item, Act<Cydonia>)> = workspace
+            .teams()
+            .iter()
+            .filter(|team| Some(&team.id) != own.as_ref())
+            .map(|team| {
+                let (agent, team) = (id.to_owned(), team.id.clone());
+                let name = workspace.team(&team).map(|held| held.name.clone());
+                menu::row::<Cydonia>(
+                    Item::action(name.unwrap_or_default()).with_icon(icons::account::Users),
+                    move |root, _, cx| {
+                        root.workspace.update(cx, |workspace, cx| {
+                            workspace.place_agent(&agent, Some(&team), usize::MAX, cx)
+                        });
+                    },
+                )
+            })
+            .collect();
+        if own.is_some() {
+            let agent = id.to_owned();
+            moves.push(menu::row::<Cydonia>(
+                Item::action("No team").with_icon(icons::account::UserMinus),
+                move |root, _, cx| {
+                    root.workspace.update(cx, |workspace, cx| {
+                        workspace.place_agent(&agent, None, usize::MAX, cx)
+                    });
+                },
+            ));
+        }
+        let mut held = vec![
             menu::row::<Cydonia>(
                 Item::action("Edit agent…").with_icon(icons::development::Bot),
                 move |root, window, cx| {
@@ -1287,6 +1411,7 @@ impl Sidebar {
                         id: Some(edit.clone()),
                         from: None,
                         workspace: None,
+                        team: None,
                     };
                     root.edit_agent_action(&edit, window, cx)
                 },
@@ -1299,13 +1424,21 @@ impl Sidebar {
                         .update(cx, |sidebar, cx| sidebar.start_rename(what, window, cx));
                 },
             ),
-            menu::row::<Cydonia>(
-                Item::action("Remove").with_icon(icons::files::Trash),
-                move |root, window, cx| {
-                    root.ask_delete_identity(remove.clone(), name.clone(), window, cx)
-                },
-            ),
-        ]
+        ];
+        if !moves.is_empty() {
+            held.push(menu::submenu(
+                "Move to",
+                icons::arrows::ArrowRightLeft,
+                moves,
+            ));
+        }
+        let remove = vec![menu::row::<Cydonia>(
+            Item::action("Remove").with_icon(icons::files::Trash),
+            move |root, window, cx| {
+                root.ask_delete_identity(remove.clone(), name.clone(), window, cx)
+            },
+        )];
+        menu::sections([vec![sessions], held, remove])
     }
 
     /// The heading's menu, while it is up: at the pointer from a right press,

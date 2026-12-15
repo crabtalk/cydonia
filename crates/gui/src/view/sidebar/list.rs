@@ -236,6 +236,53 @@ impl<'a> List<'a> {
                 .into_iter()
                 .filter(|row| !self.filtered_out(row))
                 .collect(),
+            Group::Team(id) => self
+                .workspace
+                .team_identities(id)
+                .into_iter()
+                .flat_map(|identity| {
+                    let mut rows = vec![Row::Agent(identity.id.clone())];
+                    rows.extend(self.open_sessions(&identity.id));
+                    rows
+                })
+                .collect(),
+        }
+    }
+
+    /// The heads of the Agents section: the identities in no team, then a
+    /// row per team. In a search, every identity, with no teams: what a search
+    /// finds is listed under its identity.
+    fn agent_heads(&self) -> Vec<Row> {
+        let workspace = self.workspace;
+        let teamless = workspace
+            .teamless_identities()
+            .into_iter()
+            .map(|identity| Row::Agent(identity.id.clone()));
+        match self.search.query().is_some() {
+            true => teamless
+                .chain(workspace.teams().iter().flat_map(|team| {
+                    workspace
+                        .team_identities(&team.id)
+                        .into_iter()
+                        .map(|identity| Row::Agent(identity.id.clone()))
+                }))
+                .collect(),
+            false => teamless
+                .chain(
+                    workspace
+                        .teams()
+                        .iter()
+                        .map(|team| Row::Group(Group::Team(team.id.clone()))),
+                )
+                .collect(),
+        }
+    }
+
+    /// The identity's sessions while the sidebar lists them under it.
+    fn open_sessions(&self, id: &str) -> Vec<Row> {
+        match self.workspace.agent_open(id) {
+            true => self.agent_rows(id),
+            false => Vec::new(),
         }
     }
 
@@ -309,6 +356,7 @@ impl<'a> List<'a> {
                 .project_ix(*path)
                 .is_some_and(|ix| !workspace.projects[ix].expanded),
             Group::Space(id) => workspace.space_folded(id),
+            Group::Team(id) => workspace.team_folded(id),
         }
     }
 
@@ -323,7 +371,10 @@ impl<'a> List<'a> {
             // A space is not inside a project — it can hold panes from
             // several — so its row starts at the column's edge, where the
             // project headings are.
-            Row::Group(Group::Space(_)) | Row::Agent(_) | Row::Heading(_) | Row::App(_) => 0,
+            Row::Group(Group::Space(_) | Group::Team(_))
+            | Row::Agent(_)
+            | Row::Heading(_)
+            | Row::App(_) => 0,
             _ => u8::from(self.workspace.indent_project_rows),
         }
     }
@@ -347,12 +398,7 @@ impl<'a> List<'a> {
         // The agents' heading whether or not there is one: it holds the way to
         // make one.
         if workspace.settings.features.sessions {
-            let agents = workspace
-                .listed_identities()
-                .into_iter()
-                .map(|identity| Row::Agent(identity.id.clone()))
-                .collect();
-            sections.push((Heading::Agents, agents));
+            sections.push((Heading::Agents, self.agent_heads()));
         }
         if self.lists_spaces() {
             sections.push((Heading::Spaces, spaces.collect()));
@@ -415,7 +461,12 @@ impl<'a> List<'a> {
             }
             for head in heads {
                 let Row::Group(group) = &head else {
+                    let sessions = match &head {
+                        Row::Agent(id) => self.open_sessions(id),
+                        _ => Vec::new(),
+                    };
                     rows.push(head);
+                    rows.extend(sessions);
                     continue;
                 };
                 if self.emptied(group) {
@@ -465,6 +516,7 @@ impl<'a> List<'a> {
                     }
                     Row::Group(Group::Project(_)) => "projects".into(),
                     Row::Group(Group::Space(_)) => "spaces".into(),
+                    Row::Group(Group::Team(_)) => "teams".into(),
                     Row::Agent(_) => "agents".into(),
                     Row::App(_) => "apps".into(),
                     Row::Entry { project, .. } => match under {
