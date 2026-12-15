@@ -247,16 +247,18 @@ Rules:
 - Tables are the runtime's, behind `protocol::tables::Handler`: their SQLite
   stores, one per `artifact::table::Home` (a project, or an app's own
   directory), every edit and their exports. A `model::table::Table`
-  holds a record and the pages read so far. Every page the window reads, the
-  clipboard's included, is a `read_page` asked with `Host::ask` and answered
+  holds a record and its rows read so far, from the first, as one page read
+  at one revision; reading further asks for that page again, longer. Every
+  page the window reads, the clipboard's included, is a `read_page` asked
+  with `Host::ask` and answered
   by a `Paged` event from the runtime's tables thread. The table view's edits
   are `table::Write`s queued on the `Table` by `Workspace::write_table` and
   asked one at a time with `write_table`, made on the tables thread and
   answered by their `Written` (or `Refused`), which carries the revisions the
   write moved the store between. A queued write drawn from a revision the
   window's own writes alone moved the store from is made at the one they
-  left; any other writer between them refuses it. The `Written` asks again
-  for each page held, and the view carries what it drew from those
+  left; any other writer between them refuses it. The `Written` asks for
+  the rows held again, and the view carries what it drew from those
   revisions onto the page read at the last one. Renaming and archiving a
   table are such writes too. The `Workspace` applies the tables' other events
   with the projects' (`Workspace::run_projects`). The MCP table tools ask the

@@ -2,7 +2,7 @@
 //!
 use crate::{
     model::{
-        table::{self as model, Table},
+        table::Table,
         workspace::{Entry, Member, Opening, Workspace},
     },
     view::{
@@ -244,7 +244,6 @@ impl Render for TableRows {
 /// What a list's row heights depend on beyond its row count.
 #[derive(PartialEq)]
 struct Listed {
-    offset: i64,
     revision: Option<Revision>,
     sort: Option<Sort>,
     widths: Vec<Pixels>,
@@ -428,7 +427,7 @@ impl Render for TablePreview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(cx).clone();
         let source = self.source.read(cx);
-        if let Some(page) = source.page(0) {
+        if let Some(page) = source.window() {
             let cells: Vec<&[Value]> = page.rows.iter().map(|row| row.cells.as_slice()).collect();
             self.sizing.fit(
                 &page.columns,
@@ -439,7 +438,7 @@ impl Render for TablePreview {
             );
         }
         let source = self.source.read(cx);
-        let Some(page) = source.page(0) else {
+        let Some(page) = source.window() else {
             return div()
                 .text_color(theme.danger)
                 .child(source.error.clone().unwrap_or_default())
@@ -547,9 +546,6 @@ pub(crate) struct TableView {
     listed: Option<Listed>,
     /// What the rows the list builds are drawn from, as the last render read it.
     frame: Option<Rc<Frame>>,
-    offset: i64,
-    /// The page asked to be shown before it was held.
-    wanted: Option<i64>,
     resizing: Option<Resizing>,
     column_drag: drag::Domain<(), String>,
     row_drag: drag::Domain<(), RowDrag>,
@@ -599,15 +595,7 @@ impl TableView {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&source, |this, _, cx| {
-            if let Some(offset) = this.wanted
-                && this.source.read(cx).page(offset).is_some()
-            {
-                this.wanted = None;
-                this.land(offset);
-            }
-            if this.wanted.is_none() {
-                this.land_edit(cx);
-            }
+            this.land_edit(cx);
             cx.notify();
         })
         .detach();
@@ -643,8 +631,6 @@ impl TableView {
             shown: RefCell::default(),
             listed: None,
             frame: None,
-            offset: 0,
-            wanted: None,
             resizing: None,
             column_drag: drag::Domain::with_ghost(|name: &String, _, _| {
                 drag::ghost_label("table-column-ghost", name.clone()).into_any_element()
@@ -671,36 +657,17 @@ impl TableView {
         }
     }
 
+    /// The rows read so far, from the first.
     fn page<'a>(&self, cx: &'a App) -> Option<&'a Page> {
-        self.source.read(cx).page(self.offset)
-    }
-
-    fn show_page(&mut self, offset: i64, cx: &mut Context<Self>) {
-        self.commit_cell(cx);
-        let offset = offset.max(0).min(self.source.read(cx).last_page());
-        self.source
-            .update(cx, |source, cx| source.load_page(offset, cx));
-        match self.source.read(cx).page(offset) {
-            Some(_) => {
-                self.wanted = None;
-                self.land(offset);
-                cx.notify();
-            }
-            None => self.wanted = Some(offset),
-        }
-    }
-
-    /// Show the page at `offset`, from its top.
-    fn land(&mut self, offset: i64) {
-        self.offset = offset;
-        self.grid.range = None;
-        self.list.scroll_to(ListOffset::default());
+        self.source.read(cx).window()
     }
 
     fn sort_rows(&mut self, sort: Option<Sort>, cx: &mut Context<Self>) {
         self.commit_cell(cx);
         self.source.update(cx, |table, cx| table.set_sort(sort, cx));
-        self.show_page(0, cx);
+        self.grid.range = None;
+        self.list.scroll_to(ListOffset::default());
+        cx.notify();
     }
 
     /// Point the field at `at`, filing whatever any pane had open first — so
@@ -881,10 +848,10 @@ impl TableView {
     /// its row stays in place.
     fn land_edit(&mut self, cx: &App) {
         let table = self.source.read(cx);
-        if table.reading(self.offset) {
+        if table.reading() {
             return;
         }
-        let Some(page) = table.page(self.offset) else {
+        let Some(page) = table.window() else {
             return;
         };
         let to = page.revision;
@@ -961,7 +928,8 @@ impl TableView {
                 else {
                     return;
                 };
-                this.show_page(this.source.read(cx).last_page(), cx);
+                let rows = this.source.read(cx).record.rows;
+                this.source.update(cx, |table, cx| table.reach(rows, cx));
                 this.horizontal.set_offset(gpui::point(px(0.), px(0.)));
                 this.list.scroll_to_end();
                 this.edit_cell(Cell::Value { rowid, column }, window, cx);
@@ -1522,6 +1490,26 @@ impl TableView {
             .filter(|_| frame.revision.is_some())
             .and_then(|page| page.rows.get(ix))
             .map(|row| (row.rowid, row.cells.clone()));
+        let short = self
+            .page(cx)
+            .is_some_and(|page| (page.rows.len() as i64) < page.total);
+        if held.is_none() && short {
+            // The list reached the end of the rows read: read further.
+            let source = self.source.clone();
+            cx.defer(move |cx| source.update(cx, |table, cx| table.more(cx)));
+            return div()
+                .w_full()
+                .px(px(table::CELL_X))
+                .h(px(LINE + 2. * table::CELL_Y))
+                .flex()
+                .items_center()
+                .border_t_1()
+                .border_color(theme.border.opacity(0.6))
+                .text_style(TextStyle::Body)
+                .text_color(theme.text_faint)
+                .child("Loading rows…")
+                .into_any_element();
+        }
         let Some((rowid, held)) = held.as_ref() else {
             return add::row(
                 "add-row",
@@ -1540,7 +1528,7 @@ impl TableView {
             .on_click(cx.listener(|this, _, window, cx| this.add_row(window, cx)))
             .into_any_element();
         };
-        let row = self.offset + ix as i64;
+        let row = ix as i64;
         let mut cells: Vec<AnyElement> = Vec::with_capacity(frame.order.len() + 1);
         for (display_ix, &column_ix) in frame.order.iter().enumerate() {
             let column = &frame.columns[column_ix];
@@ -1671,7 +1659,6 @@ impl TableView {
 impl Render for TableView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(cx).clone();
-        self.offset = self.offset.min(self.source.read(cx).last_page());
         // While the first page is read the table stands on its record: its
         // header and its count, with no rows, so nothing moves when they land.
         let source = self.source.read(cx);
@@ -1728,7 +1715,7 @@ impl Render for TableView {
         let cells: Vec<&[Value]> = self
             .source
             .read(cx)
-            .page(self.offset)
+            .window()
             .map(|page| page.rows.iter().map(|row| row.cells.as_slice()).collect())
             .unwrap_or_default();
         self.sizing.fit(
@@ -1759,54 +1746,10 @@ impl Render for TableView {
                 div()
                     .text_style(TextStyle::Subheadline)
                     .text_color(theme.text_faint)
-                    // From the count and the page size rather than the rows
-                    // held, so it reads the same before they land.
-                    .child(match total <= model::PAGE {
-                        true => text::count(total as usize, "row", "rows"),
-                        false => format!(
-                            "{}–{} of {total} rows",
-                            self.offset + 1,
-                            (self.offset + model::PAGE).min(total)
-                        ),
-                    }),
-            )
-            .when(total > model::PAGE, |head| {
-                head.child(div().flex_1())
-                    .child(
-                        theme
-                            .ghost("table-previous")
-                            .debug_selector(|| "table-previous".into())
-                            .px(px(8.))
-                            .py(px(4.))
-                            .text_style(TextStyle::Subheadline)
-                            .opacity(if self.offset > 0 { 1. } else { 0.4 })
-                            .child("Previous")
-                            .when(self.offset > 0, |button| {
-                                button.on_click(cx.listener(|this, _, _, cx| {
-                                    this.show_page(this.offset - model::PAGE, cx)
-                                }))
-                            }),
-                    )
-                    .child(
-                        theme
-                            .ghost("table-next")
-                            .debug_selector(|| "table-next".into())
-                            .px(px(8.))
-                            .py(px(4.))
-                            .text_style(TextStyle::Subheadline)
-                            .opacity(if self.offset + model::PAGE < total {
-                                1.
-                            } else {
-                                0.4
-                            })
-                            .child("Next")
-                            .when(self.offset + model::PAGE < total, |button| {
-                                button.on_click(cx.listener(|this, _, _, cx| {
-                                    this.show_page(this.offset + model::PAGE, cx)
-                                }))
-                            }),
-                    )
-            });
+                    // From the count rather than the rows held, so it reads
+                    // the same before they land.
+                    .child(text::count(total as usize, "row", "rows")),
+            );
 
         let count = columns.len();
         let mut headings: Vec<AnyElement> = Vec::with_capacity(count + 1);
@@ -1846,7 +1789,6 @@ impl Render for TableView {
         // The list keeps the heights it measured until what a row holds or
         // how wide its columns are changes.
         let listed = Listed {
-            offset: self.offset,
             revision,
             sort: self.source.read(cx).sort.clone(),
             widths,

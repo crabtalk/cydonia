@@ -2490,6 +2490,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "bezel-canvas",
+ "chrono",
  "cydonia-acp",
  "cydonia-artifact",
  "cydonia-manifest",

@@ -62,10 +62,10 @@ fn table_pages_survive_selecting_another_table(cx: &mut gpui::TestAppContext) {
     cx.run_until_parked();
     cx.update(|cx| {
         assert!(
-            first.read(cx).page(0).is_some(),
+            first.read(cx).window().is_some(),
             "the first pane still needs its page"
         );
-        assert!(second.read(cx).page(0).is_some());
+        assert!(second.read(cx).window().is_some());
     });
     std::fs::remove_dir_all(path).unwrap();
 }
@@ -163,14 +163,14 @@ fn editing_a_table_keeps_other_projects_and_loaded_pages_intact(cx: &mut gpui::T
     settle(cx);
     let renamed = workspace.update(cx, |workspace, cx| {
         assert_eq!(
-            source.read(cx).page(0).unwrap().rows[0].cells[0],
+            source.read(cx).window().unwrap().rows[0].cells[0],
             "Second project"
         );
         assert!(
             workspace.projects[0].tables[0]
                 .table
                 .read(cx)
-                .page(0)
+                .window()
                 .unwrap()
                 .rows[0]
                 .cells[0]
@@ -184,7 +184,7 @@ fn editing_a_table_keeps_other_projects_and_loaded_pages_intact(cx: &mut gpui::T
     assert_eq!(renamed.now_or_never(), Some(Ok(())));
     workspace.update(cx, |workspace, cx| {
         assert_eq!(*workspace.table_entity(&entry).unwrap(), source);
-        assert_eq!(source.read(cx).page(0).unwrap().name, "Renamed");
+        assert_eq!(source.read(cx).window().unwrap().name, "Renamed");
         assert_eq!(
             workspace.projects[0].tables[0].table.read(cx).record.name,
             "Tasks"
