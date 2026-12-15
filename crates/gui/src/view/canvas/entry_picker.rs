@@ -15,7 +15,7 @@ use crate::{
 use artifact::{reference, search::Query};
 use bezel::{
     gpui::{
-        self, AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
+        AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
         ScrollHandle, Task, Window, actions, div, point, prelude::*, px,
     },
     theme::{TextStyle, Theme, Typeset as _},

@@ -318,7 +318,7 @@ fn show_or_open(workspace: Entity<Workspace>, section: Option<Section>, cx: &mut
             app_owns_titlebar_drag: true,
             ..Default::default()
         },
-        |window, cx| {
+        move |window, cx| {
             appearance::observe_window(window, cx).detach();
             // And opaque it stays: bezel pushes the palette's own background
             // onto every window on each appearance switch, which is what keeps
@@ -328,7 +328,7 @@ fn show_or_open(workspace: Entity<Workspace>, section: Option<Section>, cx: &mut
             cx.new(|cx| SettingsWindow::new(workspace, section.unwrap_or(Section::General), cx))
         },
     )
-    .ok();
+    .detach_and_log_err(cx);
 }
 
 impl SettingsWindow {

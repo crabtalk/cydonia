@@ -7,7 +7,7 @@ use crate::{
         window::root::{self, Cydonia},
     },
 };
-use bezel::gpui::{App, Global, SharedString, Task};
+use bezel::gpui::{App, Global, SharedString, Task, TaskExt as _};
 use futures::StreamExt;
 use global_hotkey::{
     GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState,
@@ -128,7 +128,7 @@ fn activate(cx: &mut App) {
     let Ok(settings) = settings::load() else {
         return;
     };
-    let _ = root::open(settings, state::restore(), cx);
+    root::open(settings, state::restore(), cx).detach_and_log_err(cx);
 }
 
 impl Chord {

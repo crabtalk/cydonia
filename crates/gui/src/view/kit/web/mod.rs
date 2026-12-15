@@ -1,6 +1,6 @@
 use artifact::web::Viewport;
 use bezel::{
-    gpui::{self, App, Entity, Window, px, size},
+    gpui::{App, Entity, Window, px, size},
     ui::{
         icons::{Icon, glyph},
         menu::Item,
@@ -53,7 +53,7 @@ impl WebPresentation for Entity<WebView> {
         window: &mut Window,
         cx: &mut App,
     ) -> Result<(), String> {
-        let viewport = gpui::native_view::Viewport::try_from(size(
+        let viewport = browser::Viewport::try_from(size(
             px(viewport.width as f32),
             px(viewport.height as f32),
         ))

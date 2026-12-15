@@ -19,7 +19,7 @@ use crate::{
 use artifact::board;
 use bezel::{
     gpui::{
-        self, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
+        App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
         SharedString, Subscription, WeakEntity, Window, actions, div, prelude::*,
     },
     theme::Theme,

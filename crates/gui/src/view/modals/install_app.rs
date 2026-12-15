@@ -13,7 +13,7 @@ use crate::{
 };
 use bezel::{
     gpui::{
-        self, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
+        App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
         SharedString, Task, WeakEntity, Window, actions, div, prelude::*,
     },
     theme::Theme,

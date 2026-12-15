@@ -8,8 +8,8 @@ use crate::view::{
 };
 use bezel::{
     gpui::{
-        self, AnyElement, Context, Entity, Focusable as _, KeyBinding, SharedString, Window,
-        actions, prelude::*, px,
+        AnyElement, Context, Entity, Focusable as _, KeyBinding, SharedString, Window, actions,
+        prelude::*, px,
     },
     theme::Theme,
     ui::{context_menu::ContextMenu, input::TextField, popover},

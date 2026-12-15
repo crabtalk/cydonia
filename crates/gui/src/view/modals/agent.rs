@@ -19,7 +19,7 @@ use crate::{
 use bezel::{
     agent::{Face, mascot},
     gpui::{
-        self, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
+        App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
         SharedString, Subscription, WeakEntity, Window, actions, div, prelude::*, px,
     },
     theme::{TextStyle, Theme, Typeset as _},

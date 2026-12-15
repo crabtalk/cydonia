@@ -10,12 +10,11 @@ use artifact::{
     web::Viewport,
 };
 #[cfg(not(target_os = "linux"))]
-use bezel::gpui::{point, size};
+use bezel::gpui::{Bounds, point, size};
 use bezel::{
     gpui::{
-        self, AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
-        ObjectFit, Render, StyledImage as _, Subscription, Task, Window, actions, div, img,
-        prelude::*, px,
+        AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, ObjectFit,
+        Render, StyledImage as _, Subscription, Task, Window, actions, div, img, prelude::*, px,
     },
     theme::{TextStyle, Theme, Typeset as _},
 };
@@ -469,8 +468,8 @@ impl CanvasView {
             .filter(|node| node.kind == web::KIND)
             .ok_or_else(|| format!("no web frame {id} on this canvas"))?;
         let in_view = editor.visible().is_some_and(|(x, y, width, height)| {
-            let visible = gpui::Bounds::new(point(x, y), size(width, height));
-            let frame = gpui::Bounds::new(
+            let visible = Bounds::new(point(x, y), size(width, height));
+            let frame = Bounds::new(
                 point(node.x as f32, node.y as f32),
                 size(node.width as f32, node.height as f32),
             );

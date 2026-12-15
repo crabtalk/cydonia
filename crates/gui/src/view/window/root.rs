@@ -354,7 +354,11 @@ fn frame_of(bounds: WindowBounds) -> crate::model::state::Frame {
 
 /// Open the workspace window. Called at launch, and again when the Dock
 /// reopens an app whose window ⌘W closed.
-pub fn open(settings: Settings, state: State, cx: &mut App) -> Result<WindowHandle<Cydonia>> {
+pub fn open(
+    settings: Settings,
+    state: State,
+    cx: &mut App,
+) -> gpui::Task<Result<WindowHandle<Cydonia>>> {
     let bounds = state
         .window
         .and_then(|frame| restored(frame, cx))
@@ -378,7 +382,7 @@ pub fn open(settings: Settings, state: State, cx: &mut App) -> Result<WindowHand
                 Some(_) => bezel::gpui::WindowBackgroundAppearance::Transparent,
                 None => Theme::of(cx).window_background_appearance(),
             },
-            window_background_blur: Theme::of(cx).window_blur.into(),
+            window_background_blur: Some(Theme::of(cx).window_blur.into()),
             window_min_size: Some(size(px(600.), px(320.))),
             app_id: Some("cydonia".into()),
             window_decorations: crate::view::window::chrome::decorations(),
