@@ -1557,7 +1557,12 @@ impl TableView {
         // In the tail column, under the header's `+`. Rows come with a page,
         // and a page with its revision.
         cells.push(match frame.revision {
-            Some(revision) => self.row_handle(rowid, revision, manual, window, cx),
+            Some(revision) => div()
+                .w_full()
+                .flex()
+                .justify_center()
+                .child(self.row_handle(rowid, revision, manual, window, cx))
+                .into_any_element(),
             None => Empty.into_any_element(),
         });
         let wraps = wrapping(&self.source.read(cx).record.column_layout, &frame.columns);
@@ -1688,7 +1693,7 @@ impl Render for TableView {
         let (mut declared, width) =
             self.sizing
                 .columns(&columns, &order, layout, self.resizing.as_ref(), px(TAIL));
-        declared.push(table::Column::new("", table::Width::Flex(1.)).align_end());
+        declared.push(table::Column::new("", table::Width::Fixed(px(TAIL))));
 
         let head = div()
             .flex_none()
@@ -1720,6 +1725,7 @@ impl Render for TableView {
         }
         headings.push(
             table::header_cell(&theme, &declared[count], None)
+                .justify_center()
                 .child(
                     theme
                         .ghost("add-column")
@@ -1781,7 +1787,6 @@ impl Render for TableView {
         let grid = table::table(&theme)
             .debug_selector(|| "table-grid".into())
             .w(width)
-            .min_w_full()
             .max_h_full()
             .child(
                 self.column_drag
