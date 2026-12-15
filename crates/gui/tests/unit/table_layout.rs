@@ -301,8 +301,15 @@ fn dragging_a_column_persists_order_and_keeps_its_cells_together(cx: &mut TestAp
 #[gpui::test]
 fn dragging_a_row_persists_manual_order_and_sort_clears_back_to_it(cx: &mut TestAppContext) {
     let (directory, view, mut cx) = open(cx, 2, 700.);
-    let first = cx.debug_bounds("table-move-row-1").unwrap().center();
-    let third = cx.debug_bounds("table-move-row-3").unwrap().center();
+    // A row's handle shows while the row is hovered.
+    let handle = |cx: &mut VisualTestContext, cell: &'static str, handle: &'static str| {
+        let cell = cx.debug_bounds(cell).unwrap().center();
+        cx.simulate_mouse_move(cell, None, Modifiers::default());
+        settle(cx);
+        cx.debug_bounds(handle).unwrap().center()
+    };
+    let third = handle(&mut cx, "table-cell-3-Field 0", "table-row-handle-3");
+    let first = handle(&mut cx, "table-cell-1-Field 0", "table-row-handle-1");
     let end = third + point(px(0.), px(5.));
     cx.simulate_mouse_down(first, MouseButton::Left, Modifiers::default());
     cx.simulate_mouse_move(

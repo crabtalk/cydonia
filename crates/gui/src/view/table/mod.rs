@@ -54,6 +54,7 @@ mod article;
 mod cells;
 mod clipboard;
 mod grid;
+mod row_menu;
 
 /// Claimed on top of `TextField`, so `enter` files the cell here and stays a
 /// newline in every other field.
@@ -64,9 +65,8 @@ const KEY_CONTEXT: &str = "CydoniaCell";
 /// own text would grow the row the moment you clicked into it.
 const LINE: f32 = 18.;
 
-/// The column the row actions sit in — the trash on a row, the `+` on the
-/// header. Declared with the data columns so both halves line up.
-const ACTIONS: f32 = 62.;
+/// The column after the data columns, which the header's `+` stands in.
+const TAIL: f32 = 44.;
 
 /// A column's width before it is fitted: one whose rows are still being read.
 const COLUMN_WIDTH: f32 = 180.;
@@ -231,9 +231,9 @@ struct TableRows {
 impl Render for TableRows {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let table = self.table.clone();
-        gpui::list(self.list.clone(), move |ix, _, cx| {
+        gpui::list(self.list.clone(), move |ix, window, cx| {
             table
-                .update(cx, |table, cx| table.grid_row(ix, cx))
+                .update(cx, |table, cx| table.grid_row(ix, window, cx))
                 .unwrap_or_else(|_| Empty.into_any_element())
         })
         .with_sizing_behavior(ListSizingBehavior::Infer)
@@ -308,6 +308,8 @@ pub enum Cell {
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum TableMenu {
     Column(String),
+    /// A row's, by its id.
+    Row(i64),
 }
 
 impl Cydonia {
@@ -1480,7 +1482,7 @@ impl TableView {
     }
 
     /// Row `ix` of the page on screen, or the New row button after the last.
-    fn grid_row(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn grid_row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::of(cx).clone();
         let Some(frame) = self.frame.clone() else {
             return Empty.into_any_element();
@@ -1551,11 +1553,14 @@ impl TableView {
                 };
             cells.push(self.value(address, column, held.get(column_ix), paint, cx));
         }
-        // Rows come with a page, and a page with its revision.
-        if let Some(revision) = frame.revision {
-            cells.push(self.row_actions(*rowid, revision, frame.manual, &theme, cx));
-        }
+        // The tail column the header's `+` stands in.
+        cells.push(Empty.into_any_element());
         let wraps = wrapping(&self.source.read(cx).record.column_layout, &frame.columns);
+        let (rowid, manual) = (*rowid, frame.manual);
+        // Rows come with a page, and a page with its revision.
+        let handle = frame
+            .revision
+            .map(|revision| self.row_handle(rowid, revision, manual, window, cx));
         table::row_with_wrapping(
             &theme,
             &frame.declared,
@@ -1567,10 +1572,19 @@ impl TableView {
         .group("grid-row")
         .relative()
         .children(self.column_lines(&frame.declared, &theme))
+        .children(handle)
+        .when(frame.revision.is_some(), |row| {
+            row.on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event, window, cx| {
+                    this.row_pressed(rowid, manual, event, window, cx)
+                }),
+            )
+        })
         .into_any_element()
     }
 
-    /// The line at the right edge of each column but the row actions', drawn
+    /// The line at the right edge of each column but the last, drawn
     /// in a row so it ends with the rows. The column being resized shows its
     /// line in the caret's colour.
     fn column_lines(&self, declared: &[table::Column], theme: &Theme) -> Vec<AnyElement> {
@@ -1600,59 +1614,6 @@ impl TableView {
                     .into_any_element()
             })
             .collect()
-    }
-
-    fn row_actions(
-        &self,
-        rowid: i64,
-        revision: Revision,
-        manual: bool,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let remove = theme
-            .ghost(SharedString::from(format!("delete-row-{rowid}")))
-            .flex_none()
-            .invisible()
-            .group_hover("grid-row", |el| el.visible())
-            .p(px(3.))
-            .child(
-                icons::icon(icons::files::Trash)
-                    .size(px(12.))
-                    .text_color(theme.text_faint),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.delete_row(rowid, cx);
-            }));
-        div()
-            .flex()
-            .justify_end()
-            .gap(px(2.))
-            .when(manual, |actions| {
-                actions.child(
-                    self.row_drag.handle(
-                        RowDrag {
-                            id: rowid,
-                            revision,
-                        },
-                        theme
-                            .ghost(SharedString::from(format!("move-row-{rowid}")))
-                            .debug_selector(move || format!("table-move-row-{rowid}"))
-                            .flex_none()
-                            .p(px(3.))
-                            .child(
-                                icons::icon(icons::arrows::ArrowUpDown)
-                                    .size(px(12.))
-                                    .text_color(theme.text_faint)
-                                    .group_hover("grid-row", |el| el.text_color(theme.text)),
-                            )
-                            .with_tooltip(|window, cx| Tooltip::text("Move row", window, cx)),
-                    ),
-                )
-            })
-            .child(remove)
-            .into_any_element()
     }
 }
 
@@ -1725,13 +1686,9 @@ impl Render for TableView {
             window,
             cx,
         );
-        let (mut declared, width) = self.sizing.columns(
-            &columns,
-            &order,
-            layout,
-            self.resizing.as_ref(),
-            px(ACTIONS),
-        );
+        let (mut declared, width) =
+            self.sizing
+                .columns(&columns, &order, layout, self.resizing.as_ref(), px(TAIL));
         declared.push(table::Column::new("", table::Width::Flex(1.)).align_end());
 
         let head = div()
