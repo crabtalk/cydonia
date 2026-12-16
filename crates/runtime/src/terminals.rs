@@ -8,7 +8,9 @@ use crate::{
         Identity, Shelf, Store as _,
         launch::{self, Launch as _},
     },
+    usage,
 };
+use artifact::session::mode::Mode;
 use cydonia_acp::agents::program::Program;
 use protocol::{
     agent::Interactive, choices::Choices, session::Event, sessions::Handler as _, terminals,
@@ -82,5 +84,28 @@ impl Runtime {
             launch.prompt(state.entry.program(), seed);
         }
         Some(launch)
+    }
+
+    /// Attach Codex terminal run `id` to the thread Codex began for it, where
+    /// it has none yet: Codex takes no id to start one on, and writes the
+    /// thread down once it is under way.
+    pub(crate) fn find_codex_thread(&mut self, id: u64) {
+        let Some(state) = self.session(id).filter(|state| {
+            state.mode == Mode::Terminal
+                && state.agent_session.is_none()
+                && state.entry.program() == Some(Program::Codex)
+        }) else {
+            return;
+        };
+        let taken: Vec<&str> = self
+            .sessions
+            .values()
+            .filter_map(|held| held.state.agent_session.as_deref())
+            .collect();
+        let Some(thread) = usage::Logs::local().codex_thread(&state.cwd, state.updated, &taken)
+        else {
+            return;
+        };
+        self.emit(id, Event::Attached(thread));
     }
 }

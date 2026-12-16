@@ -109,3 +109,67 @@ fn spend_comes_from_the_agents_logs() {
     let _ = std::fs::remove_dir_all(&project);
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[test]
+fn a_codex_run_is_found_by_its_directory_and_start() {
+    let project_scratch = Scratch::new("project");
+    let project = project_scratch.path().canonicalize().unwrap();
+    let elsewhere = Scratch::new("elsewhere");
+    let home_scratch = Scratch::new("home");
+    let sessions = home_scratch.path().join("sessions");
+    let now = chrono::Utc::now();
+    let day = sessions.join(chrono::Local::now().format("%Y/%m/%d").to_string());
+    std::fs::create_dir_all(&day).unwrap();
+    let thread = |name: &str,
+                  id: &str,
+                  cwd: &std::path::Path,
+                  began: chrono::DateTime<chrono::Utc>| {
+        std::fs::write(
+            day.join(format!("rollout-{name}.jsonl")),
+            format!(
+                "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"timestamp\":\"{}\",\"cwd\":\"{}\"}}}}\n",
+                began.to_rfc3339(),
+                cwd.display()
+            ),
+        )
+        .unwrap();
+    };
+    let since = std::time::SystemTime::from(now);
+    thread(
+        "before",
+        "before",
+        &project,
+        now - chrono::Duration::minutes(10),
+    );
+    thread(
+        "other",
+        "other",
+        elsewhere.path(),
+        now + chrono::Duration::seconds(1),
+    );
+    thread(
+        "taken",
+        "taken",
+        &project,
+        now + chrono::Duration::seconds(2),
+    );
+    thread("ours", "ours", &project, now + chrono::Duration::seconds(3));
+    thread(
+        "later",
+        "later",
+        &project,
+        now + chrono::Duration::seconds(9),
+    );
+    let logs = Logs {
+        claude: None,
+        codex: Some(sessions),
+    };
+    assert_eq!(
+        logs.codex_thread(&project, since, &["taken"]).as_deref(),
+        Some("ours")
+    );
+    assert_eq!(
+        logs.codex_thread(&project, since, &["taken", "ours", "later"]),
+        None
+    );
+}

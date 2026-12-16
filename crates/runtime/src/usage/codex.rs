@@ -8,7 +8,16 @@ use crate::usage::{Request, settled};
 use protocol::project::Tokens;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    io::{BufRead as _, BufReader},
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime},
+};
+
+/// How long before a run's start its thread may say it began: the start is
+/// kept to the second.
+const START_SLACK: Duration = Duration::from_secs(2);
 
 /// Where a thread's log has been read to, kept between reads.
 #[derive(Default, Serialize, Deserialize)]
@@ -104,4 +113,66 @@ impl Total {
             output: self.output.saturating_sub(other.output),
         }
     }
+}
+
+/// The thread Codex began in `cwd` at `since` or after, other than those in
+/// `taken`: the earliest, by the time its first line gives. Reads the first
+/// line of each log under `sessions` written since then, in the folders of
+/// the days from the day before `since` on.
+pub(super) fn thread_since(
+    sessions: &Path,
+    cwd: &Path,
+    since: SystemTime,
+    taken: &[&str],
+) -> Option<String> {
+    let since = since.checked_sub(START_SLACK).unwrap_or(since);
+    let from: chrono::DateTime<chrono::Local> = since.into();
+    let cwd = settled(cwd);
+    let mut days = from.date_naive() - chrono::Duration::days(1);
+    let today = chrono::Local::now().date_naive();
+    let mut found: Option<(chrono::DateTime<chrono::Utc>, String)> = None;
+    while days <= today {
+        let folder = sessions.join(days.format("%Y/%m/%d").to_string());
+        days += chrono::Duration::days(1);
+        let Ok(logs) = fs::read_dir(&folder) else {
+            continue;
+        };
+        for log in logs.flatten() {
+            let written = log.metadata().and_then(|meta| meta.modified());
+            if written.is_ok_and(|written| written < since) {
+                continue;
+            }
+            let Some((id, began, at)) = begun(&log.path()) else {
+                continue;
+            };
+            if settled(&at) != cwd
+                || SystemTime::from(began) < since
+                || taken.contains(&id.as_str())
+                || found.as_ref().is_some_and(|(first, _)| *first <= began)
+            {
+                continue;
+            }
+            found = Some((began, id));
+        }
+    }
+    found.map(|(_, id)| id)
+}
+
+/// A log's thread: its id, when it began and its working directory, from
+/// its first line.
+fn begun(log: &Path) -> Option<(String, chrono::DateTime<chrono::Utc>, PathBuf)> {
+    let mut line = String::new();
+    BufReader::new(fs::File::open(log).ok()?)
+        .read_line(&mut line)
+        .ok()?;
+    let value: Value = serde_json::from_str(&line).ok()?;
+    if value.get("type")?.as_str()? != "session_meta" {
+        return None;
+    }
+    let payload = value.get("payload")?;
+    Some((
+        payload.get("id")?.as_str()?.to_owned(),
+        payload.get("timestamp")?.as_str()?.parse().ok()?,
+        PathBuf::from(payload.get("cwd")?.as_str()?),
+    ))
 }

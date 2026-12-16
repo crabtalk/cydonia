@@ -864,6 +864,7 @@ impl Handler for Runtime {
         if !self.load_history(session) {
             return None;
         }
+        self.find_codex_thread(session);
         self.mint_record(session)?;
         self.write(session);
         self.session(session)?.record.clone()

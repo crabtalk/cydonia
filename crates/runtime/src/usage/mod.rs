@@ -16,6 +16,7 @@ use skills::Harness;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 /// Where the agents keep their logs.
@@ -33,6 +34,12 @@ impl Logs {
             claude: Harness::Claude.home().map(|dir| dir.join("projects")),
             codex: Harness::Codex.home().map(|dir| dir.join("sessions")),
         }
+    }
+
+    /// Blocking: the Codex thread begun in `cwd` at `since` or after, the
+    /// earliest not among `taken`.
+    pub fn codex_thread(&self, cwd: &Path, since: SystemTime, taken: &[&str]) -> Option<String> {
+        codex::thread_since(self.codex.as_deref()?, cwd, since, taken)
     }
 
     /// Blocking: index what the logs have had appended since `project`'s
