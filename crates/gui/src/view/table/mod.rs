@@ -218,6 +218,8 @@ struct Frame {
     active: Option<grid::Address>,
     /// The selection's rows and display columns.
     limits: Option<(RangeInclusive<i64>, RangeInclusive<usize>)>,
+    /// Whether the selection is whole rows or columns.
+    span: grid::Span,
     /// The cell a move asked to be scrolled into view.
     reveal: Option<grid::Address>,
     /// Whether rows can be dragged: the table is in its own order.
@@ -826,8 +828,12 @@ impl TableView {
             column: page.columns[order[column]].name.clone(),
         };
         let (anchor, active) = (at(first, from as usize), at(last, to));
-        self.select_cell(anchor.clone(), false, window, cx);
-        self.select_cell(active, true, window, cx);
+        let span = match (range.columns, range.rows) {
+            (None, _) => grid::Span::Rows,
+            (_, None) => grid::Span::Columns,
+            _ => grid::Span::Cells,
+        };
+        self.select_span(active, anchor.clone(), span, window, cx);
         self.list.scroll_to_reveal_item(first as usize);
         self.grid.reveal = Some(anchor);
     }
@@ -1585,6 +1591,7 @@ impl TableView {
         column: &Column,
         held: Option<&Value>,
         paint: grid::Paint,
+        reveal: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = Theme::of(cx).clone();
@@ -1655,17 +1662,19 @@ impl TableView {
                         .left(px(-table::CELL_X))
                         .right(px(-table::CELL_X))
                         .map(|mark| match paint {
-                            grid::Paint::Active { .. } => {
-                                mark.border_2().border_color(theme.accent)
-                            }
+                            grid::Paint::Active => mark.border_2().border_color(theme.accent),
+                            grid::Paint::Band { top, bottom } => mark
+                                .bg(theme.accent.opacity(0.12))
+                                .border_color(theme.accent)
+                                .border_l_1()
+                                .border_r_1()
+                                .when(top, |mark| mark.border_t_1())
+                                .when(bottom, |mark| mark.border_b_1()),
                             _ => mark.bg(theme.accent.opacity(0.12)),
                         }),
                 )
             })
-            .when(
-                matches!(paint, grid::Paint::Active { reveal: true }),
-                |cell| cell.child(self.reveal_cell(cx)),
-            )
+            .when(reveal, |cell| cell.child(self.reveal_cell(cx)))
             .flex()
             .items_center()
             .map(|cell| {
@@ -1889,19 +1898,22 @@ impl TableView {
                 row,
                 column: column.name.clone(),
             };
-            let paint =
-                if frame.active.as_ref() == Some(&address) {
-                    grid::Paint::Active {
-                        reveal: frame.reveal.as_ref() == Some(&address),
-                    }
-                } else if frame.limits.as_ref().is_some_and(|(rows, columns)| {
-                    rows.contains(&row) && columns.contains(&display_ix)
-                }) {
-                    grid::Paint::Selected
-                } else {
-                    grid::Paint::Plain
-                };
-            cells.push(self.value(address, column, held.get(column_ix), paint, cx));
+            let within = frame
+                .limits
+                .as_ref()
+                .filter(|(rows, columns)| rows.contains(&row) && columns.contains(&display_ix));
+            let paint = match (within, frame.span) {
+                (Some(_), grid::Span::Rows) => grid::Paint::Plain,
+                (Some((rows, _)), grid::Span::Columns) => grid::Paint::Band {
+                    top: row == *rows.start(),
+                    bottom: row == *rows.end(),
+                },
+                _ if frame.active.as_ref() == Some(&address) => grid::Paint::Active,
+                (Some(_), grid::Span::Cells) => grid::Paint::Selected,
+                (None, _) => grid::Paint::Plain,
+            };
+            let reveal = frame.reveal.as_ref() == Some(&address);
+            cells.push(self.value(address, column, held.get(column_ix), paint, reveal, cx));
         }
         cells.extend((0..blanks).map(|_| blank()));
         let (rowid, manual) = (*rowid, frame.manual);
@@ -1930,9 +1942,27 @@ impl TableView {
             _ => number.into_any_element(),
         };
         let wraps = wrapping(&self.source.read(cx).record.column_layout, &frame.columns);
+        // A whole row selected is one band across the sheet.
+        let band = frame
+            .limits
+            .as_ref()
+            .filter(|(rows, _)| frame.span == grid::Span::Rows && rows.contains(&row))
+            .map(|(rows, _)| (row == *rows.start(), row == *rows.end()));
         let line = table::sheet_row(&theme, &frame.declared, ix == 0, cells, &wraps)
             .relative()
-            .children(self.column_lines(&frame.declared, &theme));
+            .children(self.column_lines(&frame.declared, &theme))
+            .when_some(band, |line, (top, bottom)| {
+                line.bg(theme.accent.opacity(0.12)).child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .border_color(theme.accent)
+                        .border_l_1()
+                        .border_r_1()
+                        .when(top, |band| band.border_t_1())
+                        .when(bottom, |band| band.border_b_1()),
+                )
+            });
         self.sheet_row(ix, number, line, &frame)
             .when(frame.revision.is_some(), |line| {
                 line.on_mouse_down(
@@ -1959,7 +1989,7 @@ impl TableView {
         )
     }
 
-    /// Select every cell of the row `rowid`, at `row` in the sheet.
+    /// Select the row `rowid`, at `row` in the sheet, on its first cell.
     fn select_row(&mut self, rowid: i64, row: i64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(page) = self.page(cx) else { return };
         let order = self
@@ -1976,29 +2006,27 @@ impl TableView {
             row,
             column: page.columns[ix].name.clone(),
         };
-        let (anchor, active) = (at(first), at(last));
-        self.select_cell(anchor, false, window, cx);
-        self.select_cell(active, true, window, cx);
+        self.select_span(at(last), at(first), grid::Span::Rows, window, cx);
     }
 
-    /// Select every cell read so far of the column `column`.
+    /// Select the column `column`, over the rows read so far, on its first
+    /// cell.
     fn select_column(&mut self, column: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(page) = self.page(cx) else { return };
         let (Some(first), Some(last)) = (page.rows.first(), page.rows.last()) else {
             return;
         };
         let anchor = grid::Address {
-            rowid: first.rowid,
-            row: 0,
+            rowid: last.rowid,
+            row: page.rows.len() as i64 - 1,
             column: column.clone(),
         };
         let active = grid::Address {
-            rowid: last.rowid,
-            row: page.rows.len() as i64 - 1,
+            rowid: first.rowid,
+            row: 0,
             column,
         };
-        self.select_cell(anchor, false, window, cx);
-        self.select_cell(active, true, window, cx);
+        self.select_span(anchor, active, grid::Span::Columns, window, cx);
     }
 
     /// The line at the right edge of each column but the last, drawn
@@ -2257,6 +2285,7 @@ impl Render for TableView {
             revision,
             active: selection.map(|range| range.active.clone()),
             limits,
+            span: selection.map_or(grid::Span::Cells, |range| range.span),
             reveal,
             manual,
             held: held_rows,

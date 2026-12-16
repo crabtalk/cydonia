@@ -3,7 +3,7 @@
 
 use crate::view::{
     kit::menu::{self, MenuHost as _},
-    table::{TableMenu, TableView},
+    table::{TableMenu, TableView, grid},
 };
 use artifact::table::{Range, rows::Edit};
 use bezel::{
@@ -93,12 +93,14 @@ impl TableView {
             .range
             .as_ref()
             .filter(|range| range.current(page.revision, self.source.read(cx).sort.as_ref()))
-            .and_then(|range| range.limits(&page.columns, &order))
-            .filter(|(rows, _)| rows.contains(&i64::from(row)));
+            .and_then(|range| Some((range.span, range.limits(&page.columns, &order)?)))
+            .filter(|(_, (rows, _))| rows.contains(&i64::from(row)));
         let range = match selected {
-            Some((rows, columns)) => Range {
-                columns: Some((*columns.start() as u32, *columns.end() as u32)),
-                rows: Some((*rows.start() as u32, *rows.end() as u32)),
+            Some((span, (rows, columns))) => Range {
+                columns: (span != grid::Span::Rows)
+                    .then(|| (*columns.start() as u32, *columns.end() as u32)),
+                rows: (span != grid::Span::Columns)
+                    .then(|| (*rows.start() as u32, *rows.end() as u32)),
             },
             None => Range {
                 columns: None,

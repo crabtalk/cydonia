@@ -25,6 +25,17 @@ pub(super) struct Range {
     pub(super) active: Address,
     pub(super) revision: Revision,
     pub(super) sort: Option<Sort>,
+    pub(super) span: Span,
+}
+
+/// What a selection was made of: cells, or whole rows or columns, which are
+/// drawn as one band.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Span {
+    #[default]
+    Cells,
+    Rows,
+    Columns,
 }
 
 impl Range {
@@ -70,7 +81,13 @@ pub(super) struct GridDrag(pub(super) EntityId);
 pub(super) enum Paint {
     Plain,
     Selected,
-    Active { reveal: bool },
+    Active,
+    /// A cell of a whole column selected: the band's wash, its sides, and
+    /// its ends at the first and last rows.
+    Band {
+        top: bool,
+        bottom: bool,
+    },
 }
 
 pub(super) fn bindings() -> Vec<KeyBinding> {
@@ -142,10 +159,27 @@ impl TableView {
             active,
             revision,
             sort,
+            span: Span::Cells,
         });
         self.clipboard.error = None;
         window.focus(&self.grid.focus, cx);
         cx.notify();
+    }
+
+    /// Select from `anchor` to `active` as whole rows or columns.
+    pub(super) fn select_span(
+        &mut self,
+        anchor: Address,
+        active: Address,
+        span: Span,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_cell(anchor, false, window, cx);
+        self.select_cell(active, true, window, cx);
+        if let Some(range) = &mut self.grid.range {
+            range.span = span;
+        }
     }
 
     pub(super) fn step_grid(&mut self, step: &Step, window: &mut Window, cx: &mut Context<Self>) {
