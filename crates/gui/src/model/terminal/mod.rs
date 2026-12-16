@@ -24,6 +24,8 @@ pub struct Buffer {
     pub directory: PathBuf,
     pub emulator: Emulator,
     pub state: State,
+    /// The title last announced with [`Titled`].
+    title: Option<String>,
     shell: Option<Process>,
     hold: Option<Task<()>>,
     _pump: Option<Task<()>>,
@@ -71,6 +73,7 @@ impl Buffer {
             directory: cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf()),
             emulator: Emulator::new(80, 24),
             state: State::Running,
+            title: None,
             shell: None,
             hold: None,
             _pump: None,
@@ -160,6 +163,10 @@ impl Buffer {
             self.directory = directory;
             cx.emit(DirectoryChanged);
         }
+        if self.emulator.title() != self.title.as_deref() {
+            self.title = self.emulator.title().map(str::to_owned);
+            cx.emit(Titled);
+        }
         cx.notify();
     }
 
@@ -196,3 +203,6 @@ pub(crate) struct DirectoryChanged;
 impl EventEmitter<DirectoryChanged> for Buffer {}
 pub(crate) struct Exited;
 impl EventEmitter<Exited> for Buffer {}
+/// The program set the terminal's title (`OSC 0` or `OSC 2`).
+pub(crate) struct Titled;
+impl EventEmitter<Titled> for Buffer {}

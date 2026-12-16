@@ -362,13 +362,18 @@ fn terminal_runs_are_filed_and_held_again_as_terminal_sessions() {
         identity: None,
         article: None,
     });
+    runtime.terminal_title(id, "✳ Fix the parser".into());
+    runtime.terminal_title(id, String::new());
     let state = runtime.session(id).unwrap();
+    assert_eq!(state.title, "Fix the parser");
     let record = state.filed().expect("filed when it opens").to_owned();
     assert!(state.number.is_some());
     assert_eq!(state.navigation_key().as_deref(), Some(record.as_str()));
+    runtime.settle_writes();
     let stored = fs::Project::new(scratch.path()).session(&record).unwrap();
     assert_eq!(stored.mode, Mode::Terminal);
     assert!(stored.items.is_empty());
+    assert_eq!(stored.title, "Fix the parser");
 
     let held = runtime.restore(
         scratch.path().to_path_buf(),
@@ -379,6 +384,7 @@ fn terminal_runs_are_filed_and_held_again_as_terminal_sessions() {
     let held = runtime.session(held).unwrap();
     assert_eq!(held.mode, Mode::Terminal);
     assert_eq!(held.record.as_deref(), Some(record.as_str()));
+    assert_eq!(held.title, "Fix the parser");
 }
 
 #[test]

@@ -128,6 +128,9 @@ cupola::service! {
         fn rename(session: u64, name: Option<String>);
         /// The agent's rename of its own session.
         fn retitle(session: u64, title: String);
+        /// The title the agent sets on a terminal run's terminal, with the
+        /// mark of its work in progress taken off. An empty one is ignored.
+        fn terminal_title(session: u64, title: String);
         fn label(session: u64, labels: Vec<String>);
         /// Point the session at the program it runs now.
         fn set_entry(session: u64, entry: Agent);

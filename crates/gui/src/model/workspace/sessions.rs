@@ -4,7 +4,12 @@
 //! `use super::*`: these methods work on the same struct and reach the same
 //! names as the rest of it.
 use super::*;
-use crate::model::{host::Host, project::HeldSession, terminal::Exited, workspace::Member};
+use crate::model::{
+    host::Host,
+    project::HeldSession,
+    terminal::{Exited, Titled},
+    workspace::Member,
+};
 use artifact::{kind::Kind, session::mode::Mode};
 use bezel::gpui::Entity;
 use protocol::{
@@ -124,6 +129,12 @@ impl Workspace {
                         workspace.close_session(id, cx);
                     });
                 });
+            })
+            .detach();
+            cx.subscribe(&buffer, move |_, buffer, _: &Titled, cx| {
+                if let Some(title) = buffer.read(cx).emulator.title().map(str::to_owned) {
+                    Host::run(cx, |runtime| runtime.terminal_title(id, title));
+                }
             })
             .detach();
         }

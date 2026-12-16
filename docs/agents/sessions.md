@@ -62,15 +62,16 @@ environment. Claude Code and Codex started in a terminal are given Cydonia's
 MCP server.
 
 A terminal run is filed in the project like any session, with a number such as
-`@claude#7`, but keeps no transcript: its conversation is the agent's own.
-Claude Code, Pi and OpenCode start it under a session ID Cydonia gives them,
-kept with the run; a Codex run's is read from Codex's `sessions` folder once
-Codex has written it there. A terminal run whose process is gone, such as one
-held when Cydonia last quit, starts again on that session when you bring it
-forward, by the agent's own command: `claude --resume`, `codex resume`, `pi
---session`, `opencode --session` or `agy --conversation`. One without a session
-ID starts a new conversation. **Terminate** in its menu stops it, and it leaves
-the sidebar when its process exits. `session_wait` refuses one.
+`@claude#7`, but keeps no transcript: its conversation is the agent's own. It is
+called by the title the agent sets on its terminal, unless you rename it. Claude
+Code, Pi and OpenCode start it under a session ID Cydonia gives them, kept with
+the run; a Codex run's is read from Codex's `sessions` folder once Codex has
+written it there. A terminal run whose process is gone, such as one held when
+Cydonia last quit, starts again on that session when you bring it forward, by
+the agent's own command: `claude --resume`, `codex resume`, `pi --session`,
+`opencode --session` or `agy --conversation`. One without a session ID starts a
+new conversation. **Terminate** in its menu stops it, and it leaves the sidebar
+when its process exits. `session_wait` refuses one.
 
 ## The rail
 

@@ -45,6 +45,9 @@ use tokio::{
 
 /// How long a failed launch is given for the last of its stderr to arrive.
 const STDERR_GRACE: Duration = Duration::from_millis(120);
+/// The marks an agent puts before its terminal title while it works: a braille
+/// spinner, or one of Claude Code's.
+const ACTIVITY_MARKS: &str = "·✢✳✶✻✽◐◓◑◒";
 
 /// What a reply to a session's wait carries.
 pub type Waiter = mpsc::Sender<Result<Settled, String>>;
@@ -1153,6 +1156,29 @@ impl Handler for Runtime {
             None => Event::Retitled(title),
         };
         self.emit(session, event);
+        self.flush(session);
+    }
+
+    fn terminal_title(&mut self, session: u64, title: String) {
+        let title = title.trim();
+        let mut chars = title.chars();
+        let title = match chars.next() {
+            Some(mark)
+                if (matches!(mark, '\u{2800}'..='\u{28ff}') || ACTIVITY_MARKS.contains(mark))
+                    && chars.next().is_none_or(char::is_whitespace) =>
+            {
+                title[mark.len_utf8()..].trim()
+            }
+            _ => title,
+        };
+        if title.is_empty()
+            || self
+                .session(session)
+                .is_none_or(|state| state.mode != Mode::Terminal || state.title == title)
+        {
+            return;
+        }
+        self.emit(session, Event::Retitled(title.to_owned()));
         self.flush(session);
     }
 
