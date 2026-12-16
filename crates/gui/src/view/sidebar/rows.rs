@@ -850,11 +850,15 @@ impl Sidebar {
                                 .gap(px(ROW_GAP))
                                 .child(detail(preview, &theme).flex_1())
                                 .when(!facts.labels.is_empty(), |line| {
+                                    // A chip that does not fit wraps onto a
+                                    // line the row hides, never cut in two.
                                     line.child(
                                         div()
                                             .min_w_0()
+                                            .h(px(DETAIL_LINE))
                                             .flex()
                                             .flex_row()
+                                            .flex_wrap()
                                             .items_center()
                                             .gap(px(4.))
                                             .overflow_hidden()
