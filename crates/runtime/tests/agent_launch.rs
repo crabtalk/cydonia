@@ -415,3 +415,26 @@ fn new_terminal_sessions_start_under_an_id_where_the_cli_takes_one() {
         launch::new_session(Program::Claude)
     );
 }
+
+#[test]
+fn terminal_runs_go_on_with_their_agent_session_by_each_clis_own_command() {
+    let launch = |args: &[&str]| Interactive {
+        command: String::new(),
+        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        env: Default::default(),
+    };
+    for (program, expected) in [
+        (Program::Claude, &["--model", "m", "--resume", "s"][..]),
+        (Program::Pi, &["--model", "m", "--session", "s"][..]),
+        (Program::OpenCode, &["--model", "m", "--session", "s"][..]),
+        (
+            Program::Antigravity,
+            &["--model", "m", "--conversation", "s"][..],
+        ),
+        (Program::Codex, &["resume", "s", "--model", "m"][..]),
+    ] {
+        let mut resumed = launch(&["--model", "m"]);
+        resumed.resume_session(program, "s");
+        assert_eq!(resumed.args, expected, "{program:?}");
+    }
+}

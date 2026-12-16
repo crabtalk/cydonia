@@ -943,12 +943,19 @@ impl Handler for Runtime {
     }
 
     /// Replays the conversation the agent still holds when it supports
-    /// `session/load`.
+    /// `session/load`. A terminal run starts again on its agent session.
     fn resume(&mut self, session: u64) {
         let Some(state) = self.session(session) else {
             return;
         };
-        if state.mode == Mode::Terminal || state.closed || !self.load_history(session) {
+        if state.mode == Mode::Terminal {
+            if !state.closed {
+                self.find_codex_thread(session);
+                self.start_terminal(session, None);
+            }
+            return;
+        }
+        if state.closed || !self.load_history(session) {
             return;
         }
         if let Some(held) = self.sessions.get(&session)

@@ -241,10 +241,16 @@ impl Workspace {
         if !self.settings.features.sessions {
             return;
         }
-        if self
-            .session(id, cx)
-            .is_some_and(|chat| chat.idle() && chat.resumable() && !chat.closed)
-        {
+        // A terminal run with no process running starts again on its agent
+        // session.
+        if self.session(id, cx).is_some_and(|chat| {
+            chat.idle()
+                && !chat.closed
+                && match chat.mode {
+                    Mode::Terminal => chat.terminal.is_none(),
+                    Mode::Gui => chat.resumable(),
+                }
+        }) {
             Host::run(cx, |runtime| runtime.resume(id));
         }
     }

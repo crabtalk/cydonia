@@ -22,6 +22,9 @@ const PROMPT_ARGUMENT: &str = "--prompt";
 const ARGUMENTS_END: &str = "--";
 const SESSION_ID_ARGUMENT: &str = "--session-id";
 const SESSION_ARGUMENT: &str = "--session";
+const RESUME_ARGUMENT: &str = "--resume";
+const RESUME_COMMAND: &str = "resume";
+const CONVERSATION_ARGUMENT: &str = "--conversation";
 /// What every OpenCode session id starts with; it refuses any other.
 const OPENCODE_SESSION_PREFIX: &str = "ses_";
 
@@ -63,6 +66,9 @@ pub trait Launch: Sized {
 
     /// Start a new session of `program` under `id`, from [`new_session`].
     fn start_session(&mut self, program: Program, id: &str);
+
+    /// Go on with session `id` of `program`.
+    fn resume_session(&mut self, program: Program, id: &str);
 
     fn resolve(agent: &Agent, choices: &Choices, overrides: Option<&Self>) -> Option<Self>;
 }
@@ -107,6 +113,22 @@ impl Launch for Interactive {
         let flag = match program {
             Program::Claude | Program::Pi => SESSION_ID_ARGUMENT,
             Program::OpenCode => SESSION_ARGUMENT,
+            _ => return,
+        };
+        self.args.extend([flag.to_owned(), id.to_owned()]);
+    }
+
+    fn resume_session(&mut self, program: Program, id: &str) {
+        let flag = match program {
+            Program::Claude => RESUME_ARGUMENT,
+            Program::Pi | Program::OpenCode => SESSION_ARGUMENT,
+            Program::Antigravity => CONVERSATION_ARGUMENT,
+            // A subcommand, ahead of the options.
+            Program::Codex => {
+                self.args
+                    .splice(0..0, [RESUME_COMMAND.to_owned(), id.to_owned()]);
+                return;
+            }
             _ => return,
         };
         self.args.extend([flag.to_owned(), id.to_owned()]);

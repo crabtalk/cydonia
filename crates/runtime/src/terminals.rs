@@ -16,6 +16,14 @@ use protocol::{
     agent::Interactive, choices::Choices, session::Event, sessions::Handler as _, terminals,
 };
 
+/// The agent session a terminal run is on.
+enum On {
+    /// One it starts, under this id.
+    New(Program, String),
+    /// The one it ran on before.
+    Again(Program, String),
+}
+
 impl Runtime {
     /// Ask a window to run terminal session `id`, seeded with `seed`. Nothing
     /// is asked for a session without an agent identity; one no window runs
@@ -28,18 +36,21 @@ impl Runtime {
         else {
             return;
         };
-        // The session a new run starts is ours to name, where its CLI takes
-        // a name.
-        let fresh = self
-            .session(id)
-            .filter(|state| state.agent_session.is_none())
-            .and_then(|state| state.entry.program())
-            .and_then(|program| Some((program, launch::new_session(program)?)));
-        let launch = self.terminal_launch(id, &identity, seed, fresh.as_ref());
-        if let (Some(_), Some((_, agent_session))) = (&launch, fresh) {
+        // A run on an agent session goes on with it; the session a new run
+        // starts is ours to name, where its CLI takes a name.
+        let on = self.session(id).and_then(|state| {
+            let program = state.entry.program()?;
+            Some(match &state.agent_session {
+                Some(agent_session) => On::Again(program, agent_session.clone()),
+                None => On::New(program, launch::new_session(program)?),
+            })
+        });
+        let launch = self.terminal_launch(id, &identity, seed, on.as_ref());
+        if let (Some(_), Some(On::New(_, agent_session))) = (&launch, on) {
             self.emit(id, Event::Attached(agent_session));
             self.flush(id);
         }
+        self.emit(id, Event::Connecting);
         let asked = self
             .windows
             .call::<terminals::Service>(terminals::Request::start {
@@ -55,14 +66,14 @@ impl Runtime {
         }
     }
 
-    /// How session `id` runs in a terminal as `identity`, on the new session
-    /// `fresh` names where it names one, with `seed` as its first prompt.
+    /// How session `id` runs in a terminal as `identity`, on the agent
+    /// session `on` names, with `seed` as its first prompt.
     fn terminal_launch(
         &self,
         id: u64,
         identity: &Identity,
         seed: Option<String>,
-        fresh: Option<&(Program, String)>,
+        on: Option<&On>,
     ) -> Option<Interactive> {
         let state = self.session(id)?;
         let offers = self
@@ -77,8 +88,12 @@ impl Runtime {
         if let (Some(program), Some(url)) = (state.entry.program(), serve::url()) {
             launch.attach_mcp(program, &url, &state.cwd);
         }
-        if let Some((program, agent_session)) = fresh {
-            launch.start_session(*program, agent_session);
+        match on {
+            Some(On::New(program, agent_session)) => launch.start_session(*program, agent_session),
+            Some(On::Again(program, agent_session)) => {
+                launch.resume_session(*program, agent_session)
+            }
+            None => {}
         }
         if let Some(seed) = seed.filter(|seed| !seed.is_empty()) {
             launch.prompt(state.entry.program(), seed);
