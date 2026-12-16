@@ -141,7 +141,11 @@ impl Workspace {
         let (reply, answer) = oneshot::channel();
         match source {
             Some(source) => {
-                if source.update(cx, |table, _| table.queue(write, reply)) {
+                let ask = source.update(cx, |table, cx| {
+                    cx.notify();
+                    table.queue(write, reply)
+                });
+                if ask {
                     self.ask_write(entry.clone(), source, cx);
                 }
             }
@@ -173,30 +177,32 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let event = answer.await;
             let _ = this.update(cx, |workspace, cx| {
-                let result = match event {
+                let (result, written) = match event {
                     Ok(Event::Written {
                         home,
                         table,
                         answer: Some(answer),
-                    }) => {
-                        workspace.apply_table(
-                            Event::Written {
-                                home,
-                                table,
-                                answer: None,
-                            },
-                            cx,
-                        );
-                        Ok(answer)
-                    }
-                    Ok(Event::Refused { error, .. }) => Err(error),
-                    _ => Err("the write was not answered".to_owned()),
+                    }) => (
+                        Ok(answer),
+                        Some(Event::Written {
+                            home,
+                            table,
+                            answer: None,
+                        }),
+                    ),
+                    Ok(Event::Refused { error, .. }) => (Err(error), None),
+                    _ => (Err("the write was not answered".to_owned()), None),
                 };
+                // Taken before the tables are read again, so the cells the
+                // write held go once that read lands.
                 source.update(cx, |table, cx| {
                     table.wrote(result.as_ref().ok());
                     table.error = result.as_ref().err().cloned();
                     cx.notify();
                 });
+                if let Some(written) = written {
+                    workspace.apply_table(written, cx);
+                }
                 workspace.wrote(&entry, &result, cx);
                 let _ = reply.send(result);
                 workspace.ask_write(entry, source, cx);

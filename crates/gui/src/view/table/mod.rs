@@ -225,6 +225,9 @@ struct Frame {
     /// The rows held, and whether they are every row of the table.
     held: usize,
     complete: bool,
+    /// The cells of the rows being added, after the rows held, in
+    /// `columns` order.
+    adding: Vec<Vec<Value>>,
     /// The row numbers' width, and the width of every column, empty ones
     /// included.
     gutter: Pixels,
@@ -262,6 +265,7 @@ impl Render for TableRows {
 #[derive(PartialEq)]
 struct Listed {
     revision: Option<Revision>,
+    drawn: u64,
     sort: Option<Sort>,
     widths: Vec<Pixels>,
 }
@@ -1180,23 +1184,8 @@ impl TableView {
         }
         self.drop_cell(cx);
         self.refused = None;
-        let added = self.written(Write::AddRows(1), cx);
-        cx.spawn(async move |this, cx| {
-            let Ok(answer) = added.await else {
-                return;
-            };
-            let Some(row) = answer.rows.first().copied() else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                let write = Write::Cells {
-                    edits: vec![Table::cell_edit(row, column, text)],
-                    revision: Some(answer.to),
-                };
-                this.write(write, cx);
-            });
-        })
-        .detach();
+        let row = serde_json::Map::from_iter([(column, Value::String(text))]);
+        self.write(Write::Insert(vec![row]), cx);
     }
 
     /// File the name typed over the first empty column: a text column by
@@ -1825,13 +1814,39 @@ impl TableView {
         let blanks = frame.declared.len() - frame.order.len();
         let blank = || div().h(px(LINE)).into_any_element();
         let Some((rowid, held)) = held.as_ref() else {
-            // The first empty row takes what is typed into it.
-            let first = ix == frame.held;
+            // A row being added draws what was typed into it; the first
+            // empty row after those takes what is typed into it.
+            let adding = ix
+                .checked_sub(frame.held)
+                .and_then(|at| frame.adding.get(at))
+                .map(|adding| {
+                    let layout = &self.source.read(cx).record.column_layout;
+                    frame
+                        .columns
+                        .iter()
+                        .zip(adding)
+                        .map(|(column, value)| {
+                            display_text(value, column.kind, layout.settings.get(&column.name))
+                        })
+                        .collect::<Vec<_>>()
+                });
+            let first = ix == frame.held + frame.adding.len();
             let mut cells: Vec<AnyElement> = frame
                 .order
                 .iter()
                 .map(|&column_ix| {
                     let column = &frame.columns[column_ix];
+                    if let Some(adding) = &adding {
+                        let text = adding.get(column_ix).cloned().unwrap_or_default();
+                        return div()
+                            .h(px(LINE))
+                            .truncate()
+                            .text_style(TextStyle::Body)
+                            .line_height(px(LINE))
+                            .text_color(theme.text)
+                            .child(text)
+                            .into_any_element();
+                    }
                     let fresh = Cell::Fresh {
                         column: column.name.clone(),
                     };
@@ -1859,7 +1874,7 @@ impl TableView {
                 })
                 .collect();
             cells.extend((0..blanks).map(|_| blank()));
-            let line = table::row(&theme, &frame.declared, ix == 0, Selection::None, cells)
+            let line = table::sheet_row(&theme, &frame.declared, ix == 0, cells, |_| false)
                 .relative()
                 .children(self.column_lines(&frame.declared, &theme));
             return self
@@ -1915,16 +1930,9 @@ impl TableView {
             _ => number.into_any_element(),
         };
         let wraps = wrapping(&self.source.read(cx).record.column_layout, &frame.columns);
-        let line = table::row_with_wrapping(
-            &theme,
-            &frame.declared,
-            ix == 0,
-            Selection::None,
-            cells,
-            &wraps,
-        )
-        .relative()
-        .children(self.column_lines(&frame.declared, &theme));
+        let line = table::sheet_row(&theme, &frame.declared, ix == 0, cells, &wraps)
+            .relative()
+            .children(self.column_lines(&frame.declared, &theme));
         self.sheet_row(ix, number, line, &frame)
             .when(frame.revision.is_some(), |line| {
                 line.on_mouse_down(
@@ -2114,10 +2122,29 @@ impl Render for TableView {
         let width = used + px(BLANK_WIDTH) * blanks as f32;
         // Empty rows past the last, down past the window's edge.
         let complete = revision.is_none() || held_rows as i64 >= total;
+        let adding: Vec<Vec<Value>> = match complete {
+            true => self
+                .source
+                .read(cx)
+                .adding()
+                .map(|row| {
+                    columns
+                        .iter()
+                        .map(|column| {
+                            row.get(&column.name)
+                                .map(|value| column.kind.value(value).unwrap_or(value.clone()))
+                                .unwrap_or(Value::Null)
+                        })
+                        .collect()
+                })
+                .collect(),
+            false => Vec::new(),
+        };
         let line = LINE + 2. * table::CELL_Y + 1.;
         let fill = (f32::from(viewport.height) / line).ceil() as usize;
+        let shown_rows = held_rows + adding.len();
         let items = match complete {
-            true => held_rows + fill.saturating_sub(held_rows).max(1),
+            true => shown_rows + fill.saturating_sub(shown_rows).max(1),
             false => held_rows + 1,
         };
         let digits = items.to_string().len() as f32;
@@ -2208,6 +2235,7 @@ impl Render for TableView {
         // how wide its columns are changes.
         let listed = Listed {
             revision,
+            drawn: self.source.read(cx).drawn,
             sort: self.source.read(cx).sort.clone(),
             widths,
         };
@@ -2233,6 +2261,7 @@ impl Render for TableView {
             manual,
             held: held_rows,
             complete,
+            adding,
             gutter,
             width,
         }));

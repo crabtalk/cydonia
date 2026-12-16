@@ -70,6 +70,7 @@ impl Store {
                 .write_cells_at(&key, &edits, revision)
                 .map(|()| Vec::new()),
             Write::AddRows(count) => data.add_rows(&key, count),
+            Write::Insert(rows) => data.insert(&key, &rows),
             Write::DeleteRows(rowids) => data.delete_rows(&key, &rowids).map(|()| Vec::new()),
             Write::MoveRow {
                 row,
@@ -520,7 +521,8 @@ impl Handler for Runtime {
         table: String,
         rows: Vec<Map<String, Value>>,
     ) -> Result<Vec<i64>, String> {
-        self.edit_table(home, &table, |data, key| data.insert(key, &rows))
+        self.write_now(home, &table, Write::Insert(rows))
+            .map(|made| made.rows)
     }
 
     fn add_rows(&mut self, home: Home, table: String, count: i64) -> Result<Vec<i64>, String> {

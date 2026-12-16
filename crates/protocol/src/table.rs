@@ -34,6 +34,9 @@ pub enum Write {
     },
     /// This many empty rows appended.
     AddRows(i64),
+    /// Rows appended holding these values by column name, in one
+    /// transaction.
+    Insert(Vec<serde_json::Map<String, serde_json::Value>>),
     DeleteRows(Vec<i64>),
     /// `row` put after `after` or before `before`. A `revision` other than
     /// the table's then refuses it.

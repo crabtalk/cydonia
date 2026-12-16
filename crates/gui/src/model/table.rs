@@ -9,7 +9,7 @@ use protocol::{
     table::{Answer, Event, Sort, Write},
     tables::Handler as _,
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::{collections::VecDeque, path::PathBuf};
 
 pub const PAGE: i64 = 200;
@@ -22,23 +22,35 @@ pub type Reply = oneshot::Sender<Result<Answer, String>>;
 /// asked for [`PAGE`] at a time, as the whole window again; the window is
 /// asked again when the record is adopted or the sort changes. The window's
 /// writes to the table are asked one at a time, in the order they were
-/// queued.
+/// queued. The cells and rows they write are held from the moment they are
+/// queued until a page asked after their answer lands, or they fail.
 pub struct Table {
     pub record: Record,
     /// The project's path, as the runtime's `tables` calls name it.
     pub project: PathBuf,
     pub sort: Option<Sort>,
     /// The rows read, from the first.
+    read: Option<Page>,
+    /// The rows read, with the cells the writes held write over them.
     window: Option<Page>,
     /// How many rows the window asks for.
     limit: i64,
-    /// The read last asked and not yet answered, by the number it was given.
-    asked: Option<u64>,
+    /// The read last asked and not yet answered, by the number it was given,
+    /// and the number of writes answered when it was asked.
+    asked: Option<(u64, u64)>,
     next: u64,
     /// The writes queued and not yet asked.
     writes: VecDeque<(Write, Reply)>,
     /// Whether a write is asked and not yet answered.
     writing: bool,
+    /// How many writes were queued, and how many answered.
+    queued: u64,
+    answered: u64,
+    /// The cells and the rows of the writes not yet read back, by the
+    /// number each write was queued as.
+    held: Vec<(u64, Held)>,
+    /// How many times the rows drawn changed while the rows read did not.
+    pub drawn: u64,
     /// The revision the window's last write left.
     pub written: Option<Revision>,
     /// The revisions the store stood at before the window's writes alone
@@ -53,12 +65,17 @@ impl Table {
             record,
             project,
             sort: None,
+            read: None,
             window: None,
             limit: PAGE,
             asked: None,
             next: 0,
             writes: VecDeque::new(),
             writing: false,
+            queued: 0,
+            answered: 0,
+            held: Vec::new(),
+            drawn: 0,
             written: None,
             before: Vec::new(),
             error: None,
@@ -107,10 +124,18 @@ impl Table {
         self.asked.is_some()
     }
 
+    /// The rows the writes held append, after the rows read, by column name.
+    pub fn adding(&self) -> impl Iterator<Item = &Map<String, Value>> {
+        self.held.iter().flat_map(|(_, held)| match held {
+            Held::Rows(rows) => rows.as_slice(),
+            Held::Cells(_) => &[],
+        })
+    }
+
     fn ask(&mut self, cx: &mut Context<Self>) {
         self.next += 1;
         let ticket = self.next;
-        self.asked = Some(ticket);
+        self.asked = Some((ticket, self.answered));
         let read = self.read(0, self.limit, cx);
         cx.spawn(async move |this, cx| {
             let page = read.await;
@@ -146,15 +171,48 @@ impl Table {
     /// Take the answer to the read `ticket`. An answer to a read asked for
     /// since is dropped; every other notifies.
     fn paged(&mut self, ticket: u64, page: Result<Page, String>, cx: &mut Context<Self>) {
-        if self.asked != Some(ticket) {
+        let Some((_, answered)) = self.asked.filter(|(asked, _)| *asked == ticket) else {
             return;
-        }
+        };
         self.asked = None;
         match page {
-            Ok(page) => self.window = Some(page),
+            Ok(page) => {
+                self.held.retain(|(write, _)| *write > answered);
+                self.read = Some(page);
+                self.hold();
+            }
             Err(error) => self.error = Some(error),
         }
         cx.notify();
+    }
+
+    /// Draw the cells the writes held over the rows read.
+    fn hold(&mut self) {
+        self.drawn += 1;
+        self.window = self.read.clone().map(|mut page| {
+            for (_, held) in &self.held {
+                let Held::Cells(edits) = held else { continue };
+                for edit in edits {
+                    let Some(column) = page.columns.iter().position(|c| c.name == edit.column)
+                    else {
+                        continue;
+                    };
+                    let value = page.columns[column]
+                        .kind
+                        .value(&edit.value)
+                        .unwrap_or_else(|_| edit.value.clone());
+                    if let Some(cell) = page
+                        .rows
+                        .iter_mut()
+                        .find(|row| row.rowid == edit.rowid)
+                        .and_then(|row| row.cells.get_mut(column))
+                    {
+                        *cell = value;
+                    }
+                }
+            }
+            page
+        });
     }
 
     pub fn set_sort(&mut self, sort: Option<Sort>, cx: &mut Context<Self>) {
@@ -195,6 +253,16 @@ impl Table {
     /// Queue `write` behind the writes queued before it; whether it is to be
     /// asked now.
     pub fn queue(&mut self, write: Write, reply: Reply) -> bool {
+        self.queued += 1;
+        let held = match &write {
+            Write::Cells { edits, .. } => Some(Held::Cells(edits.clone())),
+            Write::Insert(rows) => Some(Held::Rows(rows.clone())),
+            _ => None,
+        };
+        if let Some(held) = held {
+            self.held.push((self.queued, held));
+            self.hold();
+        }
         self.writes.push_back((write, reply));
         !self.writing
     }
@@ -219,6 +287,12 @@ impl Table {
     /// Take what the write asked came to; `None` where it failed.
     pub fn wrote(&mut self, answer: Option<&Answer>) {
         self.writing = false;
+        self.answered += 1;
+        if answer.is_none() {
+            let failed = self.answered;
+            self.held.retain(|(write, _)| *write != failed);
+            self.hold();
+        }
         if let Some(answer) = answer {
             if self.written != Some(answer.from) {
                 self.before.clear();
@@ -247,4 +321,10 @@ impl Table {
             value,
         }
     }
+}
+
+/// What a write the window queued puts in the table.
+enum Held {
+    Cells(Vec<Edit>),
+    Rows(Vec<Map<String, Value>>),
 }
