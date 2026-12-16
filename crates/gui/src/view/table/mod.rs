@@ -1223,9 +1223,9 @@ impl TableView {
         self.write(write, cx);
     }
 
-    fn delete_row(&mut self, rowid: i64, cx: &mut Context<Self>) {
+    fn delete_rows(&mut self, rowids: Vec<i64>, cx: &mut Context<Self>) {
         self.commit_cell(cx);
-        self.write(Write::DeleteRows(vec![rowid]), cx);
+        self.write(Write::DeleteRows(rowids), cx);
     }
 
     fn move_row(
@@ -1964,9 +1964,9 @@ impl TableView {
         let number = number
             .debug_selector(move || format!("table-row-number-{rowid}"))
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.commit_cell(cx);
-                this.select_row(rowid, row, window, cx);
+                this.select_row(row, event.modifiers().shift, window, cx);
             }))
             .children(self.menu_here(&key, format!("row-menu-{rowid}"), window, cx));
         let number = self.menu_trigger(number, key, cx);
@@ -2032,8 +2032,16 @@ impl TableView {
         )
     }
 
-    /// Select the row `rowid`, at `row` in the sheet, on its first cell.
-    fn select_row(&mut self, rowid: i64, row: i64, window: &mut Window, cx: &mut Context<Self>) {
+    /// Select the row at `row` in the sheet, on its first cell; with
+    /// `extend`, every row from the selection's to it.
+    fn select_row(&mut self, row: i64, extend: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let from = self
+            .selection(cx)
+            .filter(|_| extend)
+            .map_or(row, |range| match range.span {
+                grid::Span::Rows => range.anchor.row,
+                _ => range.active.row,
+            });
         let Some(page) = self.page(cx) else { return };
         let order = self
             .source
@@ -2044,17 +2052,35 @@ impl TableView {
         let (Some(&first), Some(&last)) = (order.first(), order.last()) else {
             return;
         };
-        let at = |ix: usize| grid::Address {
-            rowid,
-            row,
-            column: page.columns[ix].name.clone(),
+        let at = |row: i64, ix: usize| {
+            Some(grid::Address {
+                rowid: page.rows.get(usize::try_from(row).ok()?)?.rowid,
+                row,
+                column: page.columns[ix].name.clone(),
+            })
         };
-        self.select_span(at(last), at(first), grid::Span::Rows, window, cx);
+        let (Some(anchor), Some(active)) = (at(from, last), at(row, first)) else {
+            return;
+        };
+        self.select_span(anchor, active, grid::Span::Rows, window, cx);
     }
 
     /// Select the column `column`, over the rows read so far, on its first
-    /// cell.
-    fn select_column(&mut self, column: String, window: &mut Window, cx: &mut Context<Self>) {
+    /// cell; with `extend`, every column from the selection's to it.
+    fn select_column(
+        &mut self,
+        column: String,
+        extend: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let from =
+            self.selection(cx)
+                .filter(|_| extend)
+                .map_or(column.clone(), |range| match range.span {
+                    grid::Span::Columns => range.anchor.column,
+                    _ => range.active.column,
+                });
         let Some(page) = self.page(cx) else { return };
         let (Some(first), Some(last)) = (page.rows.first(), page.rows.last()) else {
             return;
@@ -2062,7 +2088,7 @@ impl TableView {
         let anchor = grid::Address {
             rowid: last.rowid,
             row: page.rows.len() as i64 - 1,
-            column: column.clone(),
+            column: from,
         };
         let active = grid::Address {
             rowid: first.rowid,
@@ -2070,6 +2096,23 @@ impl TableView {
             column,
         };
         self.select_span(anchor, active, grid::Span::Columns, window, cx);
+    }
+
+    /// The rows of the selection, by id, where it is whole rows and takes in
+    /// the row `rowid`.
+    fn selected_rows(&self, rowid: i64, cx: &App) -> Option<Vec<i64>> {
+        let range = self
+            .selection(cx)
+            .filter(|range| range.span == grid::Span::Rows)?;
+        let page = self.page(cx)?;
+        let (a, b) = (range.anchor.row, range.active.row);
+        let rows: Vec<i64> = page
+            .rows
+            .get(usize::try_from(a.min(b)).ok()?..=usize::try_from(a.max(b)).ok()?)?
+            .iter()
+            .map(|row| row.rowid)
+            .collect();
+        rows.contains(&rowid).then_some(rows)
     }
 
     /// The line at the right edge of each column but the last, drawn
@@ -2252,9 +2295,9 @@ impl Render for TableView {
                     .cursor_pointer()
                     .on_click(cx.listener({
                         let name = name.clone();
-                        move |this, _, window, cx| {
+                        move |this, event: &ClickEvent, window, cx| {
                             this.commit_cell(cx);
-                            this.select_column(name.clone(), window, cx);
+                            this.select_column(name.clone(), event.modifiers().shift, window, cx);
                         }
                     }))
                     .on_mouse_down(
@@ -2462,6 +2505,8 @@ impl Render for TableView {
             .on_action(cx.listener(Self::commit_cell_action))
             .on_action(cx.listener(Self::dismiss_cell))
             .on_action(cx.listener(Self::step_grid))
+            .on_action(cx.listener(Self::select_active_row))
+            .on_action(cx.listener(Self::select_active_column))
             .on_action(cx.listener(Self::edit_grid_cell))
             .on_action(cx.listener(Self::copy_cells))
             .on_action(cx.listener(Self::paste_cells))

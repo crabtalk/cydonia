@@ -46,7 +46,11 @@ keeps one sheet at least. Each pane shows the sheet you chose in it.
 
 Enter edits the selected cell, and Enter again saves it; Esc puts the edit
 away. The arrow keys and Tab move between cells, and Shift with an arrow
-extends the selection, as does dragging over cells.
+extends the selection, as does dragging over cells. Shift-Space selects the
+selected cell's row and Ctrl-Space its column. Shift with a press on a row's
+number or a column's letter extends the selection over whole rows or columns,
+and Shift with an arrow keeps them whole. With several rows selected, a row's
+menu deletes them all.
 
 ⌘C copies the selected cells and ⌘V pastes a block of them in from the
 selected cell; ⌘Z takes back a paste. A block that does not fit in the table is

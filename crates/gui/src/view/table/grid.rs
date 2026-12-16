@@ -2,7 +2,7 @@ use crate::view::table::{Cell, KEY_CONTEXT, TableView};
 use artifact::table::{Column, rows::Revision};
 use bezel::{
     gpui::{
-        self, AnyElement, Bounds, Context, EntityId, FocusHandle, KeyBinding, Pixels, Window,
+        self, AnyElement, App, Bounds, Context, EntityId, FocusHandle, KeyBinding, Pixels, Window,
         prelude::*,
     },
     ui::input,
@@ -73,7 +73,10 @@ pub(super) struct Step {
     tab: bool,
 }
 
-gpui::actions!(cydonia_table, [EditGridCell]);
+gpui::actions!(
+    cydonia_table,
+    [EditGridCell, SelectActiveRow, SelectActiveColumn]
+);
 
 pub(super) struct GridDrag(pub(super) EntityId);
 
@@ -91,7 +94,11 @@ pub(super) enum Paint {
 }
 
 pub(super) fn bindings() -> Vec<KeyBinding> {
-    let mut bindings = vec![KeyBinding::new("enter", EditGridCell, Some(CONTEXT))];
+    let mut bindings = vec![
+        KeyBinding::new("enter", EditGridCell, Some(CONTEXT)),
+        KeyBinding::new("shift-space", SelectActiveRow, Some(CONTEXT)),
+        KeyBinding::new("ctrl-space", SelectActiveColumn, Some(CONTEXT)),
+    ];
     for (key, shifted, column, row) in [
         ("left", "shift-left", -1, 0),
         ("right", "shift-right", 1, 0),
@@ -164,6 +171,40 @@ impl TableView {
         self.clipboard.error = None;
         window.focus(&self.grid.focus, cx);
         cx.notify();
+    }
+
+    /// The selection, where it was made on the rows as they are read and
+    /// sorted now.
+    pub(super) fn selection(&self, cx: &App) -> Option<Range> {
+        let page = self.page(cx)?;
+        self.grid
+            .range
+            .clone()
+            .filter(|range| range.current(page.revision, self.source.read(cx).sort.as_ref()))
+    }
+
+    /// Select the row the selection is on, whole.
+    pub(super) fn select_active_row(
+        &mut self,
+        _: &SelectActiveRow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(range) = self.selection(cx) {
+            self.select_row(range.active.row, false, window, cx);
+        }
+    }
+
+    /// Select the column the selection is on, whole.
+    pub(super) fn select_active_column(
+        &mut self,
+        _: &SelectActiveColumn,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(range) = self.selection(cx) {
+            self.select_column(range.active.column, false, window, cx);
+        }
     }
 
     /// Select from `anchor` to `active` as whole rows or columns.
@@ -252,7 +293,19 @@ impl TableView {
             return;
         };
         let address = Address { rowid, row, column };
+        // Whole rows stay whole stepped up or down, and whole columns
+        // stepped sideways.
+        let span = active.map(|range| range.span).filter(|span| match span {
+            Span::Rows => step.extend && step.column == 0,
+            Span::Columns => step.extend && step.row == 0,
+            Span::Cells => false,
+        });
         self.select_cell(address.clone(), step.extend, window, cx);
+        if let Some(span) = span
+            && let Some(range) = &mut self.grid.range
+        {
+            range.span = span;
+        }
         // The list scrolls the row into view, and the cell, once built there,
         // its column.
         self.list.scroll_to_reveal_item(row as usize);

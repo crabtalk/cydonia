@@ -21,7 +21,8 @@ enum Side {
 
 impl TableView {
     /// Open the menu of the row `rowid` at `place`, or shut it where it is the
-    /// one up.
+    /// one up. Where whole rows are selected and take `rowid` in, it deletes
+    /// them all.
     pub(super) fn open_row_menu(
         &mut self,
         rowid: i64,
@@ -31,6 +32,7 @@ impl TableView {
         cx: &mut Context<Self>,
     ) {
         self.commit_cell(cx);
+        let rowids = self.selected_rows(rowid, cx).unwrap_or_else(|| vec![rowid]);
         self.toggle_menu(
             TableMenu::Row(rowid),
             place,
@@ -58,9 +60,14 @@ impl TableView {
                         move |this, _, cx| this.copy_row_link(rowid, cx),
                     ));
                 }
+                let label = match rowids.len() {
+                    1 => "Delete row".to_owned(),
+                    count => format!("Delete {count} rows"),
+                };
+                let rowids = rowids.clone();
                 rows.push(menu::row::<Self>(
-                    Item::action("Delete row").with_icon(icons::files::Trash),
-                    move |this, _, cx| this.delete_row(rowid, cx),
+                    Item::action(label).with_icon(icons::files::Trash),
+                    move |this, _, cx| this.delete_rows(rowids.clone(), cx),
                 ));
                 rows
             },

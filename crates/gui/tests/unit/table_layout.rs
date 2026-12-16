@@ -851,3 +851,43 @@ fn unchanged_cells_preserve_spaces_empty_strings_nulls_and_storage_types(cx: &mu
     assert_eq!(rows[0].cells[0], 12);
     assert_eq!(rows[1].cells[0], 13);
 }
+
+#[gpui::test]
+fn shift_extends_whole_rows_and_columns(cx: &mut TestAppContext) {
+    let (directory, view, mut cx) = open(cx, 2, 700.);
+    directory.write(r#"UPDATE stories SET "Field 0" = 'a' || rowid, "Field 1" = 'b' || rowid"#);
+    let record = directory.stories(&mut cx);
+    cx.update(|_, cx| {
+        let source = view.read(cx).source.clone();
+        source.update(cx, |source, cx| source.adopt(record, cx));
+    });
+    settle(&mut cx);
+    let copied = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("cmd-c");
+        settle(cx);
+        cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+            .unwrap()
+    };
+    let press = |cx: &mut VisualTestContext, at: &'static str, modifiers: Modifiers| {
+        let at = cx.debug_bounds(at).unwrap().center();
+        cx.simulate_click(at, modifiers);
+        settle(cx);
+    };
+    press(&mut cx, "table-row-number-1", Modifiers::default());
+    press(&mut cx, "table-row-number-3", Modifiers::shift());
+    assert_eq!(copied(&mut cx), "a1\tb1\na2\tb2\na3\tb3\n");
+    cx.simulate_keystrokes("shift-down");
+    assert_eq!(copied(&mut cx), "a1\tb1\na2\tb2\na3\tb3\na4\tb4\n");
+
+    cx.simulate_keystrokes("ctrl-space");
+    cx.simulate_keystrokes("shift-right");
+    let rows: Vec<String> = (1..=20).map(|row| format!("a{row}\tb{row}\n")).collect();
+    assert_eq!(copied(&mut cx), rows.concat());
+
+    press(&mut cx, "table-letter-1", Modifiers::default());
+    press(&mut cx, "table-letter-0", Modifiers::shift());
+    assert_eq!(copied(&mut cx), rows.concat());
+    press(&mut cx, "table-cell-2-Field 1", Modifiers::default());
+    cx.simulate_keystrokes("shift-space");
+    assert_eq!(copied(&mut cx), "a2\tb2\n");
+}
