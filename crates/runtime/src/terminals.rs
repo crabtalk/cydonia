@@ -4,9 +4,15 @@
 use crate::{
     Runtime,
     agent::{acp, serve},
-    identity::{Identity, Shelf, Store as _, launch::Launch as _},
+    identity::{
+        Identity, Shelf, Store as _,
+        launch::{self, Launch as _},
+    },
 };
-use protocol::{agent::Interactive, choices::Choices, sessions::Handler as _, terminals};
+use cydonia_acp::agents::program::Program;
+use protocol::{
+    agent::Interactive, choices::Choices, session::Event, sessions::Handler as _, terminals,
+};
 
 impl Runtime {
     /// Ask a window to run terminal session `id`, seeded with `seed`. Nothing
@@ -20,7 +26,18 @@ impl Runtime {
         else {
             return;
         };
-        let launch = self.terminal_launch(id, &identity, seed);
+        // The session a new run starts is ours to name, where its CLI takes
+        // a name.
+        let fresh = self
+            .session(id)
+            .filter(|state| state.agent_session.is_none())
+            .and_then(|state| state.entry.program())
+            .and_then(|program| Some((program, launch::new_session(program)?)));
+        let launch = self.terminal_launch(id, &identity, seed, fresh.as_ref());
+        if let (Some(_), Some((_, agent_session))) = (&launch, fresh) {
+            self.emit(id, Event::Attached(agent_session));
+            self.flush(id);
+        }
         let asked = self
             .windows
             .call::<terminals::Service>(terminals::Request::start {
@@ -36,13 +53,14 @@ impl Runtime {
         }
     }
 
-    /// How session `id` runs in a terminal as `identity`, with `seed` as its
-    /// first prompt.
+    /// How session `id` runs in a terminal as `identity`, on the new session
+    /// `fresh` names where it names one, with `seed` as its first prompt.
     fn terminal_launch(
         &self,
         id: u64,
         identity: &Identity,
         seed: Option<String>,
+        fresh: Option<&(Program, String)>,
     ) -> Option<Interactive> {
         let state = self.session(id)?;
         let offers = self
@@ -56,6 +74,9 @@ impl Runtime {
         let mut launch = Interactive::resolve(&state.entry, &choices, identity.terminal.as_ref())?;
         if let (Some(program), Some(url)) = (state.entry.program(), serve::url()) {
             launch.attach_mcp(program, &url, &state.cwd);
+        }
+        if let Some((program, agent_session)) = fresh {
+            launch.start_session(*program, agent_session);
         }
         if let Some(seed) = seed.filter(|seed| !seed.is_empty()) {
             launch.prompt(state.entry.program(), seed);

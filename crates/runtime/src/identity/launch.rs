@@ -20,6 +20,10 @@ const INTERACTIVE_PROMPT_ARGUMENT: &str = "--prompt-interactive";
 const INTERACTIVE_SHORT_PROMPT_ARGUMENT: &str = "-i";
 const PROMPT_ARGUMENT: &str = "--prompt";
 const ARGUMENTS_END: &str = "--";
+const SESSION_ID_ARGUMENT: &str = "--session-id";
+const SESSION_ARGUMENT: &str = "--session";
+/// What every OpenCode session id starts with; it refuses any other.
+const OPENCODE_SESSION_PREFIX: &str = "ses_";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -56,6 +60,9 @@ pub trait Launch: Sized {
     fn attach_mcp(&mut self, program: Program, url: &str, project: &Path);
 
     fn prompt(&mut self, program: Option<Program>, prompt: String);
+
+    /// Start a new session of `program` under `id`, from [`new_session`].
+    fn start_session(&mut self, program: Program, id: &str);
 
     fn resolve(agent: &Agent, choices: &Choices, overrides: Option<&Self>) -> Option<Self>;
 }
@@ -94,6 +101,15 @@ impl Launch for Interactive {
         self.env.extend(
             agent_mcp::bypass_environment(&self.env).map(|(name, value)| (name.to_owned(), value)),
         );
+    }
+
+    fn start_session(&mut self, program: Program, id: &str) {
+        let flag = match program {
+            Program::Claude | Program::Pi => SESSION_ID_ARGUMENT,
+            Program::OpenCode => SESSION_ARGUMENT,
+            _ => return,
+        };
+        self.args.extend([flag.to_owned(), id.to_owned()]);
     }
 
     fn prompt(&mut self, program: Option<Program>, prompt: String) {
@@ -182,5 +198,17 @@ impl Launch for Interactive {
             launch.env.extend(overrides.env.clone());
         }
         Some(launch)
+    }
+}
+
+/// An id for a new session of `program`, where its CLI takes one to start
+/// on: Claude Code and Pi start a session under any id they are given, and
+/// OpenCode under one in its own form.
+pub fn new_session(program: Program) -> Option<String> {
+    let id = uuid::Uuid::now_v7();
+    match program {
+        Program::Claude | Program::Pi => Some(id.to_string()),
+        Program::OpenCode => Some(format!("{OPENCODE_SESSION_PREFIX}{}", id.simple())),
+        _ => None,
     }
 }

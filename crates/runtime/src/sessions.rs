@@ -306,7 +306,7 @@ impl Runtime {
         id
     }
 
-    fn emit(&mut self, id: u64, event: Event) {
+    pub(crate) fn emit(&mut self, id: u64, event: Event) {
         let Some(held) = self.sessions.get_mut(&id) else {
             return;
         };

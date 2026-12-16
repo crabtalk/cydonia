@@ -63,6 +63,8 @@ MCP server.
 
 A terminal run is filed in the project like any session, with a number such as
 `@claude#7`, but keeps no transcript: its conversation is the agent's own.
+Claude Code, Pi and OpenCode start it under a session ID Cydonia gives them,
+kept with the run.
 **Terminate** in its menu stops it, and it leaves the sidebar when its process
 exits. `session_wait` refuses one.
 

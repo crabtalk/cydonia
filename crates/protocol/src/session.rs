@@ -205,6 +205,8 @@ pub enum Event {
         modes: Option<SessionModeState>,
         config: Vec<SessionConfigOption>,
     },
+    /// A terminal run is on the agent's own session of this id.
+    Attached(String),
     /// The connection did not open, or a terminal run failed.
     Unreachable,
     /// A terminal run's process is running, or ended without failing.
@@ -562,6 +564,7 @@ impl State {
                 self.config = config.clone();
                 self.connection = Connection::Live;
             }
+            Event::Attached(agent_session) => self.agent_session = Some(agent_session.clone()),
             Event::Unreachable => self.connection = Connection::Lost,
             Event::Idle => self.connection = Connection::Idle,
             Event::Update(update) => self.apply_update(update),

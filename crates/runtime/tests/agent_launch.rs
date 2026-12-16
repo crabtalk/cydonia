@@ -2,7 +2,7 @@ use artifact::session::mode::Mode;
 use cydonia_acp::{agents::program::Program, proto::SessionConfigOptionValue};
 use cydonia_runtime::identity::{
     Identity,
-    launch::{Creation, Launch as _},
+    launch::{self, Creation, Launch as _},
 };
 use protocol::{
     agent::{Agent, Interactive},
@@ -388,4 +388,30 @@ fn initial_tasks_reach_the_native_interactive_prompt_without_bootstrap_text() {
         assert_eq!(launch.args, [option, task]);
         assert!(launch.env.is_empty());
     }
+}
+
+#[test]
+fn new_terminal_sessions_start_under_an_id_where_the_cli_takes_one() {
+    for (program, flag, prefix) in [
+        (Program::Claude, "--session-id", ""),
+        (Program::Pi, "--session-id", ""),
+        (Program::OpenCode, "--session", "ses_"),
+    ] {
+        let id = launch::new_session(program).unwrap();
+        assert!(id.starts_with(prefix));
+        let mut started = Interactive {
+            command: String::new(),
+            args: Vec::new(),
+            env: Default::default(),
+        };
+        started.start_session(program, &id);
+        assert_eq!(started.args, [flag.to_owned(), id]);
+    }
+    for program in [Program::Codex, Program::Antigravity] {
+        assert!(launch::new_session(program).is_none());
+    }
+    assert_ne!(
+        launch::new_session(Program::Claude),
+        launch::new_session(Program::Claude)
+    );
 }
