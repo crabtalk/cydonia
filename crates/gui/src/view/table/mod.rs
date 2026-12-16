@@ -1622,7 +1622,7 @@ impl TableView {
                     .unwrap_or_default()
                     .into();
                 let url = (column.kind == ColType::Url)
-                    .then(|| url::Url::parse(&contents).ok())
+                    .then(|| url::Url::parse(&held.map(text).unwrap_or_default()).ok())
                     .flatten()
                     .filter(|url| matches!(url.scheme(), "http" | "https"));
                 Shown { contents, url }
@@ -2501,6 +2501,15 @@ fn display_text(value: &Value, kind: ColType, display: Option<&ColumnDisplay>) -
                     })
                     .to_string();
             }
+        }
+        ColType::Url => {
+            let link = text(value);
+            for scheme in ["https://", "http://"] {
+                if let Some(rest) = link.strip_prefix(scheme) {
+                    return rest.to_owned();
+                }
+            }
+            return link;
         }
         _ => {}
     }
