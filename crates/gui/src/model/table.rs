@@ -22,10 +22,15 @@ pub type Reply = oneshot::Sender<Result<Answer, String>>;
 /// asked for [`PAGE`] at a time, as the whole window again; the window is
 /// asked again when the record is adopted or the sort changes. The window's
 /// writes to the table are asked one at a time, in the order they were
-/// queued. The cells and rows they write are held from the moment they are
-/// queued until a page asked after their answer lands, or they fail.
+/// queued. The cells, rows and column widths they write are held from the
+/// moment they are queued until a page asked after their answer lands, or
+/// they fail.
 pub struct Table {
+    /// The record as last adopted, with the column widths the writes held
+    /// over it.
     pub record: Record,
+    /// The record as last adopted.
+    adopted: Record,
     /// The project's path, as the runtime's `tables` calls name it.
     pub project: PathBuf,
     pub sort: Option<Sort>,
@@ -62,6 +67,7 @@ pub struct Table {
 impl Table {
     pub fn new(record: Record, project: PathBuf) -> Self {
         Self {
+            adopted: record.clone(),
             record,
             project,
             sort: None,
@@ -128,7 +134,7 @@ impl Table {
     pub fn adding(&self) -> impl Iterator<Item = &Map<String, Value>> {
         self.held.iter().flat_map(|(_, held)| match held {
             Held::Rows(rows) => rows.as_slice(),
-            Held::Cells(_) => &[],
+            Held::Cells(_) | Held::Width { .. } => &[],
         })
     }
 
@@ -186,9 +192,21 @@ impl Table {
         cx.notify();
     }
 
-    /// Draw the cells the writes held over the rows read.
+    /// Draw the cells and the widths the writes held over the rows read and
+    /// the record adopted.
     fn hold(&mut self) {
         self.drawn += 1;
+        self.record = self.adopted.clone();
+        for (_, held) in &self.held {
+            if let Held::Width { column, width } = held {
+                self.record
+                    .column_layout
+                    .settings
+                    .entry(column.clone())
+                    .or_default()
+                    .width = Some(*width);
+            }
+        }
         self.window = self.read.clone().map(|mut page| {
             for (_, held) in &self.held {
                 let Held::Cells(edits) = held else { continue };
@@ -225,8 +243,10 @@ impl Table {
 
     /// Take the record as it stands, and ask for the window again.
     pub fn adopt(&mut self, record: Record, cx: &mut Context<Self>) {
-        let changed = self.record != record;
-        self.record = record;
+        let drawn = self.record.clone();
+        self.adopted = record;
+        self.hold();
+        let changed = self.record != drawn;
         self.reload(cx);
         if changed {
             cx.notify();
@@ -257,6 +277,10 @@ impl Table {
         let held = match &write {
             Write::Cells { edits, .. } => Some(Held::Cells(edits.clone())),
             Write::Insert(rows) => Some(Held::Rows(rows.clone())),
+            Write::ColumnWidth { column, width } => Some(Held::Width {
+                column: column.clone(),
+                width: *width,
+            }),
             _ => None,
         };
         if let Some(held) = held {
@@ -327,4 +351,5 @@ impl Table {
 enum Held {
     Cells(Vec<Edit>),
     Rows(Vec<Map<String, Value>>),
+    Width { column: String, width: u32 },
 }

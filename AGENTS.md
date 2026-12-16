@@ -264,9 +264,9 @@ Rules:
   window's own writes alone moved the store from is made at the one they
   left; any other writer between them refuses it. The `Written` asks for
   the rows held again, and the view carries what it drew from those
-  revisions onto the page read at the last one. The cells and rows a queued
-  write puts in the table are drawn from when it is queued until a page asked
-  after its answer lands, and are dropped once it fails. Renaming and
+  revisions onto the page read at the last one. The cells, rows and column
+  widths a queued write puts in the table are drawn from when it is queued
+  until a page asked after its answer lands, and are dropped once it fails. Renaming and
   archiving a table are such writes too. The `Workspace` applies the tables' other events
   with the projects' (`Workspace::run_projects`). The MCP table tools ask the
   runtime through the rail, and their reads run on the tables thread.
