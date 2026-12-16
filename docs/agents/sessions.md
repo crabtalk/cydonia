@@ -61,7 +61,8 @@ the first prompt. For any other, give the command under **Terminal**;
 environment. Claude Code and Codex started in a terminal are given Cydonia's
 MCP server.
 
-A terminal run has no number and keeps no transcript in the project.
+A terminal run is filed in the project like any session, with a number such as
+`@claude#7`, but keeps no transcript: its conversation is the agent's own.
 **Terminate** in its menu stops it, and it leaves the sidebar when its process
 exits. `session_wait` refuses one.
 
