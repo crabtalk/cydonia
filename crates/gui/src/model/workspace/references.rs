@@ -46,6 +46,15 @@ pub enum Part {
     /// The blocks of an article a run of its lines or a heading's section
     /// covers.
     Passage(Passage),
+    /// One of a table's sheets.
+    Sheet(Sheet),
+}
+
+/// A table's sheet a reference names.
+#[derive(Clone)]
+pub struct Sheet {
+    pub id: u32,
+    pub name: String,
 }
 
 #[derive(Clone)]
@@ -81,10 +90,25 @@ impl Global for Current {}
 impl Workspace {
     /// Nothing for an entry without a number yet.
     pub fn link_of(&self, project: ProjectId, showing: &Showing, cx: &App) -> Option<String> {
+        self.link_within(project, showing, None, cx)
+    }
+
+    /// [`Self::link_of`], to the part `within` names.
+    pub fn link_within(
+        &self,
+        project: ProjectId,
+        showing: &Showing,
+        within: Option<Within<'_>>,
+        cx: &App,
+    ) -> Option<String> {
         let project = self.project(project)?;
         let number = project.facts(showing, cx)?.number?;
         let name = reference::project_name(&project.path)?;
-        Some(number.reference(Some(&name), None).link())
+        let mut named = number.reference(Some(&name), None);
+        if let Target::Entry { within: part, .. } = &mut named.target {
+            *part = within;
+        }
+        Some(named.link())
     }
 
     /// Make this workspace the one [`resolve_in`] reads.
@@ -108,6 +132,25 @@ impl Workspace {
         resolved.part = match (within, &resolved.showing) {
             (None, _) => resolved.part,
             (Some(Within::Span(turns)), Showing::Session(_)) => Some(Part::Turns(turns)),
+            (Some(Within::Sheet(id)), Showing::Table(key)) => {
+                let sheet = self
+                    .project(resolved.project)
+                    .and_then(|project| project.tables.get(project.table_ix(key)?))
+                    .and_then(|held| {
+                        held.table
+                            .read(cx)
+                            .record
+                            .sheets
+                            .iter()
+                            .find(|sheet| u64::from(sheet.id) == id)
+                            .map(|sheet| Sheet {
+                                id: sheet.id,
+                                name: sheet.name.clone(),
+                            })
+                    })
+                    .ok_or_else(|| format!("{text} names a sheet the table does not have"))?;
+                Some(Part::Sheet(sheet))
+            }
             (Some(within), Showing::Article(id)) => {
                 let article = self
                     .project(resolved.project)
@@ -300,6 +343,7 @@ fn passage(disk: Rc<Disk>, within: Within<'_>, text: &str) -> Result<Passage, St
         (None, Within::Span(span)) if span.from == span.to => format!("line {span}"),
         (None, Within::Span(span)) => format!("lines {span}"),
         (None, Within::Heading(name)) => name.to_owned(),
+        (None, Within::Sheet(_)) => unreachable!("refused by `anchor::excerpt`"),
     };
     let first = disk
         .blocks

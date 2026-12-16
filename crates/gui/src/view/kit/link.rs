@@ -489,9 +489,10 @@ impl Cydonia {
             _ => None,
         };
         let row = named.row.clone();
-        let block = match &named.part {
-            Some(Part::Passage(passage)) => Some(passage.blocks.start),
-            _ => None,
+        let (block, sheet) = match &named.part {
+            Some(Part::Passage(passage)) => (Some(passage.blocks.start), None),
+            Some(Part::Sheet(sheet)) => (None, Some(sheet.id)),
+            _ => (None, None),
         };
         div()
             .id("entry-row")
@@ -536,10 +537,13 @@ impl Cydonia {
                     .text_color(theme.text_faint)
                     .child(format!("{kind} · {}", named.number)),
             )
-            .on_click(cx.listener(move |this, _, window, cx| match block {
-                Some(block) => this.open_passage(&row, block, window, cx),
-                None => this.open_row(&row, Opening::Preview, window, cx),
-            }))
+            .on_click(
+                cx.listener(move |this, _, window, cx| match (block, sheet) {
+                    (Some(block), _) => this.open_passage(&row, block, window, cx),
+                    (None, Some(sheet)) => this.open_sheet(&row, sheet, window, cx),
+                    (None, None) => this.open_row(&row, Opening::Preview, window, cx),
+                }),
+            )
             .into_any_element()
     }
 

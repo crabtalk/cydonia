@@ -48,7 +48,7 @@ pub enum Error {
 
     /// `named` names part of an entry of a kind that has no parts.
     #[error(
-        "{named} names part of a {kind}, and only an article's lines or a session's turns can be named"
+        "{named} names part of a {kind}, and only an article's lines, a session's turns or a table's sheet can be named"
     )]
     PartNotHeld { named: String, kind: Kind },
 

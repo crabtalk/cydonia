@@ -246,9 +246,14 @@ Rules:
   price list.
 - Tables are the runtime's, behind `protocol::tables::Handler`: their SQLite
   stores, one per `artifact::table::Home` (a project, or an app's own
-  directory), every edit and their exports. A `model::table::Table`
-  holds a record and its rows read so far, from the first, as one page read
-  at one revision; reading further asks for that page again, longer. Every
+  directory), every edit and their exports. A table's sheets are tables of
+  the store of their own, but for the one stored under the table's key, and
+  `_cydonia_table_sheets` holds their ids, names and order. A
+  `model::table::Table` holds the record of a table or of one of its sheets
+  and its rows read so far, from the first, as one page read at one
+  revision; reading further asks for that page again, longer. A
+  `HeldTable` holds the table's and one per sheet stored under a key of its
+  own, and a `TableView` shows one of them. Every
   page the window reads, the clipboard's included, is a `read_page` asked
   with `Host::ask` and answered
   by a `Paged` event from the runtime's tables thread. The table view's edits

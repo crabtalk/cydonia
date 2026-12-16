@@ -488,3 +488,100 @@ fn a_table_reference_can_name_another_open_project() {
         said(server.call("project_entries", json!({}), Some(second.path()))).contains("Remote")
     );
 }
+
+#[test]
+fn sheets_keep_their_ids_through_renames_and_are_never_listed_as_tables() {
+    let scratch = Scratch::new("table-sheets");
+    let mut server = Served::new(&[&scratch]);
+    let created = call(
+        &mut server,
+        &scratch,
+        "table_create",
+        json!({"name":"Outreach","key":"outreach","columns":[{"name":"Company","type":"text"}]}),
+    )
+    .data
+    .unwrap();
+    let reference = format!("#{}", created["number"]);
+    assert_eq!(created["sheets"][0]["id"], 1);
+    let added = call(
+        &mut server,
+        &scratch,
+        "table_add_sheet",
+        json!({"table":reference,"name":"Leads"}),
+    )
+    .data
+    .unwrap();
+    assert_eq!(added["sheets"][1]["id"], 2);
+    assert_eq!(added["sheets"][1]["name"], "Leads");
+    let second = format!("{reference}/2");
+    call(
+        &mut server,
+        &scratch,
+        "table_insert",
+        json!({"table":second,"rows":[{"Name":"Harbor"}]}),
+    );
+    call(
+        &mut server,
+        &scratch,
+        "table_rename_sheet",
+        json!({"table":reference,"sheet":"Leads","name":"Contacted"}),
+    );
+    let page = call(
+        &mut server,
+        &scratch,
+        "table_read",
+        json!({"table":reference,"sheet":"2"}),
+    )
+    .data
+    .unwrap();
+    assert_eq!(page["sheet"], json!({"id":2,"name":"Contacted"}));
+    assert_eq!(page["rows"][0]["cells"], json!(["Harbor"]));
+    assert_eq!(page["total"], 1);
+    let first = call(
+        &mut server,
+        &scratch,
+        "table_read",
+        json!({"table":reference}),
+    )
+    .data
+    .unwrap();
+    assert_eq!(first["sheet"]["id"], 1);
+    assert_eq!(first["total"], 0);
+    // One table, however many sheets it holds.
+    let listed = call(&mut server, &scratch, "table_list", json!({}))
+        .data
+        .unwrap();
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    // A sheet's rows are reached by its SQL key.
+    let key = page["key"].as_str().unwrap().to_owned();
+    let rows = call(
+        &mut server,
+        &scratch,
+        "table_query",
+        json!({"sql":format!("SELECT Name FROM {key}")}),
+    )
+    .data
+    .unwrap();
+    assert_eq!(rows["rows"], json!([["Harbor"]]));
+    // Deleting the first sheet leaves the second, under its id, as the
+    // table's; the last is kept.
+    call(
+        &mut server,
+        &scratch,
+        "table_delete_sheet",
+        json!({"table":reference,"sheet":"1"}),
+    );
+    let left = call(&mut server, &scratch, "table_read", json!({"table":second}))
+        .data
+        .unwrap();
+    assert_eq!(
+        left["sheets"],
+        json!([{"id":2,"name":"Contacted","key":"outreach"}])
+    );
+    assert_eq!(left["rows"][0]["cells"], json!(["Harbor"]));
+    refused(server.call(
+        "table_delete_sheet",
+        json!({"table":reference,"sheet":"2"}),
+        Some(scratch.path()),
+    ));
+}

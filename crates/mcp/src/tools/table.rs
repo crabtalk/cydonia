@@ -8,7 +8,7 @@ use crate::{
 use artifact::{
     kind::Kind,
     reference,
-    table::{ColType, Column, Home, rows::Edit},
+    table::{ColType, Column, Home, Sheet, Table, rows::Edit},
 };
 use protocol::{
     table::Sort,
@@ -22,7 +22,15 @@ const MAX_ROWS: i64 = 1000;
 const WINDOW_ONLY: [&str; 2] = ["column_layout", "revision"];
 const TABLE: Arg = Arg {
     name: "table",
-    about: "The table: its project reference (#12), SQL key, or display name.",
+    about: "The table: its project reference (#12, or #12/2 for its sheet 2), SQL key, or display name.",
+};
+const SHEET: Arg = Arg {
+    name: "sheet",
+    about: "The sheet, by its id or its name; default the table's first.",
+};
+const SHEET_NAME: Arg = Arg {
+    name: "name",
+    about: "The sheet's name; omitted to name it Sheet and its number.",
 };
 const NAME: Arg = Arg {
     name: "name",
@@ -81,10 +89,10 @@ const SQL: Arg = Arg {
     about: "One read-only SELECT statement using table keys, with rowid selected when row identities are needed. Returns at most 1000 rows.",
 };
 
-pub static TOOLS: [Tool; 11] = [
+pub static TOOLS: [Tool; 14] = [
     Tool {
         name: "table_list",
-        description: "List project tables with their keys, columns, row counts, and references.",
+        description: "List project tables with their keys, columns, row counts, references, and sheets.",
         writes: false,
         deletes: false,
         schema: |bound| schema(bound, &[PROJECT], &[]),
@@ -100,15 +108,21 @@ pub static TOOLS: [Tool; 11] = [
     },
     Tool {
         name: "table_read",
-        description: "Read a page of table rows, including stable row identities and the total row count.",
+        description: "Read a page of one sheet's rows, including stable row identities and the total row count, and the table's sheets with their ids, names, and SQL keys.",
         writes: false,
         deletes: false,
-        schema: |bound| schema(bound, &[PROJECT, TABLE], &[LIMIT, OFFSET, SORT, DESC]),
+        schema: |bound| {
+            schema(
+                bound,
+                &[PROJECT, TABLE],
+                &[SHEET, LIMIT, OFFSET, SORT, DESC],
+            )
+        },
         call: read,
     },
     Tool {
         name: "table_query",
-        description: "Query project tables with read-only SQL; returns at most 1000 rows.",
+        description: "Query project tables with read-only SQL, a sheet by its SQL key; returns at most 1000 rows.",
         writes: false,
         deletes: false,
         schema: |bound| schema(bound, &[PROJECT, SQL], &[]),
@@ -127,7 +141,7 @@ pub static TOOLS: [Tool; 11] = [
         description: "Add, rename, or retype a column.",
         writes: true,
         deletes: false,
-        schema: |bound| schema(bound, &[PROJECT, TABLE, COLUMN], &[TYPE, RENAME]),
+        schema: |bound| schema(bound, &[PROJECT, TABLE, COLUMN], &[SHEET, TYPE, RENAME]),
         call: write_column,
     },
     Tool {
@@ -135,7 +149,7 @@ pub static TOOLS: [Tool; 11] = [
         description: "Insert rows into a table and return their row identities.",
         writes: true,
         deletes: false,
-        schema: |bound| schema(bound, &[PROJECT, TABLE, ROWS], &[]),
+        schema: |bound| schema(bound, &[PROJECT, TABLE, ROWS], &[SHEET]),
         call: insert,
     },
     Tool {
@@ -143,7 +157,7 @@ pub static TOOLS: [Tool; 11] = [
         description: "Update table cells by row identity in one transaction.",
         writes: true,
         deletes: false,
-        schema: |bound| schema(bound, &[PROJECT, TABLE, EDITS], &[]),
+        schema: |bound| schema(bound, &[PROJECT, TABLE, EDITS], &[SHEET]),
         call: write_cells,
     },
     Tool {
@@ -151,7 +165,7 @@ pub static TOOLS: [Tool; 11] = [
         description: "Permanently delete table rows by row identity.",
         writes: true,
         deletes: true,
-        schema: |bound| schema(bound, &[PROJECT, TABLE, ROWIDS], &[]),
+        schema: |bound| schema(bound, &[PROJECT, TABLE, ROWIDS], &[SHEET]),
         call: delete_rows,
     },
     Tool {
@@ -159,8 +173,32 @@ pub static TOOLS: [Tool; 11] = [
         description: "Permanently delete a column and its values.",
         writes: true,
         deletes: true,
-        schema: |bound| schema(bound, &[PROJECT, TABLE, COLUMN], &[]),
+        schema: |bound| schema(bound, &[PROJECT, TABLE, COLUMN], &[SHEET]),
         call: delete_column,
+    },
+    Tool {
+        name: "table_add_sheet",
+        description: "Add a sheet to a table, last, with one text column; returns the table with its sheets.",
+        writes: true,
+        deletes: false,
+        schema: |bound| schema(bound, &[PROJECT, TABLE], &[SHEET_NAME]),
+        call: add_sheet,
+    },
+    Tool {
+        name: "table_rename_sheet",
+        description: "Rename a sheet; its id and SQL key stay.",
+        writes: true,
+        deletes: false,
+        schema: |bound| schema(bound, &[PROJECT, TABLE, SHEET, NAME], &[]),
+        call: rename_sheet,
+    },
+    Tool {
+        name: "table_delete_sheet",
+        description: "Permanently delete a sheet and its rows; a table keeps one sheet at least.",
+        writes: true,
+        deletes: true,
+        schema: |bound| schema(bound, &[PROJECT, TABLE, SHEET], &[]),
+        call: delete_sheet,
     },
     Tool {
         name: "table_delete",
@@ -236,12 +274,21 @@ fn answer(value: impl Serialize) -> Outcome {
             for field in WINDOW_ONLY {
                 fields.remove(field);
             }
+            if let Some(Value::Array(sheets)) = fields.get_mut("sheets") {
+                for sheet in sheets.iter_mut().filter_map(Value::as_object_mut) {
+                    for field in WINDOW_ONLY {
+                        sheet.remove(field);
+                    }
+                }
+            }
         }
     }
     Ok(Answer::said(serde_json::to_string_pretty(&value).unwrap_or_default()).with(value))
 }
 
-fn home(args: &Args<'_>) -> Result<(Home, Option<String>), Trouble> {
+/// The project a call is in, the table it names, and the sheet its
+/// reference names.
+fn home(args: &Args<'_>) -> Result<(Home, Option<String>, Option<String>), Trouble> {
     if let Some(named) = args.maybe(TABLE)
         && reference::parse(named).is_some()
     {
@@ -251,23 +298,68 @@ fn home(args: &Args<'_>) -> Result<(Home, Option<String>), Trouble> {
         if entry.kind != Kind::Table {
             return Err(Trouble::Invalid(format!("{named} is not a table")));
         }
-        return Ok((Home::Project(project), Some(entry.id)));
+        let sheet = match within {
+            Some(reference::Within::Sheet(sheet)) => Some(sheet.to_string()),
+            _ => None,
+        };
+        return Ok((Home::Project(project), Some(entry.id), sheet));
     }
     Ok((
         Home::Project(tools::root(args)?.to_path_buf()),
         args.maybe(TABLE).map(str::to_owned),
+        None,
     ))
 }
 
 /// The project and the table a call names.
 fn named(args: &Args<'_>) -> Result<(Home, String), Trouble> {
-    let (home, table) = home(args)?;
+    let (home, table, _) = home(args)?;
     let table = table.ok_or_else(|| Trouble::Invalid("table is required".into()))?;
     Ok((home, table))
 }
 
+/// The table a call names as it stands, and the sheet it names: by `sheet`,
+/// by its reference, or the first.
+fn sheeted(args: &Args<'_>) -> Result<(Home, Table, Sheet), Trouble> {
+    let (home, table, within) = home(args)?;
+    let table = table.ok_or_else(|| Trouble::Invalid("table is required".into()))?;
+    let record = ask(
+        Request::read_table {
+            home: home.clone(),
+            table: table.clone(),
+        },
+        |response| match response {
+            Response::read_table(table) => Some(table),
+            _ => None,
+        },
+    )?;
+    let sheet = args.maybe(SHEET).map(str::to_owned).or(within);
+    let held = record.sheet(sheet.as_deref()).cloned().ok_or_else(|| {
+        Trouble::Invalid(format!(
+            "{table} has no sheet {}",
+            sheet.unwrap_or_default()
+        ))
+    })?;
+    Ok((home, record, held))
+}
+
+/// The project and the key the sheet a call names is stored under.
+fn stored(args: &Args<'_>) -> Result<(Home, String), Trouble> {
+    let (home, _, sheet) = sheeted(args)?;
+    Ok((home, sheet.key))
+}
+
+/// Each sheet of `table` as an answer lists it.
+fn sheets(table: &Table) -> Value {
+    table
+        .sheets
+        .iter()
+        .map(|sheet| json!({"id": sheet.id, "name": sheet.name, "key": sheet.key}))
+        .collect()
+}
+
 fn list(args: Args<'_>) -> Outcome {
-    let (home, _) = home(&args)?;
+    let (home, _, _) = home(&args)?;
     answer(ask(
         Request::list_tables { home },
         |response| match response {
@@ -280,7 +372,7 @@ fn list(args: Args<'_>) -> Outcome {
 fn create(args: Args<'_>) -> Outcome {
     let name = args.text(NAME)?.to_owned();
     let columns: Vec<Column> = decode(&args, COLUMNS)?;
-    let (home, _) = home(&args)?;
+    let (home, _, _) = home(&args)?;
     let request = Request::create_table {
         home,
         name,
@@ -310,10 +402,10 @@ fn read(args: Args<'_>) -> Outcome {
         ));
     }
     let descending = args.boolean(DESC, false)?;
-    let (home, table) = named(&args)?;
+    let (home, record, sheet) = sheeted(&args)?;
     let request = Request::page {
         home,
-        table,
+        table: sheet.key.clone(),
         sort: args.maybe(SORT).map(|column| Sort {
             column: column.to_owned(),
             descending,
@@ -321,15 +413,20 @@ fn read(args: Args<'_>) -> Outcome {
         offset,
         limit,
     };
-    answer(ask(request, |response| match response {
+    let page = ask(request, |response| match response {
         Response::page(page) => Some(page),
         _ => None,
-    })?)
+    })?;
+    let mut value = serde_json::to_value(page).map_err(|e| Trouble::Refused(e.to_string()))?;
+    value["name"] = json!(record.name);
+    value["sheet"] = json!({"id": sheet.id, "name": sheet.name});
+    value["sheets"] = sheets(&record);
+    answer(value)
 }
 
 fn query(args: Args<'_>) -> Outcome {
     let sql = args.text(SQL)?.trim().trim_end_matches(';');
-    let (home, _) = home(&args)?;
+    let (home, _, _) = home(&args)?;
     let request = Request::query {
         home,
         sql: format!("SELECT * FROM ({sql}) LIMIT {MAX_ROWS}"),
@@ -352,7 +449,7 @@ fn rename(args: Args<'_>) -> Outcome {
 
 fn write_column(args: Args<'_>) -> Outcome {
     let kind: Option<ColType> = args.value(TYPE).map(|_| decode(&args, TYPE)).transpose()?;
-    let (home, table) = named(&args)?;
+    let (home, table) = stored(&args)?;
     let request = Request::write_column {
         home,
         table,
@@ -368,7 +465,7 @@ fn write_column(args: Args<'_>) -> Outcome {
 
 fn insert(args: Args<'_>) -> Outcome {
     let rows: Vec<Map<String, Value>> = decode(&args, ROWS)?;
-    let (home, table) = named(&args)?;
+    let (home, table) = stored(&args)?;
     let ids = ask(
         Request::insert_rows { home, table, rows },
         |response| match response {
@@ -382,7 +479,7 @@ fn insert(args: Args<'_>) -> Outcome {
 fn write_cells(args: Args<'_>) -> Outcome {
     let edits: Vec<Edit> = decode(&args, EDITS)?;
     let updated = edits.len();
-    let (home, table) = named(&args)?;
+    let (home, table) = stored(&args)?;
     let request = Request::write_cells {
         home,
         table,
@@ -399,7 +496,7 @@ fn write_cells(args: Args<'_>) -> Outcome {
 fn delete_rows(args: Args<'_>) -> Outcome {
     let rowids: Vec<i64> = decode(&args, ROWIDS)?;
     let deleted = rowids.len();
-    let (home, table) = named(&args)?;
+    let (home, table) = stored(&args)?;
     let request = Request::delete_rows {
         home,
         table,
@@ -413,7 +510,7 @@ fn delete_rows(args: Args<'_>) -> Outcome {
 }
 
 fn delete_column(args: Args<'_>) -> Outcome {
-    let (home, table) = named(&args)?;
+    let (home, table) = stored(&args)?;
     let request = Request::delete_column {
         home,
         table,
@@ -435,4 +532,44 @@ fn remove(args: Args<'_>) -> Outcome {
         },
     )?;
     answer(json!({"deleted":key}))
+}
+
+fn add_sheet(args: Args<'_>) -> Outcome {
+    let (home, table) = named(&args)?;
+    let request = Request::add_sheet {
+        home,
+        table,
+        name: args.maybe(SHEET_NAME).map(str::to_owned),
+    };
+    answer(ask(request, |response| match response {
+        Response::add_sheet(table) => Some(table),
+        _ => None,
+    })?)
+}
+
+fn rename_sheet(args: Args<'_>) -> Outcome {
+    let (home, record, sheet) = sheeted(&args)?;
+    let request = Request::rename_sheet {
+        home,
+        table: record.key,
+        sheet: sheet.id.to_string(),
+        name: args.text(NAME)?.to_owned(),
+    };
+    answer(ask(request, |response| match response {
+        Response::rename_sheet(table) => Some(table),
+        _ => None,
+    })?)
+}
+
+fn delete_sheet(args: Args<'_>) -> Outcome {
+    let (home, record, sheet) = sheeted(&args)?;
+    let request = Request::delete_sheet {
+        home,
+        table: record.key,
+        sheet: sheet.id.to_string(),
+    };
+    answer(ask(request, |response| match response {
+        Response::delete_sheet(table) => Some(table),
+        _ => None,
+    })?)
 }

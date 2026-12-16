@@ -187,7 +187,9 @@ cupola::service! {
     /// The tables of a machine's projects and of its apps: their stores,
     /// their pages, every edit to them and their exports. A store is named
     /// by its [`Home`]; a table by its key, its display name or, in a
-    /// project, its reference (`#12`). Every write but `write_table` answers
+    /// project, its reference (`#12`). A call on rows or columns names a
+    /// sheet by the key it is stored under; the table's own key names the
+    /// sheet stored under it. Every write but `write_table` answers
     /// after it is committed and puts [`table::Event::Written`] in the
     /// outbox, or [`table::Event::Removed`] for `remove_table`. A home with no table
     /// database lists no tables and refuses every other call but
@@ -199,6 +201,9 @@ cupola::service! {
         type Snapshot = Vec<Listing>;
         /// The tables, last written first.
         fn list_tables(home: Home) -> Result<Vec<Table>, String>;
+        /// One table as it stands; named by a sheet's key, the table it is a
+        /// sheet of.
+        fn read_table(home: Home, table: String) -> Result<Table, String>;
         /// Make a table. `key` is derived from `name` where it is `None`.
         fn create_table(
             home: Home,
@@ -230,6 +235,20 @@ cupola::service! {
         fn query(home: Home, sql: String) -> Result<Rows, String>;
         /// Give the table another display name; its key stays.
         fn rename_table(home: Home, table: String, name: String) -> Result<Table, String>;
+        /// Add a sheet, last, named `name` or `Sheet` and its number;
+        /// answers the table after.
+        fn add_sheet(home: Home, table: String, name: Option<String>) -> Result<Table, String>;
+        /// Rename the sheet `sheet`, by its id or its name; answers the
+        /// table after.
+        fn rename_sheet(
+            home: Home,
+            table: String,
+            sheet: String,
+            name: String
+        ) -> Result<Table, String>;
+        /// Delete the sheet `sheet`, by its id or its name, and its rows;
+        /// never the table's last. Answers the table after.
+        fn delete_sheet(home: Home, table: String, sheet: String) -> Result<Table, String>;
         fn archive_table(home: Home, table: String, archived: bool) -> Result<(), String>;
         /// Delete the table and its rows; answers the key it had.
         fn remove_table(home: Home, table: String) -> Result<String, String>;

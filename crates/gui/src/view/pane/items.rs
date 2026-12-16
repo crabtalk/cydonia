@@ -195,6 +195,15 @@ impl Tab {
         view
     }
 
+    /// Show the sheet `sheet` of the table the pane shows.
+    pub(crate) fn show_sheet(&mut self, sheet: u32, cx: &mut Context<Self>) {
+        let Some(table) = self.shown_of(Kind::Table) else {
+            return;
+        };
+        let view = self.table_view(table, cx);
+        view.update(cx, |view, cx| view.show_sheet(sheet, cx));
+    }
+
     /// The table view the pane draws, where it shows a table.
     pub(crate) fn table_shown(&self, cx: &App) -> Option<Entity<TableView>> {
         let table = self.shown_of(Kind::Table)?;

@@ -65,6 +65,16 @@ fn every_form_in_the_spec_parses() {
         parse("cydonia://foo#12#café"),
         heading(Some("foo"), 12, "café")
     );
+    let sheet = |project, number, sheet| {
+        Some(Reference::entry(
+            project,
+            number,
+            Some(Within::Sheet(sheet)),
+        ))
+    };
+    assert_eq!(parse("#9/2"), sheet(None, 9, 2));
+    assert_eq!(parse("cydonia://foo#9/2"), sheet(Some("foo"), 9, 2));
+    assert_eq!(parse("#9/0"), None);
     assert_eq!(parse("@claude"), agent(None, "claude"));
     assert_eq!(parse("foo@claude-2"), agent(Some("foo"), "claude-2"));
     assert_eq!(parse("cydonia://foo@claude"), agent(Some("foo"), "claude"));
@@ -100,6 +110,8 @@ fn every_form_writes_back_as_it_parses() {
         "foo#DEV-12",
         "#12#setup",
         "foo#12#set-up_2",
+        "#9/2",
+        "foo#9/2",
         "@claude",
         "foo@claude",
         "@claude#3",

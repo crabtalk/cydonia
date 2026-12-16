@@ -11,6 +11,7 @@ use crate::{
             menu::{self, MenuHost},
             text,
         },
+        sidebar::Row,
         window::{
             reach::InWindow,
             root::{Cydonia, NewTable},
@@ -26,7 +27,7 @@ use bezel::{
         self, AnyElement, App, Axis, ClickEvent, Context, Div, DragMoveEvent, Empty, Entity,
         EntityId, Focusable as _, Font, FontWeight, KeyBinding, ListAlignment, ListOffset,
         ListSizingBehavior, ListState, MouseButton, Pixels, ScrollHandle, SharedString, Stateful,
-        TextRun, WeakEntity, Window, actions, div, font, prelude::*, px,
+        Subscription, TextRun, WeakEntity, Window, actions, div, font, prelude::*, px,
     },
     theme::{Selection, TextStyle, Theme, Typeset},
     ui::{
@@ -55,6 +56,7 @@ mod cells;
 mod clipboard;
 mod grid;
 mod row_menu;
+mod sheets;
 
 /// Claimed on top of `TextField`, so `enter` files the cell here and stays a
 /// newline in every other field.
@@ -323,6 +325,8 @@ pub enum Cell {
     /// The name typed over the first empty column; the column is made when
     /// it is filed.
     Naming,
+    /// A sheet being renamed, by its id.
+    Sheet(u32),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -330,6 +334,8 @@ pub(crate) enum TableMenu {
     Column(String),
     /// A row's, by its id.
     Row(i64),
+    /// A sheet's, by its id.
+    Sheet(u32),
 }
 
 impl Cydonia {
@@ -388,6 +394,20 @@ impl Cydonia {
         self.leaf_of(on, cx)?.read(cx).table_shown(cx)
     }
 
+    /// Open the table `row` names on its sheet `sheet`.
+    pub(crate) fn open_sheet(
+        &mut self,
+        row: &Row,
+        sheet: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_row(row, Opening::Preview, window, cx);
+        if let Some(tab) = self.leaf_of(None, cx).cloned() {
+            tab.update(cx, |tab, cx| tab.show_sheet(sheet, cx));
+        }
+    }
+
     /// Every table view the panes hold.
     pub(crate) fn table_views(&self, cx: &App) -> Vec<Entity<TableView>> {
         self.leaves
@@ -410,6 +430,7 @@ impl Cydonia {
         &self,
         project: usize,
         at: usize,
+        sheet: Option<u32>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -420,8 +441,7 @@ impl Cydonia {
             .get(project)?
             .tables
             .get(at)?
-            .table
-            .clone();
+            .sheet(sheet, cx)?;
         let view = window.use_keyed_state(
             SharedString::from(format!("table-peek-{:?}", source.entity_id())),
             cx,
@@ -554,7 +574,14 @@ pub(crate) struct TableView {
     /// The table, as the space names it.
     pub(crate) table: Entry,
     workspace: Entity<Workspace>,
+    /// The table's record, with its sheets.
+    book: Entity<Table>,
+    /// The sheet shown: by its id, or the first.
+    sheet: Option<u32>,
+    /// The sheet shown, as the model holds it.
     source: Entity<Table>,
+    watch: Subscription,
+    sheets: sheets::Sheets,
     sizing: Sizing,
     horizontal: ScrollHandle,
     /// The page's rows, built only while in view, then the New row button.
@@ -616,11 +643,9 @@ impl TableView {
         source: Entity<Table>,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe(&source, |this, _, cx| {
-            this.land_edit(cx);
-            cx.notify();
-        })
-        .detach();
+        // The sheets the bar lists.
+        cx.observe(&source, |_, _, cx| cx.notify()).detach();
+        let watch = Self::observe_sheet(&source, cx);
         source.update(cx, |table, cx| table.load(cx));
         // The workspace notifies when an entry is renamed or deleted, which an
         // article column's chips draw.
@@ -645,7 +670,11 @@ impl TableView {
         Self {
             table,
             workspace,
+            book: source.clone(),
+            sheet: None,
             source,
+            watch,
+            sheets: sheets::Sheets::default(),
             sizing: Sizing::default(),
             horizontal: ScrollHandle::new(),
             list,
@@ -686,6 +715,70 @@ impl TableView {
             .window()
             .map_or(source.record.rows, |page| page.total);
         text::count(total as usize, "row", "rows")
+    }
+
+    /// Observe the sheet `source`: carry what was drawn onto its rows as they
+    /// land, and draw again.
+    fn observe_sheet(source: &Entity<Table>, cx: &mut Context<Self>) -> Subscription {
+        cx.observe(source, |this, _, cx| {
+            this.land_edit(cx);
+            cx.notify();
+        })
+    }
+
+    /// Show the sheet the model holds for [`Self::sheet`], or the first where
+    /// the table no longer has it, where another is shown.
+    fn sync_sheet(&mut self, cx: &mut Context<Self>) {
+        let workspace = self.workspace.read(cx);
+        let held = workspace
+            .sheet_entity(&self.table, self.sheet, cx)
+            .or_else(|| workspace.sheet_entity(&self.table, None, cx));
+        let Some(source) = held else {
+            return;
+        };
+        if self.sheet.is_some()
+            && workspace
+                .sheet_entity(&self.table, self.sheet, cx)
+                .is_none()
+        {
+            self.sheet = None;
+        }
+        if source == self.source {
+            return;
+        }
+        self.commit_cell(cx);
+        self.menu = ContextMenu::default();
+        self.grid.range = None;
+        self.grid.reveal = None;
+        self.resizing = None;
+        self.sizing = Sizing::default();
+        self.shown.borrow_mut().clear();
+        self.listed = None;
+        self.frame = None;
+        self.list.reset(0);
+        self.horizontal.set_offset(gpui::point(px(0.), px(0.)));
+        self.watch = Self::observe_sheet(&source, cx);
+        source.update(cx, |table, cx| table.load(cx));
+        self.source = source;
+    }
+
+    /// Show the sheet `sheet`.
+    pub(crate) fn show_sheet(&mut self, sheet: u32, cx: &mut Context<Self>) {
+        self.sheet = Some(sheet);
+        self.sync_sheet(cx);
+        cx.notify();
+    }
+
+    /// Queue `write` on the table itself rather than the sheet shown.
+    fn write_book(
+        &mut self,
+        write: Write,
+        cx: &mut Context<Self>,
+    ) -> impl Future<Output = Result<Answer, String>> + use<> {
+        let (entry, book) = (self.table.clone(), self.book.clone());
+        self.workspace.update(cx, |workspace, cx| {
+            workspace.write_sheet(&entry, Some(book), write, cx)
+        })
     }
 
     /// The rows read so far, from the first.
@@ -770,6 +863,15 @@ impl TableView {
             Cell::Head(name) => name.clone(),
             Cell::Option { previous, .. } => previous.clone().unwrap_or_default(),
             Cell::Fresh { .. } | Cell::Naming => String::new(),
+            Cell::Sheet(id) => self
+                .book
+                .read(cx)
+                .record
+                .sheets
+                .iter()
+                .find(|sheet| sheet.id == *id)
+                .map(|sheet| sheet.name.clone())
+                .unwrap_or_default(),
         };
         if article && let Cell::Value { rowid, column } = &at {
             self.pick_article(*rowid, column, text, window, cx);
@@ -821,6 +923,21 @@ impl TableView {
                 previous,
                 name: text,
             },
+            Cell::Sheet(sheet) if !text.is_empty() => {
+                let written = self.write_book(Write::RenameSheet { sheet, name: text }, cx);
+                self.drop_cell(cx);
+                self.refused = None;
+                cx.spawn(async move |this, cx| {
+                    if let Err(why) = written.await {
+                        let _ = this.update(cx, |this, cx| {
+                            this.refused = Some(why);
+                            cx.notify();
+                        });
+                    }
+                })
+                .detach();
+                return;
+            }
             _ => {
                 self.drop_cell(cx);
                 return;
@@ -874,9 +991,10 @@ impl TableView {
         cx: &mut Context<Self>,
     ) -> impl Future<Output = Result<Answer, String>> + use<> {
         self.clipboard.undo = None;
-        let entry = self.table.clone();
-        self.workspace
-            .update(cx, |workspace, cx| workspace.write_table(&entry, write, cx))
+        let (entry, source) = (self.table.clone(), self.source.clone());
+        self.workspace.update(cx, |workspace, cx| {
+            workspace.write_sheet(&entry, Some(source), write, cx)
+        })
     }
 
     /// Once the page on screen is read at the revision the window's last
@@ -1851,6 +1969,7 @@ impl TableView {
 
 impl Render for TableView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_sheet(cx);
         let theme = Theme::of(cx).clone();
         // While the first page is read the table stands on its record: its
         // header and its count, with no rows, so nothing moves when they land.
@@ -2147,6 +2266,7 @@ impl Render for TableView {
                 Axis::Horizontal,
             ));
 
+        let bar = self.sheet_bar(window, cx);
         div()
             .id("table-view")
             .key_context(grid::CONTEXT)
@@ -2196,6 +2316,7 @@ impl Render for TableView {
                 )
             })
             .child(sheet)
+            .child(bar)
             .into_any_element()
     }
 }

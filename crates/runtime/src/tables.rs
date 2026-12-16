@@ -32,13 +32,16 @@ const NO_DATABASE: &str = "there is no table database here";
 #[derive(Clone)]
 pub(crate) struct Store(Arc<Mutex<Data>>);
 
-/// What a [`Write`] made: the table as it stands after, the store's revision
-/// just before and just after, and the rows it added.
+/// What a [`Write`] made: the table, or the sheet it wrote, as it stands
+/// after, the store's revision just before and just after, and the rows or
+/// the sheet it added.
 struct Made {
     table: Table,
     from: Revision,
     to: Revision,
     rows: Vec<i64>,
+    /// The sheet it added.
+    sheet: Option<u32>,
 }
 
 impl Store {
@@ -52,6 +55,16 @@ impl Store {
         let mut data = self.lock();
         let from = data.revision().map_err(failed)?;
         let key = data.resolve(table).map_err(failed)?;
+        let book = data.book(&key).map_err(failed)?;
+        let mut sheet = None;
+        let sheets = matches!(
+            write,
+            Write::AddSheet(_)
+                | Write::RenameSheet { .. }
+                | Write::DuplicateSheet(_)
+                | Write::DeleteSheet(_)
+                | Write::MoveSheet { .. }
+        );
         let rows = match write {
             Write::Cells { edits, revision } => data
                 .write_cells_at(&key, &edits, revision)
@@ -98,14 +111,36 @@ impl Store {
                 .update(&key, Some(name.trim()), None)
                 .map(|_| Vec::new()),
             Write::Archive(archived) => data.archive(&key, archived).map(|()| Vec::new()),
+            Write::AddSheet(name) => data.add_sheet(&book, name.as_deref()).map(|id| {
+                sheet = Some(id);
+                Vec::new()
+            }),
+            Write::RenameSheet { sheet, name } => {
+                data.rename_sheet(&book, sheet, &name).map(|()| Vec::new())
+            }
+            Write::DuplicateSheet(id) => data.duplicate_sheet(&book, id).map(|id| {
+                sheet = Some(id);
+                Vec::new()
+            }),
+            Write::DeleteSheet(id) => data.delete_sheet(&book, id).map(|()| Vec::new()),
+            Write::MoveSheet {
+                sheet,
+                after,
+                before,
+            } => data
+                .move_sheet(&book, sheet, after, before)
+                .map(|()| Vec::new()),
         }
         .map_err(failed)?;
-        data.touch(&key).map_err(failed)?;
+        data.touch(&book).map_err(failed)?;
         Ok(Made {
-            table: data.table(&key).map_err(failed)?,
+            table: data
+                .table(if sheets { &book } else { &key })
+                .map_err(failed)?,
             to: data.revision().map_err(failed)?,
             from,
             rows,
+            sheet,
         })
     }
 
@@ -212,7 +247,7 @@ impl Runtime {
         let mut data = store.lock();
         let key = data.resolve(table).map_err(|error| error.to_string())?;
         let value = edit(&mut data, &key).map_err(|error| error.to_string())?;
-        let touched = data.touch(&key);
+        let touched = data.book(&key).and_then(|book| data.touch(&book));
         let record = data.table(&key);
         drop(data);
         if let Ok(table) = record {
@@ -224,6 +259,15 @@ impl Runtime {
         }
         touched.map_err(|error| error.to_string())?;
         Ok(value)
+    }
+
+    /// The id of the sheet `sheet`, by its id or its name, of the table
+    /// `table`.
+    fn sheet_id(&mut self, home: Home, table: &str, sheet: &str) -> Result<u32, String> {
+        self.read_table(home, table.to_owned())?
+            .sheet(Some(sheet))
+            .map(|sheet| sheet.id)
+            .ok_or_else(|| format!("{table} has no sheet {sheet}"))
     }
 
     /// Make `write` on table `table` now, and say so.
@@ -286,6 +330,15 @@ impl Handler for Runtime {
             Some(store) => store.list(),
             None => Ok(Vec::new()),
         }
+    }
+
+    fn read_table(&mut self, home: Home, table: String) -> Result<Table, String> {
+        let store = self.existing_store(&self.table_home(home))?;
+        let data = store.lock();
+        data.resolve(&table)
+            .and_then(|key| data.book(&key))
+            .and_then(|book| data.table(&book))
+            .map_err(|error| error.to_string())
     }
 
     fn create_table(
@@ -352,6 +405,34 @@ impl Handler for Runtime {
 
     fn rename_table(&mut self, home: Home, table: String, name: String) -> Result<Table, String> {
         self.write_now(home, &table, Write::Rename(name))
+            .map(|made| made.table)
+    }
+
+    fn add_sheet(
+        &mut self,
+        home: Home,
+        table: String,
+        name: Option<String>,
+    ) -> Result<Table, String> {
+        self.write_now(home, &table, Write::AddSheet(name))
+            .map(|made| made.table)
+    }
+
+    fn rename_sheet(
+        &mut self,
+        home: Home,
+        table: String,
+        sheet: String,
+        name: String,
+    ) -> Result<Table, String> {
+        let sheet = self.sheet_id(home.clone(), &table, &sheet)?;
+        self.write_now(home, &table, Write::RenameSheet { sheet, name })
+            .map(|made| made.table)
+    }
+
+    fn delete_sheet(&mut self, home: Home, table: String, sheet: String) -> Result<Table, String> {
+        let sheet = self.sheet_id(home.clone(), &table, &sheet)?;
+        self.write_now(home, &table, Write::DeleteSheet(sheet))
             .map(|made| made.table)
     }
 
@@ -528,6 +609,7 @@ impl Handler for Runtime {
                         from: made.from,
                         to: made.to,
                         rows: made.rows,
+                        sheet: made.sheet,
                     }),
                 },
                 Err(error) => Event::Refused {

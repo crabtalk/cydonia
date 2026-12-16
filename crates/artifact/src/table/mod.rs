@@ -251,6 +251,42 @@ pub struct Table {
     pub archived: bool,
     /// The agent that made it, by the name `settings.toml` gives it.
     pub author: Option<String>,
+    /// Its sheets, in order. The one stored under [`Table::key`] is the one
+    /// `columns`, `column_layout` and `rows` describe. Empty for a sheet read
+    /// by its own key.
+    #[serde(default)]
+    pub sheets: Vec<Sheet>,
+}
+
+/// One sheet of a table: its own columns and rows, stored as a table of its
+/// own under `key`. `id` is given when it is made and never changes; `name`
+/// is unique within the table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sheet {
+    pub id: u32,
+    pub name: String,
+    /// What `FROM` takes.
+    pub key: String,
+    pub columns: Vec<Column>,
+    pub column_layout: ColumnLayout,
+    pub rows: i64,
+}
+
+impl Table {
+    /// The sheet `sheet` names, by its id or its name, or the first.
+    pub fn sheet(&self, sheet: Option<&str>) -> Option<&Sheet> {
+        let Some(sheet) = sheet.map(str::trim) else {
+            return self.sheets.first();
+        };
+        self.sheets
+            .iter()
+            .find(|held| sheet.parse() == Ok(held.id))
+            .or_else(|| {
+                self.sheets
+                    .iter()
+                    .find(|held| held.name.eq_ignore_ascii_case(sheet))
+            })
+    }
 }
 
 impl Table {

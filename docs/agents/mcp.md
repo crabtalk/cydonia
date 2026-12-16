@@ -22,8 +22,9 @@ delete = false
 The changing tools are left out of the list rather than refused on the call: a tool an agent can see is one it will spend a turn trying.
 
 `delete` is read after `write`: `article_remove`, `board_remove`,
-`board_remove_card`, `table_delete`, `table_delete_rows`, `table_delete_column`
-and `design_remove_artboard` are offered only where both switches are on.
+`board_remove_card`, `table_delete`, `table_delete_rows`, `table_delete_column`,
+`table_delete_sheet` and `design_remove_artboard` are offered only where both
+switches are on.
 Archiving needs `write` alone — an archived entry is listed in the library
 rather than gone.
 
@@ -50,7 +51,7 @@ A client on MCP 2026-07-28 that supports the tasks extension (`io.modelcontextpr
 | Projects | `project_open`, `project_close`, `project_entries`, `project_read_entry`, `project_label_entry` |
 | Articles | `article_list`, `article_read`, `article_search`, `article_highlights`, `article_add`, `article_edit`, `article_rewrite`, `article_rename`, `article_move`, `article_comment`, `article_comment_reply`, `article_set_cover`, `article_archive`, `article_remove` |
 | Boards | `board_list`, `board_search`, `board_search_cards`, `board_read`, `board_read_card`, `board_add`, `board_rename`, `board_describe`, `board_archive`, `board_remove`, `board_add_column`, `board_rename_column`, `board_move_column`, `board_remove_column`, `board_add_card`, `board_rewrite_card`, `board_move_card`, `board_remove_card`, `board_set_card_busy`, `board_set_card_blockers` |
-| Tables | `table_list`, `table_create`, `table_read`, `table_query`, `table_rename`, `table_write_column`, `table_insert`, `table_write_cells`, `table_delete_rows`, `table_delete_column`, `table_delete` |
+| Tables | `table_list`, `table_create`, `table_read`, `table_query`, `table_rename`, `table_write_column`, `table_insert`, `table_write_cells`, `table_delete_rows`, `table_delete_column`, `table_delete`, `table_add_sheet`, `table_rename_sheet`, `table_delete_sheet` |
 | Canvases | `canvas_add`, `canvas_read`, `canvas_edit` |
 | Designs | `design_list`, `design_add`, `design_read`, `design_add_artboard`, `design_move_artboard`, `design_rename_artboard`, `design_remove_artboard` |
 | Sessions | `session_send`, `session_wait`, `session_read`, `session_search`, `session_rename` |
@@ -109,9 +110,12 @@ article's margin without changing the article, and `article_comment_reply`
 answers a follow-up asked on one.
 
 `table_query` takes read-only SQL over a project's tables and answers at most
-1000 rows; `table_read` answers a page of one table's rows with their row ids,
-which `table_write_cells` and `table_delete_rows` take. `project_read_entry` on
-a table answers up to 200 rows and the total.
+1000 rows; `table_read` answers a page of one sheet's rows with their row ids,
+which `table_write_cells` and `table_delete_rows` take, and the table's sheets.
+The tools on rows and columns take a `sheet`, by its id or its name, and act on
+the table's first sheet without one; `#12/2` names sheet 2 of table #12. A
+sheet's SQL key is what `table_query` reads it by. `project_read_entry` on a
+table answers up to 200 rows of the sheet stored under its key, and the total.
 
 `canvas_edit` adds, changes and removes a canvas's nodes and edges in one write.
 It takes the version `canvas_read` answered and refuses a stale one.

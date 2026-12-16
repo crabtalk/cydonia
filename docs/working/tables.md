@@ -29,6 +29,15 @@ right-click either for its menu, or drag it to move it. Drag a column's edge to
 resize it. Column order, widths and row order are kept with the table. The
 letters, headers and numbers stay in view while you scroll.
 
+## Sheets
+
+A table holds one sheet or more, listed in the bar under the grid. **+** adds a
+sheet; press a sheet to show it, press it twice to rename it, and drag it to
+move it. A sheet's menu, on a right-click, renames, duplicates or deletes it, or
+copies its link: `#12/2` names sheet 2 of table #12, and keeps naming it when
+the sheet is renamed or moved. A table keeps one sheet at least. Each pane
+shows the sheet you chose in it.
+
 ## Editing
 
 Enter edits the selected cell, and Enter again saves it; Esc puts the edit
@@ -42,9 +51,9 @@ refused.
 ## Exporting
 
 **Export as XLSX** in a table's menu writes it as a workbook for Excel, Numbers
-or Google Sheets: one sheet named after the table, its header row bold and
-frozen, the columns in their order and widths, and the rows in the order the
-table is sorted in. Each cell keeps its type: a number with the column's decimal
+or Google Sheets: a worksheet for each sheet, in order and under its name, its
+header row bold and frozen, the columns in their order and widths, and the rows
+in their own order, the sheet on screen's in the order it is sorted in. Each cell keeps its type: a number with the column's decimal
 places, a date as a date, a checkbox as TRUE or FALSE, a URL as a link, and a
 choice as its text with the column's options to pick from.
 

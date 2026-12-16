@@ -308,10 +308,14 @@ pub fn list(project: &Path) -> Result<Vec<Entry>> {
     if store.cydonia().join(fs::DATA).is_file() {
         let connection = data(project)?;
         let mut query = connection.prepare(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT IN (?1, ?2, ?3) ORDER BY name",
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT IN (?1, ?2, ?3, ?4) ORDER BY name",
         )?;
+        let sheets = Data::sheet_keys(&connection)?;
         for id in query.query_map(Data::INTERNAL, |row| row.get::<_, String>(0))? {
             let id = id?;
+            if sheets.contains(&id) {
+                continue;
+            }
             let (title, archived) = connection
                 .query_row(
                     "SELECT name, COALESCE(archived, 0) FROM _tables WHERE key = ?1",

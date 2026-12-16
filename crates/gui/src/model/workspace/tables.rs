@@ -7,7 +7,7 @@ use artifact::{
     kind::Kind,
     table::{ColType, Column, Home},
 };
-use bezel::gpui::{Context, Entity};
+use bezel::gpui::{App, Context, Entity};
 use futures::channel::oneshot;
 use protocol::{
     table::{Answer, Event, Sort, Write},
@@ -102,15 +102,44 @@ impl Workspace {
     /// Queue `write` on table `entry`, asked of the runtime once the writes
     /// queued before it are answered and made on its tables thread. Its
     /// answer is applied as the runtime's other writes are, and the future
-    /// resolves to it; its error is also the table's.
+    /// resolves to it; its error is also the sheet's it was written to.
     pub fn write_table(
         &mut self,
         entry: &Entry,
         write: Write,
         cx: &mut Context<Self>,
     ) -> impl Future<Output = Result<Answer, String>> + use<> {
+        let source = self.table_entity(entry).cloned();
+        self.write_sheet(entry, source, write, cx)
+    }
+
+    /// The entity of the sheet `sheet` of table `entry`, or of its first.
+    pub fn sheet_entity(
+        &self,
+        entry: &Entry,
+        sheet: Option<u32>,
+        cx: &App,
+    ) -> Option<Entity<Table>> {
+        if !self.settings.features.tables || entry.kind != Kind::Table {
+            return None;
+        }
+        let project = self.project(entry.project)?;
+        project
+            .tables
+            .get(project.table_ix(&entry.id)?)?
+            .sheet(sheet, cx)
+    }
+
+    /// [`Self::write_table`] on the sheet `source` of table `entry`.
+    pub fn write_sheet(
+        &mut self,
+        entry: &Entry,
+        source: Option<Entity<Table>>,
+        write: Write,
+        cx: &mut Context<Self>,
+    ) -> impl Future<Output = Result<Answer, String>> + use<> {
         let (reply, answer) = oneshot::channel();
-        match self.table_entity(entry).cloned() {
+        match source {
             Some(source) => {
                 if source.update(cx, |table, _| table.queue(write, reply)) {
                     self.ask_write(entry.clone(), source, cx);
@@ -165,6 +194,7 @@ impl Workspace {
                 };
                 source.update(cx, |table, cx| {
                     table.wrote(result.as_ref().ok());
+                    table.error = result.as_ref().err().cloned();
                     cx.notify();
                 });
                 workspace.wrote(&entry, &result, cx);
@@ -175,17 +205,11 @@ impl Workspace {
         .detach();
     }
 
-    /// Take what a write to table `entry` came to: its error is the table's.
+    /// Take what a write to table `entry` came to.
     fn wrote(&mut self, entry: &Entry, result: &Result<Answer, String>, cx: &mut Context<Self>) {
         if result.is_ok() && self.preview.as_ref().and_then(|member| member.entry()) == Some(entry)
         {
             self.preview = None;
-        }
-        if let Some(source) = self.table_entity(entry) {
-            source.update(cx, |table, cx| {
-                table.error = result.as_ref().err().cloned();
-                cx.notify();
-            });
         }
         cx.notify();
     }

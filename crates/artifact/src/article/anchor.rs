@@ -164,5 +164,9 @@ pub fn excerpt(
                     .collect(),
             }),
         },
+        Within::Sheet(_) => Err(Error::PartNotHeld {
+            named: named.to_owned(),
+            kind: crate::kind::Kind::Article,
+        }),
     }
 }
