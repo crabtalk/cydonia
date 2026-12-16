@@ -231,6 +231,23 @@ cupola::service! {
             offset: i64,
             limit: i64
         ) -> Result<rows::Page, String>;
+        /// The rows `range` (`B2:D10`, `C:C`, `3:5`) spans on the sheet
+        /// `table`, at most `limit` of them from its first, holding only its
+        /// columns, in the sheet's own order.
+        fn read_range(
+            home: Home,
+            table: String,
+            range: String,
+            limit: i64
+        ) -> Result<rows::Page, String>;
+        /// Write `values`, rows of values in `range`'s shape, into the cells
+        /// it names on the sheet `table`, in one transaction.
+        fn write_range(
+            home: Home,
+            table: String,
+            range: String,
+            values: Vec<Vec<Value>>
+        ) -> Result<(), String>;
         /// Run one read-only `SELECT`.
         fn query(home: Home, sql: String) -> Result<Rows, String>;
         /// Give the table another display name; its key stays.

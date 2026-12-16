@@ -16,6 +16,7 @@ use artifact::{
     kind::Kind,
     reference::{self, Span, Target, Within},
     session::number::Number,
+    table,
 };
 use bezel::gpui::{App, Entity, Global, WeakEntity};
 use runtime::identity::Identity;
@@ -50,11 +51,12 @@ pub enum Part {
     Sheet(Sheet),
 }
 
-/// A table's sheet a reference names.
+/// A table's sheet a reference names, and the range of its cells.
 #[derive(Clone)]
 pub struct Sheet {
     pub id: u32,
     pub name: String,
+    pub range: Option<table::Range>,
 }
 
 #[derive(Clone)]
@@ -132,21 +134,21 @@ impl Workspace {
         resolved.part = match (within, &resolved.showing) {
             (None, _) => resolved.part,
             (Some(Within::Span(turns)), Showing::Session(_)) => Some(Part::Turns(turns)),
-            (Some(Within::Sheet(id)), Showing::Table(key)) => {
+            (Some(Within::Sheet { id, range }), Showing::Table(key)) => {
                 let sheet = self
                     .project(resolved.project)
                     .and_then(|project| project.tables.get(project.table_ix(key)?))
                     .and_then(|held| {
-                        held.table
-                            .read(cx)
-                            .record
-                            .sheets
-                            .iter()
-                            .find(|sheet| u64::from(sheet.id) == id)
-                            .map(|sheet| Sheet {
-                                id: sheet.id,
-                                name: sheet.name.clone(),
-                            })
+                        let sheets = &held.table.read(cx).record.sheets;
+                        match id {
+                            Some(id) => sheets.iter().find(|sheet| u64::from(sheet.id) == id),
+                            None => sheets.first(),
+                        }
+                        .map(|sheet| Sheet {
+                            id: sheet.id,
+                            name: sheet.name.clone(),
+                            range,
+                        })
                     })
                     .ok_or_else(|| format!("{text} names a sheet the table does not have"))?;
                 Some(Part::Sheet(sheet))
@@ -343,7 +345,7 @@ fn passage(disk: Rc<Disk>, within: Within<'_>, text: &str) -> Result<Passage, St
         (None, Within::Span(span)) if span.from == span.to => format!("line {span}"),
         (None, Within::Span(span)) => format!("lines {span}"),
         (None, Within::Heading(name)) => name.to_owned(),
-        (None, Within::Sheet(_)) => unreachable!("refused by `anchor::excerpt`"),
+        (None, Within::Sheet { .. }) => unreachable!("refused by `anchor::excerpt`"),
     };
     let first = disk
         .blocks

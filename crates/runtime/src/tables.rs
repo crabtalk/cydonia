@@ -9,7 +9,7 @@
 
 use crate::Runtime;
 use artifact::table::{
-    ColType, Column, ColumnFormat, Home, Table,
+    ColType, Column, ColumnFormat, Home, NotARange, Range, Table,
     rows::{Edit, Page, Revision, Rows},
     store::Data,
 };
@@ -162,6 +162,15 @@ impl Store {
             .map_err(|error| error.to_string())
     }
 
+    fn read_range(&self, table: &str, range: &str, limit: i64) -> Result<Page, String> {
+        let range: Range = range
+            .parse()
+            .map_err(|error: NotARange| error.to_string())?;
+        self.lock()
+            .read_range(table, range, limit)
+            .map_err(|error| error.to_string())
+    }
+
     fn query(&self, sql: &str) -> Result<Rows, String> {
         self.lock().query(sql).map_err(|error| error.to_string())
     }
@@ -301,6 +310,19 @@ impl Runtime {
                     )
                 })
             }
+            tables::Request::read_range {
+                home,
+                table,
+                range,
+                limit,
+            } => {
+                let store = self.existing_store(&self.table_home(home));
+                Box::new(move || {
+                    tables::Response::read_range(
+                        store.and_then(|store| store.read_range(&table, &range, limit)),
+                    )
+                })
+            }
             tables::Request::query { home, sql } => {
                 let store = self.existing_store(&self.table_home(home));
                 Box::new(move || tables::Response::query(store.and_then(|store| store.query(&sql))))
@@ -397,6 +419,32 @@ impl Handler for Runtime {
     ) -> Result<Page, String> {
         self.existing_store(&self.table_home(home))?
             .page(&table, sort.as_ref(), offset, limit)
+    }
+
+    fn read_range(
+        &mut self,
+        home: Home,
+        table: String,
+        range: String,
+        limit: i64,
+    ) -> Result<Page, String> {
+        self.existing_store(&self.table_home(home))?
+            .read_range(&table, &range, limit)
+    }
+
+    fn write_range(
+        &mut self,
+        home: Home,
+        table: String,
+        range: String,
+        values: Vec<Vec<Value>>,
+    ) -> Result<(), String> {
+        let range: Range = range
+            .parse()
+            .map_err(|error: NotARange| error.to_string())?;
+        self.edit_table(home, &table, |data, key| {
+            data.write_range(key, range, &values)
+        })
     }
 
     fn query(&mut self, home: Home, sql: String) -> Result<Rows, String> {

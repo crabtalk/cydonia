@@ -35,8 +35,11 @@ A table holds one sheet or more, listed in the bar under the grid. **+** adds a
 sheet; press a sheet to show it, press it twice to rename it, and drag it to
 move it. A sheet's menu, on a right-click, renames, duplicates or deletes it, or
 copies its link: `#12/2` names sheet 2 of table #12, and keeps naming it when
-the sheet is renamed or moved. A table keeps one sheet at least. Each pane
-shows the sheet you chose in it.
+the sheet is renamed or moved. While the table is unsorted, a row's menu copies
+a link to the cells selected, or to the row, such as `#12/2!B2:D10`; opening it
+shows the sheet in its own order with those cells selected. Such a link names
+cells by where they stand, so it names others once rows or columns move. A table
+keeps one sheet at least. Each pane shows the sheet you chose in it.
 
 ## Editing
 

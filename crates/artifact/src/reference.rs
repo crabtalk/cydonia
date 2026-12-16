@@ -8,6 +8,8 @@
 //! | `#12:5-7`        | lines 5 to 7 of article #12                  |
 //! | `#12#setup`      | the section under article #12's `setup`      |
 //! | `#9/2`           | sheet 2 of table #9                          |
+//! | `#9!B2:D10`      | cells B2 to D10 of table #9's first sheet    |
+//! | `#9/2!C:C`       | column C of table #9's sheet 2               |
 //! | `DEV-12`         | card DEV-12                                  |
 //! | `foo#43:5`       | turn 5 of session #43 in project `foo`       |
 //! | `foo#DEV-12`     | card DEV-12 in project `foo`                 |
@@ -61,8 +63,12 @@ pub enum Within<'a> {
     /// `#setup` — an article's heading, by its anchor (see
     /// [`crate::article::anchor`]), and the section under it.
     Heading(&'a str),
-    /// `/2` — a table's sheet, by its id.
-    Sheet(u64),
+    /// `/2` — a table's sheet, by its id, or the first where `id` is
+    /// `None`; `!B2:D10` — a range of its cells.
+    Sheet {
+        id: Option<u64>,
+        range: Option<crate::table::Range>,
+    },
 }
 
 /// A run counted from 1, both ends included. `from <= to`.
@@ -132,7 +138,15 @@ impl std::fmt::Display for Target<'_> {
                 match within {
                     Some(Within::Span(span)) => write!(f, ":{span}"),
                     Some(Within::Heading(anchor)) => write!(f, "#{anchor}"),
-                    Some(Within::Sheet(sheet)) => write!(f, "/{sheet}"),
+                    Some(Within::Sheet { id, range }) => {
+                        if let Some(id) = id {
+                            write!(f, "/{id}")?;
+                        }
+                        match range {
+                            Some(range) => write!(f, "!{range}"),
+                            None => Ok(()),
+                        }
+                    }
                     None => Ok(()),
                 }
             }
@@ -162,7 +176,7 @@ pub fn fits(
         (None, _)
         | (Some(Within::Span(_)), Kind::Session | Kind::Article)
         | (Some(Within::Heading(_)), Kind::Article)
-        | (Some(Within::Sheet(_)), Kind::Table) => Ok(()),
+        | (Some(Within::Sheet { .. }), Kind::Table) => Ok(()),
         (Some(Within::Heading(_)), Kind::Session) => Err(Error::HeadingNotHeld {
             named: named.to_owned(),
         }),
@@ -264,10 +278,25 @@ impl<'a> Target<'a> {
                 number: positive(number)?,
                 within: Some(Within::Heading(heading(anchor)?)),
             })
+        } else if let Some((sheet, range)) = text.split_once('!') {
+            let (number, id) = match sheet.split_once('/') {
+                Some((number, id)) => (number, Some(positive(id)?)),
+                None => (sheet, None),
+            };
+            Some(Self::Entry {
+                number: positive(number)?,
+                within: Some(Within::Sheet {
+                    id,
+                    range: Some(range.parse().ok()?),
+                }),
+            })
         } else if let Some((number, sheet)) = text.split_once('/') {
             Some(Self::Entry {
                 number: positive(number)?,
-                within: Some(Within::Sheet(positive(sheet)?)),
+                within: Some(Within::Sheet {
+                    id: Some(positive(sheet)?),
+                    range: None,
+                }),
             })
         } else if let Some((number, span)) = text.split_once(':') {
             Some(Self::Entry {

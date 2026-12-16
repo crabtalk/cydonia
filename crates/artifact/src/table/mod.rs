@@ -6,9 +6,12 @@
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
 
+mod range;
 pub mod rows;
 #[cfg(feature = "store")]
 pub mod store;
+
+pub use range::{NotARange, Range};
 
 pub const MAX_DECIMAL_PLACES: u8 = 6;
 

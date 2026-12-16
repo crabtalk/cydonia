@@ -5,7 +5,7 @@ use crate::view::{
     kit::menu::{self, MenuHost as _},
     table::{TableMenu, TableView},
 };
-use artifact::table::rows::Edit;
+use artifact::table::{Range, rows::Edit};
 use bezel::{
     gpui::{Context, MouseButton, Window},
     ui::{context_menu::Place, icons, menu::Item},
@@ -51,6 +51,13 @@ impl TableView {
                     Item::action("Duplicate").with_icon(icons::text::Copy),
                     move |this, _, cx| this.duplicate_row(rowid, cx),
                 ));
+                // Positions are the sheet's own order, which a sort hides.
+                if manual {
+                    rows.push(menu::row::<Self>(
+                        Item::action("Copy link").with_icon(icons::text::Link),
+                        move |this, _, cx| this.copy_row_link(rowid, cx),
+                    ));
+                }
                 rows.push(menu::row::<Self>(
                     Item::action("Delete row").with_icon(icons::files::Trash),
                     move |this, _, cx| this.delete_row(rowid, cx),
@@ -60,6 +67,45 @@ impl TableView {
             window,
             cx,
         );
+    }
+
+    /// Put the link to the selection on the clipboard where it takes in the
+    /// row `rowid`, else to the row.
+    fn copy_row_link(&self, rowid: i64, cx: &mut Context<Self>) {
+        let Some(sheet) = self.shown_sheet(cx) else {
+            return;
+        };
+        let Some(page) = self.page(cx) else {
+            return;
+        };
+        let Some(row) = page.rows.iter().position(|held| held.rowid == rowid) else {
+            return;
+        };
+        let row = row as u32;
+        let order = self
+            .source
+            .read(cx)
+            .record
+            .column_layout
+            .order(&page.columns);
+        let selected = self
+            .grid
+            .range
+            .as_ref()
+            .filter(|range| range.current(page.revision, self.source.read(cx).sort.as_ref()))
+            .and_then(|range| range.limits(&page.columns, &order))
+            .filter(|(rows, _)| rows.contains(&i64::from(row)));
+        let range = match selected {
+            Some((rows, columns)) => Range {
+                columns: Some((*columns.start() as u32, *columns.end() as u32)),
+                rows: Some((*rows.start() as u32, *rows.end() as u32)),
+            },
+            None => Range {
+                columns: None,
+                rows: Some((row, row)),
+            },
+        };
+        self.copy_link(sheet, Some(range), cx);
     }
 
     /// The right press on a row: its menu, at the pointer.

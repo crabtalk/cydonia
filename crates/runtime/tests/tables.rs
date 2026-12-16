@@ -585,3 +585,79 @@ fn sheets_keep_their_ids_through_renames_and_are_never_listed_as_tables() {
         Some(scratch.path()),
     ));
 }
+
+#[test]
+fn ranges_name_cells_in_the_sheets_own_order() {
+    let scratch = Scratch::new("table-ranges");
+    let mut server = Served::new(&[&scratch]);
+    let created = call(
+        &mut server,
+        &scratch,
+        "table_create",
+        json!({"name":"Outreach","columns":[
+            {"name":"Company","type":"text"},{"name":"Seats","type":"number"}
+        ]}),
+    )
+    .data
+    .unwrap();
+    let reference = format!("#{}", created["number"]);
+    let rowids = call(
+        &mut server,
+        &scratch,
+        "table_insert",
+        json!({"table":reference,"rows":[
+            {"Company":"Jog"},{"Company":"Harbor"},{"Company":"Northwind"}
+        ]}),
+    )
+    .data
+    .unwrap()["rowids"]
+        .clone();
+    call(
+        &mut server,
+        &scratch,
+        "table_write_cells",
+        json!({"table":reference,"range":"B2:B3","values":[[40],["12"]]}),
+    );
+    let read = call(
+        &mut server,
+        &scratch,
+        "table_read",
+        json!({"table":format!("{reference}!A2:B3")}),
+    )
+    .data
+    .unwrap();
+    assert_eq!(read["rows"][0]["rowid"], rowids[1]);
+    assert_eq!(read["rows"][0]["cells"], json!(["Harbor", 40]));
+    assert_eq!(read["rows"][1]["cells"], json!(["Northwind", 12]));
+    // Letters follow the columns' saved order.
+    server
+        .runtime
+        .move_column(
+            project_home(&scratch),
+            "outreach".into(),
+            "Seats".into(),
+            None,
+            Some("Company".into()),
+        )
+        .unwrap();
+    let column = call(
+        &mut server,
+        &scratch,
+        "table_read",
+        json!({"table":reference,"range":"A:A"}),
+    )
+    .data
+    .unwrap();
+    assert_eq!(column["columns"][0]["name"], "Seats");
+    assert_eq!(column["rows"].as_array().unwrap().len(), 3);
+    refused(server.call(
+        "table_read",
+        json!({"table":reference,"range":"A4"}),
+        Some(scratch.path()),
+    ));
+    refused(server.call(
+        "table_write_cells",
+        json!({"table":reference,"range":"A1:B1","values":[["one"]]}),
+        Some(scratch.path()),
+    ));
+}

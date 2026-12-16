@@ -114,7 +114,12 @@ answers a follow-up asked on one.
 which `table_write_cells` and `table_delete_rows` take, and the table's sheets.
 The tools on rows and columns take a `sheet`, by its id or its name, and act on
 the table's first sheet without one; `#12/2` names sheet 2 of table #12. A
-sheet's SQL key is what `table_query` reads it by. `project_read_entry` on a
+sheet's SQL key is what `table_query` reads it by. `table_read` and
+`table_write_cells` also take a `range` of cells by letter and number, in the
+sheet's own order as the table shows it (`B7`, `B2:D10`, `C:C`, `3:5`), or a
+reference naming one (`#12!B2:D10`, `#12/2!C:C`); `table_write_cells` then
+takes `values`, rows in the range's shape. The answer still names each row by
+its id. `project_read_entry` on a
 table answers up to 200 rows of the sheet stored under its key, and the total.
 
 `canvas_edit` adds, changes and removes a canvas's nodes and edges in one write.

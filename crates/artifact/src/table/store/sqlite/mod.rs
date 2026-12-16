@@ -17,6 +17,7 @@ use std::{
     time::Duration,
 };
 
+mod cells;
 mod columns;
 mod ddl;
 mod identity;

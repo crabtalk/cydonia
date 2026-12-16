@@ -491,7 +491,7 @@ impl Cydonia {
         let row = named.row.clone();
         let (block, sheet) = match &named.part {
             Some(Part::Passage(passage)) => (Some(passage.blocks.start), None),
-            Some(Part::Sheet(sheet)) => (None, Some(sheet.id)),
+            Some(Part::Sheet(sheet)) => (None, Some((sheet.id, sheet.range))),
             _ => (None, None),
         };
         div()
@@ -540,7 +540,7 @@ impl Cydonia {
             .on_click(
                 cx.listener(move |this, _, window, cx| match (block, sheet) {
                     (Some(block), _) => this.open_passage(&row, block, window, cx),
-                    (None, Some(sheet)) => this.open_sheet(&row, sheet, window, cx),
+                    (None, Some((sheet, range))) => this.open_sheet(&row, sheet, range, window, cx),
                     (None, None) => this.open_row(&row, Opening::Preview, window, cx),
                 }),
             )

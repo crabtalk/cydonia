@@ -837,7 +837,7 @@ impl Cydonia {
             (None, part) => {
                 let row = named.row.clone();
                 let sheet = match part {
-                    Some(Part::Sheet(sheet)) => Some(sheet.id),
+                    Some(Part::Sheet(sheet)) => Some((sheet.id, sheet.range)),
                     _ => None,
                 };
                 let peek = match &row {
@@ -856,7 +856,7 @@ impl Cydonia {
                         Row::Entry {
                             showing: Showing::Table(_),
                             ..
-                        } => self.table_peek(project, at, sheet, window, cx),
+                        } => self.table_peek(project, at, sheet.map(|(id, _)| id), window, cx),
                         _ => self.article_peek(project, at, window, cx),
                     })
                     .unwrap_or_else(|| self.entry_row(named, cx));
@@ -865,7 +865,9 @@ impl Cydonia {
                     Rc::new(
                         move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                             match sheet {
-                                Some(sheet) => this.open_sheet(&row, sheet, window, cx),
+                                Some((sheet, range)) => {
+                                    this.open_sheet(&row, sheet, range, window, cx)
+                                }
                                 None => this.open_row(&row, Opening::Preview, window, cx),
                             }
                         },

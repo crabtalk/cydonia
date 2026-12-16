@@ -20,6 +20,7 @@ use crate::{
 };
 use artifact::table::{
     ColType, Column, ColumnDisplay, ColumnFormat, ColumnLayout, DateFormat, MAX_DECIMAL_PLACES,
+    Range,
     rows::{Page, Revision},
 };
 use bezel::{
@@ -394,17 +395,19 @@ impl Cydonia {
         self.leaf_of(on, cx)?.read(cx).table_shown(cx)
     }
 
-    /// Open the table `row` names on its sheet `sheet`.
+    /// Open the table `row` names on its sheet `sheet`, with `range` of its
+    /// cells selected.
     pub(crate) fn open_sheet(
         &mut self,
         row: &Row,
         sheet: u32,
+        range: Option<Range>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.open_row(row, Opening::Preview, window, cx);
         if let Some(tab) = self.leaf_of(None, cx).cloned() {
-            tab.update(cx, |tab, cx| tab.show_sheet(sheet, cx));
+            tab.update(cx, |tab, cx| tab.show_sheet(sheet, range, cx));
         }
     }
 
@@ -582,6 +585,8 @@ pub(crate) struct TableView {
     source: Entity<Table>,
     watch: Subscription,
     sheets: sheets::Sheets,
+    /// A range a link asked to be selected, until the rows it spans are read.
+    reaching: Option<Range>,
     sizing: Sizing,
     horizontal: ScrollHandle,
     /// The page's rows, built only while in view, then the New row button.
@@ -675,6 +680,7 @@ impl TableView {
             source,
             watch,
             sheets: sheets::Sheets::default(),
+            reaching: None,
             sizing: Sizing::default(),
             horizontal: ScrollHandle::new(),
             list,
@@ -767,6 +773,59 @@ impl TableView {
         self.sheet = Some(sheet);
         self.sync_sheet(cx);
         cx.notify();
+    }
+
+    /// Select `range` of the sheet shown, in its own order, once the rows
+    /// it spans are read.
+    pub(crate) fn show_range(&mut self, range: Range, cx: &mut Context<Self>) {
+        if self.source.read(cx).sort.is_some() {
+            self.sort_rows(None, cx);
+        }
+        if let Some((_, last)) = range.rows {
+            self.source
+                .update(cx, |table, cx| table.reach(i64::from(last) + 1, cx));
+        }
+        self.reaching = Some(range);
+        cx.notify();
+    }
+
+    /// Select the range [`Self::show_range`] asked for, where the rows it
+    /// spans are read.
+    fn reach_range(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(range) = self.reaching else {
+            return;
+        };
+        let table = self.source.read(cx);
+        if table.reading() || table.sort.is_some() {
+            return;
+        }
+        let Some(page) = table.window() else {
+            return;
+        };
+        let order = table.record.column_layout.order(&page.columns);
+        let held = page.rows.len() as u32;
+        let (first, last) = range.rows.unwrap_or((0, held.saturating_sub(1)));
+        if last >= held && i64::from(held) < page.total {
+            return;
+        }
+        self.reaching = None;
+        let (from, to) = range
+            .columns
+            .unwrap_or((0, (order.len() as u32).saturating_sub(1)));
+        if held == 0 || first >= held || from as usize >= order.len() {
+            return;
+        }
+        let (last, to) = (last.min(held - 1), (to as usize).min(order.len() - 1));
+        let at = |row: u32, column: usize| grid::Address {
+            rowid: page.rows[row as usize].rowid,
+            row: i64::from(row),
+            column: page.columns[order[column]].name.clone(),
+        };
+        let (anchor, active) = (at(first, from as usize), at(last, to));
+        self.select_cell(anchor.clone(), false, window, cx);
+        self.select_cell(active, true, window, cx);
+        self.list.scroll_to_reveal_item(first as usize);
+        self.grid.reveal = Some(anchor);
     }
 
     /// Queue `write` on the table itself rather than the sheet shown.
@@ -1970,6 +2029,7 @@ impl TableView {
 impl Render for TableView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_sheet(cx);
+        self.reach_range(window, cx);
         let theme = Theme::of(cx).clone();
         // While the first page is read the table stands on its record: its
         // header and its count, with no rows, so nothing moves when they land.
@@ -2073,7 +2133,7 @@ impl Render for TableView {
             .iter()
             .enumerate()
             .map(|(ix, shape)| {
-                let cell = table::index_cell(&theme, table::letter(ix), selected(ix))
+                let cell = table::index_cell(&theme, Range::letter(ix as u32), selected(ix))
                     .debug_selector(move || format!("table-letter-{ix}"))
                     .w(measure(shape))
                     .h(px(BAND))

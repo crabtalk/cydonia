@@ -12,11 +12,11 @@ use crate::{
         table::{Cell, TableMenu, TableView},
     },
 };
-use artifact::reference::Within;
+use artifact::{reference::Within, table::Range};
 use bezel::{
     gpui::{
-        AnyElement, ClickEvent, ClipboardItem, Context, MouseButton, SharedString, Window, div,
-        prelude::*, px,
+        AnyElement, App, ClickEvent, ClipboardItem, Context, MouseButton, SharedString, Window,
+        div, prelude::*, px,
     },
     theme::{TextStyle, Theme, Typeset as _},
     ui::{
@@ -54,11 +54,7 @@ impl TableView {
         let theme = Theme::of(cx).clone();
         let floating = self.workspace.read(cx).settings.appearance.floating;
         let sheets = self.book.read(cx).record.sheets.clone();
-        let shown = self.source.read(cx).record.key.clone();
-        let front = sheets
-            .iter()
-            .find(|sheet| sheet.key == shown)
-            .map(|sheet| sheet.id);
+        let front = self.shown_sheet(cx);
         let mut strip: tabs::Strip<u32> = sheets.iter().map(|sheet| sheet.id).collect();
         if let Some(front) = front {
             strip.activate(&front);
@@ -187,18 +183,7 @@ impl TableView {
                     ),
                     menu::row::<Self>(
                         Item::action("Copy link").with_icon(icons::text::Link),
-                        move |this, _, cx| {
-                            let entry = &this.table;
-                            let link = this.workspace.read(cx).link_within(
-                                entry.project,
-                                &Showing::Table(entry.id.clone()),
-                                Some(Within::Sheet(u64::from(sheet))),
-                                cx,
-                            );
-                            if let Some(link) = link {
-                                cx.write_to_clipboard(ClipboardItem::new_string(link));
-                            }
-                        },
+                        move |this, _, cx| this.copy_link(sheet, None, cx),
                     ),
                 ];
                 if many {
@@ -215,6 +200,36 @@ impl TableView {
             window,
             cx,
         );
+    }
+
+    /// Put the link to the sheet `sheet`, or to `range` of its cells, on the
+    /// clipboard.
+    pub(super) fn copy_link(&self, sheet: u32, range: Option<Range>, cx: &mut Context<Self>) {
+        let entry = &self.table;
+        let link = self.workspace.read(cx).link_within(
+            entry.project,
+            &Showing::Table(entry.id.clone()),
+            Some(Within::Sheet {
+                id: Some(u64::from(sheet)),
+                range,
+            }),
+            cx,
+        );
+        if let Some(link) = link {
+            cx.write_to_clipboard(ClipboardItem::new_string(link));
+        }
+    }
+
+    /// The id of the sheet shown.
+    pub(super) fn shown_sheet(&self, cx: &App) -> Option<u32> {
+        let shown = &self.source.read(cx).record.key;
+        self.book
+            .read(cx)
+            .record
+            .sheets
+            .iter()
+            .find(|sheet| sheet.key == *shown)
+            .map(|sheet| sheet.id)
     }
 
     /// Make `write`, which adds a sheet, and show the sheet it added.
