@@ -7,7 +7,7 @@ use crate::{
     },
     view::{
         kit::{
-            add, link,
+            link,
             menu::{self, MenuHost},
             text,
         },
@@ -65,8 +65,15 @@ const KEY_CONTEXT: &str = "CydoniaCell";
 /// own text would grow the row the moment you clicked into it.
 pub(super) const LINE: f32 = 18.;
 
-/// The column after the data columns, which the header's `+` stands in.
-const TAIL: f32 = 48.;
+/// An empty column's width, past the table's own.
+const BLANK_WIDTH: f32 = 120.;
+/// The fewest columns a sheet shows, its own and empty ones: A to Z.
+const SHEET_COLUMNS: usize = 26;
+/// The band of letters over the columns.
+const BAND: f32 = 22.;
+/// The row numbers' gutter: its least width, and what each digit adds.
+const GUTTER: f32 = 40.;
+const GUTTER_DIGIT: f32 = 8.;
 
 /// A column's width before it is fitted: one whose rows are still being read.
 const COLUMN_WIDTH: f32 = 180.;
@@ -212,6 +219,13 @@ struct Frame {
     reveal: Option<grid::Address>,
     /// Whether rows can be dragged: the table is in its own order.
     manual: bool,
+    /// The rows held, and whether they are every row of the table.
+    held: usize,
+    complete: bool,
+    /// The row numbers' width, and the width of every column, empty ones
+    /// included.
+    gutter: Pixels,
+    width: Pixels,
 }
 
 /// A cell's text as drawn, and the link it opens.
@@ -303,6 +317,12 @@ pub enum Cell {
         column: String,
         previous: Option<String>,
     },
+    /// A value typed into the first empty row, under this column; the row is
+    /// made when it is filed.
+    Fresh { column: String },
+    /// The name typed over the first empty column; the column is made when
+    /// it is filed.
+    Naming,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -659,6 +679,15 @@ impl TableView {
         }
     }
 
+    /// How many rows the table has, as its title row says it.
+    pub(crate) fn count(&self, cx: &App) -> String {
+        let source = self.source.read(cx);
+        let total = source
+            .window()
+            .map_or(source.record.rows, |page| page.total);
+        text::count(total as usize, "row", "rows")
+    }
+
     /// The rows read so far, from the first.
     fn page<'a>(&self, cx: &'a App) -> Option<&'a Page> {
         self.source.read(cx).window()
@@ -740,6 +769,7 @@ impl TableView {
                 .unwrap_or_default(),
             Cell::Head(name) => name.clone(),
             Cell::Option { previous, .. } => previous.clone().unwrap_or_default(),
+            Cell::Fresh { .. } | Cell::Naming => String::new(),
         };
         if article && let Cell::Value { rowid, column } = &at {
             self.pick_article(*rowid, column, text, window, cx);
@@ -770,6 +800,11 @@ impl TableView {
             Cell::Value { .. } => text,
             _ => text.trim().to_owned(),
         };
+        match at {
+            Cell::Fresh { column } => return self.file_fresh(column, text, cx),
+            Cell::Naming => return self.file_naming(text, cx),
+            _ => {}
+        }
         let (original, draft, revision) = (self.original.clone(), text.clone(), self.revision);
         let write = match at.clone() {
             Cell::Value { rowid, column } => Write::Cells {
@@ -908,7 +943,8 @@ impl TableView {
         }
     }
 
-    fn add_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Add a row at the end and open its cell in `column`.
+    fn add_row(&mut self, column: String, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_cell(cx);
         let added = self.written(Write::AddRows(1), cx);
         cx.spawn_in(window, async move |this, cx| {
@@ -920,24 +956,99 @@ impl TableView {
                 return;
             };
             let _ = this.update_in(cx, |this, window, cx| {
-                let Some(column) = this
-                    .source
-                    .read(cx)
-                    .record
-                    .columns
-                    .first()
-                    .map(|column| column.name.clone())
-                else {
-                    return;
-                };
                 let rows = this.source.read(cx).record.rows;
                 this.source.update(cx, |table, cx| table.reach(rows, cx));
-                this.horizontal.set_offset(gpui::point(px(0.), px(0.)));
                 this.list.scroll_to_end();
                 this.edit_cell(Cell::Value { rowid, column }, window, cx);
             });
         })
         .detach();
+    }
+
+    /// A press on the first empty row's cell in `column`: a field for what
+    /// is typed there, or, where the cell is chosen rather than typed, a new
+    /// row with the cell open.
+    fn fill_fresh(&mut self, column: &Column, window: &mut Window, cx: &mut Context<Self>) {
+        match column.kind {
+            ColType::Text | ColType::Number | ColType::Url => self.edit_cell(
+                Cell::Fresh {
+                    column: column.name.clone(),
+                },
+                window,
+                cx,
+            ),
+            _ => self.add_row(column.name.clone(), window, cx),
+        }
+    }
+
+    /// File what was typed into the first empty row under `column`: a row
+    /// holding it. Nothing typed makes no row.
+    fn file_fresh(&mut self, column: String, text: String, cx: &mut Context<Self>) {
+        if text.is_empty() {
+            self.drop_cell(cx);
+            return;
+        }
+        let kind = self
+            .source
+            .read(cx)
+            .record
+            .columns
+            .iter()
+            .find(|held| held.name == column)
+            .map(|held| held.kind);
+        if let Some(Err(why)) = kind.map(|kind| kind.value(&Value::String(text.clone()))) {
+            self.refused = Some(why);
+            cx.notify();
+            return;
+        }
+        self.drop_cell(cx);
+        self.refused = None;
+        let added = self.written(Write::AddRows(1), cx);
+        cx.spawn(async move |this, cx| {
+            let Ok(answer) = added.await else {
+                return;
+            };
+            let Some(row) = answer.rows.first().copied() else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                let write = Write::Cells {
+                    edits: vec![Table::cell_edit(row, column, text)],
+                    revision: Some(answer.to),
+                };
+                this.write(write, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// File the name typed over the first empty column: a text column by
+    /// that name.
+    fn file_naming(&mut self, name: String, cx: &mut Context<Self>) {
+        if name.is_empty() {
+            self.drop_cell(cx);
+            return;
+        }
+        let taken = self
+            .source
+            .read(cx)
+            .record
+            .columns
+            .iter()
+            .any(|held| held.name.eq_ignore_ascii_case(&name));
+        if taken {
+            self.refused = Some(format!("There is a column named {name} already."));
+            cx.notify();
+            return;
+        }
+        self.drop_cell(cx);
+        self.refused = None;
+        let write = Write::Column {
+            column: name,
+            kind: Some(ColType::Text),
+            rename: None,
+        };
+        self.write(write, cx);
     }
 
     fn delete_row(&mut self, rowid: i64, cx: &mut Context<Self>) {
@@ -961,16 +1072,6 @@ impl TableView {
             };
             self.write(write, cx);
         }
-    }
-
-    fn add_column(&mut self, cx: &mut Context<Self>) {
-        self.commit_cell(cx);
-        let write = Write::Column {
-            column: self.source.read(cx).fresh_column(),
-            kind: Some(ColType::Text),
-            rename: None,
-        };
-        self.write(write, cx);
     }
 
     fn retype_column(&mut self, column: &str, kind: ColType, cx: &mut Context<Self>) {
@@ -1113,18 +1214,10 @@ impl TableView {
                 .child(grip);
         }
         let key = TableMenu::Column(shape.label.to_string());
-        let menu_key = key.clone();
         let name = shape.label.clone();
         let open = Rc::new(cx.listener(move |this, _: &(), window, cx| {
             cx.stop_propagation();
-            let name = name.to_string();
-            this.toggle_menu(
-                menu_key.clone(),
-                Place::Below,
-                move |this, _, cx| this.column_rows(name, kind, sorted, cx),
-                window,
-                cx,
-            );
+            this.open_column_menu(name.to_string(), kind, Place::Below, window, cx);
         }));
         let id = SharedString::from(format!("column-menu-{}", shape.label));
         let focus = window
@@ -1148,6 +1241,32 @@ impl TableView {
         .focus_visible(|style| style.bg(theme.element_hover));
         self.menu_trigger(header, key.clone(), cx)
             .children(self.menu_here(&key, id, window, cx))
+    }
+
+    /// Open the menu of the column `name` at `place`, or shut it where it is
+    /// the one up.
+    fn open_column_menu(
+        &mut self,
+        name: String,
+        kind: ColType,
+        place: Place,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let sorted = self
+            .source
+            .read(cx)
+            .sort
+            .as_ref()
+            .filter(|sort| sort.column == name)
+            .map(|sort| !sort.descending);
+        self.toggle_menu(
+            TableMenu::Column(name.clone()),
+            place,
+            move |this, _, cx| this.column_rows(name, kind, sorted, cx),
+            window,
+            cx,
+        );
     }
 
     fn column_rows(
@@ -1466,7 +1585,10 @@ impl TableView {
                     if event.drag(cx).0 == cx.entity().entity_id()
                         && this.cell.is_none()
                         && event.bounds.contains(&position)
-                        && this.horizontal.bounds().contains(&position)
+                        // Not where the cell has scrolled under the numbers.
+                        && this.frame.as_ref().is_some_and(|frame| {
+                            position.x >= this.list.viewport_bounds().left() + frame.gutter
+                        })
                         && this.list.viewport_bounds().contains(&position)
                         && this
                             .grid
@@ -1481,7 +1603,8 @@ impl TableView {
         cell.into_any_element()
     }
 
-    /// Row `ix` of the page on screen, or the New row button after the last.
+    /// Row `ix` of the sheet: a row of the page, the line that reads further
+    /// once the list reaches the rows read, or an empty row past the last.
     fn grid_row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::of(cx).clone();
         let Some(frame) = self.frame.clone() else {
@@ -1492,10 +1615,7 @@ impl TableView {
             .filter(|_| frame.revision.is_some())
             .and_then(|page| page.rows.get(ix))
             .map(|row| (row.rowid, row.cells.clone()));
-        let short = self
-            .page(cx)
-            .is_some_and(|page| (page.rows.len() as i64) < page.total);
-        if held.is_none() && short {
+        if held.is_none() && !frame.complete {
             // The list reached the end of the rows read: read further.
             let source = self.source.clone();
             cx.defer(move |cx| source.update(cx, |table, cx| table.more(cx)));
@@ -1512,26 +1632,64 @@ impl TableView {
                 .child("Loading rows…")
                 .into_any_element();
         }
-        let Some((rowid, held)) = held.as_ref() else {
-            return add::row(
-                "add-row",
-                "New row",
-                theme.text_muted,
-                TextStyle::Body,
-                &theme,
-            )
-            .w_full()
-            .rounded(px(0.))
-            .px(px(table::CELL_X))
-            .h(px(LINE + 2. * table::CELL_Y))
-            .when(ix > 0, |row| {
-                row.border_t_1().border_color(theme.border.opacity(0.6))
-            })
-            .on_click(cx.listener(|this, _, window, cx| this.add_row(window, cx)))
-            .into_any_element();
-        };
         let row = ix as i64;
-        let mut cells: Vec<AnyElement> = Vec::with_capacity(frame.order.len() + 1);
+        let selected = frame
+            .limits
+            .as_ref()
+            .is_some_and(|(rows, _)| held.is_some() && rows.contains(&row));
+        let number = table::index_cell(&theme, (ix + 1).to_string(), selected)
+            .id(("row-number", ix))
+            .w(frame.gutter)
+            .border_r_1()
+            .border_color(theme.border)
+            .when(ix > 0, |number| {
+                number.border_t_1().border_color(theme.border.opacity(0.6))
+            });
+        let blanks = frame.declared.len() - frame.order.len();
+        let blank = || div().h(px(LINE)).into_any_element();
+        let Some((rowid, held)) = held.as_ref() else {
+            // The first empty row takes what is typed into it.
+            let first = ix == frame.held;
+            let mut cells: Vec<AnyElement> = frame
+                .order
+                .iter()
+                .map(|&column_ix| {
+                    let column = &frame.columns[column_ix];
+                    let fresh = Cell::Fresh {
+                        column: column.name.clone(),
+                    };
+                    if !first {
+                        return blank();
+                    }
+                    if self.cell.as_ref() == Some(&fresh) {
+                        return self.cell_editor(cx).into_any_element();
+                    }
+                    let column = column.clone();
+                    div()
+                        .id(SharedString::from(format!("fresh-{}", column.name)))
+                        .debug_selector({
+                            let name = column.name.clone();
+                            move || format!("table-fresh-{name}")
+                        })
+                        .w_full()
+                        .h(px(LINE))
+                        .cursor_text()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.commit_cell(cx);
+                            this.fill_fresh(&column, window, cx);
+                        }))
+                        .into_any_element()
+                })
+                .collect();
+            cells.extend((0..blanks).map(|_| blank()));
+            let line = table::row(&theme, &frame.declared, ix == 0, Selection::None, cells)
+                .relative()
+                .children(self.column_lines(&frame.declared, &theme));
+            return self
+                .sheet_row(ix, number.into_any_element(), line, &frame)
+                .into_any_element();
+        };
+        let mut cells: Vec<AnyElement> = Vec::with_capacity(frame.declared.len());
         for (display_ix, &column_ix) in frame.order.iter().enumerate() {
             let column = &frame.columns[column_ix];
             let address = grid::Address {
@@ -1553,20 +1711,34 @@ impl TableView {
                 };
             cells.push(self.value(address, column, held.get(column_ix), paint, cx));
         }
+        cells.extend((0..blanks).map(|_| blank()));
         let (rowid, manual) = (*rowid, frame.manual);
-        // In the tail column, under the header's `+`. Rows come with a page,
-        // and a page with its revision.
-        cells.push(match frame.revision {
-            Some(revision) => div()
-                .w_full()
-                .flex()
-                .justify_center()
-                .child(self.row_handle(rowid, revision, manual, window, cx))
+        let key = TableMenu::Row(rowid);
+        let number = number
+            .debug_selector(move || format!("table-row-number-{rowid}"))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.commit_cell(cx);
+                this.select_row(rowid, row, window, cx);
+            }))
+            .children(self.menu_here(&key, format!("row-menu-{rowid}"), window, cx));
+        let number = self.menu_trigger(number, key, cx);
+        // Rows come with a page, and a page with its revision.
+        let number = match (frame.revision, manual) {
+            (Some(revision), true) => self
+                .row_drag
+                .handle(
+                    RowDrag {
+                        id: rowid,
+                        revision,
+                    },
+                    number,
+                )
                 .into_any_element(),
-            None => Empty.into_any_element(),
-        });
+            _ => number.into_any_element(),
+        };
         let wraps = wrapping(&self.source.read(cx).record.column_layout, &frame.columns);
-        table::row_with_wrapping(
+        let line = table::row_with_wrapping(
             &theme,
             &frame.declared,
             ix == 0,
@@ -1574,18 +1746,74 @@ impl TableView {
             cells,
             &wraps,
         )
-        .group("grid-row")
         .relative()
-        .children(self.column_lines(&frame.declared, &theme))
-        .when(frame.revision.is_some(), |row| {
-            row.on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, event, window, cx| {
-                    this.row_pressed(rowid, manual, event, window, cx)
-                }),
-            )
-        })
-        .into_any_element()
+        .children(self.column_lines(&frame.declared, &theme));
+        self.sheet_row(ix, number, line, &frame)
+            .when(frame.revision.is_some(), |line| {
+                line.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event, window, cx| {
+                        this.row_pressed(rowid, manual, event, window, cx)
+                    }),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// A row of the sheet: its number, pinned at the left, then its cells,
+    /// which scroll sideways with every other row and the header.
+    fn sheet_row(&self, ix: usize, number: AnyElement, line: Div, frame: &Frame) -> Div {
+        div().w_full().flex().flex_row().child(number).child(
+            div()
+                .id(("row-cells", ix))
+                .flex_1()
+                .min_w_0()
+                .overflow_x_scroll()
+                .track_scroll(&self.horizontal)
+                .child(line.w(frame.width)),
+        )
+    }
+
+    /// Select every cell of the row `rowid`, at `row` in the sheet.
+    fn select_row(&mut self, rowid: i64, row: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(page) = self.page(cx) else { return };
+        let order = self
+            .source
+            .read(cx)
+            .record
+            .column_layout
+            .order(&page.columns);
+        let (Some(&first), Some(&last)) = (order.first(), order.last()) else {
+            return;
+        };
+        let at = |ix: usize| grid::Address {
+            rowid,
+            row,
+            column: page.columns[ix].name.clone(),
+        };
+        let (anchor, active) = (at(first), at(last));
+        self.select_cell(anchor, false, window, cx);
+        self.select_cell(active, true, window, cx);
+    }
+
+    /// Select every cell read so far of the column `column`.
+    fn select_column(&mut self, column: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(page) = self.page(cx) else { return };
+        let (Some(first), Some(last)) = (page.rows.first(), page.rows.last()) else {
+            return;
+        };
+        let anchor = grid::Address {
+            rowid: first.rowid,
+            row: 0,
+            column: column.clone(),
+        };
+        let active = grid::Address {
+            rowid: last.rowid,
+            row: page.rows.len() as i64 - 1,
+            column,
+        };
+        self.select_cell(anchor, false, window, cx);
+        self.select_cell(active, true, window, cx);
     }
 
     /// The line at the right edge of each column but the last, drawn
@@ -1690,64 +1918,113 @@ impl Render for TableView {
             window,
             cx,
         );
-        let (mut declared, width) =
+        let (mut declared, _) =
             self.sizing
-                .columns(&columns, &order, layout, self.resizing.as_ref(), px(TAIL));
-        declared.push(table::Column::new("", table::Width::Fixed(px(TAIL))));
-
-        let head = div()
-            .flex_none()
-            .px(px(INSET))
-            .py(px(6.))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(8.))
-            .child(
-                div()
-                    .text_style(TextStyle::Subheadline)
-                    .text_color(theme.text_faint)
-                    // From the count rather than the rows held, so it reads
-                    // the same before they land.
-                    .child(text::count(total as usize, "row", "rows")),
-            );
-
+                .columns(&columns, &order, layout, self.resizing.as_ref(), px(0.));
         let count = columns.len();
-        let mut headings: Vec<AnyElement> = Vec::with_capacity(count + 1);
-        for (ix, &index) in order.iter().enumerate() {
-            let column = &columns[index];
-            let heading = self.heading(ix, column.kind, &declared[ix], window, cx);
-            headings.push(
+        let used: Pixels = declared.iter().map(measure).sum();
+        // Empty columns to Z, and on past the window's edge.
+        let viewport = window.viewport_size();
+        let room = (f32::from(viewport.width - used) / BLANK_WIDTH)
+            .ceil()
+            .max(0.) as usize;
+        let blanks = SHEET_COLUMNS.saturating_sub(count).max(room).max(1);
+        declared.extend(
+            (0..blanks).map(|_| table::Column::new("", table::Width::Fixed(px(BLANK_WIDTH)))),
+        );
+        let width = used + px(BLANK_WIDTH) * blanks as f32;
+        // Empty rows past the last, down past the window's edge.
+        let complete = revision.is_none() || held_rows as i64 >= total;
+        let line = LINE + 2. * table::CELL_Y + 1.;
+        let fill = (f32::from(viewport.height) / line).ceil() as usize;
+        let items = match complete {
+            true => held_rows + fill.saturating_sub(held_rows).max(1),
+            false => held_rows + 1,
+        };
+        let digits = items.to_string().len() as f32;
+        let gutter = px(GUTTER.max(16. + GUTTER_DIGIT * digits));
+
+        let selected = |ix: usize| {
+            ix < count
+                && limits
+                    .as_ref()
+                    .is_some_and(|(_, columns)| columns.contains(&ix))
+        };
+        let letters: Vec<AnyElement> = declared
+            .iter()
+            .enumerate()
+            .map(|(ix, shape)| {
+                let cell = table::index_cell(&theme, table::letter(ix), selected(ix))
+                    .debug_selector(move || format!("table-letter-{ix}"))
+                    .w(measure(shape))
+                    .h(px(BAND))
+                    .border_r_1()
+                    .border_b_1()
+                    .border_color(theme.border);
+                let Some(column) = order.get(ix).map(|&index| columns[index].clone()) else {
+                    return cell.into_any_element();
+                };
+                let (name, kind) = (column.name.clone(), column.kind);
+                let cell = cell
+                    .id(("column-letter", ix))
+                    .cursor_pointer()
+                    .on_click(cx.listener({
+                        let name = name.clone();
+                        move |this, _, window, cx| {
+                            this.commit_cell(cx);
+                            this.select_column(name.clone(), window, cx);
+                        }
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.commit_cell(cx);
+                            this.open_column_menu(
+                                name.clone(),
+                                kind,
+                                Place::At(event.position),
+                                window,
+                                cx,
+                            );
+                        }),
+                    );
                 self.column_drag
-                    .handle(column.name.clone(), heading)
+                    .handle(column.name, cell)
+                    .into_any_element()
+            })
+            .collect();
+
+        let mut headings: Vec<AnyElement> = Vec::with_capacity(declared.len());
+        for (ix, &index) in order.iter().enumerate() {
+            let kind = columns[index].kind;
+            headings.push(
+                self.heading(ix, kind, &declared[ix], window, cx)
                     .into_any_element(),
             );
         }
-        headings.push(
-            table::header_cell(&theme, &declared[count], None)
-                .justify_center()
-                .child(
-                    theme
-                        .ghost("add-column")
-                        .p(px(3.))
-                        .child(
-                            icons::icon(icons::math::Plus)
-                                .size(px(12.))
-                                .text_color(theme.text_faint),
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.add_column(cx))),
-                )
-                .into_any_element(),
-        );
+        for (blank, shape) in declared[count..].iter().enumerate() {
+            let heading = table::header_cell(&theme, shape, None)
+                .border_r_1()
+                .border_color(theme.border.opacity(0.6));
+            let heading = match (blank, &self.cell) {
+                (0, Some(Cell::Naming)) => heading.child(self.cell_editor(cx)).into_any_element(),
+                (0, _) => heading
+                    .id("name-column")
+                    .debug_selector(|| "table-name-column".into())
+                    .cursor_text()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.commit_cell(cx);
+                        this.edit_cell(Cell::Naming, window, cx);
+                    }))
+                    .into_any_element(),
+                _ => heading.cursor_default().into_any_element(),
+            };
+            headings.push(heading);
+        }
 
         let manual = self.source.read(cx).sort.is_none();
-        let widths: Vec<Pixels> = declared[..count]
-            .iter()
-            .filter_map(|column| match column.width {
-                table::Width::Fixed(width) => Some(width),
-                table::Width::Flex(_) => None,
-            })
-            .collect();
+        let widths: Vec<Pixels> = declared[..count].iter().map(measure).collect();
         // The list keeps the heights it measured until what a row holds or
         // how wide its columns are changes.
         let listed = Listed {
@@ -1755,7 +2032,6 @@ impl Render for TableView {
             sort: self.source.read(cx).sort.clone(),
             widths,
         };
-        let items = held_rows + 1;
         if self.list.item_count() != items {
             let top = self.list.logical_scroll_top();
             self.list.reset(items);
@@ -1776,33 +2052,79 @@ impl Render for TableView {
             limits,
             reveal,
             manual,
+            held: held_rows,
+            complete,
+            gutter,
+            width,
         }));
+
+        let corner = div()
+            .flex_none()
+            .w(gutter)
+            .flex()
+            .flex_col()
+            .child(
+                table::index_cell(&theme, "", false)
+                    .w(gutter)
+                    .h(px(BAND))
+                    .border_r_1()
+                    .border_b_1()
+                    .border_color(theme.border),
+            )
+            .child(
+                table::index_cell(&theme, "", false)
+                    .flex_1()
+                    .w(gutter)
+                    .border_r_1()
+                    .border_b_1()
+                    .border_color(theme.border),
+            );
+        let header = div()
+            .w(width)
+            .flex()
+            .flex_col()
+            .child(div().flex().flex_row().children(letters))
+            .child(table::header(&theme).w(width).children(headings));
+        let header = div()
+            .id("table-header")
+            .flex_1()
+            .min_w_0()
+            .overflow_x_scroll()
+            .track_scroll(&self.horizontal)
+            .child(
+                self.column_drag
+                    .region("table-columns", (), Axis::Horizontal, header)
+                    .w(width)
+                    .feedback(drag::Feedback::Indicator)
+                    .track_scroll(&self.horizontal)
+                    .on_drop(cx.listener(Self::move_column)),
+            );
         let body = div()
+            .debug_selector(|| "table-body".into())
             .relative()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
             .child(self.rows.clone());
-        let grid = table::table(&theme)
+        let sheet = div()
             .debug_selector(|| "table-grid".into())
-            .w(width)
-            .max_h_full()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
             .child(
-                self.column_drag
-                    .region(
-                        "table-columns",
-                        (),
-                        Axis::Horizontal,
-                        table::header(&theme).children(headings),
-                    )
+                div()
                     .flex_none()
-                    .feedback(drag::Feedback::Indicator)
-                    .track_scroll(&self.horizontal)
-                    .on_drop(cx.listener(Self::move_column)),
+                    .flex()
+                    .flex_row()
+                    .child(corner)
+                    .child(header),
             )
             // The region wraps the rows in a box of its own, sized here so
-            // the list is held to what the table leaves it and scrolls.
+            // the list is held to what the sheet leaves it and scrolls.
             .child(
                 self.row_drag
                     .region("table-row-order", (), Axis::Vertical, body)
@@ -1813,7 +2135,17 @@ impl Render for TableView {
                     .track_scroll(&self.list)
                     .feedback(drag::Feedback::Indicator)
                     .on_drop(cx.listener(Self::move_row)),
-            );
+            )
+            .child(scrollbars::Overlay::new(
+                "table-vertical",
+                &self.list,
+                Axis::Vertical,
+            ))
+            .child(scrollbars::Overlay::new(
+                "table-horizontal",
+                &self.horizontal,
+                Axis::Horizontal,
+            ));
 
         div()
             .id("table-view")
@@ -1848,9 +2180,8 @@ impl Render for TableView {
             .on_action(cx.listener(Self::copy_cells))
             .on_action(cx.listener(Self::paste_cells))
             .on_action(cx.listener(Self::undo_paste))
-            .child(head)
             .when(detached, |element| element.child(
-                div().px(px(INSET)).pb(px(12.)).flex().flex_col().gap(px(8.))
+                div().px(px(INSET)).py(px(12.)).flex().flex_col().gap(px(8.))
                     .child(div().text_style(TextStyle::Callout).text_color(theme.danger).child("This cell is no longer shown. Copy your text or press Escape to discard it."))
                     .child(self.cell_editor(cx))
             ))
@@ -1858,35 +2189,22 @@ impl Render for TableView {
                 element.child(
                     div()
                         .px(px(INSET))
-                        .pb(px(12.))
+                        .py(px(8.))
                         .text_style(TextStyle::Callout)
                         .text_color(theme.danger)
                         .child(error),
                 )
             })
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        scrollbars::pane("table-body", scrollbars::Axes::Horizontal)
-                            .debug_selector(|| "table-body".into())
-                            .flex_1()
-                            .min_w_0()
-                            .min_h_0()
-                            .track_scroll(&self.horizontal)
-                            .px(px(INSET))
-                            .pb(px(20.))
-                            .child(grid),
-                    )
-                    .child(scrollbars::Overlay::new("table-vertical", &self.list, Axis::Vertical))
-                    .child(scrollbars::Overlay::new("table-horizontal", &self.horizontal, Axis::Horizontal)),
-            )
+            .child(sheet)
             .into_any_element()
+    }
+}
+
+/// A declared column's width.
+fn measure(column: &table::Column) -> Pixels {
+    match column.width {
+        table::Width::Fixed(width) => width,
+        table::Width::Flex(_) => px(0.),
     }
 }
 

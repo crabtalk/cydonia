@@ -1,14 +1,13 @@
-//! A row's `···` at its trailing edge, which moves the row and opens its
-//! menu, and what the menu does.
+//! A row's menu, opened on its number or anywhere on the row, and what the
+//! menu does.
 
 use crate::view::{
     kit::menu::{self, MenuHost as _},
-    table::{LINE, RowDrag, TableMenu, TableView},
+    table::{TableMenu, TableView},
 };
-use artifact::table::rows::{Edit, Revision};
+use artifact::table::rows::Edit;
 use bezel::{
-    gpui::{AnyElement, Context, MouseButton, Window, prelude::*, px},
-    theme::Theme,
+    gpui::{Context, MouseButton, Window},
     ui::{context_menu::Place, icons, menu::Item},
 };
 use protocol::table::Write;
@@ -21,51 +20,6 @@ enum Side {
 }
 
 impl TableView {
-    /// The `···` of the row `rowid`, read at `revision`, shown while the row is
-    /// hovered or its menu is open. Dragging it moves the row where the order
-    /// is the table's own (`manual`); a press opens the row's menu.
-    pub(super) fn row_handle(
-        &self,
-        rowid: i64,
-        revision: Revision,
-        manual: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let key = TableMenu::Row(rowid);
-        let open = self.menu.key() == Some(&key);
-        let handle = menu::button(
-            format!("row-handle-{rowid}"),
-            icons::layout::Ellipsis,
-            menu::Reveal::Group("grid-row"),
-            open,
-            cx,
-        )
-        .debug_selector(move || format!("table-row-handle-{rowid}"))
-        // Square at a button's height, taller than the line a row keeps: it
-        // stands over the cell's padding rather than growing the row.
-        .my(px((LINE - Theme::BUTTON_HEIGHT) / 2.))
-        .on_click(cx.listener(move |this, _, window, cx| {
-            cx.stop_propagation();
-            this.open_row_menu(rowid, manual, Place::Below, window, cx);
-        }))
-        .children(self.menu_here(&key, format!("row-menu-{rowid}"), window, cx));
-        let handle = self.menu_trigger(handle, key, cx);
-        match manual {
-            true => self
-                .row_drag
-                .handle(
-                    RowDrag {
-                        id: rowid,
-                        revision,
-                    },
-                    handle,
-                )
-                .into_any_element(),
-            false => handle.into_any_element(),
-        }
-    }
-
     /// Open the menu of the row `rowid` at `place`, or shut it where it is the
     /// one up.
     pub(super) fn open_row_menu(

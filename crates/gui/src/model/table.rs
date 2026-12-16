@@ -13,7 +13,6 @@ use serde_json::Value;
 use std::{collections::VecDeque, path::PathBuf};
 
 pub const PAGE: i64 = 200;
-const COLUMN: &str = "Column";
 
 /// Where the answer to a queued write goes.
 pub type Reply = oneshot::Sender<Result<Answer, String>>;
@@ -247,22 +246,5 @@ impl Table {
             column,
             value,
         }
-    }
-
-    /// A column name no column of the table has yet.
-    pub fn fresh_column(&self) -> String {
-        let mut name = COLUMN.to_owned();
-        for n in 2.. {
-            if !self
-                .record
-                .columns
-                .iter()
-                .any(|column| column.name.eq_ignore_ascii_case(&name))
-            {
-                break;
-            }
-            name = format!("{COLUMN} {n}");
-        }
-        name
     }
 }

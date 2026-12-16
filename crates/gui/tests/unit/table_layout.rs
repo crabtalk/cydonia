@@ -164,13 +164,6 @@ fn narrow_tables_keep_readable_columns_and_scroll_to_the_last_one(cx: &mut TestA
             bezel::ui::scroll::Scroller::from(&view.list),
         )
     });
-    // Taller than its rows, the pane leaves the table as tall as they are.
-    cx.simulate_resize(size(px(600.), px(1400.)));
-    settle(&mut cx);
-    let grid = cx.debug_bounds("table-grid").unwrap();
-    assert!(grid.size.height < cx.debug_bounds("table-body").unwrap().size.height - px(100.));
-    cx.simulate_resize(size(px(600.), px(400.)));
-    settle(&mut cx);
     assert!(horizontal.max_offset().x > px(0.));
     assert!(vertical.max_offset().y > px(0.));
     let viewport = cx.debug_bounds("table-body").unwrap();
@@ -183,9 +176,11 @@ fn narrow_tables_keep_readable_columns_and_scroll_to_the_last_one(cx: &mut TestA
     });
     settle(&mut cx);
     assert!(horizontal.offset().x < px(0.));
-    let last = cx.debug_bounds("table-heading-10").unwrap();
+    // The sheet's columns run to Z, past the table's own.
+    let last = cx.debug_bounds("table-letter-25").unwrap();
     assert!(last.right() <= viewport.right());
     assert!(last.left() >= viewport.left());
+    let last = cx.debug_bounds("table-heading-10").unwrap();
     let cell = cx.debug_bounds("table-cell-5-Field 10").unwrap();
     cx.simulate_event(ScrollEvent {
         position: viewport.center(),
@@ -276,8 +271,8 @@ fn dragging_a_header_resizes_its_cells_without_starting_an_edit(cx: &mut TestApp
 #[gpui::test]
 fn dragging_a_column_persists_order_and_keeps_its_cells_together(cx: &mut TestAppContext) {
     let (directory, _, mut cx) = open(cx, 3, 700.);
-    let first = cx.debug_bounds("table-heading-0").unwrap().center();
-    let last = cx.debug_bounds("table-heading-2").unwrap();
+    let first = cx.debug_bounds("table-letter-0").unwrap().center();
+    let last = cx.debug_bounds("table-letter-2").unwrap();
     let end = point(last.right() - px(20.), first.y);
     cx.simulate_mouse_down(first, MouseButton::Left, Modifiers::default());
     cx.simulate_mouse_move(
@@ -301,15 +296,9 @@ fn dragging_a_column_persists_order_and_keeps_its_cells_together(cx: &mut TestAp
 #[gpui::test]
 fn dragging_a_row_persists_manual_order_and_sort_clears_back_to_it(cx: &mut TestAppContext) {
     let (directory, view, mut cx) = open(cx, 2, 700.);
-    // A row's handle shows while the row is hovered.
-    let handle = |cx: &mut VisualTestContext, cell: &'static str, handle: &'static str| {
-        let cell = cx.debug_bounds(cell).unwrap().center();
-        cx.simulate_mouse_move(cell, None, Modifiers::default());
-        settle(cx);
-        cx.debug_bounds(handle).unwrap().center()
-    };
-    let third = handle(&mut cx, "table-cell-3-Field 0", "table-row-handle-3");
-    let first = handle(&mut cx, "table-cell-1-Field 0", "table-row-handle-1");
+    // A row's number is its handle.
+    let third = cx.debug_bounds("table-row-number-3").unwrap().center();
+    let first = cx.debug_bounds("table-row-number-1").unwrap().center();
     let end = third + point(px(0.), px(5.));
     cx.simulate_mouse_down(first, MouseButton::Left, Modifiers::default());
     cx.simulate_mouse_move(
@@ -715,7 +704,7 @@ fn table_rows_are_read_further_on_asking_and_a_new_row_opens_at_the_end(cx: &mut
         assert_eq!(page.rows[0].rowid, 1);
         assert_eq!(page.rows[200].rowid, 201);
     });
-    cx.update(|window, cx| view.update(cx, |view, cx| view.add_row(window, cx)));
+    cx.update(|window, cx| view.update(cx, |view, cx| view.add_row("Field 0".into(), window, cx)));
     settle(&mut cx);
     view.read_with(&cx, |view, cx| {
         let page = view.page(cx).unwrap();
