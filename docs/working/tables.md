@@ -25,8 +25,9 @@ add a column, and type into the first empty row to add a row.
 A column's header opens its menu: rename it, change its type, sort by it or
 clear the sort, or delete it. Changing a column's type keeps its values. A
 column's letter selects the column and a row's number selects the row;
-right-click either for its menu, or drag it to move it. Drag a column's edge to
-resize it. Column order, widths and row order are kept with the table. The
+right-click either for its menu, or drag it to move it. Drag the edge right of a
+column's letter to resize the column, or press it twice to fit the column to
+its values. Column order, widths and row order are kept with the table. The
 letters, headers and numbers stay in view while you scroll.
 
 ## Sheets

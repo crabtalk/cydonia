@@ -198,7 +198,7 @@ fn narrow_tables_keep_readable_columns_and_scroll_to_the_last_one(cx: &mut TestA
 }
 
 #[gpui::test]
-fn dragging_a_header_resizes_its_cells_without_starting_an_edit(cx: &mut TestAppContext) {
+fn dragging_a_letters_edge_resizes_its_column_without_starting_an_edit(cx: &mut TestAppContext) {
     let (_directory, view, mut cx) = open(cx, 3, 700.);
     let width = cx.debug_bounds("table-heading-0").unwrap().size.width;
     let next = cx.debug_bounds("table-heading-1").unwrap().size.width;
@@ -252,6 +252,34 @@ fn dragging_a_header_resizes_its_cells_without_starting_an_edit(cx: &mut TestApp
         cx.debug_bounds("table-heading-0").unwrap().size.width,
         px(table::MIN_COLUMN_WIDTH)
     );
+    let grip = cx.debug_bounds("table-resize-0").unwrap().center();
+    cx.simulate_click(grip, Modifiers::default());
+    cx.simulate_event(gpui::MouseDownEvent {
+        position: grip,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    cx.simulate_event(gpui::MouseUpEvent {
+        position: grip,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+    });
+    settle(&mut cx);
+    let fitted = cx.debug_bounds("table-heading-0").unwrap().size.width;
+    assert!(
+        fitted > px(table::MIN_COLUMN_WIDTH),
+        "a double press fits it"
+    );
+    cx.simulate_resize(size(px(500.), px(400.)));
+    settle(&mut cx);
+    assert_eq!(
+        cx.debug_bounds("table-heading-0").unwrap().size.width,
+        fitted,
+        "the fitted width is kept"
+    );
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.cell = Some(Cell::Head("Field 0".into()));
@@ -260,11 +288,11 @@ fn dragging_a_header_resizes_its_cells_without_starting_an_edit(cx: &mut TestApp
             view.commit_cell(cx);
         })
     });
-    cx.simulate_resize(size(px(500.), px(400.)));
+    cx.simulate_resize(size(px(600.), px(400.)));
     settle(&mut cx);
     assert_eq!(
         cx.debug_bounds("table-heading-0").unwrap().size.width,
-        px(table::MIN_COLUMN_WIDTH)
+        fitted
     );
 }
 

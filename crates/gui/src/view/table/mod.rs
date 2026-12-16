@@ -1313,32 +1313,21 @@ impl TableView {
         self.write(write, cx);
     }
 
-    /// One heading: the column's name, and the menu that changes what it is.
-    fn heading(
+    /// The edge at the right of a column's letter: dragged, it resizes the
+    /// column; pressed twice, it fits the column to its rows read so far.
+    fn column_grip(
         &self,
         ix: usize,
-        kind: ColType,
-        shape: &table::Column,
-        window: &mut Window,
+        column: String,
+        width: Pixels,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = Theme::of(cx).clone();
-        let table::Width::Fixed(width) = shape.width else {
-            unreachable!("table columns have measured widths");
-        };
-        let column = shape.label.to_string();
-        let sorted = self
-            .source
-            .read(cx)
-            .sort
-            .as_ref()
-            .filter(|sort| sort.column == column)
-            .map(|sort| !sort.descending);
         let dragging = self
             .resizing
             .as_ref()
             .is_some_and(|resizing| resizing.column == column);
-        let grip = theme
+        theme
             .split_handle(Axis::Horizontal, SplitStyle::Ghost)
             .id(("column-resize", ix))
             .debug_selector(move || format!("table-resize-{ix}"))
@@ -1358,20 +1347,76 @@ impl TableView {
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                    this.resizing = Some(Resizing {
-                        column: column.clone(),
-                        start: event.position.x,
-                        width,
-                        current: width,
-                    });
-                    cx.stop_propagation();
+                cx.listener({
+                    let column = column.clone();
+                    move |this, event: &gpui::MouseDownEvent, _, cx| {
+                        this.resizing = Some(Resizing {
+                            column: column.clone(),
+                            start: event.position.x,
+                            width,
+                            current: width,
+                        });
+                        cx.stop_propagation();
+                    }
                 }),
             )
-            .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .on_click(cx.listener({
+                move |this, event: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    if event.click_count() > 1 {
+                        this.fit_column(&column, window, cx);
+                    }
+                }
+            }))
             .on_drag(ColumnResize(cx.entity().entity_id()), |_, _, _, cx| {
                 cx.new(|_| Empty)
-            });
+            })
+    }
+
+    /// Fit the column `column` to the widest of its header and its values
+    /// read so far, and keep that width.
+    fn fit_column(&mut self, column: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(page) = self.page(cx) else { return };
+        let cells: Vec<&[Value]> = page.rows.iter().map(|row| row.cells.as_slice()).collect();
+        let mut sizing = Sizing::default();
+        sizing.fit(
+            &page.columns[..],
+            Some(&cells),
+            &self.source.read(cx).record.column_layout,
+            window,
+            cx,
+        );
+        let Some(&width) = sizing.fitted.get(column) else {
+            return;
+        };
+        self.commit_cell(cx);
+        self.write(
+            Write::ColumnWidth {
+                column: column.to_owned(),
+                width: f32::from(width).round() as u32,
+            },
+            cx,
+        );
+    }
+
+    /// One heading: the column's name, and the menu that changes what it is.
+    fn heading(
+        &self,
+        ix: usize,
+        kind: ColType,
+        shape: &table::Column,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let theme = Theme::of(cx).clone();
+        let column = shape.label.to_string();
+        let sorted = self
+            .source
+            .read(cx)
+            .sort
+            .as_ref()
+            .filter(|sort| sort.column == column)
+            .map(|sort| !sort.descending);
         if matches!(&self.cell, Some(Cell::Head(column) | Cell::Option { column, .. }) if column == shape.label.as_ref())
         {
             // `header_cell` paints the label itself, so the shape handed to it
@@ -1382,8 +1427,7 @@ impl TableView {
             return table::header_cell(&theme, &blank, None)
                 .relative()
                 .id(shape.label.clone())
-                .child(self.cell_editor(cx))
-                .child(grip);
+                .child(self.cell_editor(cx));
         }
         let key = TableMenu::Column(shape.label.to_string());
         let name = shape.label.clone();
@@ -1399,7 +1443,6 @@ impl TableView {
         let header = table::header_cell(&theme, shape, sorted)
             .relative()
             .debug_selector(move || format!("table-heading-{ix}"))
-            .child(grip)
             .line_height(px(LINE));
         let header = focus::traversal(header)
             .id(shape.label.clone())
@@ -2199,7 +2242,12 @@ impl Render for TableView {
                     return cell.into_any_element();
                 };
                 let (name, kind) = (column.name.clone(), column.kind);
+                let table::Width::Fixed(width) = shape.width else {
+                    unreachable!("table columns have measured widths");
+                };
                 let cell = cell
+                    .relative()
+                    .child(self.column_grip(ix, name.clone(), width, cx))
                     .id(("column-letter", ix))
                     .cursor_pointer()
                     .on_click(cx.listener({
