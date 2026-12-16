@@ -65,6 +65,7 @@ mod identities;
 mod labels;
 mod spaces;
 mod tabs;
+mod teams;
 pub use sessions::AgentChoice;
 pub use spaces::{Entry, Member, Showing, Space};
 pub use tabs::{Opening, Slot};
@@ -182,6 +183,11 @@ pub struct Workspace {
     /// Spaces whose members the sidebar hides, by id.
     folded_spaces: std::collections::HashSet<String>,
     agent_order: Vec<String>,
+    /// The sidebar's teams of agent identities, in its order.
+    teams: runtime::team::Teams,
+    folded_teams: std::collections::HashSet<String>,
+    /// Identities whose sessions the sidebar lists under them, by id.
+    open_agents: std::collections::HashSet<String>,
     /// The order the sidebar lists each space's members in, by space id.
     space_order: std::collections::BTreeMap<String, Vec<Member>>,
     /// The sidebar's sections whose rows are hidden, by name.
@@ -284,6 +290,9 @@ impl Workspace {
             preview: None,
             folded_spaces: state.folded_spaces.iter().cloned().collect(),
             agent_order: state.agent_order,
+            teams: runtime::team::Teams::load(),
+            folded_teams: state.folded_teams.into_iter().collect(),
+            open_agents: state.open_agents.into_iter().collect(),
             space_order,
             folded_sections: state.folded_sections.iter().cloned().collect(),
             recent_commands: state.commands,
@@ -353,6 +362,19 @@ impl Workspace {
                 .map(|space| space.id.clone())
                 .collect(),
             agent_order: self.agent_order.clone(),
+            folded_teams: self
+                .teams
+                .teams
+                .iter()
+                .filter(|team| self.folded_teams.contains(&team.id))
+                .map(|team| team.id.clone())
+                .collect(),
+            open_agents: self
+                .identities
+                .iter()
+                .filter(|identity| self.open_agents.contains(&identity.id))
+                .map(|identity| identity.id.clone())
+                .collect(),
             space_order: self
                 .space_order
                 .iter()

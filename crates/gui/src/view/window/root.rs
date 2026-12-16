@@ -171,13 +171,15 @@ pub struct SwitchTab {
 
 /// Raise the agent modal on the identity `id` names, or on a new one for
 /// `None`: filled from the session `from` names, which saving makes the new
-/// identity's, and working in `workspace` when it names one.
+/// identity's, working in `workspace` when it names one, and put in the
+/// sidebar's team `team` names.
 #[derive(Clone, Debug, PartialEq, gpui::Action)]
 #[action(namespace = cydonia, no_json)]
 pub struct EditAgent {
     pub id: Option<String>,
     pub from: Option<u64>,
     pub workspace: Option<PathBuf>,
+    pub team: Option<String>,
 }
 
 /// The pill at rest, and the agent mark beside it. Half of it is the stadium's
@@ -354,7 +356,11 @@ fn frame_of(bounds: WindowBounds) -> crate::model::state::Frame {
 
 /// Open the workspace window. Called at launch, and again when the Dock
 /// reopens an app whose window ⌘W closed.
-pub fn open(settings: Settings, state: State, cx: &mut App) -> Result<WindowHandle<Cydonia>> {
+pub fn open(
+    settings: Settings,
+    state: State,
+    cx: &mut App,
+) -> gpui::Task<Result<WindowHandle<Cydonia>>> {
     let bounds = state
         .window
         .and_then(|frame| restored(frame, cx))
@@ -378,7 +384,7 @@ pub fn open(settings: Settings, state: State, cx: &mut App) -> Result<WindowHand
                 Some(_) => bezel::gpui::WindowBackgroundAppearance::Transparent,
                 None => Theme::of(cx).window_background_appearance(),
             },
-            window_background_blur: Theme::of(cx).window_blur.into(),
+            window_background_blur: Some(Theme::of(cx).window_blur.into()),
             window_min_size: Some(size(px(600.), px(320.))),
             app_id: Some("cydonia".into()),
             window_decorations: crate::view::window::chrome::decorations(),
@@ -1331,6 +1337,7 @@ impl Cydonia {
                     id: None,
                     from: None,
                     workspace: None,
+                    team: None,
                 };
                 self.edit_agent_action(&new, window, cx)
             }

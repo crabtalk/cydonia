@@ -41,8 +41,8 @@ use std::path::PathBuf;
 mod actions;
 pub(crate) mod chrome;
 mod embed;
-pub(crate) mod entry_picker;
 mod image;
+pub(crate) mod reference_picker;
 mod sources;
 mod transfer;
 pub(crate) mod web;
@@ -95,7 +95,7 @@ pub(crate) struct CanvasView {
     pub(crate) surface: Entity<Surface>,
     menu: ContextMenu<Self, Menu>,
     at: (i64, i64),
-    reference_picker: Popup<entry_picker::ReferencePicker>,
+    reference_picker: Popup<reference_picker::ReferencePicker>,
     _events: Option<Subscription>,
     exporting_image: bool,
     chrome: Entity<chrome::Chrome>,

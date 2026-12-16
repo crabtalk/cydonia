@@ -82,24 +82,6 @@ impl Workspace {
             .and_then(|entry| self.agent_icon(&entry.name))
     }
 
-    pub fn move_agent(&mut self, id: &str, to: usize, cx: &mut Context<Self>) {
-        let mut order = self.listed_identities();
-        let Some(from) = order.iter().position(|identity| identity.id == id) else {
-            return;
-        };
-        if from == to || to >= order.len() {
-            return;
-        }
-        let moving = order.remove(from);
-        order.insert(to, moving);
-        self.agent_order = order
-            .into_iter()
-            .map(|identity| identity.id.clone())
-            .collect();
-        self.save();
-        cx.notify();
-    }
-
     /// Start a session as the identity with this id, in front of its
     /// workspace's project, opening the project where it is shut. Nothing
     /// where the identity is gone, its program is not installed, or sessions
@@ -177,10 +159,8 @@ impl Workspace {
         };
         let identity = self.identities.remove(at);
         identity::Shelf::remove(&identity.handle);
-        if let Some(rank) = self.agent_order.iter().position(|at| at == id) {
-            self.agent_order.remove(rank);
-            self.save();
-        }
+        self.forget_agent(id);
+        self.save();
         Host::run(cx, Runtime::reload_agents);
         cx.notify();
     }

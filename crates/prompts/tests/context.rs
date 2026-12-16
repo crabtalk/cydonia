@@ -102,3 +102,18 @@ fn an_article_session_names_its_article() {
     let loose = prompts::session_context(Path::new("/project"), Some("#43"), None, true, &[]);
     assert!(!loose.contains("Current article"));
 }
+
+#[test]
+fn a_team_names_its_description_and_the_other_agents() {
+    let team = prompts::team(
+        "Reviewers",
+        "Review every PR before merge.",
+        &["lou", "nico"],
+    );
+    assert!(team.contains("Reviewers"));
+    assert!(team.contains("Review every PR before merge."));
+    assert!(team.contains("@lou") && team.contains("@nico"));
+    assert!(team.contains("session_send"));
+    let alone = prompts::team("Reviewers", "", &[]);
+    assert!(!alone.contains("teammates"));
+}

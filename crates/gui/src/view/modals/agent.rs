@@ -6,7 +6,7 @@ use crate::{
     model::{host::Host, workspace::Workspace},
     view::{
         kit::{
-            dialog::{answers, dialog},
+            dialog::{Dialog, answers},
             form,
             switch::{Switch, SwitchId},
         },
@@ -19,7 +19,7 @@ use crate::{
 use bezel::{
     agent::{Face, mascot},
     gpui::{
-        self, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
+        App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
         SharedString, Subscription, WeakEntity, Window, actions, div, prelude::*, px,
     },
     theme::{TextStyle, Theme, Typeset as _},
@@ -47,12 +47,6 @@ use std::path::PathBuf;
 
 /// Claimed on the name field, so `enter` saves.
 const AGENT_CONTEXT: &str = "CydoniaAgent";
-/// How wide the labels run.
-const LABEL_WIDTH: f32 = 72.;
-/// How wide the blob is drawn.
-const AVATAR_SIZE: f32 = 48.;
-/// The room above and below the blob.
-const AVATAR_PAD: f32 = 16.;
 
 actions!(cydonia_agent, [SaveAgent]);
 
@@ -69,6 +63,8 @@ pub(crate) struct AgentModal {
     kept: bool,
     /// The session a new identity is made from, which saving makes its.
     from: Option<u64>,
+    /// The sidebar's team a new identity is put in.
+    team: Option<String>,
     name: Entity<TextField>,
     /// A new identity's handle as typed; left empty, the one its name makes.
     handle: Entity<TextField>,
@@ -110,8 +106,11 @@ impl Cydonia {
         let workspace = self.workspace.clone();
         let root = cx.entity().downgrade();
         let (id, from, home) = (edit.id.clone(), edit.from, edit.workspace.clone());
+        let team = edit.team.clone();
         self.toggle_modal(window, cx, |window, cx| {
-            AgentModal::new(id.as_deref(), from, home, workspace, root, window, cx)
+            let mut modal = AgentModal::new(id.as_deref(), from, home, workspace, root, window, cx);
+            modal.team = team;
+            modal
         });
     }
 }
@@ -267,6 +266,7 @@ impl AgentModal {
             draft,
             kept,
             from: from.filter(|_| !kept),
+            team: None,
             name,
             handle,
             workspaces,
@@ -433,7 +433,7 @@ impl AgentModal {
             },
             ..self.draft.clone()
         };
-        let (kept, from) = (self.kept, self.from);
+        let (kept, from, team) = (self.kept, self.from, self.team.clone());
         let saved = self.workspace_model.update(cx, |workspace, cx| match kept {
             true => {
                 workspace.update_identity(identity, cx);
@@ -445,6 +445,9 @@ impl AgentModal {
                 };
                 if let Some(session) = from {
                     workspace.give_session(session, &made, cx);
+                }
+                if let Some(team) = team {
+                    workspace.place_agent(&made, Some(&team), usize::MAX, cx);
                 }
                 true
             }
@@ -511,29 +514,23 @@ impl Render for AgentModal {
                 .text_color(theme.text_muted)
                 .child(format!("@{}", self.draft.handle))
         });
-        let avatar = div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(4.))
-            .py(px(AVATAR_PAD))
-            .child(
-                div()
-                    .id("agent-avatar")
-                    .size(px(AVATAR_SIZE))
-                    .cursor_pointer()
-                    .with_tooltip(|window, cx| Tooltip::text("Reroll", window, cx))
-                    .on_click(cx.listener(|this, _, _, cx| this.reroll(cx)))
-                    .child(mascot(&Face::from(self.draft.avatar.0), 0.)),
-            )
-            .children(handle);
+        let avatar = form::preview(
+            div()
+                .id("agent-avatar")
+                .size(px(form::PREVIEW_SIZE))
+                .cursor_pointer()
+                .with_tooltip(|window, cx| Tooltip::text("Reroll", window, cx))
+                .on_click(cx.listener(|this, _, _, cx| this.reroll(cx)))
+                .child(mascot(&Face::from(self.draft.avatar.0), 0.)),
+            handle,
+        );
         let fields = [
-            Some(form::labelled(&theme, LABEL_WIDTH, "Name", self.name.clone())),
+            Some(form::labelled(&theme, form::WIDE_LABEL, "Name", self.name.clone())),
             (!self.kept)
-                .then(|| form::labelled(&theme, LABEL_WIDTH, "Handle", self.handle.clone())),
-            Some(form::labelled(&theme, LABEL_WIDTH, "Workspace", self.workspace.clone())),
-            Some(form::labelled(&theme, LABEL_WIDTH, "Program", self.program.clone())),
-            Some(form::labelled(&theme, LABEL_WIDTH, "Session",
+                .then(|| form::labelled(&theme, form::WIDE_LABEL, "Handle", self.handle.clone())),
+            Some(form::labelled(&theme, form::WIDE_LABEL, "Workspace", self.workspace.clone())),
+            Some(form::labelled(&theme, form::WIDE_LABEL, "Program", self.program.clone())),
+            Some(form::labelled(&theme, form::WIDE_LABEL, "Session",
                 div().id("agent-session-mode").child(self.creation.clone())
                     .with_tooltip(|window, cx| Tooltip::text("Choose on creation: the add button offers GUI or Terminal. Dragging creates a GUI session.", window, cx)))),
         ];
@@ -551,7 +548,7 @@ impl Render for AgentModal {
             .when(terminal_required, |section| {
                 section.child(form::labelled(
                     &theme,
-                    LABEL_WIDTH,
+                    form::WIDE_LABEL,
                     "Terminal",
                     self.terminal_command.clone(),
                 ))
@@ -571,26 +568,26 @@ impl Render for AgentModal {
                     .when(!terminal_required, |section| {
                         section.child(form::labelled(
                             &theme,
-                            LABEL_WIDTH,
+                            form::WIDE_LABEL,
                             "Terminal",
                             self.terminal_command.clone(),
                         ))
                     })
                     .child(form::labelled(
                         &theme,
-                        LABEL_WIDTH,
+                        form::WIDE_LABEL,
                         "Arguments",
                         self.terminal_args.clone(),
                     ))
                     .child(form::labelled(
                         &theme,
-                        LABEL_WIDTH,
+                        form::WIDE_LABEL,
                         "Environment",
                         self.terminal_env.clone(),
                     ))
             });
         let switches = self.switches.iter().map(|(switch, combobox)| {
-            form::labelled(&theme, LABEL_WIDTH, &switch.name, combobox.clone())
+            form::labelled(&theme, form::WIDE_LABEL, &switch.name, combobox.clone())
         });
         let remove = self.kept.then(|| {
             theme
@@ -611,26 +608,36 @@ impl Render for AgentModal {
                 "Save",
                 Box::new(cx.listener(|this, _, window, cx| this.save(&SaveAgent, window, cx))),
             ));
-        let dialog = dialog(
-            "agent-dialog",
-            &theme,
-            true,
-            window,
-            [
-                popover::dialog_title(&theme, title).into_any_element(),
-                avatar.into_any_element(),
-            ]
-            .into_iter()
-            .chain(fields.into_iter().flatten())
-            .chain([terminal.into_any_element()])
-            .chain((!self.switches.is_empty()).then(|| popover::divider(&theme).into_any_element()))
-            .chain(switches)
-            .chain(
+        // Over the buttons, so it shows however far the body is scrolled.
+        let answers = div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .children(
                 self.error
                     .clone()
                     .map(|why| form::error(&theme, why).into_any_element()),
             )
-            .chain([answers.into_any_element()]),
+            .child(answers);
+        let dialog = Dialog {
+            id: "agent-dialog",
+            wide: true,
+            title: popover::dialog_title(&theme, title).into_any_element(),
+            body: [avatar.into_any_element()]
+                .into_iter()
+                .chain(fields.into_iter().flatten())
+                .chain([terminal.into_any_element()])
+                .chain(
+                    (!self.switches.is_empty())
+                        .then(|| popover::divider(&theme).into_any_element()),
+                )
+                .chain(switches)
+                .collect(),
+            answers: answers.into_any_element(),
+        }
+        .show(
+            &theme,
+            window,
             cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
         );
         div().on_action(cx.listener(Self::save)).child(dialog)

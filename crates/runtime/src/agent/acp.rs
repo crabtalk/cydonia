@@ -452,10 +452,9 @@ impl Session {
             // The context asks a window what it shows, which may answer on
             // the thread this was called from.
             let mut blocks = tokio::task::spawn_blocking(move || {
-                let number = number.map(|number| number.to_string());
                 context::prompt(
                     &cwd,
-                    number.as_deref(),
+                    number.as_ref(),
                     article,
                     built_in_mcp,
                     embedded,

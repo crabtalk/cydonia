@@ -633,6 +633,10 @@ pub(crate) fn preview(url: &str, cx: &App) -> Option<Preview> {
         Some(Part::Turns(turns)) if turns.from == turns.to => format!("{title} · turn {turns}"),
         Some(Part::Turns(turns)) => format!("{title} · turns {turns}"),
         Some(Part::Passage(passage)) => format!("{title} · {}", passage.label),
+        Some(Part::Sheet(sheet)) => match sheet.range {
+            Some(range) => format!("{title} · {}!{range}", sheet.name),
+            None => format!("{title} · {}", sheet.name),
+        },
         Some(Part::Card(card)) => format!(
             "{} · {}",
             markdown::parse(&card.text).chip_title(),

@@ -794,7 +794,7 @@ impl Cydonia {
                 .into_any_element(),
         ];
         let (body, open): (AnyElement, OpenIn) = match (session, named.part.clone()) {
-            (Some(id), None | Some(Part::Passage(_) | Part::Card(_))) => (
+            (Some(id), None | Some(Part::Passage(_) | Part::Card(_) | Part::Sheet(_))) => (
                 match entry.session.clone() {
                     Some(view) => self.session_transcript(
                         view,
@@ -834,8 +834,12 @@ impl Cydonia {
                     ),
                 )
             }
-            (None, _) => {
+            (None, part) => {
                 let row = named.row.clone();
+                let sheet = match part {
+                    Some(Part::Sheet(sheet)) => Some((sheet.id, sheet.range)),
+                    _ => None,
+                };
                 let peek = match &row {
                     Row::Entry {
                         showing: Showing::Article(_) | Showing::Board(_) | Showing::Table(_),
@@ -852,7 +856,7 @@ impl Cydonia {
                         Row::Entry {
                             showing: Showing::Table(_),
                             ..
-                        } => self.table_peek(project, at, window, cx),
+                        } => self.table_peek(project, at, sheet.map(|(id, _)| id), window, cx),
                         _ => self.article_peek(project, at, window, cx),
                     })
                     .unwrap_or_else(|| self.entry_row(named, cx));
@@ -860,7 +864,12 @@ impl Cydonia {
                     body,
                     Rc::new(
                         move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                            this.open_row(&row, Opening::Preview, window, cx)
+                            match sheet {
+                                Some((sheet, range)) => {
+                                    this.open_sheet(&row, sheet, range, window, cx)
+                                }
+                                None => this.open_row(&row, Opening::Preview, window, cx),
+                            }
                         },
                     ),
                 )

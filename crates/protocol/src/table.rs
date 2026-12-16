@@ -34,6 +34,9 @@ pub enum Write {
     },
     /// This many empty rows appended.
     AddRows(i64),
+    /// Rows appended holding these values by column name, in one
+    /// transaction.
+    Insert(Vec<serde_json::Map<String, serde_json::Value>>),
     DeleteRows(Vec<i64>),
     /// `row` put after `after` or before `before`. A `revision` other than
     /// the table's then refuses it.
@@ -75,6 +78,22 @@ pub enum Write {
     /// The table's display name, trimmed.
     Rename(String),
     Archive(bool),
+    /// A sheet added last, named this or `Sheet` and its number.
+    AddSheet(Option<String>),
+    RenameSheet {
+        sheet: u32,
+        name: String,
+    },
+    /// A copy of the sheet, its rows included, after it.
+    DuplicateSheet(u32),
+    /// The sheet and its rows deleted; never the table's last.
+    DeleteSheet(u32),
+    /// `sheet` put after `after` or before `before`.
+    MoveSheet {
+        sheet: u32,
+        after: Option<u32>,
+        before: Option<u32>,
+    },
 }
 
 impl Write {
@@ -98,6 +117,9 @@ pub struct Answer {
     pub to: Revision,
     /// The rows it added, in order.
     pub rows: Vec<i64>,
+    /// The sheet it added.
+    #[serde(default)]
+    pub sheet: Option<u32>,
 }
 
 /// What a `tables` call changed, or what it asked for arriving.

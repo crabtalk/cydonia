@@ -132,18 +132,85 @@ impl HeldCanvas {
     }
 }
 
+/// A table of the project: the entity of its record, which is also the
+/// sheet stored under its key, and one for each of its other sheets.
 #[derive(Clone)]
 pub struct HeldTable {
     pub key: String,
     pub table: Entity<Table>,
+    /// The sheets stored under keys of their own, by id.
+    sheets: Vec<(u32, Entity<Table>)>,
 }
 
 impl HeldTable {
     pub fn new(record: TableRecord, project: PathBuf, cx: &mut App) -> Self {
-        Self {
+        let mut held = Self {
             key: record.key.clone(),
-            table: cx.new(|_| Table::new(record, project)),
+            table: cx.new(|_| Table::new(record.clone(), project)),
+            sheets: Vec::new(),
+        };
+        held.adopt_sheets(&record, cx);
+        held
+    }
+
+    /// Take `record` as the table stands.
+    fn adopt(&mut self, record: TableRecord, cx: &mut App) {
+        self.adopt_sheets(&record, cx);
+        self.table.update(cx, |table, cx| table.adopt(record, cx));
+    }
+
+    /// Hold an entity for each sheet of `record` stored under a key of its
+    /// own, keeping those already held.
+    fn adopt_sheets(&mut self, record: &TableRecord, cx: &mut App) {
+        let project = self.table.read(cx).project.clone();
+        let mut held = std::mem::take(&mut self.sheets);
+        self.sheets = record
+            .sheets
+            .iter()
+            .filter(|sheet| sheet.key != record.key)
+            .map(|sheet| {
+                let own = TableRecord {
+                    number: None,
+                    key: sheet.key.clone(),
+                    name: sheet.name.clone(),
+                    columns: sheet.columns.clone(),
+                    column_layout: sheet.column_layout.clone(),
+                    rows: sheet.rows,
+                    sheets: Vec::new(),
+                    ..record.clone()
+                };
+                match held.iter().position(|(id, table)| {
+                    *id == sheet.id && table.read(cx).record.key == sheet.key
+                }) {
+                    Some(at) => {
+                        let (id, table) = held.swap_remove(at);
+                        table.update(cx, |table, cx| table.adopt(own, cx));
+                        (id, table)
+                    }
+                    None => (sheet.id, cx.new(|_| Table::new(own, project.clone()))),
+                }
+            })
+            .collect();
+    }
+
+    /// The entity of the sheet `sheet`, or of the first; `None` where the
+    /// table has no such sheet.
+    pub fn sheet(&self, sheet: Option<u32>, cx: &App) -> Option<Entity<Table>> {
+        let record = &self.table.read(cx).record;
+        let held = match sheet {
+            Some(id) => record.sheets.iter().find(|held| held.id == id)?,
+            None => match record.sheets.first() {
+                Some(first) => first,
+                None => return Some(self.table.clone()),
+            },
+        };
+        if held.key == record.key {
+            return Some(self.table.clone());
         }
+        self.sheets
+            .iter()
+            .find(|(id, _)| *id == held.id)
+            .map(|(_, table)| table.clone())
     }
 }
 
@@ -293,8 +360,8 @@ impl Project {
         self.tables = records
             .into_iter()
             .map(|record| match held.remove(&record.key) {
-                Some(held) => {
-                    held.table.update(cx, |table, cx| table.adopt(record, cx));
+                Some(mut held) => {
+                    held.adopt(record, cx);
                     held
                 }
                 None => HeldTable::new(record, self.path.clone(), cx),

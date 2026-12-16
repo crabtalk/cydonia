@@ -225,12 +225,14 @@ impl Application {
         }
     }
 
-    pub(crate) fn icon(&self, size: gpui::Pixels) -> gpui::AnyElement {
+    /// Its own icon, or a file's glyph in `color` where it has none.
+    pub(crate) fn icon(&self, size: gpui::Pixels, color: gpui::Hsla) -> gpui::AnyElement {
         if let Some(image) = &self.image {
             gpui::img(image.clone()).size(size).into_any_element()
         } else {
             icons::icon(icons::files::File)
                 .size(size)
+                .text_color(color)
                 .into_any_element()
         }
     }
@@ -512,7 +514,7 @@ pub(crate) fn app_row(
     popover::menu_row(theme, false, None)
         .id(id)
         .hover(|row| row.bg(theme.element_hover))
-        .child(app.icon(px(18.)))
+        .child(app.icon(px(18.), theme.text_muted))
         .child(app.name.clone())
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
@@ -704,7 +706,7 @@ impl FileView {
             _ => Target::Default,
         };
         let (icon, name) = match &current {
-            Some(app) if LISTS => (app.icon(px(12.)), app.name.clone()),
+            Some(app) if LISTS => (app.icon(px(12.), theme.text_muted), app.name.clone()),
             _ => (
                 icons::icon(icons::glyph::Dock)
                     .size(px(12.))

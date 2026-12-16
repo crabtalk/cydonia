@@ -1,5 +1,32 @@
 [
   {
+    "version": "0.2.19",
+    "date": "2026-12-16",
+    "summary": "Agents gather into teams on the left, each with an icon and a description its sessions are told. A table is laid out as a sheet, with lettered columns, numbered rows and more sheets in a bar under the grid, and agents read and write its cells as ranges such as B2:D10.",
+    "new": [
+      "Put agents in teams on the left: New team from the + beside Agents, and Move to in an agent's menu. A team's menu renames, edits or deletes it",
+      "A team has an icon, picked from a set of glyphs, and a description, set in its Edit team… window. A session of an agent in a team is told the team's name, its description and its teammates' handles",
+      "An agent's menu shows its sessions under its row on the left, or hides them",
+      "A table is laid out as a sheet: letters over its columns, numbers beside its rows, and empty columns and rows past its own. Type into the first empty row to add a row, and name the first empty column to add a column",
+      "A column's letter selects it and a row's number selects the row; right-click either for its menu, or drag it to move it",
+      "A table holds several sheets, listed in a bar under its grid: + adds one, and a sheet's menu renames, duplicates or deletes it. #12/2 links sheet 2 of table #12 and keeps naming it when the sheet is renamed or moved",
+      "Agents read and write a sheet's cells as ranges, such as B2:D10, C:C or 3:5, and #12/2!B2:D10 links those cells. A row's menu copies the link to the cells selected",
+      "Checkbox and date cells, a select's options added from its cell, and an Article column whose cells link an article and open it in the drawer",
+      "Export a design's artboards as PNG, a file per artboard",
+      "Delete a space from the × on its tab"
+    ],
+    "changed": [
+      "A table scrolls through all its rows, reading more as you reach the end",
+      "A table's rows no longer light up under the pointer",
+      "A dialog in a short window keeps its title and buttons in view and scrolls its body"
+    ],
+    "fixed": [
+      "A table cell shows what you typed as soon as you leave it, rather than its old value until the edit is saved",
+      "A new session opened in a space's pane stays in that pane",
+      "The move-row, open-link and fallback app icons have a colour of their own"
+    ]
+  },
+  {
     "version": "0.2.18",
     "date": "2026-12-09",
     "summary": "Each agent is one row on the left, opening its current session, with its other sessions under the session's title; @ names an agent, an entry or a card, and each agent numbers its own sessions, @claude#3. A project's data is read and written off the window, so it no longer pauses on disk.",

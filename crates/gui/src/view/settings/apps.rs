@@ -129,7 +129,7 @@ impl SettingsWindow {
             .get(opens)
             .and_then(|apps| external::current(&apps, &opener).cloned());
         let (icon, name) = match (&current, &chosen) {
-            (Some(app), _) => (app.icon(px(16.)), app.name().to_owned()),
+            (Some(app), _) => (app.icon(px(16.), theme.text_muted), app.name().to_owned()),
             (None, Some(path)) => (
                 default_icon(theme),
                 path.file_stem()
@@ -249,7 +249,7 @@ impl SettingsWindow {
         let id = ix + opens as usize * 1000;
         let path = app.map(|app| app.path().to_owned());
         let (icon, name) = match app {
-            Some(app) => (app.icon(px(16.)), app.name().to_owned()),
+            Some(app) => (app.icon(px(16.), theme.text_muted), app.name().to_owned()),
             None => (default_icon(theme), DEFAULT.to_owned()),
         };
         let group: SharedString = format!("open-with-app-{id}").into();

@@ -23,7 +23,7 @@ use crate::view::{
 use artifact::reference;
 use bezel::{
     gpui::{
-        self, AnyElement, App, Bounds, Context, Entity, Focusable as _, KeyBinding, Pixels, Point,
+        AnyElement, App, Bounds, Context, Entity, Focusable as _, KeyBinding, Pixels, Point,
         SharedString, Window, actions, div, point, prelude::*, px,
     },
     theme::{TextStyle, Theme, Typeset},

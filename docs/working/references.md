@@ -12,6 +12,9 @@ A reference names something in a project in a short form that you and agents can
 | `#12` | Entry 12 in this project |
 | `#12:5-7` | Lines 5 to 7 of article #12 |
 | `#12#setup` | The section under the heading of article #12 whose anchor is `setup` |
+| `#9/2` | Sheet 2 of table #9 |
+| `#9!B2:D10` | Cells B2 to D10 of table #9's first sheet |
+| `#9/2!C:C` | Column C of table #9's sheet 2 |
 | `DEV-12` | Card DEV-12 in this project |
 | `@claude` | The agent whose handle is `claude` |
 | `@claude#3` | That agent's third session in this project |

@@ -139,7 +139,8 @@ Three layers, from general to specific:
   directory, with its pictures), `form` (labelled fields), `icon` (entry-kind
   marks), `labels` (the label picker: each view that hangs one holds a `Labels`
   and implements `LabelHost`), `layout` (the window layout picker, flat or
-  floating, and the track every row of tabs sits on in each), `link` (links to
+  floating, and the track every row of tabs sits on in each), `entry_picker`
+  (the popover that finds an entry and answers its link), `link` (links to
   entries, and the `@` list in `link::mention`),
   `menu` (the rows and triggers every view's `ContextMenu` is built from,
   `MenuHost` over the menu a view holds, and the window's own menu: the launch
@@ -155,7 +156,8 @@ Three layers, from general to specific:
   `ModalLayer`, raised from more than one screen: `agent` (an agent identity,
   new or kept), `confirm` (the delete question), `new_board`, `install_app`
   (the reference an app is installed from), `palette` (search and commands),
-  `no_agent` (a session asked for with no agent installed), `whats_new` (the
+  `no_agent` (a session asked for with no agent installed), `team` (a
+  team's icon, name and description, new or kept), `whats_new` (the
   latest release's notes, raised once per notes version; `release.rs` holds
   them and the version they are for).
 - **`crates/gui/src/view/component/`**: feature pieces a screen hangs in itself
@@ -244,19 +246,28 @@ Rules:
   price list.
 - Tables are the runtime's, behind `protocol::tables::Handler`: their SQLite
   stores, one per `artifact::table::Home` (a project, or an app's own
-  directory), every edit and their exports. A `model::table::Table`
-  holds a record and the pages read so far. Every page the window reads, the
-  clipboard's included, is a `read_page` asked with `Host::ask` and answered
+  directory), every edit and their exports. A table's sheets are tables of
+  the store of their own, but for the one stored under the table's key, and
+  `_cydonia_table_sheets` holds their ids, names and order. A
+  `model::table::Table` holds the record of a table or of one of its sheets
+  and its rows read so far, from the first, as one page read at one
+  revision; reading further asks for that page again, longer. A
+  `HeldTable` holds the table's and one per sheet stored under a key of its
+  own, and a `TableView` shows one of them. Every
+  page the window reads, the clipboard's included, is a `read_page` asked
+  with `Host::ask` and answered
   by a `Paged` event from the runtime's tables thread. The table view's edits
   are `table::Write`s queued on the `Table` by `Workspace::write_table` and
   asked one at a time with `write_table`, made on the tables thread and
   answered by their `Written` (or `Refused`), which carries the revisions the
   write moved the store between. A queued write drawn from a revision the
   window's own writes alone moved the store from is made at the one they
-  left; any other writer between them refuses it. The `Written` asks again
-  for each page held, and the view carries what it drew from those
-  revisions onto the page read at the last one. Renaming and archiving a
-  table are such writes too. The `Workspace` applies the tables' other events
+  left; any other writer between them refuses it. The `Written` asks for
+  the rows held again, and the view carries what it drew from those
+  revisions onto the page read at the last one. The cells and rows a queued
+  write puts in the table are drawn from when it is queued until a page asked
+  after its answer lands, and are dropped once it fails. Renaming and
+  archiving a table are such writes too. The `Workspace` applies the tables' other events
   with the projects' (`Workspace::run_projects`). The MCP table tools ask the
   runtime through the rail, and their reads run on the tables thread.
   An app's calls on its tables are answered on the window's thread by

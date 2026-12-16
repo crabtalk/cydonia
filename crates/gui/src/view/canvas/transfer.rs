@@ -2,6 +2,7 @@ use crate::{
     model::{project::ProjectId, workspace::Opening},
     view::{
         canvas::CanvasView,
+        kit::text,
         window::{
             reach::InWindow,
             root::{Cydonia, ImportCanvas},
@@ -73,10 +74,7 @@ impl CanvasView {
     pub(crate) fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let source = self.source.read(cx);
         let document = (**source.document.read(cx)).clone();
-        let name = format!(
-            "{}.canvas",
-            source.record.label().replace(['/', '\\', ':'], "-")
-        );
+        let name = format!("{}.canvas", text::file_name(source.record.label()));
         let root = self.path.clone();
         let picked = cx.prompt_for_new_path(&root, Some(&name));
         cx.spawn_in(window, async move |this, cx| {
@@ -117,11 +115,7 @@ impl CanvasView {
         }
         let name = format!(
             "{}.png",
-            self.source
-                .read(cx)
-                .record
-                .label()
-                .replace(['/', '\\', ':'], "-")
+            text::file_name(self.source.read(cx).record.label())
         );
         let picked = cx.prompt_for_new_path(&self.path, Some(&name));
         self.exporting_image = true;

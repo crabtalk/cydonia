@@ -5,7 +5,7 @@ use crate::{
     model::workspace::{Entry, Member, Opening, Showing},
     view::{
         article::TogglePlainText,
-        design::DesignView,
+        design::{DesignView, Rendered},
         keymap::{self, Command},
         kit::{menu, rename::Renaming, stamp, text},
         sidebar::{Group, Lit, Row},
@@ -96,7 +96,7 @@ impl Cydonia {
             self.workspace
                 .update(cx, |workspace, cx| workspace.repoint_tab(from, member, cx));
         }
-        self.land_session(to, window, cx);
+        self.select_session(to, Opening::Kept, window, cx);
     }
 
     /// Start a session as the identity with this id, shown where `from`
@@ -191,6 +191,7 @@ impl Cydonia {
                 }
             }
             // A heading over a section, and nothing to open.
+            Row::Group(Group::Team(_)) => {}
             Row::Heading(_) => {}
         }
     }
@@ -375,6 +376,7 @@ impl Cydonia {
                         id: None,
                         from: Some(from),
                         workspace: None,
+                        team: None,
                     };
                     this.edit_agent_action(&edit, window, cx)
                 },
@@ -390,13 +392,13 @@ impl Cydonia {
                 kind: Kind::Design,
                 id: id.clone(),
             };
-            // A PDF is rendered from a page on screen: offered where a pane
-            // has the design open.
-            let pdf = self
+            // A PNG or PDF is rendered from a page on screen: offered where a
+            // pane has the design open.
+            let rendered = self
                 .design_view_of(&design, cx)
                 .is_some()
-                .then_some(Cydonia::export_design_pdf as ExportPdf<Cydonia>);
-            held.push(export_rows(design, None, pdf, Cydonia::export_design));
+                .then_some(Cydonia::export_design_rendered as ExportRendered<Cydonia>);
+            held.push(export_rows(design, None, rendered, Cydonia::export_design));
         }
         if let Row::Entry {
             project,
@@ -562,6 +564,7 @@ impl Cydonia {
                 }
                 (Row::Entry { .. }, None)
                 | (Row::Group(Group::Project(_)) | Row::Agent(_) | Row::Heading(_), _) => {}
+                (Row::Group(Group::Team(id)), _) => workspace.delete_team(id, cx),
             }
         });
         if let Some(project) = landing_project
@@ -596,6 +599,10 @@ impl Cydonia {
                     tab.update(cx, |tab, cx| tab.open_info(id, window, cx));
                 }
             }
+            return;
+        }
+        if let Row::Group(Group::Team(id)) = entry {
+            self.edit_team(Some(id.clone()), window, cx);
             return;
         }
         let Some(what) = Renaming::of(entry) else {
@@ -851,7 +858,7 @@ impl Cydonia {
                 .map_or_else(|| design.label().to_owned(), |held| held.title.clone()),
             None => design.label().to_owned(),
         };
-        let name = title.replace(['/', '\\', ':'], "-");
+        let name = text::file_name(&title);
         let name = match package {
             Package::Folder => name,
             Package::Zip => format!("{name}.zip"),
@@ -907,7 +914,7 @@ impl Cydonia {
         let Some(table) = workspace.table_entity(&entry).map(|table| table.read(cx)) else {
             return;
         };
-        let name = format!("{}.xlsx", table.record.name.replace(['/', '\\', ':'], "-"));
+        let name = format!("{}.xlsx", text::file_name(&table.record.name));
         let picked = cx.prompt_for_new_path(&project.path, Some(&name));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(to))) = picked.await else {
@@ -931,28 +938,32 @@ impl Cydonia {
             .find(|view| view.read(cx).entry == *entry)
     }
 
-    /// Write design `entry`, or its artboard `artboard`, as a PDF — see
-    /// [`DesignView::export_pdf`] — from the pane that has it open.
-    fn export_design_pdf(
+    /// Write design `entry`, or its artboard `artboard`, rendered as
+    /// `format` — see [`DesignView::export_rendered`] — from the pane that has
+    /// it open.
+    fn export_design_rendered(
         &mut self,
         entry: Entry,
         artboard: Option<String>,
+        format: Rendered,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(view) = self.design_view_of(&entry, cx) {
-            view.update(cx, |view, cx| view.export_pdf(artboard, window, cx));
+            view.update(cx, |view, cx| {
+                view.export_rendered(artboard, format, window, cx)
+            });
         }
     }
 }
 
 /// The Export submenu over design `entry`, or its artboard `artboard` alone,
-/// for a view that reaches the window through `reach`. `pdf` is offered where
-/// the view has the design open to render it from.
+/// for a view that reaches the window through `reach`. `rendered` is offered
+/// where the view has the design open to render it from.
 pub(crate) fn export_rows<V: 'static>(
     entry: Entry,
     artboard: Option<String>,
-    pdf: Option<ExportPdf<V>>,
+    rendered: Option<ExportRendered<V>>,
     reach: fn(&mut V, Entry, Option<String>, Package, &mut Window, &mut Context<V>),
 ) -> (Item, menu::Act<V>) {
     let mut rows: Vec<(Item, menu::Act<V>)> = [
@@ -968,14 +979,20 @@ pub(crate) fn export_rows<V: 'static>(
         })
     })
     .collect();
-    if let Some(pdf) = pdf {
-        rows.push(menu::row::<V>(
-            Item::action("PDF…"),
-            move |this, window, cx| pdf(this, entry.clone(), artboard.clone(), window, cx),
-        ));
+    if let Some(rendered) = rendered {
+        rows.extend(
+            [("PNG…", Rendered::Png), ("PDF…", Rendered::Pdf)].map(|(label, format)| {
+                let (entry, artboard) = (entry.clone(), artboard.clone());
+                menu::row::<V>(Item::action(label), move |this, window, cx| {
+                    rendered(this, entry.clone(), artboard.clone(), format, window, cx)
+                })
+            }),
+        );
     }
     menu::submenu("Export", icons::arrows::Download, rows)
 }
 
-/// A PDF export, for the view the Export submenu is in.
-pub(crate) type ExportPdf<V> = fn(&mut V, Entry, Option<String>, &mut Window, &mut Context<V>);
+/// An export rendered from the open design, for the view the Export submenu
+/// is in.
+pub(crate) type ExportRendered<V> =
+    fn(&mut V, Entry, Option<String>, Rendered, &mut Window, &mut Context<V>);

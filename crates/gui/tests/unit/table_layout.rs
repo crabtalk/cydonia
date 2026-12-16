@@ -164,13 +164,6 @@ fn narrow_tables_keep_readable_columns_and_scroll_to_the_last_one(cx: &mut TestA
             bezel::ui::scroll::Scroller::from(&view.list),
         )
     });
-    // Taller than its rows, the pane leaves the table as tall as they are.
-    cx.simulate_resize(size(px(600.), px(1400.)));
-    settle(&mut cx);
-    let grid = cx.debug_bounds("table-grid").unwrap();
-    assert!(grid.size.height < cx.debug_bounds("table-body").unwrap().size.height - px(100.));
-    cx.simulate_resize(size(px(600.), px(400.)));
-    settle(&mut cx);
     assert!(horizontal.max_offset().x > px(0.));
     assert!(vertical.max_offset().y > px(0.));
     let viewport = cx.debug_bounds("table-body").unwrap();
@@ -183,9 +176,11 @@ fn narrow_tables_keep_readable_columns_and_scroll_to_the_last_one(cx: &mut TestA
     });
     settle(&mut cx);
     assert!(horizontal.offset().x < px(0.));
-    let last = cx.debug_bounds("table-heading-10").unwrap();
+    // The sheet's columns run to Z, past the table's own.
+    let last = cx.debug_bounds("table-letter-25").unwrap();
     assert!(last.right() <= viewport.right());
     assert!(last.left() >= viewport.left());
+    let last = cx.debug_bounds("table-heading-10").unwrap();
     let cell = cx.debug_bounds("table-cell-5-Field 10").unwrap();
     cx.simulate_event(ScrollEvent {
         position: viewport.center(),
@@ -276,8 +271,8 @@ fn dragging_a_header_resizes_its_cells_without_starting_an_edit(cx: &mut TestApp
 #[gpui::test]
 fn dragging_a_column_persists_order_and_keeps_its_cells_together(cx: &mut TestAppContext) {
     let (directory, _, mut cx) = open(cx, 3, 700.);
-    let first = cx.debug_bounds("table-heading-0").unwrap().center();
-    let last = cx.debug_bounds("table-heading-2").unwrap();
+    let first = cx.debug_bounds("table-letter-0").unwrap().center();
+    let last = cx.debug_bounds("table-letter-2").unwrap();
     let end = point(last.right() - px(20.), first.y);
     cx.simulate_mouse_down(first, MouseButton::Left, Modifiers::default());
     cx.simulate_mouse_move(
@@ -301,8 +296,9 @@ fn dragging_a_column_persists_order_and_keeps_its_cells_together(cx: &mut TestAp
 #[gpui::test]
 fn dragging_a_row_persists_manual_order_and_sort_clears_back_to_it(cx: &mut TestAppContext) {
     let (directory, view, mut cx) = open(cx, 2, 700.);
-    let first = cx.debug_bounds("table-move-row-1").unwrap().center();
-    let third = cx.debug_bounds("table-move-row-3").unwrap().center();
+    // A row's number is its handle.
+    let third = cx.debug_bounds("table-row-number-3").unwrap().center();
+    let first = cx.debug_bounds("table-row-number-1").unwrap().center();
     let end = third + point(px(0.), px(5.));
     cx.simulate_mouse_down(first, MouseButton::Left, Modifiers::default());
     cx.simulate_mouse_move(
@@ -386,10 +382,7 @@ fn select_options_are_shared_and_rename_existing_choices(cx: &mut TestAppContext
     settle(&mut cx);
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
-            assert!(matches!(
-                view.menu.key(),
-                Some(table::TableMenu::Select { rowid: 1, .. })
-            ));
+            assert!(view.choosing.get().is_some_and(|open| open.rowid == 1));
             let revision = view.page(cx).unwrap().revision;
             view.choose_option(1, "Field 0", "Done", revision, cx);
         });
@@ -580,7 +573,7 @@ fn column_formats_persist_and_preserve_cell_values(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn table_sort_runs_before_paging_and_can_be_cleared(cx: &mut TestAppContext) {
+fn table_sort_orders_every_row_read_and_can_be_cleared(cx: &mut TestAppContext) {
     let (directory, view, mut cx) = open(cx, 1, 650.);
     directory
         .run(&mut cx, |runtime, home| {
@@ -595,10 +588,8 @@ fn table_sort_runs_before_paging_and_can_be_cleared(cx: &mut TestAppContext) {
     };
     let rows = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
-            let view = view.read(cx);
-            let page = view.page(cx).unwrap();
-            let ids: Vec<_> = page.rows.iter().map(|row| row.rowid).collect();
-            (view.offset, ids)
+            let page = view.read(cx).page(cx).unwrap();
+            page.rows.iter().map(|row| row.rowid).collect::<Vec<_>>()
         })
     };
     let sort = |descending| {
@@ -612,17 +603,16 @@ fn table_sort_runs_before_paging_and_can_be_cleared(cx: &mut TestAppContext) {
         view.source
             .update(cx, |source, cx| source.adopt(record.clone(), cx));
     });
-    act(&mut cx, &|view, cx| view.show_page(200, cx));
     act(&mut cx, &|view, cx| view.sort_rows(sort(false), cx));
-    let (offset, ids) = rows(&mut cx);
-    assert_eq!(offset, 0);
-    assert_eq!(ids[..3], [201, 202, 1]);
+    assert_eq!(rows(&mut cx)[..3], [201, 202, 1]);
     act(&mut cx, &|view, cx| view.sort_rows(sort(true), cx));
-    assert_eq!(rows(&mut cx).1[0], 1);
-    act(&mut cx, &|view, cx| view.show_page(200, cx));
-    assert_eq!(rows(&mut cx).1[0], 199);
+    assert_eq!(rows(&mut cx)[0], 1);
+    act(&mut cx, &|view, cx| {
+        view.source.update(cx, |source, cx| source.more(cx))
+    });
+    assert_eq!(rows(&mut cx)[200], 199);
     act(&mut cx, &|view, cx| view.sort_rows(None, cx));
-    assert_eq!(rows(&mut cx).1[1], 2);
+    assert_eq!(rows(&mut cx)[1], 2);
 }
 
 #[gpui::test]
@@ -684,7 +674,7 @@ fn a_reloaded_table_does_not_apply_a_draft_to_a_replacement_row(cx: &mut TestApp
 }
 
 #[gpui::test]
-fn table_paging_reaches_later_rows_and_opens_new_rows_on_their_page(cx: &mut TestAppContext) {
+fn table_rows_are_read_further_on_asking_and_a_new_row_opens_at_the_end(cx: &mut TestAppContext) {
     let (directory, view, mut cx) = open(cx, 2, 800.);
     directory
         .run(&mut cx, |runtime, home| {
@@ -699,29 +689,27 @@ fn table_paging_reaches_later_rows_and_opens_new_rows_on_their_page(cx: &mut Tes
         })
     });
     settle(&mut cx);
-    let next = cx.debug_bounds("table-next").unwrap().center();
-    cx.simulate_mouse_down(next, MouseButton::Left, Modifiers::default());
-    cx.simulate_mouse_up(next, MouseButton::Left, Modifiers::default());
+    let held = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            let page = view.page(cx).unwrap();
+            (page.rows.len(), page.total)
+        })
+    };
+    assert_eq!(held(&mut cx), (200, 425));
+    cx.update(|_, cx| view.update(cx, |view, cx| view.source.update(cx, |t, cx| t.more(cx))));
     settle(&mut cx);
+    assert_eq!(held(&mut cx), (400, 425));
     view.read_with(&cx, |view, cx| {
-        assert_eq!(view.offset, 200);
         let page = view.page(cx).unwrap();
-        assert_eq!(page.rows[0].rowid, 201);
-        assert_eq!(page.rows.len(), 200);
-        assert_eq!(view.source.read(cx).page(0).unwrap().rows[0].rowid, 1);
+        assert_eq!(page.rows[0].rowid, 1);
+        assert_eq!(page.rows[200].rowid, 201);
     });
-    cx.update(|window, cx| view.update(cx, |view, cx| view.add_row(window, cx)));
+    cx.update(|window, cx| view.update(cx, |view, cx| view.add_row("Field 0".into(), window, cx)));
     settle(&mut cx);
     view.read_with(&cx, |view, cx| {
-        assert_eq!(view.offset, 400);
-        assert_eq!(view.page(cx).unwrap().total, 426);
-        assert!(
-            view.page(cx)
-                .unwrap()
-                .rows
-                .iter()
-                .any(|row| row.rowid == 426)
-        );
+        let page = view.page(cx).unwrap();
+        assert_eq!(page.total, 426);
+        assert!(page.rows.iter().any(|row| row.rowid == 426));
         assert_eq!(
             view.cell,
             Some(Cell::Value {
@@ -730,27 +718,7 @@ fn table_paging_reaches_later_rows_and_opens_new_rows_on_their_page(cx: &mut Tes
             })
         );
     });
-    let source = view.read_with(&cx, |view, _| view.source.clone());
-    let second = cx.add_window(|_, cx| {
-        let original = view.read(cx);
-        TableView::new(
-            original.table.clone(),
-            original.workspace.clone(),
-            WeakEntity::new_invalid(),
-            source,
-            cx,
-        )
-    });
-    let second = second.root(&mut cx).unwrap();
-    assert_eq!(second.read_with(&cx, |view, _| view.offset), 0);
-    cx.update(|_, cx| {
-        view.update(cx, |view, cx| {
-            view.drop_cell(cx);
-            view.show_page(200, cx);
-            assert_eq!(view.offset, 200);
-        })
-    });
-    assert_eq!(second.read_with(&cx, |view, _| view.offset), 0);
+    cx.update(|_, cx| view.update(cx, |view, cx| view.drop_cell(cx)));
     directory
         .run(&mut cx, |runtime, home| {
             runtime.delete_rows(home, STORIES.into(), (201..=426).collect())
@@ -764,10 +732,7 @@ fn table_paging_reaches_later_rows_and_opens_new_rows_on_their_page(cx: &mut Tes
         })
     });
     settle(&mut cx);
-    view.read_with(&cx, |view, cx| {
-        assert_eq!(view.offset, 0);
-        assert_eq!(view.page(cx).unwrap().rows.len(), 200);
-    });
+    assert_eq!(held(&mut cx), (200, 200));
 }
 
 #[gpui::test]
@@ -838,7 +803,7 @@ fn unchanged_cells_preserve_spaces_empty_strings_nulls_and_storage_types(cx: &mu
                 cx,
             );
             view.cell_field
-                .update(cx, |field, cx| field.set_content("  changed  ", cx));
+                .update(cx, |field, cx| field.set_content("  12  ", cx));
             view.commit_cell(cx);
             view.start_edit(
                 Cell::Value {
@@ -849,12 +814,12 @@ fn unchanged_cells_preserve_spaces_empty_strings_nulls_and_storage_types(cx: &mu
                 cx,
             );
             view.cell_field
-                .update(cx, |field, cx| field.set_content("queued", cx));
+                .update(cx, |field, cx| field.set_content("13", cx));
             view.commit_cell(cx);
         })
     });
     settle(&mut cx);
     let rows = directory.read(&mut cx, 10).rows;
-    assert_eq!(rows[0].cells[0], "  changed  ");
-    assert_eq!(rows[1].cells[0], "queued");
+    assert_eq!(rows[0].cells[0], 12);
+    assert_eq!(rows[1].cells[0], 13);
 }

@@ -11,6 +11,7 @@ use crate::{
         kit::{
             canvas::{self as canvas_kit, Zoom},
             menu::{self, Act, MenuHost},
+            text,
         },
         window::{
             entry::export_rows,
@@ -27,8 +28,9 @@ use artifact::{
 };
 use bezel::{
     gpui::{
-        self, App, Bounds, Context, Entity, FocusHandle, Focusable, KeyBinding, Render, Size,
-        Subscription, Task, WeakEntity, Window, actions, div, point, prelude::*, px, size,
+        self, App, Bounds, Context, Entity, FocusHandle, Focusable, KeyBinding, PathPromptOptions,
+        Render, Size, Subscription, Task, WeakEntity, Window, actions, div, point, prelude::*, px,
+        size,
     },
     theme::{TextStyle, Theme, Typeset as _},
     ui::{
@@ -40,7 +42,11 @@ use bezel::{
 };
 use browser::{WebView, WebViewEvent};
 use canvas::{CONTEXT as CANVAS, CanvasView as Surface, Document, Opening, keys};
-use std::{collections::HashMap, path::Path, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    time::Duration,
+};
 
 pub(crate) mod preview;
 mod surface;
@@ -97,7 +103,7 @@ pub(crate) struct DesignView {
     details: HashMap<Revision, Detail>,
     zoom_settle: Option<Task<()>>,
     loading: Option<Capture>,
-    /// The page a PDF export is rendering, hosted while it does.
+    /// The page an export is rendering, hosted while it does.
     printing: Option<Printing>,
     live: Option<(Revision, Result<LiveArtboard, String>)>,
     /// Redraws the zoom's reading when a pinch magnifies the open artboard.
@@ -132,12 +138,21 @@ pub(crate) enum DesignMenu {
     Design,
 }
 
+/// What an export renders the artboards' pages to.
+#[derive(Clone, Copy)]
+pub(crate) enum Rendered {
+    /// One PNG per artboard.
+    Png,
+    /// One PDF, an artboard a page.
+    Pdf,
+}
+
 struct Detail {
     requested_width: u32,
     preview: Option<Preview>,
 }
 
-/// A page a PDF export is rendering, drawn again as it changes — see
+/// A page an export is rendering, drawn again as it changes — see
 /// [`Capture::_redraw`].
 struct Printing {
     browser: Entity<WebView>,
@@ -375,7 +390,9 @@ impl DesignView {
         export_rows(
             self.entry.clone(),
             artboard,
-            Some(|this: &mut Self, _, artboard, window, cx| this.export_pdf(artboard, window, cx)),
+            Some(|this: &mut Self, _, artboard, format, window, cx| {
+                this.export_rendered(artboard, format, window, cx)
+            }),
             |this: &mut Self, entry, artboard, package, window, cx| {
                 this.defer_window(window, cx, move |root, window, cx| {
                     root.export_design(entry, artboard, package, window, cx)
@@ -426,13 +443,16 @@ impl DesignView {
         )
     }
 
-    /// Write the design — or its artboard `artboard` alone — as a PDF where the
-    /// person picks: each artboard rendered at the design's viewport, its
-    /// whole length one page, in row-then-column order. A failure is said in
-    /// the window's error dialog.
-    pub(crate) fn export_pdf(
+    /// Write the design — or its artboard `artboard` alone — rendered as
+    /// `format` where the person picks: each artboard at the design's
+    /// viewport, its whole length, in row-then-column order. A PDF is one
+    /// file, an artboard a page; PNGs are one file per artboard, named by
+    /// title in a folder picked where there is more than one. A failure is
+    /// said in the window's error dialog.
+    pub(crate) fn export_rendered(
         &mut self,
         artboard: Option<String>,
+        format: Rendered,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -450,18 +470,44 @@ impl DesignView {
             .filter(|(_, board)| artboard.as_ref().is_none_or(|id| board.id == *id))
             .collect();
         boards.sort_by_key(|(cell, _)| (cell.row, cell.column));
-        let title = match (&artboard, boards.first()) {
-            (Some(_), Some((_, board))) => board.title.clone(),
+        let title = match (format, &boards[..]) {
+            (Rendered::Png, [(_, board)]) => board.title.clone(),
+            (Rendered::Pdf, [(_, board), ..]) if artboard.is_some() => board.title.clone(),
             _ => record.label().to_owned(),
         };
-        let name = format!("{}.pdf", title.replace(['/', '\\', ':'], "-"));
-        let picked = cx.prompt_for_new_path(&folder, Some(&name));
+        let (extension, what) = match format {
+            Rendered::Png => ("png", "PNG"),
+            Rendered::Pdf => ("pdf", "PDF"),
+        };
+        let into_folder = matches!(format, Rendered::Png) && boards.len() > 1;
+        let file = (!into_folder).then(|| {
+            let name = format!("{}.{extension}", text::file_name(&title));
+            cx.prompt_for_new_path(&folder, Some(&name))
+        });
+        let directory = into_folder.then(|| {
+            cx.prompt_for_paths(PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some("Export".into()),
+            })
+        });
         let viewport = record.viewport;
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(to))) = picked.await else {
+            let to = match (file, directory) {
+                (Some(file), _) => file.await.ok().and_then(Result::ok).flatten(),
+                (_, Some(directory)) => directory
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .flatten()
+                    .and_then(|picked| picked.into_iter().next()),
+                _ => None,
+            };
+            let Some(to) = to else {
                 return;
             };
-            let mut pages = Vec::new();
+            let mut rendered = Vec::new();
             let mut failed = None;
             for (_, board) in boards {
                 let page = async {
@@ -477,13 +523,22 @@ impl DesignView {
                         })
                         .map_err(|error| error.to_string())??;
                     live.ready(cx).await?;
-                    live.browser
-                        .read_with(cx, |page, cx| page.pdf(cx))
-                        .await
-                        .map_err(|error| format!("{error:#}"))
+                    match format {
+                        Rendered::Pdf => live
+                            .browser
+                            .read_with(cx, |page, cx| page.pdf(cx))
+                            .await
+                            .map_err(|error| format!("{error:#}")),
+                        Rendered::Png => live
+                            .preview(viewport, u32::MAX, cx)
+                            .await?
+                            .image
+                            .png()
+                            .map_err(|error| error.to_string()),
+                    }
                 };
                 match page.await {
-                    Ok(page) => pages.push(page),
+                    Ok(bytes) => rendered.push((board.title, bytes)),
                     Err(error) => {
                         failed = Some(format!("{}: {error}", board.title));
                         break;
@@ -499,8 +554,32 @@ impl DesignView {
                 None => {
                     cx.background_executor()
                         .spawn(async move {
-                            let pdf = artifact::design::pdf::join(pages)?;
-                            artifact::fs::save(&to, &pdf)?;
+                            match format {
+                                Rendered::Pdf => {
+                                    let pages = rendered.into_iter().map(|(_, page)| page);
+                                    let pdf = artifact::design::pdf::join(pages.collect())?;
+                                    artifact::fs::save(&to, &pdf)?;
+                                }
+                                Rendered::Png if into_folder => {
+                                    let mut taken = HashSet::new();
+                                    for (title, png) in rendered {
+                                        let stem = text::file_name(&title);
+                                        let name = (1..)
+                                            .map(|n| match n {
+                                                1 => format!("{stem}.png"),
+                                                n => format!("{stem} {n}.png"),
+                                            })
+                                            .find(|name| taken.insert(name.clone()))
+                                            .unwrap_or_default();
+                                        artifact::fs::save(&to.join(name), &png)?;
+                                    }
+                                }
+                                Rendered::Png => {
+                                    if let Some((_, png)) = rendered.into_iter().next() {
+                                        artifact::fs::save(&to, &png)?;
+                                    }
+                                }
+                            }
                             anyhow::Ok(())
                         })
                         .await
@@ -510,7 +589,7 @@ impl DesignView {
                 let _ = this.update_in(cx, |this, window, cx| {
                     this.defer_window(window, cx, move |root, window, cx| {
                         root.show_error(
-                            "Cannot export PDF".into(),
+                            format!("Cannot export {what}"),
                             format!("{error:#}"),
                             window,
                             cx,

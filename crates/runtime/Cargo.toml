@@ -30,6 +30,7 @@ image.workspace = true
 markdown.workspace = true
 mcp.workspace = true
 notify.workspace = true
+prompts.workspace = true
 protocol.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
@@ -45,7 +46,6 @@ uuid.workspace = true
 mcp = { workspace = true, features = ["test-support"] }
 runtime = { workspace = true, features = ["test-support"] }
 canvas.workspace = true
-prompts.workspace = true
 
 [[test]]
 name = "tests"

@@ -1,7 +1,4 @@
-use crate::{
-    model::table,
-    view::table::{Cell, KEY_CONTEXT, TableView},
-};
+use crate::view::table::{Cell, KEY_CONTEXT, TableView};
 use artifact::table::{Column, rows::Revision};
 use bezel::{
     gpui::{
@@ -211,28 +208,20 @@ impl TableView {
             }
         };
         let column = page.columns[order[ix]].name.clone();
-        let offset = row / table::PAGE * table::PAGE;
-        if self.offset != offset {
-            self.source
-                .update(cx, |table, cx| table.load_page(offset, cx));
-            if self.source.read(cx).page(offset).is_none() {
-                return;
-            }
-            self.offset = offset;
-            self.list.scroll_to(gpui::ListOffset::default());
-        }
         let Some(rowid) = self
             .page(cx)
-            .and_then(|page| page.rows.get((row - offset) as usize))
+            .and_then(|page| page.rows.get(row as usize))
             .map(|row| row.rowid)
         else {
+            // Past the rows read: read further, for the next step to reach.
+            self.source.update(cx, |table, cx| table.more(cx));
             return;
         };
         let address = Address { rowid, row, column };
         self.select_cell(address.clone(), step.extend, window, cx);
         // The list scrolls the row into view, and the cell, once built there,
         // its column.
-        self.list.scroll_to_reveal_item((row - offset) as usize);
+        self.list.scroll_to_reveal_item(row as usize);
         self.grid.reveal = Some(address);
     }
 

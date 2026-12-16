@@ -2,6 +2,7 @@
 //! that has something to show; a release that leaves this file alone raises
 //! nothing on launch.
 
+use artifact::table::Range;
 use bezel::{
     gpui::{Context, Div, Hsla, Task, Window, div, prelude::*, px, relative},
     theme::{TextStyle, Theme, Typeset},
@@ -10,54 +11,56 @@ use bezel::{
 use std::time::Duration;
 
 /// The release these notes are for.
-pub(crate) const VERSION: &str = "0.2.18";
+pub(crate) const VERSION: &str = "0.2.19";
 
 /// Each page's line under the title, in page order.
 pub(super) const HEADLINES: [&str; 2] = [
-    "Each agent is one row on the left: click it for its current session, and switch to its others from the session's title.",
-    "Type @ for an agent, an entry or a card. Each agent numbers its own sessions, so its third is @claude#3.",
+    "Put agents in teams on the left. Each team has an icon and a description, and its sessions know their teammates.",
+    "A table is laid out as a sheet, with more sheets under it, and agents read and write its cells as ranges such as B2:C3.",
 ];
 
-/// The agents on the rail, by name.
-const AGENTS: [&str; 3] = ["Claude", "Codex", "Reviewer"];
-
-/// The lit agent's sessions under its title, newest first.
-const SESSIONS: [(&str, &str); 3] = [
-    ("Fix the login redirect", "@claude#3"),
-    ("Release notes", "@claude#2"),
-    ("Set up the board", "@claude#1"),
+/// The teams on the rail: each one's mark, name, description and agents.
+const TEAMS: [(&[u8], &str, &str, &[&str]); 2] = [
+    (
+        icons::glyph::Rocket,
+        "Launch",
+        "Ships the web app: builds features and reviews them before they merge.",
+        &["Claude", "Reviewer"],
+    ),
+    (
+        icons::glyph::Megaphone,
+        "Outreach",
+        "Finds leads and writes to them.",
+        &["Codex", "Writer"],
+    ),
 ];
 
-/// One row a picker lists: its mark, its name and what it is.
-type Listed = (&'static [u8], &'static str, &'static str);
+/// The sheet's columns, with their letters, and its rows.
+const HEADERS: [&str; 3] = ["Company", "Stage", "Owner"];
+const ROWS: [[&str; 3]; 4] = [
+    ["Acme", "Lead", "@codex"],
+    ["Globex", "Call", "@writer"],
+    ["Initech", "Lead", "@codex"],
+    ["Umbrella", "Won", "@writer"],
+];
 
-/// What the picker shows at each step: the text typed, and its rows.
-const TYPED: [(&str, &[Listed]); 3] = [
-    (
-        "@cl",
-        &[
-            (icons::glyph::Bot, "Claude", "@claude"),
-            (icons::glyph::Bot, "Claude Review", "@claude-review"),
-        ],
-    ),
-    (
-        "@claude#",
-        &[
-            (
-                icons::glyph::MessageSquare,
-                "Fix the login redirect",
-                "@claude#3",
-            ),
-            (icons::glyph::MessageSquare, "Release notes", "@claude#2"),
-        ],
-    ),
-    (
-        "@14",
-        &[
-            (icons::glyph::FileText, "Roadmap", "#14"),
-            (icons::glyph::Kanban, "Ship the beta", "DEV-14"),
-        ],
-    ),
+/// The sheets under the grid; the second is shown.
+const SHEETS: [&str; 2] = ["Leads", "Q4"];
+
+/// The ranges linked in turn, on sheet 2 of table #12.
+const RANGES: [Range; 3] = [
+    Range {
+        columns: Some((0, 0)),
+        rows: Some((0, 0)),
+    },
+    Range {
+        columns: Some((1, 2)),
+        rows: Some((1, 2)),
+    },
+    Range {
+        columns: Some((1, 1)),
+        rows: None,
+    },
 ];
 
 /// How long a step holds before the next.
@@ -102,8 +105,8 @@ impl Render for Body {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(cx).clone();
         let picture = match self.page {
-            0 => rail(self.at % SESSIONS.len(), &theme),
-            _ => picker(self.at % TYPED.len(), &theme),
+            0 => teams(self.at % TEAMS.len(), &theme),
+            _ => sheet(self.at % RANGES.len(), &theme),
         };
         div().py_2().child(picture)
     }
@@ -122,12 +125,12 @@ fn picture(theme: &Theme) -> Div {
         .bg(theme.content_bg())
 }
 
-/// The rail in miniature at `step`: the agents, the first lit, beside its
-/// session's title with the menu of its sessions open, `step`'s highlighted.
-fn rail(step: usize, theme: &Theme) -> Div {
-    let marks = [theme.accent, theme.success, theme.warning];
-    let agents = div()
-        .w(px(124.))
+/// The rail in miniature at `step`: each team under its mark and name with
+/// its agents, the `step`th lit, beside that team's card.
+fn teams(step: usize, theme: &Theme) -> Div {
+    let marks = [theme.accent, theme.success, theme.warning, theme.danger];
+    let rail = div()
+        .w(px(132.))
         .h_full()
         .flex()
         .flex_col()
@@ -135,114 +138,229 @@ fn rail(step: usize, theme: &Theme) -> Div {
         .p(px(8.))
         .border_r_1()
         .border_color(theme.border)
-        .child(
-            div()
-                .px(px(6.))
-                .pb(px(4.))
-                .text_style(TextStyle::Caption)
-                .text_color(theme.text_muted)
-                .child("Agents"),
-        )
         .children(
-            AGENTS
+            TEAMS
                 .iter()
-                .zip(marks)
                 .enumerate()
-                .map(|(at, (name, mark))| {
+                .map(|(at, (glyph, name, _, agents))| {
+                    let lit = at == step;
                     div()
                         .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(6.))
-                        .px(px(6.))
-                        .py(px(3.))
-                        .rounded(px(6.))
-                        .when(at == 0, |row| row.bg(theme.element_active))
-                        .text_style(TextStyle::Caption)
-                        .text_color(match at == 0 {
-                            true => theme.text,
-                            false => theme.text_muted,
-                        })
-                        .child(div().size(px(10.)).rounded_full().bg(mark))
-                        .child(*name)
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(row(glyph, name, None, lit, theme))
+                        .children(agents.iter().enumerate().map(|(ix, agent)| {
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.))
+                                .pl(px(18.))
+                                .py(px(2.))
+                                .text_style(TextStyle::Caption)
+                                .text_color(theme.text_muted)
+                                .child(
+                                    div()
+                                        .size(px(8.))
+                                        .rounded_full()
+                                        .bg(marks[(at * 2 + ix) % marks.len()]),
+                                )
+                                .child(*agent)
+                        }))
                 }),
         );
-    let (title, _) = SESSIONS[step];
-    let menu = div()
-        .w(px(196.))
-        .flex()
-        .flex_col()
-        .p(px(4.))
-        .rounded(px(8.))
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.surface_card)
-        .child(row(icons::glyph::Plus, "New session", None, false, theme))
-        .child(div().my(px(3.)).h(px(1.)).bg(theme.border))
-        .children(SESSIONS.iter().enumerate().map(|(at, (name, number))| {
-            row(icons::glyph::Check, name, Some(number), at == step, theme)
-        }));
-    let pane = div()
-        .flex_1()
+    let (glyph, name, description, agents) = TEAMS[step];
+    let teammates: Vec<String> = agents
+        .iter()
+        .map(|agent| format!("@{}", agent.to_lowercase()))
+        .collect();
+    let card = div()
+        .w(px(220.))
         .flex()
         .flex_col()
         .gap(px(6.))
         .p(px(10.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.surface_card)
         .child(
             div()
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(4.))
+                .gap(px(6.))
                 .text_style(TextStyle::Caption)
                 .text_color(theme.text)
-                .child(title)
-                .child(
-                    icons::icon(icons::glyph::ChevronDown)
-                        .size(px(12.))
-                        .text_color(theme.text_muted),
-                ),
+                .child(icons::icon(glyph).size(px(14.)).text_color(theme.accent))
+                .child(name),
         )
-        .child(menu);
-    picture(theme).flex().flex_row().child(agents).child(pane)
+        .child(
+            div()
+                .text_style(TextStyle::Caption)
+                .text_color(theme.text_muted)
+                .child(description),
+        )
+        .child(
+            div()
+                .text_style(TextStyle::Caption)
+                .text_color(theme.accent)
+                .child(teammates.join("  ")),
+        );
+    picture(theme).flex().flex_row().child(rail).child(
+        div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(card),
+    )
 }
 
-/// The pickers in miniature at `step`: what was typed, and the rows it lists,
-/// the first highlighted.
-fn picker(step: usize, theme: &Theme) -> Div {
-    let (typed, rows) = TYPED[step];
-    let line = div()
+/// The sheet in miniature at `step`: letters over its columns, numbers
+/// beside its rows, `step`'s range selected and its link over the grid, and
+/// the sheets under it.
+fn sheet(step: usize, theme: &Theme) -> Div {
+    let range = RANGES[step];
+    let (first, last) = range.columns.unwrap_or((0, HEADERS.len() as u32 - 1));
+    let (top, bottom) = range.rows.unwrap_or((0, ROWS.len() as u32 - 1));
+    let link = format!("#12/2!{range}");
+    let gutter = px(22.);
+    let width = px(76.);
+    let band = |label: String, selected: bool| {
+        div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_style(TextStyle::Caption)
+            .text_color(match selected {
+                true => theme.accent,
+                false => theme.text_faint,
+            })
+            .when(selected, |cell| cell.bg(theme.accent.opacity(0.14)))
+            .child(label)
+    };
+    let letters = div()
+        .flex()
+        .flex_row()
+        .h(px(16.))
+        .border_b_1()
+        .border_color(theme.border)
+        .child(div().w(gutter))
+        .children((0..HEADERS.len()).map(|column| {
+            band(
+                Range::letter(column as u32),
+                (first..=last).contains(&(column as u32)),
+            )
+            .w(width)
+        }));
+    let line = |number: String, selected: bool, cells: Vec<Div>| {
+        div()
+            .flex()
+            .flex_row()
+            .h(px(18.))
+            .border_b_1()
+            .border_color(theme.border.opacity(0.6))
+            .child(band(number, selected).w(gutter))
+            .children(cells)
+    };
+    let cell = |text: &'static str, selected: bool, header: bool| {
+        div()
+            .w(width)
+            .px(px(6.))
+            .flex()
+            .items_center()
+            .truncate()
+            .text_style(TextStyle::Caption)
+            .text_color(match header {
+                true => theme.text_muted,
+                false => theme.text,
+            })
+            .when(selected, |cell| cell.bg(theme.accent.opacity(0.12)))
+            .child(text)
+    };
+    let header = line(
+        String::new(),
+        false,
+        HEADERS.iter().map(|name| cell(name, false, true)).collect(),
+    );
+    let rows = ROWS.iter().enumerate().map(|(at, values)| {
+        let selected = (top..=bottom).contains(&(at as u32));
+        line(
+            (at + 1).to_string(),
+            selected,
+            values
+                .iter()
+                .enumerate()
+                .map(|(column, value)| {
+                    let column = column as u32;
+                    cell(value, selected && (first..=last).contains(&column), false)
+                })
+                .collect(),
+        )
+    });
+    let tabs = div()
         .flex()
         .flex_row()
         .items_center()
         .gap(px(4.))
-        .text_style(TextStyle::Caption)
-        .text_color(theme.text)
-        .child("Ask")
-        .child(div().text_color(theme.accent).child(typed))
-        .child(div().w(px(1.)).h(px(12.)).bg(theme.text));
-    let menu = div()
-        .w(px(260.))
-        .flex()
-        .flex_col()
-        .p(px(4.))
-        .rounded(px(8.))
-        .border_1()
+        .px(px(6.))
+        .h(px(22.))
+        .border_t_1()
         .border_color(theme.border)
-        .bg(theme.surface_card)
-        .children(
-            rows.iter()
-                .enumerate()
-                .map(|(at, (glyph, name, about))| row(glyph, name, Some(about), at == 0, theme)),
-        );
+        .child(
+            icons::icon(icons::glyph::Plus)
+                .size(px(10.))
+                .text_color(theme.text_muted),
+        )
+        .children(SHEETS.iter().enumerate().map(|(at, name)| {
+            let front = at == 1;
+            div()
+                .px(px(8.))
+                .py(px(1.))
+                .rounded(px(4.))
+                .text_style(TextStyle::Caption)
+                .when(front, |tab| tab.bg(theme.element_active))
+                .text_color(match front {
+                    true => theme.text,
+                    false => theme.text_muted,
+                })
+                .child(*name)
+        }));
+    let chip = div()
+        .absolute()
+        .top(px(8.))
+        .right(px(10.))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(4.))
+        .px(px(6.))
+        .py(px(2.))
+        .rounded(px(5.))
+        .bg(theme.accent.opacity(0.12))
+        .text_style(TextStyle::Caption)
+        .text_color(theme.accent)
+        .child(
+            icons::icon(icons::glyph::Link)
+                .size(px(11.))
+                .text_color(theme.accent),
+        )
+        .child(link);
     picture(theme)
         .flex()
         .flex_col()
-        .gap(px(8.))
-        .px(px(24.))
-        .pt(px(22.))
-        .child(line)
-        .child(menu)
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .child(letters)
+                .child(header)
+                .children(rows),
+        )
+        .child(tabs)
+        .child(chip)
 }
 
 /// One row of a menu: its mark, its name and what it is, lit where `lit`.

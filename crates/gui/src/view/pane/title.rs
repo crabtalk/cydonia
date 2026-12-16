@@ -245,6 +245,14 @@ impl Tab {
                     });
                 }))
         });
+        // A table's count of rows.
+        let rows = self.table_shown(cx).map(|view| {
+            div()
+                .flex_none()
+                .text_style(TextStyle::Subheadline)
+                .text_color(theme.text_faint)
+                .child(view.read(cx).count(cx))
+        });
         // Along the window's top, the empty stretch the window is dragged by.
         let grip = match (edge.top, self.root.upgrade()) {
             (true, Some(root)) => Some(chrome::grip("pane-grip", &root.read(cx).drag, window)),
@@ -253,6 +261,7 @@ impl Tab {
         Some(
             row.child(name)
                 .children(grip)
+                .children(rows)
                 .children(comments)
                 .children(menu)
                 .children(shift)

@@ -3,8 +3,8 @@
 
 use crate::view::window::root::Cydonia;
 use bezel::gpui::{
-    self, AnyView, Context, DismissEvent, FocusHandle, KeyBinding, ManagedView, Subscription,
-    Window, actions, div, prelude::*,
+    AnyView, Context, DismissEvent, FocusHandle, KeyBinding, ManagedView, Subscription, Window,
+    actions, div, prelude::*,
 };
 
 /// Claimed around the modal, so `escape` dismisses whichever is up.

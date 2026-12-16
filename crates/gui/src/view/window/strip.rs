@@ -16,6 +16,7 @@ use crate::{
             watch::Watch,
         },
         pane::arrangement,
+        sidebar::{Group, Row},
         window::{
             chrome,
             entry::Host,
@@ -188,9 +189,23 @@ impl Strip {
                         .map(|space| space.label().to_owned())
                         .unwrap_or_default(),
                 };
+                let key = SharedString::from(format!("space::{space}"));
+                let close =
+                    tabs::close(theme, key.clone(), tabs::Close::OnHover).on_click(cx.listener({
+                        let space = space.clone();
+                        move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            let space = Row::Group(Group::Space(space.clone()));
+                            this.defer_window(window, cx, move |root, window, cx| {
+                                root.delete_entry(&space, window, cx)
+                            });
+                        }
+                    }));
                 (
-                    SharedString::from(format!("space::{space}")),
-                    tabs::Label::new(name).with_icon(icons::layout::LayoutDashboard),
+                    key,
+                    tabs::Label::new(name)
+                        .with_icon(icons::layout::LayoutDashboard)
+                        .with_close(close),
                     true,
                     status::Mark::of_most_pressing(workspace.space_sessions(space, cx)),
                 )

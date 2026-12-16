@@ -37,6 +37,28 @@ directory path."
     )
 }
 
+/// What a session is told of the team its agent is in: the team's name, its
+/// description where it has one, and the handles of its other agents.
+pub fn team(name: &str, description: &str, teammates: &[&str]) -> String {
+    let mut context = format!("Your team: {name}\n");
+    let description = description.trim();
+    if !description.is_empty() {
+        context.push_str(description);
+        context.push('\n');
+    }
+    if !teammates.is_empty() {
+        let handles: Vec<String> = teammates
+            .iter()
+            .map(|handle| format!("@{handle}"))
+            .collect();
+        context.push_str(&format!(
+            "Your teammates: {}. Message one with session_send.\n",
+            handles.join(", ")
+        ));
+    }
+    context
+}
+
 /// Current session state alongside static instructions, refreshed each turn.
 ///
 /// `session` is what the session is called by, `@claude#3` or `#43`; without

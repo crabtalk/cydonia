@@ -9,7 +9,7 @@
 //! it — see [`embed`].
 
 #[cfg(not(target_os = "linux"))]
-use crate::view::kit::dialog::{answers, dialog};
+use crate::view::kit::dialog::{Dialog, answers};
 use crate::{
     agent::Listing,
     model::{update, workspace::Workspace},
@@ -318,7 +318,7 @@ fn show_or_open(workspace: Entity<Workspace>, section: Option<Section>, cx: &mut
             app_owns_titlebar_drag: true,
             ..Default::default()
         },
-        |window, cx| {
+        move |window, cx| {
             appearance::observe_window(window, cx).detach();
             // And opaque it stays: bezel pushes the palette's own background
             // onto every window on each appearance switch, which is what keeps
@@ -328,7 +328,7 @@ fn show_or_open(workspace: Entity<Workspace>, section: Option<Section>, cx: &mut
             cx.new(|cx| SettingsWindow::new(workspace, section.unwrap_or(Section::General), cx))
         },
     )
-    .ok();
+    .detach_and_log_err(cx);
 }
 
 impl SettingsWindow {
@@ -642,16 +642,16 @@ impl SettingsWindow {
     fn field_dialog(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (field, input) = self.editing.clone()?;
         let theme = Theme::of(cx).clone();
-        Some(dialog(
-            "field-dialog",
-            &theme,
-            false,
-            window,
-            [
-                popover::dialog_title(&theme, field.title()).into_any_element(),
-                popover::dialog_body(&theme, field.note()).into_any_element(),
-                input.into_any_element(),
-                answers(
+        Some(
+            Dialog {
+                id: "field-dialog",
+                wide: false,
+                title: popover::dialog_title(&theme, field.title()).into_any_element(),
+                body: vec![
+                    popover::dialog_body(&theme, field.note()).into_any_element(),
+                    input.into_any_element(),
+                ],
+                answers: answers(
                     &theme,
                     "field",
                     Some(Box::new(cx.listener(|this, _, _, cx| {
@@ -662,12 +662,16 @@ impl SettingsWindow {
                     Box::new(cx.listener(|this, _, _, cx| this.save_field(cx))),
                 )
                 .into_any_element(),
-            ],
-            cx.listener(|this, _, _, cx| {
-                this.editing = None;
-                cx.notify();
-            }),
-        ))
+            }
+            .show(
+                &theme,
+                window,
+                cx.listener(|this, _, _, cx| {
+                    this.editing = None;
+                    cx.notify();
+                }),
+            ),
+        )
     }
 }
 

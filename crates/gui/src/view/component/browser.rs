@@ -6,8 +6,8 @@
 use crate::{model::settings::Browsing, view::kit::web::console::ConsoleLog};
 use bezel::{
     gpui::{
-        self, AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable,
-        Global, KeyBinding, KeyBindingContextPredicate, MouseButton, MouseDownEvent, Pixels, Point,
+        AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, Global,
+        KeyBinding, KeyBindingContextPredicate, MouseButton, MouseDownEvent, Pixels, Point,
         Subscription, Window, actions, div, prelude::*, px,
     },
     motion::{Fade, Painter},

@@ -4,7 +4,10 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use anyhow::Result;
-use bezel::{gpui::App, gpui_platform};
+use bezel::{
+    gpui::{App, TaskExt as _},
+    gpui_platform,
+};
 use gui::{
     agent, boot,
     model::{media, migrate, settings, state, update},
@@ -54,7 +57,7 @@ fn main() -> Result<()> {
         let Ok(settings) = settings::load() else {
             return;
         };
-        let _ = root::open(settings, state::restore(), cx);
+        root::open(settings, state::restore(), cx).detach_and_log_err(cx);
     });
     app.run(move |cx: &mut App| {
         // Before any window or notification: it is the name and identity the
@@ -76,7 +79,7 @@ fn main() -> Result<()> {
         // shortcuts beside its items.
         menubar::init(cx);
 
-        root::open(settings, state, cx).expect("failed to open window");
+        root::open(settings, state, cx).detach_and_log_err(cx);
         cx.activate(true);
     });
     Ok(())

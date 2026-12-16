@@ -11,7 +11,7 @@ use crate::view::window::{reach::InWindow as _, root::Cydonia};
 use artifact::{kind::Kind, search::Query};
 use bezel::{
     gpui::{
-        self, AnyElement, App, Context, Entity, Focusable as _, KeyBinding, SharedString, Window,
+        AnyElement, App, Context, Entity, Focusable as _, KeyBinding, SharedString, Window,
         actions, div, prelude::*, px,
     },
     theme::{TextStyle, Theme, Typeset as _},

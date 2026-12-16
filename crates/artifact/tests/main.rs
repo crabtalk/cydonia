@@ -14,6 +14,7 @@ mod key;
 mod layout;
 mod move_entries;
 mod project;
+mod range;
 mod reference;
 mod search;
 mod session;

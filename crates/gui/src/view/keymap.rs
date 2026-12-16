@@ -22,8 +22,8 @@ use crate::{
         article::{self, ToggleOutline, TogglePlainText},
         board,
         board::info,
-        canvas::entry_picker,
         component::{composer, ribbon},
+        kit::entry_picker,
         pane::find::{FindCard, FindNext, FindPrev},
         table,
         window::{
@@ -518,6 +518,7 @@ pub fn bind_all(shortcuts: &Shortcuts, cx: &mut App) {
     cx.bind_keys(super::modals::new_board::bindings());
     cx.bind_keys(super::modals::install_app::bindings());
     cx.bind_keys(super::modals::agent::bindings());
+    cx.bind_keys(super::modals::team::bindings());
     cx.bind_keys(super::kit::rename::bindings());
     cx.bind_keys(super::window::modal::bindings());
     cx.bind_keys(info::bindings());

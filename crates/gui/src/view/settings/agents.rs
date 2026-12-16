@@ -354,27 +354,26 @@ impl SettingsWindow {
             this.trusting = None;
             cx.notify();
         };
-        let card = popover::dialog_card(&theme)
-            .w(px(DIALOG_WIDTH))
+        // The row it came from, restated: the same mark, the same name and the
+        // same tag, so the dialog reads as that row opened rather than as a
+        // page of its own.
+        let title = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.))
+            .children(listing.icon.clone().map(|icon| theme.row_icon(icon)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(theme.row_title(agent.name.clone())),
+            )
+            .child(theme.badge(format!("v{}", agent.version)));
+        let body = div()
+            .flex()
+            .flex_col()
             .gap(px(14.))
-                // The row it came from, restated: the same mark, the
-                // same name and the same tag, so the dialog reads as
-                // that row opened rather than as a page of its own.
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.))
-                        .children(listing.icon.clone().map(|icon| theme.row_icon(icon)))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(theme.row_title(agent.name.clone())),
-                        )
-                        .child(theme.badge(format!("v{}", agent.version))),
-                )
                 .child(
                     div()
                         .text_style(TextStyle::Subheadline)
@@ -416,14 +415,23 @@ impl SettingsWindow {
                             "It runs when you open a session on it, and reads and writes the project you point it at.",
                         ),
                 )
-                .child(how_agents_run("trust-how-agents-run", &theme))
-            .child(answers(
+                .child(how_agents_run("trust-how-agents-run", &theme));
+        let card = popover::dialog(
+            &theme,
+            "trust-dialog-body",
+            title,
+            body,
+            answers(
                 &theme,
                 "trust",
-                Some(Box::new(cx.listener(move |this, _, _, cx| dismiss(this, cx)))),
+                Some(Box::new(
+                    cx.listener(move |this, _, _, cx| dismiss(this, cx)),
+                )),
                 "Install",
                 Box::new(cx.listener(move |this, _, _, cx| this.agreed(ix, cx))),
-            ));
+            ),
+        )
+        .w(px(DIALOG_WIDTH));
         Some(popover::modal(
             "trust-dialog",
             window.viewport_size(),

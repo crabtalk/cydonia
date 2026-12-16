@@ -62,10 +62,10 @@ fn table_pages_survive_selecting_another_table(cx: &mut gpui::TestAppContext) {
     cx.run_until_parked();
     cx.update(|cx| {
         assert!(
-            first.read(cx).page(0).is_some(),
+            first.read(cx).window().is_some(),
             "the first pane still needs its page"
         );
-        assert!(second.read(cx).page(0).is_some());
+        assert!(second.read(cx).window().is_some());
     });
     std::fs::remove_dir_all(path).unwrap();
 }
@@ -163,14 +163,14 @@ fn editing_a_table_keeps_other_projects_and_loaded_pages_intact(cx: &mut gpui::T
     settle(cx);
     let renamed = workspace.update(cx, |workspace, cx| {
         assert_eq!(
-            source.read(cx).page(0).unwrap().rows[0].cells[0],
+            source.read(cx).window().unwrap().rows[0].cells[0],
             "Second project"
         );
         assert!(
             workspace.projects[0].tables[0]
                 .table
                 .read(cx)
-                .page(0)
+                .window()
                 .unwrap()
                 .rows[0]
                 .cells[0]
@@ -184,7 +184,7 @@ fn editing_a_table_keeps_other_projects_and_loaded_pages_intact(cx: &mut gpui::T
     assert_eq!(renamed.now_or_never(), Some(Ok(())));
     workspace.update(cx, |workspace, cx| {
         assert_eq!(*workspace.table_entity(&entry).unwrap(), source);
-        assert_eq!(source.read(cx).page(0).unwrap().name, "Renamed");
+        assert_eq!(source.read(cx).window().unwrap().name, "Renamed");
         assert_eq!(
             workspace.projects[0].tables[0].table.read(cx).record.name,
             "Tasks"
@@ -193,4 +193,62 @@ fn editing_a_table_keeps_other_projects_and_loaded_pages_intact(cx: &mut gpui::T
     for path in [first, second] {
         std::fs::remove_dir_all(path).unwrap();
     }
+}
+
+#[gpui::test]
+fn queued_writes_are_drawn_before_they_are_answered(cx: &mut gpui::TestAppContext) {
+    let scratch = Scratch::new("held-writes");
+    let path = scratch.path().to_path_buf();
+    let mut settings = Settings::default();
+    settings.features.tables = true;
+    let workspace = cx.new(|cx| Workspace::new(settings, State::default(), cx));
+    table(cx, &path, "Tasks");
+    let settle = |cx: &mut gpui::TestAppContext| {
+        for _ in 0..4 {
+            cx.update(|cx| cx.global::<Host>().runtime.settle_tables());
+            cx.run_until_parked();
+        }
+    };
+    let (entry, source) = workspace.update(cx, |workspace, cx| {
+        let project = Project::new(
+            workspace.intern(&path),
+            protocol::project::Project::new(path.clone()),
+            artifact::project::fs::Project::new(&path),
+            cx,
+        );
+        project.load_table(0, cx);
+        workspace.projects.push(project);
+        let entry = workspace.table_member(0, 0).unwrap().into_entry().unwrap();
+        let source = workspace.table_entity(&entry).unwrap().clone();
+        (entry, source)
+    });
+    settle(cx);
+    workspace.update(cx, |workspace, cx| {
+        drop(workspace.write_table(
+            &entry,
+            Write::Cells {
+                edits: vec![Table::cell_edit(1, "Name".into(), "Typed".into())],
+                revision: None,
+            },
+            cx,
+        ));
+        let row = serde_json::Map::from_iter([("Name".to_owned(), "Added".into())]);
+        drop(workspace.write_table(&entry, Write::Insert(vec![row]), cx));
+        let table = source.read(cx);
+        assert_eq!(table.window().unwrap().rows[0].cells[0], "Typed");
+        assert_eq!(
+            table
+                .adding()
+                .map(|row| row["Name"].clone())
+                .collect::<Vec<_>>(),
+            ["Added"]
+        );
+    });
+    settle(cx);
+    source.read_with(cx, |table, _| {
+        let page = table.window().unwrap();
+        let names: Vec<_> = page.rows.iter().map(|row| row.cells[0].clone()).collect();
+        assert_eq!(names, ["Typed", "Added"]);
+        assert_eq!(table.adding().count(), 0);
+    });
 }

@@ -5,7 +5,7 @@ use crate::{
     model::apps::{Http, oci::Reference},
     view::{
         kit::{
-            dialog::{answers, dialog},
+            dialog::{Dialog, answers},
             form,
         },
         window::root::Cydonia,
@@ -13,7 +13,7 @@ use crate::{
 };
 use bezel::{
     gpui::{
-        self, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
+        App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
         SharedString, Task, WeakEntity, Window, actions, div, prelude::*,
     },
     theme::Theme,
@@ -128,22 +128,19 @@ impl Render for InstallApp {
             Some(_) => "Installing…",
             None => "Install",
         };
-        let dialog = dialog(
-            "install-app-dialog",
-            &theme,
-            false,
-            window,
-            [
-                popover::dialog_title(&theme, "Install app").into_any_element(),
-                form::row(&theme, "Reference", self.reference.clone()),
-            ]
-            .into_iter()
-            .chain(
-                self.error
-                    .clone()
-                    .map(|why| form::error(&theme, why).into_any_element()),
-            )
-            .chain([answers(
+        let dialog = Dialog {
+            id: "install-app-dialog",
+            wide: false,
+            title: popover::dialog_title(&theme, "Install app").into_any_element(),
+            body: [form::row(&theme, "Reference", self.reference.clone())]
+                .into_iter()
+                .chain(
+                    self.error
+                        .clone()
+                        .map(|why| form::error(&theme, why).into_any_element()),
+                )
+                .collect(),
+            answers: answers(
                 &theme,
                 "install-app",
                 Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
@@ -152,7 +149,11 @@ impl Render for InstallApp {
                     cx.listener(|this, _, window, cx| this.install(&CommitInstall, window, cx)),
                 ),
             )
-            .into_any_element()]),
+            .into_any_element(),
+        }
+        .show(
+            &theme,
+            window,
             cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
         );
         div().on_action(cx.listener(Self::install)).child(dialog)
