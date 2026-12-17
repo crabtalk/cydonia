@@ -30,7 +30,7 @@ use std::{
 const MARK: &str = "media-";
 
 /// The most a picture fetched off the web may weigh.
-const FETCH_LIMIT: u64 = 25 * 1024 * 1024;
+pub(crate) const FETCH_LIMIT: u64 = 25 * 1024 * 1024;
 
 pub(crate) trait Png {
     fn png(&self) -> ImageResult<Vec<u8>>;
