@@ -867,7 +867,7 @@ impl Handler for Runtime {
         if !self.load_history(session) {
             return None;
         }
-        self.find_codex_thread(session);
+        self.find_agent_session(session);
         self.mint_record(session)?;
         self.write(session);
         self.session(session)?.record.clone()
@@ -953,7 +953,7 @@ impl Handler for Runtime {
         };
         if state.mode == Mode::Terminal {
             if !state.closed {
-                self.find_codex_thread(session);
+                self.find_agent_session(session);
                 self.start_terminal(session, None);
             }
             return;

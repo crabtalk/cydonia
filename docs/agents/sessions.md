@@ -66,12 +66,14 @@ A terminal run is filed in the project like any session, with a number such as
 called by the title the agent sets on its terminal, unless you rename it. Claude
 Code, Pi and OpenCode start it under a session ID Cydonia gives them, kept with
 the run; a Codex run's is read from Codex's `sessions` folder once Codex has
-written it there. A terminal run whose process is gone, such as one held when
-Cydonia last quit, starts again on that session when you bring it forward, by
-the agent's own command: `claude --resume`, `codex resume`, `pi --session`,
-`opencode --session` or `agy --conversation`. One without a session ID starts a
-new conversation. **Terminate** in its menu stops it, and it leaves the sidebar
-when its process exits. `session_wait` refuses one.
+written it there, and an Antigravity run's is reported by the hook Cydonia adds
+to Antigravity's `~/.gemini/config/hooks.json`, under `cydonia`, when it starts
+one. A terminal run whose process is gone, such as one held when Cydonia last
+quit, starts again on that session when you bring it forward, by the agent's own
+command: `claude --resume`, `codex resume`, `pi --session`, `opencode --session`
+or `agy --conversation`. One without a session ID starts a new conversation.
+**Terminate** in its menu stops it, and it leaves the sidebar when its process
+exits. `session_wait` refuses one.
 
 ## The rail
 

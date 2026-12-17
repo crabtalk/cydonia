@@ -1,7 +1,8 @@
-use artifact::session::mode::Mode;
+use artifact::{session::mode::Mode, testing::Scratch};
 use cydonia_acp::{agents::program::Program, proto::SessionConfigOptionValue};
 use cydonia_runtime::identity::{
     Identity,
+    antigravity::{self, Conversation, Hooks},
     launch::{self, Creation, Launch as _},
 };
 use protocol::{
@@ -437,4 +438,44 @@ fn terminal_runs_go_on_with_their_agent_session_by_each_clis_own_command() {
         resumed.resume_session(program, "s");
         assert_eq!(resumed.args, expected, "{program:?}");
     }
+}
+
+#[test]
+fn the_antigravity_hook_reports_the_conversation_beside_the_users_own_hooks() {
+    let scratch = Scratch::new("antigravity");
+    let hooks = Hooks(scratch.path().join("config"));
+    let path = hooks.0.join("hooks.json");
+    std::fs::create_dir_all(&hooks.0).unwrap();
+    std::fs::write(&path, r#"{"mine":{"PostInvocation":[]}}"#).unwrap();
+    hooks.install().unwrap();
+    hooks.install().unwrap();
+    let installed: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(installed["mine"], serde_json::json!({"PostInvocation": []}));
+    let command = installed["cydonia"]["PreInvocation"][0]["command"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let reported = scratch.path().join("conversation");
+    let run = |variable: Option<&std::path::Path>| {
+        let mut hook = std::process::Command::new("sh");
+        hook.args(["-c", &command])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped());
+        if let Some(variable) = variable {
+            hook.env(antigravity::CONVERSATION_VARIABLE, variable);
+        }
+        let mut hook = hook.spawn().unwrap();
+        std::io::Write::write_all(
+            hook.stdin.as_mut().unwrap(),
+            br#"{"hookEventName": "PreInvocation", "conversationId": "c0ffee-1"}"#,
+        )
+        .unwrap();
+        String::from_utf8(hook.wait_with_output().unwrap().stdout).unwrap()
+    };
+    assert_eq!(run(None).trim(), "{}");
+    assert!(!reported.exists());
+    assert_eq!(run(Some(&reported)).trim(), "{}");
+    assert_eq!(Conversation(reported).read().as_deref(), Some("c0ffee-1"));
 }
