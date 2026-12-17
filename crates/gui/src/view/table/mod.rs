@@ -595,6 +595,7 @@ pub(crate) struct TableView {
     reaching: Option<Range>,
     sizing: Sizing,
     horizontal: ScrollHandle,
+    sideways: scrollbars::SidewaysState,
     /// The page's rows, built only while in view, then the New row button.
     list: ListState,
     /// The view drawing `list`, which a scroll redraws alone.
@@ -689,6 +690,7 @@ impl TableView {
             reaching: None,
             sizing: Sizing::default(),
             horizontal: ScrollHandle::new(),
+            sideways: scrollbars::SidewaysState::default(),
             list,
             rows,
             shown: RefCell::default(),
@@ -2026,7 +2028,7 @@ impl TableView {
                 .id(("row-cells", ix))
                 .flex_1()
                 .min_w_0()
-                .overflow_x_scroll()
+                .overflow_x_hidden()
                 .track_scroll(&self.horizontal)
                 .child(line.w(frame.width)),
         )
@@ -2417,7 +2419,7 @@ impl Render for TableView {
             .id("table-header")
             .flex_1()
             .min_w_0()
-            .overflow_x_scroll()
+            .overflow_x_hidden()
             .track_scroll(&self.horizontal)
             .child(
                 self.column_drag
@@ -2443,6 +2445,7 @@ impl Render for TableView {
             .min_h_0()
             .flex()
             .flex_col()
+            .child(scrollbars::take_sideways(&self.horizontal, &self.sideways))
             .child(
                 div()
                     .flex_none()

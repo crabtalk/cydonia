@@ -193,6 +193,20 @@ Rules:
   shown with `Cydonia::toggle_modal` and closed by emitting `DismissEvent`.
   Never an `Option` field on `Cydonia` drawn by its `render`.
 
+# Scrolling
+
+- One wheel or trackpad gesture moves one axis. A canvas, which pans, is the
+  one surface a gesture moves on both.
+- A scroller is bezel-ui's `scroll::pane`, given its axes, never a bare
+  `overflow_*_scroll()`.
+- gpui locks a gesture to one axis inside a `div` scroller alone:
+  `gpui::list` takes every vertical delta it is given. Where a `gpui::list`
+  scrolls down and other elements scroll sideways (the table's sheet, a
+  board's lanes), those elements clip (`overflow_x_hidden`) and track one
+  `ScrollHandle`, and bezel-ui's `scroll::take_sideways`, laid over the
+  surface, is its only writer.
+- The bezel-gpui fork is not changed for scrolling.
+
 # Entities and drawing
 
 - What more than one view draws is an entity in the model: a board is an
