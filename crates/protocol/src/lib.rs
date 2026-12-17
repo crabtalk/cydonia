@@ -348,6 +348,15 @@ cupola::service! {
         /// Write the table as an `.xlsx` at `to`, ordered on `sort`.
         /// Answered later with [`table::Event::Exported`].
         fn export_table(home: Home, table: String, sort: Option<Sort>, to: PathBuf);
+        /// Continue a page at its revision. Answered with [`table::Event::Continued`].
+        fn read_more(
+            home: Home,
+            table: String,
+            sort: Option<Sort>,
+            after: rows::Continuation,
+            limit: i64,
+            ticket: u64
+        );
     }
 }
 

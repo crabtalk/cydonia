@@ -35,6 +35,24 @@ pub struct Page {
     pub rows: Vec<Row>,
 }
 
+impl Page {
+    pub fn continuation(&self) -> Option<Continuation> {
+        Some(Continuation {
+            revision: self.revision,
+            offset: self.offset.max(0) + self.rows.len() as i64,
+            rowid: self.rows.last()?.rowid,
+        })
+    }
+}
+
+/// Continues a read of the same table in the same order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Continuation {
+    pub(crate) revision: Revision,
+    pub(crate) offset: i64,
+    pub(crate) rowid: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Row {
     pub rowid: i64,

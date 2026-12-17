@@ -31,9 +31,66 @@ fn manual_order_survives_schema_changes_and_does_not_follow_reused_row_ids() {
             .collect::<Vec<_>>()
     };
     assert_eq!(order(&data), [ids[2], ids[0], ids[1]]);
+    let first = data.read(&key, None, false, 1, 0).unwrap();
+    let after = first.continuation().unwrap();
+    let more = data
+        .read_more(&key, None, false, 2, after)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        more.iter().map(|row| row.rowid).collect::<Vec<_>>(),
+        ids[..2]
+    );
     data.write("DELETE FROM moved WHERE _rowid_ = 3; INSERT INTO moved DEFAULT VALUES")
         .unwrap();
+    assert!(
+        data.read_more(&key, None, false, 2, after)
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(order(&data), ids);
+}
+
+#[test]
+fn a_table_page_continues_in_the_same_order_and_revision() {
+    let scratch = Scratch::new("continue-table-page");
+    let home = Home::App(scratch.path().to_path_buf());
+    let mut data = Data::open(&home).unwrap();
+    let columns = [Column {
+        name: "Name".into(),
+        kind: ColType::Text,
+    }];
+    let key = data.create("Tasks", None, &columns, None).unwrap().key;
+    data.write("INSERT INTO tasks (rowid, Name) VALUES (2, 'A'), (5, 'B'), (8, ''), (13, 'A')")
+        .unwrap();
+    for (sort, descending, ordered) in [
+        (None, false, [2, 5, 8, 13]),
+        (Some("Name"), false, [2, 13, 5, 8]),
+        (Some("Name"), true, [5, 2, 13, 8]),
+    ] {
+        let page = data.read(&key, sort, descending, 2, 0).unwrap();
+        let more = data
+            .read_more(&key, sort, descending, 2, page.continuation().unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            page.rows
+                .iter()
+                .chain(&more)
+                .map(|row| row.rowid)
+                .collect::<Vec<_>>(),
+            ordered
+        );
+    }
+
+    let page = data.read(&key, None, false, 2, 0).unwrap();
+    let mut other = Data::open(&home).unwrap();
+    other.write("DELETE FROM tasks WHERE rowid = 2").unwrap();
+    assert!(
+        data.read_more(&key, None, false, 2, page.continuation().unwrap())
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

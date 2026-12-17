@@ -1,11 +1,16 @@
 use crate::table::{
     self, Column,
-    rows::{Edit, Page, Revision, Row},
+    rows::{Continuation, Edit, Page, Revision, Row},
     store::sqlite::{self as data, Data, identity::Identity, row_order},
 };
 use anyhow::{Result, bail};
 use rusqlite::{ToSql, Transaction, TransactionBehavior, params_from_iter};
 use serde_json::{Map, Value};
+
+enum Start {
+    Offset(i64),
+    After(Continuation),
+}
 
 impl Data {
     /// Read a window of rows.
@@ -25,14 +30,60 @@ impl Data {
         let revision = self.revision()?;
         let key = self.resolve(table)?;
         let columns = data::columns_of(&self.reader, &key)?;
-        let rowid = Identity::for_table(&self.reader, &key, None)?.0;
         let name = self
             .reader
             .query_row("SELECT name FROM _tables WHERE key = ?1", [&key], |row| {
                 row.get(0)
             })
             .unwrap_or_else(|_| key.clone());
+        let rows = self.read_rows(&key, &columns, sort, desc, limit, Start::Offset(offset))?;
+        let total = self.reader.query_row(
+            &format!("SELECT count(*) FROM {}", table::quote(&key)),
+            [],
+            |row| row.get(0),
+        )?;
+        guard.commit()?;
+        Ok(Page {
+            revision,
+            total,
+            rows,
+            name,
+            key,
+            columns,
+            offset,
+        })
+    }
 
+    /// `None` if the store has changed since the page read.
+    pub fn read_more(
+        &self,
+        table: &str,
+        sort: Option<&str>,
+        desc: bool,
+        limit: i64,
+        after: Continuation,
+    ) -> Result<Option<Vec<Row>>> {
+        let guard = Transaction::new_unchecked(&self.writer, TransactionBehavior::Immediate)?;
+        if self.revision()? != after.revision {
+            return Ok(None);
+        }
+        let key = self.resolve(table)?;
+        let columns = data::columns_of(&self.reader, &key)?;
+        let rows = self.read_rows(&key, &columns, sort, desc, limit, Start::After(after))?;
+        guard.commit()?;
+        Ok(Some(rows))
+    }
+
+    fn read_rows(
+        &self,
+        key: &str,
+        columns: &[Column],
+        sort: Option<&str>,
+        desc: bool,
+        limit: i64,
+        start: Start,
+    ) -> Result<Vec<Row>> {
+        let rowid = Identity::for_table(&self.reader, key, None)?.0;
         let selected = columns
             .iter()
             .map(|col| table::quote(&col.name))
@@ -46,7 +97,7 @@ impl Data {
         // you are reading in, and burying it under the values is what makes a
         // column of a few filled rows readable at all.
         let sorted = sort.and_then(|s| columns.iter().find(|col| col.name == s));
-        let manual = sorted.is_none() && row_order::ordered(&self.reader, &key)?;
+        let manual = sorted.is_none() && row_order::ordered(&self.reader, key)?;
         let order = match sorted {
             Some(col) => {
                 let column = table::quote(&col.name);
@@ -59,13 +110,20 @@ impl Data {
             None if manual => row_order::order_by(rowid, "?3"),
             None => format!(" ORDER BY {rowid}"),
         };
+        let (filter, bounds, position) = match start {
+            Start::After(after) if sorted.is_none() && !manual => {
+                (format!(" WHERE {rowid} > ?2"), "LIMIT ?1", after.rowid)
+            }
+            Start::After(after) => (String::new(), "LIMIT ?1 OFFSET ?2", after.offset),
+            Start::Offset(offset) => (String::new(), "LIMIT ?1 OFFSET ?2", offset),
+        };
 
         let count = columns.len();
         let mut stmt = self.reader.prepare(&format!(
-            "SELECT {projection} FROM {} AS _rows{order} LIMIT ?1 OFFSET ?2",
-            table::quote(&key)
+            "SELECT {projection} FROM {} AS _rows{filter}{order} {bounds}",
+            table::quote(key)
         ))?;
-        let bindings: [&dyn ToSql; 3] = [&limit, &offset, &key];
+        let bindings: [&dyn ToSql; 3] = [&limit, &position, &key];
         let rows = stmt
             .query_map(&bindings[..if manual { 3 } else { 2 }], |row| {
                 Ok(Row {
@@ -74,21 +132,7 @@ impl Data {
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-
-        guard.commit()?;
-        Ok(Page {
-            revision,
-            total: self.reader.query_row(
-                &format!("SELECT count(*) FROM {}", table::quote(&key)),
-                [],
-                |row| row.get(0),
-            )?,
-            rows,
-            name,
-            key,
-            columns,
-            offset,
-        })
+        Ok(rows)
     }
 
     /// The store's revision now. Every write committed to the store, from

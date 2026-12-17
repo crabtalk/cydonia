@@ -21,7 +21,7 @@ use crate::{
 use artifact::table::{
     ColType, Column, ColumnDisplay, ColumnFormat, ColumnLayout, DateFormat, MAX_DECIMAL_PLACES,
     Range,
-    rows::{Page, Revision},
+    rows::{Page, Revision, Row as TableRow},
 };
 use bezel::{
     gpui::{
@@ -148,7 +148,7 @@ impl Sizing {
     fn fit(
         &mut self,
         columns: &[Column],
-        rows: Option<&[&[Value]]>,
+        rows: Option<&[TableRow]>,
         layout: &ColumnLayout,
         window: &Window,
         cx: &App,
@@ -188,7 +188,7 @@ impl Sizing {
                     let display = layout.settings.get(&column.name);
                     let longest = rows
                         .iter()
-                        .filter_map(|cells| cells.get(ix))
+                        .filter_map(|row| row.cells.get(ix))
                         .map(|value| display_text(value, kind, display))
                         .max_by_key(|text| text.chars().count())
                         .unwrap_or_default();
@@ -479,10 +479,9 @@ impl Render for TablePreview {
         let theme = Theme::of(cx).clone();
         let source = self.source.read(cx);
         if let Some(page) = source.window() {
-            let cells: Vec<&[Value]> = page.rows.iter().map(|row| row.cells.as_slice()).collect();
             self.sizing.fit(
                 &page.columns,
-                Some(&cells),
+                Some(&page.rows),
                 &source.record.column_layout,
                 window,
                 cx,
@@ -1379,11 +1378,10 @@ impl TableView {
     /// read so far, and keep that width.
     fn fit_column(&mut self, column: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(page) = self.page(cx) else { return };
-        let cells: Vec<&[Value]> = page.rows.iter().map(|row| row.cells.as_slice()).collect();
         let mut sizing = Sizing::default();
         sizing.fit(
             &page.columns[..],
-            Some(&cells),
+            Some(&page.rows),
             &self.source.read(cx).record.column_layout,
             window,
             cx,
@@ -2207,16 +2205,12 @@ impl Render for TableView {
         });
         let limits = selection.and_then(|range| range.limits(&columns, &order));
         let reveal = self.grid.reveal.clone();
-        // Read off the page in place; the rows themselves draw from it too.
-        let cells: Vec<&[Value]> = self
-            .source
-            .read(cx)
-            .window()
-            .map(|page| page.rows.iter().map(|row| row.cells.as_slice()).collect())
-            .unwrap_or_default();
         self.sizing.fit(
             &columns,
-            revision.is_some().then_some(cells.as_slice()),
+            self.source
+                .read(cx)
+                .window()
+                .map(|page| page.rows.as_slice()),
             layout,
             window,
             cx,
@@ -2360,14 +2354,21 @@ impl Render for TableView {
             sort: self.source.read(cx).sort.clone(),
             widths,
         };
-        if self.list.item_count() != items {
+        let old_items = self.list.item_count();
+        if self.listed.as_ref() == Some(&listed)
+            && let Some(frame) = &self.frame
+            && !frame.complete
+            && frame.held < held_rows
+        {
+            self.list.splice(frame.held..old_items, items - frame.held);
+        } else if old_items != items {
             let top = self.list.logical_scroll_top();
             self.list.reset(items);
             self.list.scroll_to(top);
         } else if self.listed.as_ref() != Some(&listed) {
             self.list.remeasure();
         }
-        if self.listed.as_ref() != Some(&listed) {
+        if old_items != items || self.listed.as_ref() != Some(&listed) {
             self.shown.borrow_mut().clear();
         }
         self.listed = Some(listed);

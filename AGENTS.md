@@ -264,17 +264,17 @@ Rules:
   the store of their own, but for the one stored under the table's key, and
   `_cydonia_table_sheets` holds their ids, names and order. A
   `model::table::Table` holds the record of a table or of one of its sheets
-  and its rows read so far, from the first, as one page read at one
-  revision; reading further asks for that page again, longer. A
-  `HeldTable` holds the table's and one per sheet stored under a key of its
-  own, and a `TableView` shows one of them. Every
-  page the window reads, the clipboard's included, is a `read_page` asked
-  with `Host::ask` and answered
-  by a `Paged` event from the runtime's tables thread. The table view's edits
-  are `table::Write`s queued on the `Table` by `Workspace::write_table` and
-  asked one at a time with `write_table`, made on the tables thread and
-  answered by their `Written` (or `Refused`), which carries the revisions the
-  write moved the store between. A queued write drawn from a revision the
+  and its rows read so far, from the first, at one revision. Reading further
+  continues from the last row at that revision, or reloads the page if the
+  revision has changed. A `HeldTable` holds the table's and one per sheet
+  stored under a key of its own, and a `TableView` shows one of them. A page
+  is read with `read_page` and continued with `read_more`, asked with
+  `Host::ask` and answered by a `Paged` or `Continued` event from the runtime's
+  tables thread. The table view's edits are `table::Write`s queued on the
+  `Table` by `Workspace::write_table` and asked one at a time with
+  `write_table`, made on the tables thread and answered by their `Written`
+  (or `Refused`), which carries the revisions the write moved the store
+  between. A queued write drawn from a revision the
   window's own writes alone moved the store from is made at the one they
   left; any other writer between them refuses it. The `Written` asks for
   the rows held again, and the view carries what it drew from those

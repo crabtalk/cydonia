@@ -147,6 +147,22 @@ fn a_page_asked_for_arrives_with_its_ticket_once_polled() {
     };
     assert_eq!((page.total, page.offset, page.rows.len()), (5, 2, 2));
     assert_eq!(page.key, key);
+    runtime.read_more(
+        project_home(&scratch),
+        key,
+        None,
+        page.continuation().unwrap(),
+        2,
+        9,
+    );
+    runtime.settle_tables();
+    assert!(runtime.take().tables.is_empty());
+    runtime.poll();
+    assert!(matches!(
+        &runtime.take().tables[..],
+        [Event::Continued { ticket: 9, rows: Ok(Some(rows)), .. }]
+            if rows.len() == 1 && rows[0].rowid == 5
+    ));
 }
 
 #[test]

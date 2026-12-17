@@ -4,7 +4,7 @@
 
 use artifact::table::{
     ColType, ColumnFormat, Home, Table,
-    rows::{Edit, Page, Revision},
+    rows::{Edit, Page, Revision, Row},
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -159,6 +159,13 @@ pub enum Event {
         to: PathBuf,
         result: Result<(), String>,
     },
+    /// The answer to `read_more`. `Ok(None)` means the revision changed.
+    Continued {
+        home: Home,
+        table: String,
+        ticket: u64,
+        rows: Result<Option<Vec<Row>>, String>,
+    },
 }
 
 impl Event {
@@ -166,7 +173,9 @@ impl Event {
     /// asked with a ticket.
     pub fn ticket(&self) -> Option<u64> {
         match self {
-            Self::Paged { ticket, .. } | Self::Refused { ticket, .. } => Some(*ticket),
+            Self::Paged { ticket, .. }
+            | Self::Continued { ticket, .. }
+            | Self::Refused { ticket, .. } => Some(*ticket),
             Self::Written {
                 answer: Some(answer),
                 ..
