@@ -10,12 +10,13 @@ use bezel::{
 };
 use gui::{
     agent, boot,
-    model::{media, migrate, settings, state, update},
+    model::{http, media, migrate, settings, state, update},
     view::{
         keymap::hotkey::{self, Hotkey as _},
         window::{menubar, root},
     },
 };
+use std::sync::Arc;
 
 /// What the system knows this app as, matching `CFBundleIdentifier` in
 /// `bundle/Info.plist`. A notification is posted under it, and a build whose
@@ -43,6 +44,8 @@ fn main() -> Result<()> {
         ..state::restore()
     };
     let app = gpui_platform::application();
+    let client = http::Client::new(app.background_executor());
+    let app = app.with_http_client(Arc::new(client));
     // The Dock icon and a second launch both land here. ⌘W leaves the app
     // running with no window, as it does in every other mac app, so this is
     // the way back to one.

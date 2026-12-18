@@ -193,6 +193,20 @@ Rules:
   shown with `Cydonia::toggle_modal` and closed by emitting `DismissEvent`.
   Never an `Option` field on `Cydonia` drawn by its `render`.
 
+# Scrolling
+
+- One wheel or trackpad gesture moves one axis. A canvas, which pans, is the
+  one surface a gesture moves on both.
+- A scroller is bezel-ui's `scroll::pane`, given its axes, never a bare
+  `overflow_*_scroll()`.
+- gpui locks a gesture to one axis inside a `div` scroller alone:
+  `gpui::list` takes every vertical delta it is given. Where a `gpui::list`
+  scrolls down and other elements scroll sideways (the table's sheet, a
+  board's lanes), those elements clip (`overflow_x_hidden`) and track one
+  `ScrollHandle`, and bezel-ui's `scroll::take_sideways`, laid over the
+  surface, is its only writer.
+- The bezel-gpui fork is not changed for scrolling.
+
 # Entities and drawing
 
 - What more than one view draws is an entity in the model: a board is an
@@ -250,23 +264,23 @@ Rules:
   the store of their own, but for the one stored under the table's key, and
   `_cydonia_table_sheets` holds their ids, names and order. A
   `model::table::Table` holds the record of a table or of one of its sheets
-  and its rows read so far, from the first, as one page read at one
-  revision; reading further asks for that page again, longer. A
-  `HeldTable` holds the table's and one per sheet stored under a key of its
-  own, and a `TableView` shows one of them. Every
-  page the window reads, the clipboard's included, is a `read_page` asked
-  with `Host::ask` and answered
-  by a `Paged` event from the runtime's tables thread. The table view's edits
-  are `table::Write`s queued on the `Table` by `Workspace::write_table` and
-  asked one at a time with `write_table`, made on the tables thread and
-  answered by their `Written` (or `Refused`), which carries the revisions the
-  write moved the store between. A queued write drawn from a revision the
+  and its rows read so far, from the first, at one revision. Reading further
+  continues from the last row at that revision, or reloads the page if the
+  revision has changed. A `HeldTable` holds the table's and one per sheet
+  stored under a key of its own, and a `TableView` shows one of them. A page
+  is read with `read_page` and continued with `read_more`, asked with
+  `Host::ask` and answered by a `Paged` or `Continued` event from the runtime's
+  tables thread. The table view's edits are `table::Write`s queued on the
+  `Table` by `Workspace::write_table` and asked one at a time with
+  `write_table`, made on the tables thread and answered by their `Written`
+  (or `Refused`), which carries the revisions the write moved the store
+  between. A queued write drawn from a revision the
   window's own writes alone moved the store from is made at the one they
   left; any other writer between them refuses it. The `Written` asks for
   the rows held again, and the view carries what it drew from those
-  revisions onto the page read at the last one. The cells and rows a queued
-  write puts in the table are drawn from when it is queued until a page asked
-  after its answer lands, and are dropped once it fails. Renaming and
+  revisions onto the page read at the last one. The cells, rows and column
+  widths a queued write puts in the table are drawn from when it is queued
+  until a page asked after its answer lands, and are dropped once it fails. Renaming and
   archiving a table are such writes too. The `Workspace` applies the tables' other events
   with the projects' (`Workspace::run_projects`). The MCP table tools ask the
   runtime through the rail, and their reads run on the tables thread.

@@ -1,7 +1,7 @@
 use crate::model::host::Host;
 use artifact::table::{
     Home, Table as Record,
-    rows::{Edit, Page, Revision},
+    rows::{Continuation, Edit, Page, Revision},
 };
 use bezel::gpui::{App, Context};
 use futures::channel::oneshot;
@@ -10,7 +10,7 @@ use protocol::{
     tables::Handler as _,
 };
 use serde_json::{Map, Value};
-use std::{collections::VecDeque, path::PathBuf};
+use std::{collections::VecDeque, mem, path::PathBuf};
 
 pub const PAGE: i64 = 200;
 
@@ -18,21 +18,24 @@ pub const PAGE: i64 = 200;
 pub type Reply = oneshot::Sender<Result<Answer, String>>;
 
 /// A table of a project as the window holds it: its record and its rows read
-/// so far, from the first, as one page read at one revision. More rows are
-/// asked for [`PAGE`] at a time, as the whole window again; the window is
-/// asked again when the record is adopted or the sort changes. The window's
+/// so far, from the first, at one revision. The window's
 /// writes to the table are asked one at a time, in the order they were
-/// queued. The cells and rows they write are held from the moment they are
-/// queued until a page asked after their answer lands, or they fail.
+/// queued. The cells, rows and column widths they write are held from the
+/// moment they are queued until a page asked after their answer lands, or
+/// they fail.
 pub struct Table {
+    /// The record as last adopted, with the column widths the writes held
+    /// over it.
     pub record: Record,
+    /// The record as last adopted.
+    adopted: Record,
     /// The project's path, as the runtime's `tables` calls name it.
     pub project: PathBuf,
     pub sort: Option<Sort>,
-    /// The rows read, from the first.
-    read: Option<Page>,
     /// The rows read, with the cells the writes held write over them.
     window: Option<Page>,
+    /// Values underneath the pending edits in `window`, in write order.
+    cell_backups: Vec<(usize, usize, Value)>,
     /// How many rows the window asks for.
     limit: i64,
     /// The read last asked and not yet answered, by the number it was given,
@@ -49,7 +52,8 @@ pub struct Table {
     /// The cells and the rows of the writes not yet read back, by the
     /// number each write was queued as.
     held: Vec<(u64, Held)>,
-    /// How many times the rows drawn changed while the rows read did not.
+    /// Changes when previously loaded rows may draw differently at the
+    /// same revision.
     pub drawn: u64,
     /// The revision the window's last write left.
     pub written: Option<Revision>,
@@ -62,11 +66,12 @@ pub struct Table {
 impl Table {
     pub fn new(record: Record, project: PathBuf) -> Self {
         Self {
+            adopted: record.clone(),
             record,
             project,
             sort: None,
-            read: None,
             window: None,
+            cell_backups: Vec::new(),
             limit: PAGE,
             asked: None,
             next: 0,
@@ -90,7 +95,7 @@ impl Table {
     /// Ask for the first rows, unless they are held or asked for.
     pub fn load(&mut self, cx: &mut Context<Self>) {
         if self.window.is_none() && self.asked.is_none() {
-            self.ask(cx);
+            self.ask(false, cx);
         }
     }
 
@@ -107,7 +112,7 @@ impl Table {
                 .as_ref()
                 .map_or(0, |window| window.rows.len() as i64)
                 + PAGE;
-            self.ask(cx);
+            self.ask(true, cx);
         }
     }
 
@@ -115,7 +120,7 @@ impl Table {
     pub fn reach(&mut self, rows: i64, cx: &mut Context<Self>) {
         if rows > self.limit {
             self.limit = rows;
-            self.ask(cx);
+            self.ask(self.asked.is_none(), cx);
         }
     }
 
@@ -128,20 +133,48 @@ impl Table {
     pub fn adding(&self) -> impl Iterator<Item = &Map<String, Value>> {
         self.held.iter().flat_map(|(_, held)| match held {
             Held::Rows(rows) => rows.as_slice(),
-            Held::Cells(_) => &[],
+            Held::Cells(_) | Held::Width { .. } => &[],
         })
     }
 
-    fn ask(&mut self, cx: &mut Context<Self>) {
+    fn ask(&mut self, extend: bool, cx: &mut Context<Self>) {
         self.next += 1;
         let ticket = self.next;
         self.asked = Some((ticket, self.answered));
-        let read = self.read(0, self.limit, cx);
+        let read = self
+            .window
+            .as_ref()
+            .filter(|_| extend)
+            .and_then(|page| {
+                Some(Read::More {
+                    after: page.continuation()?,
+                    limit: self.limit - page.rows.len() as i64,
+                })
+            })
+            .unwrap_or(Read::Page {
+                offset: 0,
+                limit: self.limit,
+            });
+        let answer = self.request(read, cx);
         cx.spawn(async move |this, cx| {
-            let page = read.await;
-            let _ = this.update(cx, |this, cx| this.paged(ticket, page, cx));
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| this.paged(ticket, answer, cx));
         })
         .detach();
+    }
+
+    fn request(&self, read: Read, cx: &mut App) -> oneshot::Receiver<Event> {
+        let home = Home::Project(self.project.clone());
+        let table = self.record.key.clone();
+        let sort = self.sort.clone();
+        Host::ask(cx, move |runtime, ticket| match read {
+            Read::Page { offset, limit } => {
+                runtime.read_page(home, table, sort, offset, limit, ticket);
+            }
+            Read::More { after, limit } => {
+                runtime.read_more(home, table, sort, after, limit, ticket);
+            }
+        })
     }
 
     /// Ask the runtime for `limit` rows from `offset` in the order on screen;
@@ -152,14 +185,7 @@ impl Table {
         limit: i64,
         cx: &mut App,
     ) -> impl Future<Output = Result<Page, String>> + use<> {
-        let (project, table, sort) = (
-            self.project.clone(),
-            self.record.key.clone(),
-            self.sort.clone(),
-        );
-        let answer = Host::ask(cx, move |runtime, ticket| {
-            runtime.read_page(Home::Project(project), table, sort, offset, limit, ticket)
-        });
+        let answer = self.request(Read::Page { offset, limit }, cx);
         async move {
             match answer.await {
                 Ok(Event::Paged { page, .. }) => page,
@@ -168,51 +194,97 @@ impl Table {
         }
     }
 
-    /// Take the answer to the read `ticket`. An answer to a read asked for
-    /// since is dropped; every other notifies.
-    fn paged(&mut self, ticket: u64, page: Result<Page, String>, cx: &mut Context<Self>) {
+    /// Superseded reads cannot change the rows on screen.
+    fn paged(
+        &mut self,
+        ticket: u64,
+        answer: Result<Event, oneshot::Canceled>,
+        cx: &mut Context<Self>,
+    ) {
         let Some((_, answered)) = self.asked.filter(|(asked, _)| *asked == ticket) else {
             return;
         };
         self.asked = None;
-        match page {
-            Ok(page) => {
+        match answer {
+            Ok(Event::Paged { page: Ok(page), .. }) => {
                 self.held.retain(|(write, _)| *write > answered);
-                self.read = Some(page);
+                self.cell_backups.clear();
+                self.window = Some(page);
                 self.hold();
             }
-            Err(error) => self.error = Some(error),
+            Ok(Event::Continued {
+                rows: Ok(Some(rows)),
+                ..
+            }) => {
+                let page = self.window.as_mut().expect("a continuation has a page");
+                page.rows.extend(rows);
+                let held = self.held.len();
+                self.held.retain(|(write, _)| *write > answered);
+                if self.held.len() != held {
+                    self.hold();
+                }
+            }
+            Ok(Event::Continued { rows: Ok(None), .. }) => {
+                self.ask(false, cx);
+                return;
+            }
+            Ok(Event::Paged {
+                page: Err(error), ..
+            })
+            | Ok(Event::Continued {
+                rows: Err(error), ..
+            }) => self.error = Some(error),
+            _ => self.error = Some("the page was not answered".to_owned()),
         }
         cx.notify();
     }
 
-    /// Draw the cells the writes held over the rows read.
+    /// Draw the cells and the widths the writes held over the rows read and
+    /// the record adopted.
     fn hold(&mut self) {
         self.drawn += 1;
-        self.window = self.read.clone().map(|mut page| {
-            for (_, held) in &self.held {
-                let Held::Cells(edits) = held else { continue };
-                for edit in edits {
-                    let Some(column) = page.columns.iter().position(|c| c.name == edit.column)
-                    else {
-                        continue;
-                    };
-                    let value = page.columns[column]
-                        .kind
-                        .value(&edit.value)
-                        .unwrap_or_else(|_| edit.value.clone());
-                    if let Some(cell) = page
-                        .rows
-                        .iter_mut()
-                        .find(|row| row.rowid == edit.rowid)
-                        .and_then(|row| row.cells.get_mut(column))
-                    {
-                        *cell = value;
-                    }
-                }
+        self.record = self.adopted.clone();
+        for (_, held) in &self.held {
+            if let Held::Width { column, width } = held {
+                self.record
+                    .column_layout
+                    .settings
+                    .entry(column.clone())
+                    .or_default()
+                    .width = Some(*width);
             }
-            page
-        });
+        }
+        let Some(page) = self.window.as_mut() else {
+            return;
+        };
+        for (row, column, value) in self.cell_backups.drain(..).rev() {
+            page.rows[row].cells[column] = value;
+        }
+        for (_, held) in &self.held {
+            let Held::Cells(edits) = held else { continue };
+            for edit in edits {
+                let Some(column) = page.columns.iter().position(|c| c.name == edit.column) else {
+                    continue;
+                };
+                let Some((row, record)) = page
+                    .rows
+                    .iter_mut()
+                    .enumerate()
+                    .find(|(_, row)| row.rowid == edit.rowid)
+                else {
+                    continue;
+                };
+                let Some(cell) = record.cells.get_mut(column) else {
+                    continue;
+                };
+                let value = page.columns[column]
+                    .kind
+                    .value(&edit.value)
+                    .unwrap_or_else(|_| edit.value.clone());
+                let previous = mem::replace(cell, value);
+                self.cell_backups.push((row, column, previous));
+            }
+        }
     }
 
     pub fn set_sort(&mut self, sort: Option<Sort>, cx: &mut Context<Self>) {
@@ -225,8 +297,10 @@ impl Table {
 
     /// Take the record as it stands, and ask for the window again.
     pub fn adopt(&mut self, record: Record, cx: &mut Context<Self>) {
-        let changed = self.record != record;
-        self.record = record;
+        let drawn = self.record.clone();
+        self.adopted = record;
+        self.hold();
+        let changed = self.record != drawn;
         self.reload(cx);
         if changed {
             cx.notify();
@@ -246,7 +320,7 @@ impl Table {
             self.sort = None;
         }
         if self.window.is_some() || self.asked.is_some() {
-            self.ask(cx);
+            self.ask(false, cx);
         }
     }
 
@@ -257,6 +331,10 @@ impl Table {
         let held = match &write {
             Write::Cells { edits, .. } => Some(Held::Cells(edits.clone())),
             Write::Insert(rows) => Some(Held::Rows(rows.clone())),
+            Write::ColumnWidth { column, width } => Some(Held::Width {
+                column: column.clone(),
+                width: *width,
+            }),
             _ => None,
         };
         if let Some(held) = held {
@@ -323,8 +401,14 @@ impl Table {
     }
 }
 
+enum Read {
+    Page { offset: i64, limit: i64 },
+    More { after: Continuation, limit: i64 },
+}
+
 /// What a write the window queued puts in the table.
 enum Held {
     Cells(Vec<Edit>),
     Rows(Vec<Map<String, Value>>),
+    Width { column: String, width: u32 },
 }

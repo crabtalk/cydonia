@@ -85,7 +85,7 @@ The session tools take [references](../working/references.md): `@claude#3`, a ru
 - `session_send` queues a message as another session's next prompt, or sends
   it to a named agent. The tool returns the session's ID and reference (such as
   `@claude#3`) before the agent answers.
-  Terminal runs return an ID for the current app process. A message sent from
+  A terminal run returns its reference too. A message sent from
   a session starts with `from @claude#3:7`, the sender and the turn it was on, and
   tells the agent its last message in the turn is read as its answer.
 - `session_wait` waits until a session has no turn in flight and no message

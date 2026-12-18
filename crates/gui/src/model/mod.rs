@@ -11,6 +11,7 @@ pub mod file;
 pub mod file_url;
 pub mod git;
 pub mod host;
+pub mod http;
 pub mod language;
 pub mod link;
 pub mod media;

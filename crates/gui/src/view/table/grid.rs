@@ -2,7 +2,7 @@ use crate::view::table::{Cell, KEY_CONTEXT, TableView};
 use artifact::table::{Column, rows::Revision};
 use bezel::{
     gpui::{
-        self, AnyElement, Bounds, Context, EntityId, FocusHandle, KeyBinding, Pixels, Window,
+        self, AnyElement, App, Bounds, Context, EntityId, FocusHandle, KeyBinding, Pixels, Window,
         prelude::*,
     },
     ui::input,
@@ -25,6 +25,17 @@ pub(super) struct Range {
     pub(super) active: Address,
     pub(super) revision: Revision,
     pub(super) sort: Option<Sort>,
+    pub(super) span: Span,
+}
+
+/// What a selection was made of: cells, or whole rows or columns, which are
+/// drawn as one band.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Span {
+    #[default]
+    Cells,
+    Rows,
+    Columns,
 }
 
 impl Range {
@@ -62,7 +73,10 @@ pub(super) struct Step {
     tab: bool,
 }
 
-gpui::actions!(cydonia_table, [EditGridCell]);
+gpui::actions!(
+    cydonia_table,
+    [EditGridCell, SelectActiveRow, SelectActiveColumn]
+);
 
 pub(super) struct GridDrag(pub(super) EntityId);
 
@@ -70,11 +84,21 @@ pub(super) struct GridDrag(pub(super) EntityId);
 pub(super) enum Paint {
     Plain,
     Selected,
-    Active { reveal: bool },
+    Active,
+    /// A cell of a whole column selected: the band's wash, its sides, and
+    /// its ends at the first and last rows.
+    Band {
+        top: bool,
+        bottom: bool,
+    },
 }
 
 pub(super) fn bindings() -> Vec<KeyBinding> {
-    let mut bindings = vec![KeyBinding::new("enter", EditGridCell, Some(CONTEXT))];
+    let mut bindings = vec![
+        KeyBinding::new("enter", EditGridCell, Some(CONTEXT)),
+        KeyBinding::new("shift-space", SelectActiveRow, Some(CONTEXT)),
+        KeyBinding::new("ctrl-space", SelectActiveColumn, Some(CONTEXT)),
+    ];
     for (key, shifted, column, row) in [
         ("left", "shift-left", -1, 0),
         ("right", "shift-right", 1, 0),
@@ -142,10 +166,61 @@ impl TableView {
             active,
             revision,
             sort,
+            span: Span::Cells,
         });
         self.clipboard.error = None;
         window.focus(&self.grid.focus, cx);
         cx.notify();
+    }
+
+    /// The selection, where it was made on the rows as they are read and
+    /// sorted now.
+    pub(super) fn selection(&self, cx: &App) -> Option<Range> {
+        let page = self.page(cx)?;
+        self.grid
+            .range
+            .clone()
+            .filter(|range| range.current(page.revision, self.source.read(cx).sort.as_ref()))
+    }
+
+    /// Select the row the selection is on, whole.
+    pub(super) fn select_active_row(
+        &mut self,
+        _: &SelectActiveRow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(range) = self.selection(cx) {
+            self.select_row(range.active.row, false, window, cx);
+        }
+    }
+
+    /// Select the column the selection is on, whole.
+    pub(super) fn select_active_column(
+        &mut self,
+        _: &SelectActiveColumn,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(range) = self.selection(cx) {
+            self.select_column(range.active.column, false, window, cx);
+        }
+    }
+
+    /// Select from `anchor` to `active` as whole rows or columns.
+    pub(super) fn select_span(
+        &mut self,
+        anchor: Address,
+        active: Address,
+        span: Span,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_cell(anchor, false, window, cx);
+        self.select_cell(active, true, window, cx);
+        if let Some(range) = &mut self.grid.range {
+            range.span = span;
+        }
     }
 
     pub(super) fn step_grid(&mut self, step: &Step, window: &mut Window, cx: &mut Context<Self>) {
@@ -218,7 +293,19 @@ impl TableView {
             return;
         };
         let address = Address { rowid, row, column };
+        // Whole rows stay whole stepped up or down, and whole columns
+        // stepped sideways.
+        let span = active.map(|range| range.span).filter(|span| match span {
+            Span::Rows => step.extend && step.column == 0,
+            Span::Columns => step.extend && step.row == 0,
+            Span::Cells => false,
+        });
         self.select_cell(address.clone(), step.extend, window, cx);
+        if let Some(span) = span
+            && let Some(range) = &mut self.grid.range
+        {
+            range.span = span;
+        }
         // The list scrolls the row into view, and the cell, once built there,
         // its column.
         self.list.scroll_to_reveal_item(row as usize);

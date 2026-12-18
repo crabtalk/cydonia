@@ -761,6 +761,15 @@ impl Render for SessionView {
         if let Some(chat) = &chat
             && chat.read(cx).mode == Mode::Terminal
         {
+            // A run started again after the view was made.
+            if self.terminal.is_none()
+                && let Some(buffer) = chat.read(cx).terminal.clone()
+            {
+                self.terminal =
+                    Some(cx.new(|cx| {
+                        crate::view::component::terminal::Terminal::for_buffer(buffer, cx)
+                    }));
+            }
             return self.terminal_body(cx);
         }
         // In front of a pane, a turn that ended is seen.

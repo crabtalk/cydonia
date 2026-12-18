@@ -1,5 +1,26 @@
 [
   {
+    "version": "0.2.20",
+    "date": "2026-12-17",
+    "summary": "An agent run in its own terminal is filed in the project as a session, named by the title it sets and started again on its own conversation when you come back to it. Table columns resize from their letters, and a selection reaches over whole rows and columns.",
+    "new": [
+      "A terminal run is filed in the project as a session, with a number such as @claude#7, and is called by the title the agent sets on its terminal unless you rename it",
+      "A terminal run whose process is gone starts again on its own conversation when you bring it forward: claude --resume, codex resume, pi --session, opencode --session or agy --conversation. Cydonia adds a hook under cydonia to Antigravity's ~/.gemini/config/hooks.json to learn an Antigravity run's conversation",
+      "Drag the edge of a column's letter to resize the column, or double-press it to fit the column to its cells",
+      "Shift extends a selection over whole rows or columns, and a whole row or column selected is drawn as one band"
+    ],
+    "changed": [
+      "A table's links show without their https://",
+      "A table reads more rows as you near its end without stopping to load them"
+    ],
+    "fixed": [
+      "Pictures, favicons and bookmark covers with a web address load",
+      "A gesture over a table scrolls it up and down or sideways, never both at once",
+      "A resized column keeps its new width rather than springing back while it is saved",
+      "Rows on the left are rounded like the rest of the app, and a label chip that does not fit its row is hidden"
+    ]
+  },
+  {
     "version": "0.2.19",
     "date": "2026-12-16",
     "summary": "Agents gather into teams on the left, each with an icon and a description its sessions are told. A table is laid out as a sheet, with lettered columns, numbered rows and more sheets in a bar under the grid, and agents read and write its cells as ranges such as B2:D10.",

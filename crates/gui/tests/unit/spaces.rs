@@ -37,7 +37,7 @@ fn two_boards(
 }
 
 #[gpui::test]
-fn terminal_run_tabs_use_runtime_keys_without_saved_conversations(cx: &mut gpui::TestAppContext) {
+fn terminal_run_tabs_are_filed_and_go_when_their_process_exits(cx: &mut gpui::TestAppContext) {
     let scratch = Scratch::config_home("terminal-run");
     let (workspace, _, _) = two_boards(&scratch, cx);
     let (id, member, identity_id) = workspace.update(cx, |workspace, cx| {
@@ -70,7 +70,7 @@ fn terminal_run_tabs_use_runtime_keys_without_saved_conversations(cx: &mut gpui:
             )
             .unwrap();
         workspace.select_session(id, cx);
-        assert!(workspace.mint_record(id, cx).is_none());
+        let record = workspace.mint_record(id, cx).expect("filed when it opens");
         let member = workspace.member_of_session(id, cx).unwrap();
         assert_eq!(
             workspace.showing_of(&member, cx),
@@ -78,8 +78,10 @@ fn terminal_run_tabs_use_runtime_keys_without_saved_conversations(cx: &mut gpui:
         );
         workspace.open_tab(member.clone(), crate::model::workspace::Opening::Kept, cx);
         assert_eq!(workspace.tab_strip().last(), Some(&member));
-        assert!(workspace.retain_active_session(id, cx).is_none());
-        assert!(workspace.projects[0].store.sessions().is_empty());
+        assert_eq!(workspace.retain_active_session(id, cx), Some(record));
+        let filed = workspace.projects[0].store.sessions();
+        assert_eq!(filed.len(), 1);
+        assert_eq!(filed[0].mode, artifact::session::mode::Mode::Terminal);
         (id, member, identity_id)
     });
     cx.run_until_parked();

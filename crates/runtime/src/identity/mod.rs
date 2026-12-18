@@ -18,6 +18,7 @@ const FILE: &str = "agent.toml";
 /// The handle of an identity whose name leaves nothing to make one from.
 const FALLBACK_HANDLE: &str = "agent";
 
+pub mod antigravity;
 pub mod launch;
 
 /// Where this build keeps identities.

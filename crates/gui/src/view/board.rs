@@ -427,7 +427,7 @@ impl BoardItem {
 pub struct Scroll {
     /// The lanes across.
     pub across: ScrollHandle,
-    wheel: Rc<RefCell<gpui::OngoingScroll>>,
+    wheel: scrollbars::SidewaysState,
     /// The list down, which scrolls the other way — see [`artifact::board::View`].
     /// Its own handle rather than the lanes': one offset read along both axes
     /// would land the list wherever the lanes were scrolled to.
@@ -2490,6 +2490,7 @@ impl BoardView {
                 }),
             )
             // Preview code and tables must not take a sideways swipe from the board.
+            .child(scrollbars::take_sideways(&scroll.across, &scroll.wheel))
             .child(
                 gpui::canvas(
                     move |bounds, window, _| {
@@ -2497,45 +2498,8 @@ impl BoardView {
                             let view = window.current_view();
                             window.on_next_frame(move |_, cx| cx.notify(view));
                         }
-                        window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal)
                     },
-                    move |_, hitbox, window, _| {
-                        let handle = scroll.across.clone();
-                        let gesture = scroll.wheel.clone();
-                        let view = window.current_view();
-                        window.on_mouse_event(
-                            move |event: &gpui::ScrollEvent, phase, window, cx| {
-                                if phase != gpui::DispatchPhase::Capture
-                                    || !hitbox.should_handle_scroll(window)
-                                {
-                                    return;
-                                }
-                                let raw = event.delta.pixel_delta(window.line_height());
-                                let mut delta = raw;
-                                if event.delta.precise() {
-                                    gesture.borrow_mut().filter(&mut delta, event.touch_phase);
-                                } else if delta.x.abs() <= delta.y.abs() {
-                                    return;
-                                }
-                                let sideways = delta.x.abs() > delta.y.abs();
-                                let filtered_out = delta.x == px(0.)
-                                    && delta.y == px(0.)
-                                    && (raw.x != px(0.) || raw.y != px(0.));
-                                if sideways || filtered_out {
-                                    let offset = handle.offset();
-                                    let next = gpui::point(
-                                        (offset.x + delta.x).clamp(-handle.max_offset().x, px(0.)),
-                                        offset.y,
-                                    );
-                                    if next != offset {
-                                        handle.set_offset(next);
-                                        cx.notify(view);
-                                    }
-                                    cx.stop_propagation();
-                                }
-                            },
-                        );
-                    },
+                    |_, _, _, _| {},
                 )
                 .absolute()
                 .inset_0(),

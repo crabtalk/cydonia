@@ -25,8 +25,9 @@ add a column, and type into the first empty row to add a row.
 A column's header opens its menu: rename it, change its type, sort by it or
 clear the sort, or delete it. Changing a column's type keeps its values. A
 column's letter selects the column and a row's number selects the row;
-right-click either for its menu, or drag it to move it. Drag a column's edge to
-resize it. Column order, widths and row order are kept with the table. The
+right-click either for its menu, or drag it to move it. Drag the edge right of a
+column's letter to resize the column, or press it twice to fit the column to
+its values. Column order, widths and row order are kept with the table. The
 letters, headers and numbers stay in view while you scroll.
 
 ## Sheets
@@ -45,7 +46,11 @@ keeps one sheet at least. Each pane shows the sheet you chose in it.
 
 Enter edits the selected cell, and Enter again saves it; Esc puts the edit
 away. The arrow keys and Tab move between cells, and Shift with an arrow
-extends the selection, as does dragging over cells.
+extends the selection, as does dragging over cells. Shift-Space selects the
+selected cell's row and Ctrl-Space its column. Shift with a press on a row's
+number or a column's letter extends the selection over whole rows or columns,
+and Shift with an arrow keeps them whole. With several rows selected, a row's
+menu deletes them all.
 
 ⌘C copies the selected cells and ⌘V pastes a block of them in from the
 selected cell; ⌘Z takes back a paste. A block that does not fit in the table is

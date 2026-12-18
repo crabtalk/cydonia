@@ -45,6 +45,9 @@ use tokio::{
 
 /// How long a failed launch is given for the last of its stderr to arrive.
 const STDERR_GRACE: Duration = Duration::from_millis(120);
+/// The marks an agent puts before its terminal title while it works: a braille
+/// spinner, or one of Claude Code's.
+const ACTIVITY_MARKS: &str = "·✢✳✶✻✽◐◓◑◒";
 
 /// What a reply to a session's wait carries.
 pub type Waiter = mpsc::Sender<Result<Settled, String>>;
@@ -306,7 +309,7 @@ impl Runtime {
         id
     }
 
-    fn emit(&mut self, id: u64, event: Event) {
+    pub(crate) fn emit(&mut self, id: u64, event: Event) {
         let Some(held) = self.sessions.get_mut(&id) else {
             return;
         };
@@ -386,9 +389,6 @@ impl Runtime {
         let Some(held) = self.sessions.get(&id) else {
             return;
         };
-        if held.state.mode == Mode::Terminal {
-            return;
-        }
         let (store, record, written) = (held.store(), held.state.to_record(), held.state.written);
         let report = self.report(id);
         self.writer.queue(move || {
@@ -692,7 +692,10 @@ impl Handler for Runtime {
         self.sessions.insert(id, Held::new(state));
         match gui {
             true => self.start(id, launch),
-            false => self.start_terminal(id, seed),
+            false => {
+                self.mint_record(id);
+                self.start_terminal(id, seed);
+            }
         }
         id
     }
@@ -827,9 +830,6 @@ impl Handler for Runtime {
     /// caller's thread.
     fn mint_record(&mut self, session: u64) -> Option<String> {
         let held = self.sessions.get(&session)?;
-        if held.state.mode == Mode::Terminal {
-            return None;
-        }
         if held.state.record.is_none()
             && let Ok(record) = held.store().create_session()
         {
@@ -867,17 +867,14 @@ impl Handler for Runtime {
         if !self.load_history(session) {
             return None;
         }
+        self.find_agent_session(session);
         self.mint_record(session)?;
         self.write(session);
         self.session(session)?.record.clone()
     }
 
     fn flush(&mut self, session: u64) {
-        if self
-            .session(session)
-            .is_none_or(|state| state.mode == Mode::Terminal)
-            || !self.load_history(session)
-        {
+        if self.session(session).is_none() || !self.load_history(session) {
             return;
         }
         let Some(state) = self.session(session) else {
@@ -949,12 +946,19 @@ impl Handler for Runtime {
     }
 
     /// Replays the conversation the agent still holds when it supports
-    /// `session/load`.
+    /// `session/load`. A terminal run starts again on its agent session.
     fn resume(&mut self, session: u64) {
         let Some(state) = self.session(session) else {
             return;
         };
-        if state.mode == Mode::Terminal || state.closed || !self.load_history(session) {
+        if state.mode == Mode::Terminal {
+            if !state.closed {
+                self.find_agent_session(session);
+                self.start_terminal(session, None);
+            }
+            return;
+        }
+        if state.closed || !self.load_history(session) {
             return;
         }
         if let Some(held) = self.sessions.get(&session)
@@ -1155,6 +1159,29 @@ impl Handler for Runtime {
         self.flush(session);
     }
 
+    fn terminal_title(&mut self, session: u64, title: String) {
+        let title = title.trim();
+        let mut chars = title.chars();
+        let title = match chars.next() {
+            Some(mark)
+                if (matches!(mark, '\u{2800}'..='\u{28ff}') || ACTIVITY_MARKS.contains(mark))
+                    && chars.next().is_none_or(char::is_whitespace) =>
+            {
+                title[mark.len_utf8()..].trim()
+            }
+            _ => title,
+        };
+        if title.is_empty()
+            || self
+                .session(session)
+                .is_none_or(|state| state.mode != Mode::Terminal || state.title == title)
+        {
+            return;
+        }
+        self.emit(session, Event::Retitled(title.to_owned()));
+        self.flush(session);
+    }
+
     fn label(&mut self, session: u64, labels: Vec<String>) {
         let labels = label::normalize_all(labels);
         self.emit(session, Event::Labelled(labels));
@@ -1187,7 +1214,7 @@ impl Handler for Runtime {
                     .navigation_key()
                     .map(|key| Started {
                         id: key.into_owned(),
-                        number: None,
+                        number: held.state.number.clone(),
                         resumed: false,
                     })
                     .ok_or_else(|| "the terminal run has no ID".to_owned()),

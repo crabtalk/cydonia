@@ -350,7 +350,7 @@ fn minting_a_record_writes_the_session() {
 }
 
 #[test]
-fn terminal_runs_have_navigation_keys_but_never_mint_or_write_conversations() {
+fn terminal_runs_are_filed_and_held_again_as_terminal_sessions() {
     let scratch = Scratch::new("session");
     let mut runtime = Runtime::load();
     let id = runtime.open(Opening {
@@ -362,21 +362,29 @@ fn terminal_runs_have_navigation_keys_but_never_mint_or_write_conversations() {
         identity: None,
         article: None,
     });
+    runtime.terminal_title(id, "✳ Fix the parser".into());
+    runtime.terminal_title(id, String::new());
     let state = runtime.session(id).unwrap();
-    let key = state.navigation_key().unwrap().into_owned();
-    assert!(!key.is_empty());
-    assert!(state.record.is_none());
-    assert!(state.number.is_none());
-    assert!(state.draft.is_empty());
-    runtime.set_draft(id, "not a stored conversation".into());
-    runtime.flush(id);
-    assert!(runtime.mint_record(id).is_none());
-    assert!(runtime.retain(id).is_none());
-    let state = runtime.session(id).unwrap();
-    assert!(state.filed().is_none());
-    assert!(state.number.is_none());
-    assert_eq!(state.navigation_key().as_deref(), Some(key.as_str()));
-    assert!(!scratch.path().join(".cydonia").exists());
+    assert_eq!(state.title, "Fix the parser");
+    let record = state.filed().expect("filed when it opens").to_owned();
+    assert!(state.number.is_some());
+    assert_eq!(state.navigation_key().as_deref(), Some(record.as_str()));
+    runtime.settle_writes();
+    let stored = fs::Project::new(scratch.path()).session(&record).unwrap();
+    assert_eq!(stored.mode, Mode::Terminal);
+    assert!(stored.items.is_empty());
+    assert_eq!(stored.title, "Fix the parser");
+
+    let held = runtime.restore(
+        scratch.path().to_path_buf(),
+        agent("", &[]),
+        Ok(stored),
+        None,
+    );
+    let held = runtime.session(held).unwrap();
+    assert_eq!(held.mode, Mode::Terminal);
+    assert_eq!(held.record.as_deref(), Some(record.as_str()));
+    assert_eq!(held.title, "Fix the parser");
 }
 
 #[test]

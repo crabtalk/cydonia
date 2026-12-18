@@ -128,6 +128,9 @@ cupola::service! {
         fn rename(session: u64, name: Option<String>);
         /// The agent's rename of its own session.
         fn retitle(session: u64, title: String);
+        /// The title the agent sets on a terminal run's terminal, with the
+        /// mark of its work in progress taken off. An empty one is ignored.
+        fn terminal_title(session: u64, title: String);
         fn label(session: u64, labels: Vec<String>);
         /// Point the session at the program it runs now.
         fn set_entry(session: u64, entry: Agent);
@@ -345,6 +348,15 @@ cupola::service! {
         /// Write the table as an `.xlsx` at `to`, ordered on `sort`.
         /// Answered later with [`table::Event::Exported`].
         fn export_table(home: Home, table: String, sort: Option<Sort>, to: PathBuf);
+        /// Continue a page at its revision. Answered with [`table::Event::Continued`].
+        fn read_more(
+            home: Home,
+            table: String,
+            sort: Option<Sort>,
+            after: rows::Continuation,
+            limit: i64,
+            ticket: u64
+        );
     }
 }
 

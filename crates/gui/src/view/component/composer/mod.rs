@@ -217,7 +217,7 @@ pub(crate) fn mention_chip(label: &str, url: &str) -> String {
         }],
     };
     let doc = markdown::Doc {
-        blocks: vec![markdown::Block::new(markdown::BlockKind::Paragraph(chip))],
+        blocks: vec![markdown::Block::new(markdown::BlockKind::Paragraph(chip)).into()],
     };
     markdown::serialize(&doc).trim_end().to_owned()
 }

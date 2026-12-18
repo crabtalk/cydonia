@@ -4,7 +4,12 @@
 //! `use super::*`: these methods work on the same struct and reach the same
 //! names as the rest of it.
 use super::*;
-use crate::model::{host::Host, project::HeldSession, terminal::Exited, workspace::Member};
+use crate::model::{
+    host::Host,
+    project::HeldSession,
+    terminal::{Exited, Titled},
+    workspace::Member,
+};
 use artifact::{kind::Kind, session::mode::Mode};
 use bezel::gpui::Entity;
 use protocol::{
@@ -126,6 +131,12 @@ impl Workspace {
                 });
             })
             .detach();
+            cx.subscribe(&buffer, move |_, buffer, _: &Titled, cx| {
+                if let Some(title) = buffer.read(cx).emulator.title().map(str::to_owned) {
+                    Host::run(cx, |runtime| runtime.terminal_title(id, title));
+                }
+            })
+            .detach();
         }
     }
 
@@ -241,10 +252,16 @@ impl Workspace {
         if !self.settings.features.sessions {
             return;
         }
-        if self
-            .session(id, cx)
-            .is_some_and(|chat| chat.idle() && chat.resumable() && !chat.closed)
-        {
+        // A terminal run with no process running starts again on its agent
+        // session.
+        if self.session(id, cx).is_some_and(|chat| {
+            chat.idle()
+                && !chat.closed
+                && match chat.mode {
+                    Mode::Terminal => chat.terminal.is_none(),
+                    Mode::Gui => chat.resumable(),
+                }
+        }) {
             Host::run(cx, |runtime| runtime.resume(id));
         }
     }

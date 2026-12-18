@@ -1,8 +1,9 @@
-use artifact::session::mode::Mode;
+use artifact::{session::mode::Mode, testing::Scratch};
 use cydonia_acp::{agents::program::Program, proto::SessionConfigOptionValue};
 use cydonia_runtime::identity::{
     Identity,
-    launch::{Creation, Launch as _},
+    antigravity::{self, Conversation, Hooks},
+    launch::{self, Creation, Launch as _},
 };
 use protocol::{
     agent::{Agent, Interactive},
@@ -388,4 +389,93 @@ fn initial_tasks_reach_the_native_interactive_prompt_without_bootstrap_text() {
         assert_eq!(launch.args, [option, task]);
         assert!(launch.env.is_empty());
     }
+}
+
+#[test]
+fn new_terminal_sessions_start_under_an_id_where_the_cli_takes_one() {
+    for (program, flag, prefix) in [
+        (Program::Claude, "--session-id", ""),
+        (Program::Pi, "--session-id", ""),
+        (Program::OpenCode, "--session", "ses_"),
+    ] {
+        let id = launch::new_session(program).unwrap();
+        assert!(id.starts_with(prefix));
+        let mut started = Interactive {
+            command: String::new(),
+            args: Vec::new(),
+            env: Default::default(),
+        };
+        started.start_session(program, &id);
+        assert_eq!(started.args, [flag.to_owned(), id]);
+    }
+    for program in [Program::Codex, Program::Antigravity] {
+        assert!(launch::new_session(program).is_none());
+    }
+    assert_ne!(
+        launch::new_session(Program::Claude),
+        launch::new_session(Program::Claude)
+    );
+}
+
+#[test]
+fn terminal_runs_go_on_with_their_agent_session_by_each_clis_own_command() {
+    let launch = |args: &[&str]| Interactive {
+        command: String::new(),
+        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        env: Default::default(),
+    };
+    for (program, expected) in [
+        (Program::Claude, &["--model", "m", "--resume", "s"][..]),
+        (Program::Pi, &["--model", "m", "--session", "s"][..]),
+        (Program::OpenCode, &["--model", "m", "--session", "s"][..]),
+        (
+            Program::Antigravity,
+            &["--model", "m", "--conversation", "s"][..],
+        ),
+        (Program::Codex, &["resume", "s", "--model", "m"][..]),
+    ] {
+        let mut resumed = launch(&["--model", "m"]);
+        resumed.resume_session(program, "s");
+        assert_eq!(resumed.args, expected, "{program:?}");
+    }
+}
+
+#[test]
+fn the_antigravity_hook_reports_the_conversation_beside_the_users_own_hooks() {
+    let scratch = Scratch::new("antigravity");
+    let hooks = Hooks(scratch.path().join("config"));
+    let path = hooks.0.join("hooks.json");
+    std::fs::create_dir_all(&hooks.0).unwrap();
+    std::fs::write(&path, r#"{"mine":{"PostInvocation":[]}}"#).unwrap();
+    hooks.install().unwrap();
+    hooks.install().unwrap();
+    let installed: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(installed["mine"], serde_json::json!({"PostInvocation": []}));
+    let command = installed["cydonia"]["PreInvocation"][0]["command"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let reported = scratch.path().join("conversation");
+    let run = |variable: Option<&std::path::Path>| {
+        let mut hook = std::process::Command::new("sh");
+        hook.args(["-c", &command])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped());
+        if let Some(variable) = variable {
+            hook.env(antigravity::CONVERSATION_VARIABLE, variable);
+        }
+        let mut hook = hook.spawn().unwrap();
+        std::io::Write::write_all(
+            hook.stdin.as_mut().unwrap(),
+            br#"{"hookEventName": "PreInvocation", "conversationId": "c0ffee-1"}"#,
+        )
+        .unwrap();
+        String::from_utf8(hook.wait_with_output().unwrap().stdout).unwrap()
+    };
+    assert_eq!(run(None).trim(), "{}");
+    assert!(!reported.exists());
+    assert_eq!(run(Some(&reported)).trim(), "{}");
+    assert_eq!(Conversation(reported).read().as_deref(), Some("c0ffee-1"));
 }

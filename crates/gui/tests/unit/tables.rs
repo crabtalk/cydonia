@@ -234,8 +234,14 @@ fn queued_writes_are_drawn_before_they_are_answered(cx: &mut gpui::TestAppContex
         ));
         let row = serde_json::Map::from_iter([("Name".to_owned(), "Added".into())]);
         drop(workspace.write_table(&entry, Write::Insert(vec![row]), cx));
+        let width = Write::ColumnWidth {
+            column: "Name".into(),
+            width: 240,
+        };
+        drop(workspace.write_table(&entry, width, cx));
         let table = source.read(cx);
         assert_eq!(table.window().unwrap().rows[0].cells[0], "Typed");
+        assert_eq!(table.record.column_layout.settings["Name"].width, Some(240));
         assert_eq!(
             table
                 .adding()
@@ -250,5 +256,6 @@ fn queued_writes_are_drawn_before_they_are_answered(cx: &mut gpui::TestAppContex
         let names: Vec<_> = page.rows.iter().map(|row| row.cells[0].clone()).collect();
         assert_eq!(names, ["Typed", "Added"]);
         assert_eq!(table.adding().count(), 0);
+        assert_eq!(table.record.column_layout.settings["Name"].width, Some(240));
     });
 }

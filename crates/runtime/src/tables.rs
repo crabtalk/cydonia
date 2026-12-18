@@ -10,7 +10,7 @@
 use crate::Runtime;
 use artifact::table::{
     ColType, Column, ColumnFormat, Home, NotARange, Range, Table,
-    rows::{Edit, Page, Revision, Rows},
+    rows::{Continuation, Edit, Page, Revision, Row, Rows},
     store::Data,
 };
 use mcp::rail::TableCall;
@@ -159,6 +159,24 @@ impl Store {
                 sort.is_some_and(|sort| sort.descending),
                 limit,
                 offset,
+            )
+            .map_err(|error| error.to_string())
+    }
+
+    fn read_more(
+        &self,
+        table: &str,
+        sort: Option<&Sort>,
+        after: Continuation,
+        limit: i64,
+    ) -> Result<Option<Vec<Row>>, String> {
+        self.lock()
+            .read_more(
+                table,
+                sort.map(|sort| sort.column.as_str()),
+                sort.is_some_and(|sort| sort.descending),
+                limit,
+                after,
             )
             .map_err(|error| error.to_string())
     }
@@ -406,6 +424,28 @@ impl Handler for Runtime {
                 ticket,
                 offset,
                 page,
+            }
+        });
+    }
+
+    fn read_more(
+        &mut self,
+        home: Home,
+        table: String,
+        sort: Option<Sort>,
+        after: Continuation,
+        limit: i64,
+        ticket: u64,
+    ) {
+        let home = self.table_home(home);
+        let store = self.existing_store(&home);
+        self.paged.answer_on(&self.tables_thread, move || {
+            let rows = store.and_then(|store| store.read_more(&table, sort.as_ref(), after, limit));
+            Event::Continued {
+                home,
+                table,
+                ticket,
+                rows,
             }
         });
     }

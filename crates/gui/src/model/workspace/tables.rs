@@ -266,7 +266,7 @@ impl Workspace {
                     cx.notify();
                 }
             }
-            Event::Paged { .. } | Event::Refused { .. } => {}
+            Event::Paged { .. } | Event::Continued { .. } | Event::Refused { .. } => {}
             Event::Exported { result, .. } => {
                 if let Err(error) = result {
                     cx.emit(ExportFailed { error });

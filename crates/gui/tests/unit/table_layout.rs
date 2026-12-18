@@ -198,7 +198,7 @@ fn narrow_tables_keep_readable_columns_and_scroll_to_the_last_one(cx: &mut TestA
 }
 
 #[gpui::test]
-fn dragging_a_header_resizes_its_cells_without_starting_an_edit(cx: &mut TestAppContext) {
+fn dragging_a_letters_edge_resizes_its_column_without_starting_an_edit(cx: &mut TestAppContext) {
     let (_directory, view, mut cx) = open(cx, 3, 700.);
     let width = cx.debug_bounds("table-heading-0").unwrap().size.width;
     let next = cx.debug_bounds("table-heading-1").unwrap().size.width;
@@ -252,6 +252,34 @@ fn dragging_a_header_resizes_its_cells_without_starting_an_edit(cx: &mut TestApp
         cx.debug_bounds("table-heading-0").unwrap().size.width,
         px(table::MIN_COLUMN_WIDTH)
     );
+    let grip = cx.debug_bounds("table-resize-0").unwrap().center();
+    cx.simulate_click(grip, Modifiers::default());
+    cx.simulate_event(gpui::MouseDownEvent {
+        position: grip,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    cx.simulate_event(gpui::MouseUpEvent {
+        position: grip,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+    });
+    settle(&mut cx);
+    let fitted = cx.debug_bounds("table-heading-0").unwrap().size.width;
+    assert!(
+        fitted > px(table::MIN_COLUMN_WIDTH),
+        "a double press fits it"
+    );
+    cx.simulate_resize(size(px(500.), px(400.)));
+    settle(&mut cx);
+    assert_eq!(
+        cx.debug_bounds("table-heading-0").unwrap().size.width,
+        fitted,
+        "the fitted width is kept"
+    );
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
             view.cell = Some(Cell::Head("Field 0".into()));
@@ -260,11 +288,11 @@ fn dragging_a_header_resizes_its_cells_without_starting_an_edit(cx: &mut TestApp
             view.commit_cell(cx);
         })
     });
-    cx.simulate_resize(size(px(500.), px(400.)));
+    cx.simulate_resize(size(px(600.), px(400.)));
     settle(&mut cx);
     assert_eq!(
         cx.debug_bounds("table-heading-0").unwrap().size.width,
-        px(table::MIN_COLUMN_WIDTH)
+        fitted
     );
 }
 
@@ -822,4 +850,44 @@ fn unchanged_cells_preserve_spaces_empty_strings_nulls_and_storage_types(cx: &mu
     let rows = directory.read(&mut cx, 10).rows;
     assert_eq!(rows[0].cells[0], 12);
     assert_eq!(rows[1].cells[0], 13);
+}
+
+#[gpui::test]
+fn shift_extends_whole_rows_and_columns(cx: &mut TestAppContext) {
+    let (directory, view, mut cx) = open(cx, 2, 700.);
+    directory.write(r#"UPDATE stories SET "Field 0" = 'a' || rowid, "Field 1" = 'b' || rowid"#);
+    let record = directory.stories(&mut cx);
+    cx.update(|_, cx| {
+        let source = view.read(cx).source.clone();
+        source.update(cx, |source, cx| source.adopt(record, cx));
+    });
+    settle(&mut cx);
+    let copied = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("cmd-c");
+        settle(cx);
+        cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+            .unwrap()
+    };
+    let press = |cx: &mut VisualTestContext, at: &'static str, modifiers: Modifiers| {
+        let at = cx.debug_bounds(at).unwrap().center();
+        cx.simulate_click(at, modifiers);
+        settle(cx);
+    };
+    press(&mut cx, "table-row-number-1", Modifiers::default());
+    press(&mut cx, "table-row-number-3", Modifiers::shift());
+    assert_eq!(copied(&mut cx), "a1\tb1\na2\tb2\na3\tb3\n");
+    cx.simulate_keystrokes("shift-down");
+    assert_eq!(copied(&mut cx), "a1\tb1\na2\tb2\na3\tb3\na4\tb4\n");
+
+    cx.simulate_keystrokes("ctrl-space");
+    cx.simulate_keystrokes("shift-right");
+    let rows: Vec<String> = (1..=20).map(|row| format!("a{row}\tb{row}\n")).collect();
+    assert_eq!(copied(&mut cx), rows.concat());
+
+    press(&mut cx, "table-letter-1", Modifiers::default());
+    press(&mut cx, "table-letter-0", Modifiers::shift());
+    assert_eq!(copied(&mut cx), rows.concat());
+    press(&mut cx, "table-cell-2-Field 1", Modifiers::default());
+    cx.simulate_keystrokes("shift-space");
+    assert_eq!(copied(&mut cx), "a2\tb2\n");
 }

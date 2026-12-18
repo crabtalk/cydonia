@@ -183,9 +183,9 @@ impl Shape {
         }
     }
 
-    /// The corner radius that makes the wash a pill.
+    /// The wash's corner radius, the same whatever the row's height.
     pub(crate) fn radius(self) -> f32 {
-        self.pill() / 2.
+        Theme::button_radius()
     }
 }
 
