@@ -183,9 +183,12 @@ impl Shape {
         }
     }
 
-    /// The wash's corner radius, the same whatever the row's height.
+    /// The wash's corner radius.
     pub(crate) fn radius(self) -> f32 {
-        Theme::button_radius()
+        match self {
+            Shape::Line => self.pill() / 2.,
+            Shape::Extended { .. } => Theme::button_radius(),
+        }
     }
 }
 
