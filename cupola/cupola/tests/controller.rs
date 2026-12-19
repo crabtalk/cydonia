@@ -45,6 +45,16 @@ impl Service for Stall {
     type Event = ();
 }
 
+/// Counts the requests the server ran, answered once the test lets it.
+struct Count;
+
+impl Service for Count {
+    const NAME: &'static str = "count";
+    type Request = ();
+    type Response = usize;
+    type Event = ();
+}
+
 /// Answered by every client the controller makes, with its host's id.
 struct Whoami;
 
@@ -405,41 +415,61 @@ async fn a_session_that_gives_up_reports_why() {
     }
     let (now, _) = controller.statuses();
     assert_eq!(now[0].1.failure(), Some(REFUSAL));
-    assert!(matches!(
-        held.service::<Ping>().request(&()).await,
-        Err(Error::Closed)
-    ));
+    let ping = held.service::<Ping>();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), ping.request(&()))
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_held_client_is_closed_by_disconnect() {
+async fn a_call_in_flight_across_a_disconnect_is_carried_out_once() {
     let dir = tempfile::tempdir().unwrap();
-    let (controller, _) = open(&hosts_file(&dir));
+    let (controller, probe) = open(&hosts_file(&dir));
+    let runs = Arc::new(AtomicUsize::new(0));
+    let (gate, opened) = futures::channel::oneshot::channel::<()>();
+    let opened = Arc::new(Mutex::new(Some(opened)));
+    probe.server.register::<Count, _, _>({
+        let runs = runs.clone();
+        move |()| {
+            let runs = runs.fetch_add(1, Ordering::SeqCst) + 1;
+            let opened = opened.lock().unwrap().take();
+            async move {
+                if let Some(opened) = opened {
+                    let _ = opened.await;
+                }
+                Ok(runs)
+            }
+        }
+    });
     let id = controller.add("box", Host::new("box").unwrap()).unwrap();
     let (_, mut changes) = controller.statuses();
     let held = controller.client(id).unwrap();
     until(&mut changes, id, Status::Connected).await;
 
-    let stall = held.service::<Stall>();
-    let mut events = stall.events();
-    let waiting = tokio::spawn({
-        let stall = stall.clone();
-        async move { stall.request(&()).await }
-    });
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    let count = held.service::<Count>();
+    let waiting = tokio::spawn(async move { count.request(&()).await });
+    tokio::time::timeout(WAIT, async {
+        while runs.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
     controller.disconnect(id);
+    until(&mut changes, id, Status::Disconnected).await;
 
-    let waiting = tokio::time::timeout(WAIT, waiting).await.unwrap().unwrap();
-    assert!(matches!(waiting, Err(Error::Closed)));
-    assert!(matches!(stall.request(&()).await, Err(Error::Closed)));
-    assert!(
-        tokio::time::timeout(WAIT, events.next())
-            .await
-            .unwrap()
-            .is_none()
-    );
-    assert!(stall.events().next().await.is_none());
-    assert_eq!(controller.status(id), Status::Disconnected.into());
+    let again = controller.client(id).unwrap();
+    until(&mut changes, id, Status::Connected).await;
+    gate.send(()).unwrap();
+    let answer = tokio::time::timeout(WAIT, waiting).await.unwrap().unwrap();
+    assert_eq!(answer.unwrap(), 1);
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+    tokio::time::timeout(WAIT, again.service::<Ping>().request(&()))
+        .await
+        .unwrap()
+        .unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

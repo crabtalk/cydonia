@@ -3,7 +3,7 @@
 //! events each side pushes, all over one [`Peer`].
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     future::Future,
     marker::PhantomData,
     pin::Pin,
@@ -62,6 +62,8 @@ pub(crate) struct Epoch(u64);
 struct Calls {
     epoch: u64,
     waiting: HashMap<u64, oneshot::Sender<Answer>>,
+    /// The requests waiting that belong to the epoch they were sent in.
+    bound: HashSet<u64>,
     /// Set by [`Endpoint::close`]; never unset.
     closed: bool,
 }
@@ -194,25 +196,43 @@ impl Endpoint {
     /// Exchanges envelopes over `connection` until it ends.
     pub(crate) async fn attach(self: &Arc<Self>, connection: Connection) -> Result<(), Error> {
         self.peer
-            .attach(connection, |envelope, attachment| {
-                self.receive(envelope, attachment)
-            })
+            .attach(
+                connection,
+                || self.reset(),
+                |envelope, attachment| self.receive(envelope, attachment),
+            )
             .await
+    }
+
+    /// Whether a connection has been attached.
+    pub(crate) fn attached_before(&self) -> bool {
+        self.peer.attached_before()
     }
 
     /// Readies the side for a peer started afresh: every request waiting on
     /// the one before fails with [`Error::Restarted`], every [`Events`]
-    /// yields it, nothing is resent to the new one, requests sent within the
-    /// epoch before fail with it unsent, and the answers to requests that
-    /// arrived within it are never sent. Called while no connection is
-    /// attached.
+    /// yields it, and nothing else handed to a connection is resent to the
+    /// new one. A request never handed to a connection, and not sent within
+    /// an epoch, goes to the new one. Requests sent within the epoch before
+    /// fail with it unsent, and the answers to requests that arrived within
+    /// it are never sent. Called while no connection is attached, or before
+    /// one exchanges anything.
     pub(crate) fn reset(&self) {
         let mut subscribers = self.subscribers.lock().unwrap();
         let waiting = {
             let mut calls = self.calls.lock().unwrap();
-            self.peer.reset();
+            let kept = self.peer.reset();
             calls.epoch += 1;
-            std::mem::take(&mut calls.waiting)
+            let mut waiting = std::mem::take(&mut calls.waiting);
+            let bound = std::mem::take(&mut calls.bound);
+            for id in kept {
+                if !bound.contains(&id)
+                    && let Some(sender) = waiting.remove(&id)
+                {
+                    calls.waiting.insert(id, sender);
+                }
+            }
+            waiting
         };
         for (_, sender) in waiting {
             let _ = sender.send(Answer::Restarted);
@@ -233,6 +253,7 @@ impl Endpoint {
             let mut calls = self.calls.lock().unwrap();
             calls.closed = true;
             self.peer.reset();
+            calls.bound.clear();
             std::mem::take(&mut calls.waiting)
         };
         drop(waiting);
@@ -326,7 +347,9 @@ impl Endpoint {
                 }
             }
         }
-        if let Some(sender) = self.calls.lock().unwrap().waiting.remove(&to) {
+        let mut calls = self.calls.lock().unwrap();
+        calls.bound.remove(&to);
+        if let Some(sender) = calls.waiting.remove(&to) {
             let _ = sender.send(answer);
         }
     }
@@ -346,7 +369,7 @@ impl<S: Service> Handle<S> {
         &self,
         request: &S::Request,
     ) -> impl Future<Output = Result<S::Response, Error>> + Send + use<S> {
-        let sent = self.sent(request, None);
+        let sent = self.sent(request, None, false);
         async move { Self::answered(sent?.receiver).await }
     }
 
@@ -393,7 +416,7 @@ impl<S: Service> Handle<S> {
         let (sender, receiver) = mpsc::unbounded();
         let sent = {
             let mut subscribers = self.endpoint.subscribers.lock().unwrap();
-            let sent = self.sent(request, None)?;
+            let sent = self.sent(request, None, false)?;
             subscribers.entry(S::NAME).or_default().push(Subscriber {
                 sender,
                 after: Some(sent.id),
@@ -415,11 +438,19 @@ impl<S: Service> Handle<S> {
         request: &S::Request,
         within: Option<Epoch>,
     ) -> Result<(S::Response, Epoch), Error> {
-        let sent = self.sent(request, within)?;
+        let sent = self.sent(request, within, true)?;
         Ok((Self::answered(sent.receiver).await?, sent.epoch))
     }
 
-    fn sent(&self, request: &S::Request, within: Option<Epoch>) -> Result<Sent, Error> {
+    /// Sends `request`, waiting for its answer. With `within`, fails with
+    /// [`Error::Restarted`] unless that epoch is the current one; a request
+    /// sent `bound` belongs to its epoch.
+    fn sent(
+        &self,
+        request: &S::Request,
+        within: Option<Epoch>,
+        bound: bool,
+    ) -> Result<Sent, Error> {
         let bytes = payload::encode(request)?;
         let (sender, receiver) = oneshot::channel();
         let mut calls = self.endpoint.calls.lock().unwrap();
@@ -432,6 +463,9 @@ impl<S: Service> Handle<S> {
         }
         let id = self.endpoint.peer.send(S::NAME, Kind::Request, bytes)?;
         calls.waiting.insert(id, sender);
+        if bound {
+            calls.bound.insert(id);
+        }
         Ok(Sent {
             receiver,
             epoch,

@@ -3,6 +3,7 @@
 
 use std::{
     collections::VecDeque,
+    hash::{BuildHasher as _, RandomState},
     pin::pin,
     sync::{Mutex, MutexGuard},
 };
@@ -22,6 +23,8 @@ pub(crate) struct Peer {
     /// The embedder's protocol version, exchanged in a [`Hello`] at the
     /// start of every connection.
     version: u32,
+    /// This side's instance, exchanged in the [`Hello`] too.
+    instance: u64,
     state: Mutex<State>,
 }
 
@@ -31,8 +34,11 @@ struct State {
     sent: u64,
     /// The highest id received from the peer.
     received: u64,
-    /// Sent and not acknowledged, in id order.
-    unacked: VecDeque<Envelope>,
+    /// Sent and not acknowledged, in id order, each with whether it was
+    /// handed to a connection.
+    unacked: VecDeque<(Envelope, bool)>,
+    /// The instance of the peer last attached.
+    theirs: Option<u64>,
     generation: u64,
     live: Option<Live>,
 }
@@ -52,8 +58,14 @@ impl Peer {
     pub(crate) fn new(version: u32) -> Self {
         Self {
             version,
+            instance: RandomState::new().hash_one(std::process::id()),
             state: Mutex::new(State::default()),
         }
+    }
+
+    /// Whether a connection has been attached.
+    pub(crate) fn attached_before(&self) -> bool {
+        self.state().generation > 0
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -75,12 +87,14 @@ impl Peer {
             kind,
             payload,
         };
-        if let Some(live) = &state.live {
-            let _ = live
+        let written = match &state.live {
+            Some(live) => live
                 .outgoing
-                .unbounded_send(Outgoing::Envelope(envelope.clone()));
-        }
-        state.unacked.push_back(envelope);
+                .unbounded_send(Outgoing::Envelope(envelope.clone()))
+                .is_ok(),
+            None => false,
+        };
+        state.unacked.push_back((envelope, written));
         Ok(state.sent)
     }
 
@@ -115,45 +129,61 @@ impl Peer {
     }
 
     /// Forgets what was received and drops what was not acknowledged, for a
-    /// peer that starts afresh. Ids sent go on increasing. Called while no
-    /// connection is attached.
-    pub(crate) fn reset(&self) {
+    /// peer that starts afresh, but for the requests never handed to a
+    /// connection, which go to it: answers their ids. Ids sent go on
+    /// increasing. Called while no connection is attached, or before one
+    /// exchanges anything.
+    pub(crate) fn reset(&self) -> Vec<u64> {
         let mut state = self.state();
         state.received = 0;
-        state.unacked.clear();
+        state
+            .unacked
+            .retain(|(envelope, written)| !written && envelope.kind == Kind::Request);
+        state
+            .unacked
+            .iter()
+            .map(|(envelope, _)| envelope.id)
+            .collect()
     }
 
     /// Exchanges [`Hello`]s over `connection`, then runs it until either
     /// stream ends or fails, handing every envelope not seen before to
-    /// `receive` with this connection's [`Attachment`]. A peer of another version fails the attachment with
-    /// [`Error::Version`] before anything it sent is read past its hello.
-    /// Attaching while another connection is attached stops writing to the
-    /// earlier one once the hellos agree.
+    /// `receive` with this connection's [`Attachment`]. A peer of another
+    /// version fails the attachment with [`Error::Version`] before anything
+    /// it sent is read past its version. A peer of another instance than the
+    /// one attached before is one started afresh: `replaced` runs before
+    /// anything is exchanged with it. Attaching while another connection is
+    /// attached stops writing to the earlier one once the hellos agree.
     pub(crate) async fn attach(
         &self,
         connection: Connection,
+        replaced: impl FnOnce(),
         receive: impl Fn(Envelope, &Attachment),
     ) -> Result<(), Error> {
         let Connection {
             mut reader,
             mut writer,
         } = connection;
-        Hello(self.version).write(&mut writer).await?;
-        let Some(Hello(theirs)) = Hello::read(&mut reader).await? else {
+        Hello {
+            version: self.version,
+            instance: self.instance,
+        }
+        .write(&mut writer)
+        .await?;
+        let Some(hello) = Hello::read(&mut reader, self.version).await? else {
             return Ok(());
         };
-        if theirs != self.version {
-            return Err(Error::Version {
-                ours: self.version,
-                theirs,
-            });
+        let before = self.state().theirs.replace(hello.instance);
+        if before.is_some_and(|before| before != hello.instance) {
+            replaced();
         }
         let (outgoing, mut queue) = mpsc::unbounded();
         let generation = {
             let mut state = self.state();
             state.generation += 1;
             let _ = outgoing.unbounded_send(Outgoing::Ack);
-            for envelope in &state.unacked {
+            for (envelope, written) in &mut state.unacked {
+                *written = true;
                 let _ = outgoing.unbounded_send(Outgoing::Envelope(envelope.clone()));
             }
             state.live = Some(Live {
@@ -209,7 +239,7 @@ impl Peer {
         while state
             .unacked
             .front()
-            .is_some_and(|sent| sent.id <= envelope.ack_id)
+            .is_some_and(|(sent, _)| sent.id <= envelope.ack_id)
         {
             state.unacked.pop_front();
         }

@@ -165,21 +165,28 @@ impl<T: Transport> Session<T> {
         Statuses { receiver }
     }
 
-    /// Opens a connection with [`Mode::Start`] and keeps the client attached
-    /// until opening fails three times in a row, answering the last error.
-    /// Fails at once when the first open fails, and with
+    /// Opens a connection and keeps the client attached until opening fails
+    /// three times in a row, answering the last error. The first is opened
+    /// with [`Mode::Start`], or with [`Mode::Reconnect`] for a client that was
+    /// attached before. Fails at once when the first open fails, and with
     /// [`Error::Version`] when the server speaks another protocol version.
     ///
     /// A lost connection is opened again with [`Mode::Reconnect`], and the
     /// client's unacknowledged envelopes are resent over it. When that link
-    /// exits with [`Exit::NoDaemon`], the next is opened with [`Mode::Start`]
-    /// and the client's waiting requests fail with
+    /// exits with [`Exit::NoDaemon`], the next is opened with [`Mode::Start`].
+    /// A server other than the one the client was attached to before is one
+    /// started afresh: the client's waiting requests fail with
     /// [`Error::Restarted`](crate::Error::Restarted), which every
-    /// [`Events`](crate::Events) yields too.
+    /// [`Events`](crate::Events) yields too, but for those never handed to a
+    /// connection, which go to it.
     pub async fn run(&self) -> anyhow::Result<Infallible> {
         let _stopped = Stopped(self);
         self.set(Status::Connecting);
-        let mut link = self.transport.open(Mode::Start).await?;
+        let first = match self.client.attached_before() {
+            true => Mode::Reconnect,
+            false => Mode::Start,
+        };
+        let mut link = self.transport.open(first).await?;
         let mut attempts = 0;
         loop {
             let served = self.serve(link).await;
@@ -205,9 +212,6 @@ impl<T: Transport> Session<T> {
                     Err(error) => failure = Some(error),
                 }
             };
-            if mode == Mode::Start {
-                self.client.reset();
-            }
         }
     }
 

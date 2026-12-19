@@ -340,8 +340,12 @@ Rules:
   carrying its ticket; the window asks the project's machine with `Host::ask`
   and awaits the answer. A watch on a directory (`watch`, `unwatch`) reports what changes under it,
   outside `.cydonia/`, as `Changed`; `Host` hands it to that directory's
-  `model::watch::directory::Directory`, which the right panel observes. The
-  diff's highlighting, a file the window opens and its watch are the window's.
+  `model::watch::directory::Directory`, which the right panel observes. A
+  file of another machine's project is read with `read` and saved with
+  `write` (`model::file::File`, the panel's `FileView`); a canvas web frame
+  of one is loaded on `cydonia-file://`, each request a `read`. The diff's
+  highlighting, and a file of this machine's project the window opens and its
+  watch, are the window's.
 - Canvases and designs are the runtime's, behind `protocol::canvases::Handler`
   and `protocol::designs::Handler`, answered by `runtime::canvases::Canvases`
   and `runtime::designs::Designs` (`Runtime::canvases`, `Runtime::designs`)

@@ -11,7 +11,7 @@ use crate::{
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher as _};
 use protocol::{
-    file::{Change, Chunk, Directories, Entry, Event, Hashed, Snapshot, Tree},
+    file::{self, Change, Chunk, Directories, Entry, Event, Hashed, Snapshot, Tree},
     files::Handler,
 };
 use skills::{Harness, Skill};
@@ -442,6 +442,25 @@ impl Handler for Runtime {
             .answer_on(&self.files.thread, move || Event::Read {
                 ticket,
                 read: read_chunk(&path, offset).map_err(|error| error.to_string()),
+            });
+    }
+
+    fn write(&mut self, path: PathBuf, bytes: Vec<u8>, over: Option<String>, ticket: u64) {
+        self.files
+            .answers
+            .answer_on(&self.writer, move || Event::Written {
+                ticket,
+                result: artifact::fs::save_checked(&path, bytes, || match over {
+                    Some(over) => {
+                        let held = artifact::project::version_of(std::fs::File::open(&path)?)?;
+                        match held == over {
+                            true => Ok(()),
+                            false => Err(std::io::Error::other(file::CHANGED)),
+                        }
+                    }
+                    None => Ok(()),
+                })
+                .map_err(|error| error.to_string()),
             });
     }
 

@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 use skills::Skill;
 use std::path::PathBuf;
 
+/// What a write over a file that changed since it was read is refused with.
+pub const CHANGED: &str = "File changed on disk. Reload or overwrite to continue.";
+
 /// Where in a repository a change is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Area {
@@ -154,6 +157,11 @@ pub enum Event {
         ticket: u64,
         read: Result<Chunk, String>,
     },
+    /// The answer to `write`, once the file is written or refused.
+    Written {
+        ticket: u64,
+        result: Result<(), String>,
+    },
 }
 
 impl Event {
@@ -167,7 +175,8 @@ impl Event {
             | Self::Directories { ticket, .. }
             | Self::Skills { ticket, .. }
             | Self::Switched { ticket, .. }
-            | Self::Read { ticket, .. } => Some(*ticket),
+            | Self::Read { ticket, .. }
+            | Self::Written { ticket, .. } => Some(*ticket),
             Self::Changed { .. } | Self::Hashed { .. } => None,
         }
     }

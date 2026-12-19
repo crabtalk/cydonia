@@ -27,6 +27,20 @@ pub type Here = Disk;
 /// knock that changed nothing.
 pub type Stamp = (SystemTime, u64);
 
+/// The text of a file read at most [`TEXT_LIMIT`] and one bytes of: refused
+/// where it is longer, binary or not UTF-8.
+pub fn text(bytes: Vec<u8>) -> anyhow::Result<String> {
+    anyhow::ensure!(
+        bytes.len() as u64 <= TEXT_LIMIT,
+        "Files larger than 256 KiB must be opened externally"
+    );
+    anyhow::ensure!(
+        !bytes.contains(&0),
+        "Binary files must be opened externally"
+    );
+    Ok(String::from_utf8(bytes)?)
+}
+
 /// Project files, read and written.
 pub trait Files: Send + Sync {
     /// The file's bytes: at most `limit + 1` of them, so a read longer than
@@ -34,16 +48,7 @@ pub trait Files: Send + Sync {
     fn read(&self, path: &Path, limit: u64) -> io::Result<Vec<u8>>;
 
     fn read_text(&self, path: &Path) -> anyhow::Result<String> {
-        let bytes = self.read(path, TEXT_LIMIT)?;
-        anyhow::ensure!(
-            bytes.len() as u64 <= TEXT_LIMIT,
-            "Files larger than 256 KiB must be opened externally"
-        );
-        anyhow::ensure!(
-            !bytes.contains(&0),
-            "Binary files must be opened externally"
-        );
-        Ok(String::from_utf8(bytes)?)
+        text(self.read(path, TEXT_LIMIT)?)
     }
 
     fn resolve(&self, path: &Path) -> PathBuf {

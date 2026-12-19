@@ -426,10 +426,11 @@ impl Panel {
 
     fn open_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.focus_pending = true;
-        let path = path.canonicalize().unwrap_or(path);
+        let path = self.machine.settle(&path);
+        let machine = self.machine;
         let open = self
             .ordered()
-            .find(|(_, tab)| matches!(&tab.content, Content::File(file) if file.read(cx).path == path))
+            .find(|(_, tab)| matches!(&tab.content, Content::File(file) if file.read(cx).machine == machine && file.read(cx).path == path))
             .map(|(id, _)| id);
         if let Some(id) = open {
             self.strip.activate(&id);
@@ -437,7 +438,7 @@ impl Panel {
             return;
         }
         let file = cx.new(|cx| {
-            let mut file = FileView::new(path, self.workspace.clone(), cx);
+            let mut file = FileView::new(machine, path, self.workspace.clone(), cx);
             file.root = self.project_root.clone();
             file
         });
@@ -1030,14 +1031,27 @@ impl Render for Panel {
                                                                 _ => None,
                                                             },
                                                         );
-                                                        if file.is_some_and(|file| {
-                                                            file.update(cx, |file, cx| {
-                                                                file.save(false, cx)
-                                                            })
-                                                        }) {
-                                                            this.remove(id, cx);
-                                                            this.focus(window, cx);
-                                                        }
+                                                        let Some(file) = file else {
+                                                            return;
+                                                        };
+                                                        let saved = file.update(cx, |file, cx| {
+                                                            file.save(false, cx)
+                                                        });
+                                                        cx.spawn_in(
+                                                            window,
+                                                            async move |this, cx| {
+                                                                if saved.await {
+                                                                    let _ = this.update_in(
+                                                                        cx,
+                                                                        |this, window, cx| {
+                                                                            this.remove(id, cx);
+                                                                            this.focus(window, cx);
+                                                                        },
+                                                                    );
+                                                                }
+                                                            },
+                                                        )
+                                                        .detach();
                                                     },
                                                 )),
                                         )

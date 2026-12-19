@@ -72,9 +72,10 @@ impl Client {
         Arc::ptr_eq(&self.endpoint, &other.endpoint)
     }
 
-    /// [`Endpoint::reset`], for a server started afresh.
-    pub(crate) fn reset(&self) {
-        self.endpoint.reset();
+    /// Whether a connection has been attached: a server it was attached to
+    /// may still hold its state.
+    pub(crate) fn attached_before(&self) -> bool {
+        self.endpoint.attached_before()
     }
 
     /// [`Endpoint::close`].

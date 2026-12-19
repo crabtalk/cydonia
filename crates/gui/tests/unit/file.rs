@@ -1,4 +1,5 @@
 use super::*;
+use futures::FutureExt as _;
 use std::sync::Arc;
 
 /// A file held in a [`disk::Memory`]: what the view reads, writes and
@@ -65,7 +66,14 @@ fn text_loading_rejects_binary_invalid_utf8_and_large_files() {
 #[gpui::test]
 fn clean_buffers_reload_but_dirty_buffers_keep_local_edits(cx: &mut gpui::TestAppContext) {
     let file = Held::new(cx);
-    let view = cx.new(|cx| FileView::new(file.0.clone(), WeakEntity::new_invalid(), cx));
+    let view = cx.new(|cx| {
+        FileView::new(
+            Machine::Local,
+            file.0.clone(),
+            WeakEntity::new_invalid(),
+            cx,
+        )
+    });
     view.update(cx, |view, cx| {
         view.receive(Ok("original\r\n".into()), cx);
         assert!(!view.dirty(cx));
@@ -83,13 +91,20 @@ fn clean_buffers_reload_but_dirty_buffers_keep_local_edits(cx: &mut gpui::TestAp
 #[gpui::test]
 fn saving_preserves_crlf_and_clears_dirty_state(cx: &mut gpui::TestAppContext) {
     let file = Held::new(cx);
-    let view = cx.new(|cx| FileView::new(file.0.clone(), WeakEntity::new_invalid(), cx));
+    let view = cx.new(|cx| {
+        FileView::new(
+            Machine::Local,
+            file.0.clone(),
+            WeakEntity::new_invalid(),
+            cx,
+        )
+    });
     view.update(cx, |view, cx| {
         view.receive(Ok("original\r\n".into()), cx);
         assert!(!view.dirty(cx));
         view.field
             .update(cx, |field, cx| field.set_content("edited\n", cx));
-        assert!(view.save(false, cx));
+        assert_eq!(view.save(false, cx).now_or_never(), Some(true));
         assert!(!view.dirty(cx));
         assert_eq!(file.read().unwrap(), "edited\r\n");
     });
@@ -108,7 +123,12 @@ fn source_uses_full_viewport_and_scrolls_long_files(cx: &mut gpui::TestAppContex
     let source = (0..100).map(|n| format!("line {n}\n")).collect::<String>();
     file.write(&source);
     let window = cx.add_window(|_, cx| {
-        let mut view = FileView::new(file.0.clone(), WeakEntity::new_invalid(), cx);
+        let mut view = FileView::new(
+            Machine::Local,
+            file.0.clone(),
+            WeakEntity::new_invalid(),
+            cx,
+        );
         view.receive(Ok(source.clone()), cx);
         view
     });
@@ -144,7 +164,14 @@ fn source_files_are_coloured_and_recoloured(cx: &mut gpui::TestAppContext) {
     syntax::grammars::install();
     let file = Held::named(".rs", cx);
     file.write("fn main() { let x = 1; }\n");
-    let view = cx.new(|cx| FileView::new(file.0.clone(), WeakEntity::new_invalid(), cx));
+    let view = cx.new(|cx| {
+        FileView::new(
+            Machine::Local,
+            file.0.clone(),
+            WeakEntity::new_invalid(),
+            cx,
+        )
+    });
     settle(cx);
     let spans = view.read_with(cx, |view, cx| view.field.read(cx).spans().to_vec());
     assert!(!spans.is_empty(), "a .rs file is coloured");
@@ -176,7 +203,14 @@ fn source_files_are_coloured_and_recoloured(cx: &mut gpui::TestAppContext) {
 fn files_of_no_known_language_are_left_plain(cx: &mut gpui::TestAppContext) {
     let file = Held::new(cx);
     file.write("fn main() { let x = 1; }\n");
-    let view = cx.new(|cx| FileView::new(file.0.clone(), WeakEntity::new_invalid(), cx));
+    let view = cx.new(|cx| {
+        FileView::new(
+            Machine::Local,
+            file.0.clone(),
+            WeakEntity::new_invalid(),
+            cx,
+        )
+    });
     settle(cx);
     assert!(view.read_with(cx, |view, cx| view.field.read(cx).spans().is_empty()));
 }
@@ -186,7 +220,14 @@ fn files_of_no_known_language_are_left_plain(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_named_but_unpainted_language_reports_itself(cx: &mut gpui::TestAppContext) {
     let file = Held::named(".svelte", cx);
-    let view = cx.new(|cx| FileView::new(file.0.clone(), WeakEntity::new_invalid(), cx));
+    let view = cx.new(|cx| {
+        FileView::new(
+            Machine::Local,
+            file.0.clone(),
+            WeakEntity::new_invalid(),
+            cx,
+        )
+    });
     settle(cx);
     assert_eq!(
         view.read_with(cx, |view, _| view.unpainted()),
@@ -201,12 +242,26 @@ fn a_painted_or_unknown_file_reports_nothing(cx: &mut gpui::TestAppContext) {
     crate::model::language::Here::paintable();
     syntax::grammars::install();
     let painted = Held::named(".rs", cx);
-    let view = cx.new(|cx| FileView::new(painted.0.clone(), WeakEntity::new_invalid(), cx));
+    let view = cx.new(|cx| {
+        FileView::new(
+            Machine::Local,
+            painted.0.clone(),
+            WeakEntity::new_invalid(),
+            cx,
+        )
+    });
     settle(cx);
     assert_eq!(view.read_with(cx, |view, _| view.unpainted()), None);
 
     let unknown = Held::new(cx);
-    let view = cx.new(|cx| FileView::new(unknown.0.clone(), WeakEntity::new_invalid(), cx));
+    let view = cx.new(|cx| {
+        FileView::new(
+            Machine::Local,
+            unknown.0.clone(),
+            WeakEntity::new_invalid(),
+            cx,
+        )
+    });
     settle(cx);
     assert_eq!(view.read_with(cx, |view, _| view.unpainted()), None);
 }
@@ -225,7 +280,14 @@ fn settle(cx: &mut gpui::TestAppContext) {
 fn markdown_is_coloured_without_a_grammar(cx: &mut gpui::TestAppContext) {
     let file = Held::named(".md", cx);
     file.write("# Title\n\nSome `code` and **bold**.\n");
-    let view = cx.new(|cx| FileView::new(file.0.clone(), WeakEntity::new_invalid(), cx));
+    let view = cx.new(|cx| {
+        FileView::new(
+            Machine::Local,
+            file.0.clone(),
+            WeakEntity::new_invalid(),
+            cx,
+        )
+    });
     settle(cx);
     assert!(
         !view
@@ -243,7 +305,12 @@ fn zoom_shortcuts_resize_source_and_work_in_preview(cx: &mut gpui::TestAppContex
     });
     let file = Held::named(".md", cx);
     let window = cx.add_window(|window, cx| {
-        let mut view = FileView::new(file.0.clone(), WeakEntity::new_invalid(), cx);
+        let mut view = FileView::new(
+            Machine::Local,
+            file.0.clone(),
+            WeakEntity::new_invalid(),
+            cx,
+        );
         view.receive(Ok("original\r\n".into()), cx);
         view.preview = false;
         window.focus(&view.field.focus_handle(cx), cx);
@@ -301,7 +368,12 @@ fn copy_source_selection_takes_priority_over_transcript(cx: &mut gpui::TestAppCo
     let file = Held::new(cx);
     file.write("copy this file");
     let view = cx.new(|cx| {
-        let mut view = FileView::new(file.0.clone(), WeakEntity::new_invalid(), cx);
+        let mut view = FileView::new(
+            Machine::Local,
+            file.0.clone(),
+            WeakEntity::new_invalid(),
+            cx,
+        );
         view.receive(Ok("copy this file".into()), cx);
         view
     });
@@ -333,7 +405,12 @@ fn markdown_preview_supports_drag_select_all_and_copy(cx: &mut gpui::TestAppCont
     let source = "# Title\n\nCopy **this** preview.\n";
     file.write(source);
     let view = cx.new(|cx| {
-        let mut view = FileView::new(file.0.clone(), WeakEntity::new_invalid(), cx);
+        let mut view = FileView::new(
+            Machine::Local,
+            file.0.clone(),
+            WeakEntity::new_invalid(),
+            cx,
+        );
         view.receive(Ok(source.into()), cx);
         view
     });
@@ -390,7 +467,12 @@ fn linked_line_is_revealed_after_loading_and_when_reusing_a_file(cx: &mut gpui::
     let source = (1..=100).map(|n| format!("line {n}\n")).collect::<String>();
     file.write(&source);
     let window = cx.add_window(|_, cx| {
-        let mut view = FileView::new(file.0.clone(), WeakEntity::new_invalid(), cx);
+        let mut view = FileView::new(
+            Machine::Local,
+            file.0.clone(),
+            WeakEntity::new_invalid(),
+            cx,
+        );
         view.go_to_line(60, cx);
         view.receive(Ok(source), cx);
         view
@@ -429,8 +511,14 @@ fn a_missing_grammar_asks_before_downloading_and_can_be_dismissed(cx: &mut gpui:
     cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
     let file = Held::named(".json", cx);
     file.write("{}");
-    let window =
-        cx.add_window(|_, cx| FileView::new(file.0.clone(), WeakEntity::new_invalid(), cx));
+    let window = cx.add_window(|_, cx| {
+        FileView::new(
+            Machine::Local,
+            file.0.clone(),
+            WeakEntity::new_invalid(),
+            cx,
+        )
+    });
     let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
     visual.run_until_parked();
     assert!(visual.debug_bounds("install-grammar").is_some());
@@ -456,7 +544,14 @@ fn a_missing_grammar_asks_before_downloading_and_can_be_dismissed(cx: &mut gpui:
 fn an_open_file_recolours_when_a_wasm_grammar_arrives(cx: &mut gpui::TestAppContext) {
     let file = Held::named(".json", cx);
     file.write(r#"{"name": "cydonia"}"#);
-    let view = cx.new(|cx| FileView::new(file.0.clone(), WeakEntity::new_invalid(), cx));
+    let view = cx.new(|cx| {
+        FileView::new(
+            Machine::Local,
+            file.0.clone(),
+            WeakEntity::new_invalid(),
+            cx,
+        )
+    });
     settle(cx);
     assert!(view.read_with(cx, |view, cx| view.field.read(cx).spans().is_empty()));
     let lang = Box::leak(Box::new(syntax::lang::Lang::new(
@@ -485,8 +580,14 @@ fn grammar_download_shows_progress_and_failures_offer_retry(cx: &mut gpui::TestA
     cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
     let file = Held::named(".json", cx);
     file.write("{}");
-    let window =
-        cx.add_window(|_, cx| FileView::new(file.0.clone(), WeakEntity::new_invalid(), cx));
+    let window = cx.add_window(|_, cx| {
+        FileView::new(
+            Machine::Local,
+            file.0.clone(),
+            WeakEntity::new_invalid(),
+            cx,
+        )
+    });
     let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
     visual.run_until_parked();
     window

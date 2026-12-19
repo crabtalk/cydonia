@@ -158,6 +158,7 @@ impl Workspace {
             }
         }
         if Host::take_reach_changed(cx) {
+            self.load_registry_icons(cx);
             cx.notify();
         }
         self.land_on_welcome(cx);

@@ -487,14 +487,20 @@ impl Workspace {
         let Some(ix) = self.project_of(id) else {
             return;
         };
-        let project = artifact::project::fs::Project::new(&self.projects[ix].path);
+        let (machine, path) = (self.projects[ix].machine, self.projects[ix].path.clone());
         let mut parts = vec![text.trim_end().to_owned()];
-        if project.init().is_ok() {
-            let dir = project.assets();
+        let dir = match machine {
+            Machine::Local => artifact::project::fs::Project::new(&path)
+                .init()
+                .ok()
+                .map(|_| artifact::project::Root::new(&path).assets()),
+            Machine::Saved(_) => Some(artifact::project::Root::new(&path).assets()),
+        };
+        if let Some(dir) = dir {
             parts.extend(
                 attachments
                     .iter()
-                    .filter_map(|attachment| media::keep_attachment(&dir, attachment))
+                    .filter_map(|attachment| media::keep_attachment(machine, &dir, attachment, cx))
                     .map(|path| media::line(&path)),
             );
         }

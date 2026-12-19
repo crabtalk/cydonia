@@ -221,3 +221,22 @@ async fn a_response_over_the_frame_limit_arrives_as_a_failure() {
     let answer = echo.request(&Ask::Echo("after".into())).await.unwrap();
     assert_eq!(answer, "after");
 }
+
+#[tokio::test]
+async fn sides_of_different_versions_refuse_each_other() {
+    let server = echo_server();
+    let (client, runner) = Client::new(2);
+    tokio::spawn(runner);
+    let (_wire, near, far) = cupola::memory::Wire::pair();
+    let served = tokio::spawn(async move { server.attach(far).await });
+
+    let attached = client.attach(near).await;
+    assert!(matches!(
+        attached,
+        Err(Error::Version { ours: 2, theirs: 1 })
+    ));
+    assert!(matches!(
+        served.await.unwrap(),
+        Err(Error::Version { ours: 1, theirs: 2 })
+    ));
+}

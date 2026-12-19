@@ -43,7 +43,7 @@ use runtime::{
 };
 use skills::Harness;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -153,6 +153,10 @@ pub struct Workspace {
     /// Bumped by every [`Self::load_agent_icons`]; a retry loop holding an
     /// older value stops.
     icon_pass: u64,
+    /// The registry's mark for each agent another machine's identities run
+    /// on, by registry id, and the ids asked for.
+    registry_icons: HashMap<String, Icon>,
+    registry_asked: HashSet<String>,
     /// What each project was last showing — where a launch puts you back.
     last: BTreeMap<ProjectId, state::Entry>,
     /// The hand-arranged order of each project's entries. Empty for a project
@@ -286,6 +290,8 @@ impl Workspace {
             ids,
             agent_icons: HashMap::new(),
             icon_pass: 0,
+            registry_icons: HashMap::new(),
+            registry_asked: HashSet::new(),
             last,
             order,
             pinned,
@@ -558,7 +564,10 @@ impl Workspace {
     /// blocking fetch on a cold cache — and a failure just leaves the map
     /// empty.
     fn load_agent_icons(&mut self, cx: &mut Context<Self>) {
-        let Some(&agent::IconLoader(load)) = cx.try_global::<agent::IconLoader>() else {
+        let Some(&agent::IconLoader {
+            configured: load, ..
+        }) = cx.try_global::<agent::IconLoader>()
+        else {
             return;
         };
         let configured = self.settings.agents.clone();
@@ -600,6 +609,39 @@ impl Workspace {
             }
         })
         .detach();
+    }
+
+    /// Load the registry's mark for each agent the connected machines'
+    /// identities run on not asked for yet, off the UI thread.
+    pub(crate) fn load_registry_icons(&mut self, cx: &mut Context<Self>) {
+        let Some(&agent::IconLoader { registry: load, .. }) = cx.try_global::<agent::IconLoader>()
+        else {
+            return;
+        };
+        let ids: Vec<String> = Host::machine_agents(cx)
+            .into_iter()
+            .filter(|id| self.registry_asked.insert(id.clone()))
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let icons = cx
+                .background_executor()
+                .spawn(async move { load(&ids) })
+                .await;
+            let _ = this.update(cx, |workspace, cx| {
+                workspace.registry_icons.extend(icons);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The registry's mark for the agent another machine's identity names
+    /// as `acp`, once loaded.
+    pub fn registry_icon(&self, acp: &str) -> Option<Icon> {
+        self.registry_icons.get(acp).cloned()
     }
 
     /// The registry's mark for whatever this session runs on.

@@ -15,8 +15,8 @@ use crate::model::{
     watch::directory::Directory,
 };
 use bezel::gpui::{
-    App, AppContext as _, BorrowAppContext as _, Context, Entity, Global, Subscription, Task,
-    WeakEntity, Window,
+    App, AppContext as _, AsyncApp, BorrowAppContext as _, Context, Entity, Global, Subscription,
+    Task, WeakEntity, Window,
 };
 use cupola::{Service, client::host::HostId};
 use cydonia_server::remote::{self, Followed, Remote, Snapshot};
@@ -32,7 +32,7 @@ use protocol::{
     agent::{Agent, Identity},
     article, board, canvas,
     choices::Offers,
-    design, file, project,
+    design, file, files, project,
     session::{Change, Connection, Event, State},
     sessions, table,
 };
@@ -44,9 +44,8 @@ use runtime::{
 use std::{
     any::{Any, TypeId},
     cell::{Cell, RefCell},
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    rc::Rc,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -64,10 +63,9 @@ type Soon = Box<dyn FnOnce(&mut Runtime)>;
 /// An answer from a connected machine, handed to whoever waits for it.
 type Delivery = Box<dyn FnOnce(&mut App) + Send>;
 
-/// A call on a saved machine not yet answered: sends it over a machine's
-/// link, its answer to go where the link's answers go. The task ends once the
-/// machine answered it or failed it.
-type Resend = Rc<dyn Fn(&Remote, &UnboundedSender<Delivery>, &App) -> Task<()>>;
+/// A call made on a saved machine while it was not followed: sends it over
+/// the link that follows it next.
+type Queued = Box<dyn FnOnce(&Remote, &Answers, &App)>;
 
 /// Where the answer to a call made with a ticket goes.
 pub enum Reply {
@@ -323,11 +321,11 @@ struct Reached {
     link: Option<Link>,
     /// Whether its connection is up.
     connected: bool,
-    /// Every call on it not yet answered, by the order it was made in. Each
-    /// is sent again over the link a reconnection makes.
-    unanswered: BTreeMap<u64, Resend>,
-    /// The number the next call is given.
-    next_call: u64,
+    /// The calls made on it while it was not followed, in the order they
+    /// were made.
+    queued: Vec<Queued>,
+    /// Where the answers to its calls go, whichever link they were sent over.
+    answers: Answers,
     /// Every session it holds, as of the last change it pushed.
     states: HashMap<u64, State>,
     /// What each agent last offered, by project and agent name, as the
@@ -342,10 +340,19 @@ struct Reached {
 /// One following of a saved machine, from a connection until it is let go.
 struct Link {
     remote: Arc<Remote>,
-    /// Where its answers go, to be handed on after the events it pushed
-    /// before them.
-    answers: UnboundedSender<Delivery>,
     _follow: Task<()>,
+}
+
+/// Where the answers from a saved machine go: to the link following it, to
+/// be handed on after the events it pushed before them, or, while none does,
+/// kept for the next.
+#[derive(Clone, Default)]
+struct Answers(Arc<Mutex<Pending>>);
+
+#[derive(Default)]
+struct Pending {
+    link: Option<UnboundedSender<Delivery>>,
+    kept: Vec<Delivery>,
 }
 
 /// What the pump of a connected machine takes in.
@@ -355,6 +362,32 @@ enum Pumped {
 }
 
 impl Global for Host {}
+
+impl Answers {
+    /// Hand `delivery` to the link following the machine, or keep it for the
+    /// next.
+    fn deliver(&self, delivery: Delivery) {
+        let mut pending = self.0.lock().unwrap();
+        let delivery = match &pending.link {
+            Some(link) => match link.unbounded_send(delivery) {
+                Ok(()) => return,
+                Err(failed) => failed.into_inner(),
+            },
+            None => delivery,
+        };
+        pending.link = None;
+        pending.kept.push(delivery);
+    }
+
+    /// Hand every later delivery, and those kept, to `link`.
+    fn link(&self, link: UnboundedSender<Delivery>) {
+        let mut pending = self.0.lock().unwrap();
+        for delivery in pending.kept.drain(..) {
+            let _ = link.unbounded_send(delivery);
+        }
+        pending.link = Some(link);
+    }
+}
 
 impl Host {
     /// Hold `runtime` for this app: poll it whenever it wakes, let every
@@ -439,10 +472,9 @@ impl Host {
     /// services' events wait for [`Self::take_projects`] and its siblings, and
     /// the answer is on the task already. On a connected machine, the answer
     /// arrives once its machine answers, after every event the machine pushed
-    /// before it. A call made while the machine is not reached, or not
-    /// answered when its connection ended, is sent again once it is followed
-    /// again; one on a machine never followed, or one it fails, is never
-    /// answered.
+    /// before it. A call is sent once: now where the machine is followed,
+    /// else once it is followed again. One on a machine never followed, or
+    /// one it fails or a restart of it lost, is never answered.
     pub fn call<R: Answer + 'static>(
         cx: &mut App,
         machine: Machine,
@@ -454,39 +486,29 @@ impl Host {
             }
             Machine::Saved(id) => id,
         };
-        let Some(reached) = cx.global_mut::<Self>().reached.get_mut(&id) else {
+        let (reply, answer) = oneshot::channel();
+        let send = move |remote: &Remote, answers: &Answers, cx: &App| {
+            let sent = remote.call::<R::Service>(&request);
+            let answers = answers.clone();
+            cx.background_spawn(async move {
+                if let Ok(response) = sent.await {
+                    answers.deliver(Box::new(move |_| {
+                        let _ = reply.send(response);
+                    }));
+                }
+            })
+            .detach();
+        };
+        let host = cx.global_mut::<Self>();
+        let Some(reached) = host.reached.get_mut(&id) else {
             return cx.foreground_executor().spawn(std::future::pending());
         };
-        let call = reached.next_call;
-        reached.next_call += 1;
-        let link = reached
-            .link
-            .as_ref()
-            .map(|link| (link.remote.clone(), link.answers.clone()));
-        let (reply, answer) = oneshot::channel();
-        let reply = Arc::new(Mutex::new(Some(reply)));
-        let resend: Resend = Rc::new(move |remote, answers, cx| {
-            let sent = remote.call::<R::Service>(&request);
-            let (answers, reply) = (answers.clone(), reply.clone());
-            cx.background_spawn(async move {
-                let Ok(response) = sent.await else {
-                    return;
-                };
-                let _ = answers.unbounded_send(Box::new(move |cx: &mut App| {
-                    if let Some(reached) = cx.global_mut::<Self>().reached.get_mut(&id) {
-                        reached.unanswered.remove(&call);
-                    }
-                    if let Some(reply) = reply.lock().unwrap().take() {
-                        let _ = reply.send(response);
-                    }
-                }));
-            })
-        });
-        if let Some((remote, answers)) = link {
-            resend(&remote, &answers, cx).detach();
-        }
-        if let Some(reached) = cx.global_mut::<Self>().reached.get_mut(&id) {
-            reached.unanswered.insert(call, resend);
+        match &reached.link {
+            Some(link) => {
+                let (remote, answers) = (link.remote.clone(), reached.answers.clone());
+                send(&remote, &answers, cx);
+            }
+            None => reached.queued.push(Box::new(send)),
         }
         cx.foreground_executor().spawn(async move {
             match answer.await {
@@ -685,6 +707,38 @@ impl Host {
         answer
     }
 
+    /// The bytes of the file at `path` on `machine`, read a chunk at a time:
+    /// at most `limit + 1` of them, so a read longer than `limit` says the
+    /// file is.
+    pub async fn read(
+        cx: &mut AsyncApp,
+        machine: Machine,
+        path: PathBuf,
+        limit: u64,
+    ) -> Result<Vec<u8>, String> {
+        let mut bytes = Vec::new();
+        loop {
+            let (path, offset) = (path.clone(), bytes.len() as u64);
+            let answer: oneshot::Receiver<file::Event> = cx.update(|cx| {
+                Self::ask(cx, machine, move |ticket| files::Request::read {
+                    path,
+                    offset,
+                    ticket,
+                })
+            });
+            let Ok(file::Event::Read { read, .. }) = answer.await else {
+                return Err("the machine did not answer".into());
+            };
+            let chunk = read?;
+            let done = chunk.bytes.is_empty();
+            bytes.extend(chunk.bytes);
+            if done || bytes.len() as u64 >= chunk.total || bytes.len() as u64 > limit {
+                bytes.truncate(usize::try_from(limit.saturating_add(1)).unwrap_or(usize::MAX));
+                return Ok(bytes);
+            }
+        }
+    }
+
     /// A ticket no call has been given.
     pub fn ticket(&self) -> u64 {
         self.ticket.set(self.ticket.get() + 1);
@@ -727,15 +781,15 @@ impl Host {
     }
 
     /// Follow machine `id` through `remote`, in place of how it was followed
-    /// before: once its snapshot is taken, every call on it not yet answered
-    /// is sent again, then every event it pushes, the answers to those calls
-    /// made with a ticket among them, is kept for the workspace as this
+    /// before: once its snapshot is taken, the calls made on it while it was
+    /// not followed are sent, then every event it pushes, the answers to
+    /// calls made with a ticket among them, is kept for the workspace as this
     /// machine's are, and every answer to a call on it handed on after the
     /// events before it.
     pub fn reach(cx: &mut App, id: HostId, remote: Arc<Remote>) {
-        let (answers, delivered) = mpsc::unbounded::<Delivery>();
+        let (sender, delivered) = mpsc::unbounded::<Delivery>();
         let following = remote.clone();
-        let resending = (remote.clone(), answers.clone());
+        let sending = remote.clone();
         let follow = cx.spawn(async move |cx| {
             let mut followed = following.follow();
             let Some(first) = followed.next().await else {
@@ -743,15 +797,13 @@ impl Host {
             };
             cx.update(|cx| {
                 Self::receive(cx, id, vec![first]);
-                let unanswered: Vec<Resend> = cx
-                    .global::<Self>()
-                    .reached
-                    .get(&id)
-                    .map(|reached| reached.unanswered.values().cloned().collect())
-                    .unwrap_or_default();
-                let (remote, answers) = &resending;
-                for resend in unanswered {
-                    resend(remote, answers, cx).detach();
+                let Some(reached) = cx.global_mut::<Self>().reached.get_mut(&id) else {
+                    return;
+                };
+                let queued = std::mem::take(&mut reached.queued);
+                let answers = reached.answers.clone();
+                for send in queued {
+                    send(&sending, &answers, cx);
                 }
             });
             let mut pumped = stream::select(
@@ -784,16 +836,16 @@ impl Host {
             .or_insert_with(|| Reached {
                 link: None,
                 connected: false,
-                unanswered: BTreeMap::new(),
-                next_call: 0,
+                queued: Vec::new(),
+                answers: Answers::default(),
                 states: HashMap::new(),
                 offers: HashMap::new(),
                 asked_offers: RefCell::new(HashSet::new()),
                 identities: Vec::new(),
             });
+        reached.answers.link(sender);
         reached.link = Some(Link {
             remote,
-            answers,
             _follow: follow,
         });
     }
@@ -1039,6 +1091,21 @@ impl Host {
             .unwrap_or_default()
     }
 
+    /// What the identities every connected machine keeps run on, each named
+    /// once: a registry id, or a hand-written entry's name.
+    pub fn machine_agents(cx: &App) -> Vec<String> {
+        let mut agents: Vec<String> = cx
+            .global::<Self>()
+            .reached
+            .values()
+            .flat_map(|reached| &reached.identities)
+            .map(|identity| identity.acp.clone())
+            .collect();
+        agents.sort();
+        agents.dedup();
+        agents
+    }
+
     /// The agent identities `machine` keeps.
     pub fn identities(cx: &App, id: HostId) -> &[Identity] {
         cx.global::<Self>()
@@ -1073,12 +1140,12 @@ impl Host {
                     cwd: key.0.clone(),
                     agent: agent.clone(),
                 });
-            let answers = link.answers.clone();
+            let answers = reached.answers.clone();
             cx.background_spawn(async move {
                 let Ok(sessions::Response::offers(offers)) = sent.await else {
                     return;
                 };
-                let _ = answers.unbounded_send(Box::new(move |cx: &mut App| {
+                answers.deliver(Box::new(move |cx: &mut App| {
                     let host = cx.global_mut::<Self>();
                     if let Some(reached) = host.reached.get_mut(&id) {
                         reached.offers.entry(key).or_insert(offers);

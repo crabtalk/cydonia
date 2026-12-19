@@ -238,7 +238,7 @@ impl Embed {
         let file = node
             .file
             .as_ref()
-            .map(|file| File::open(root.join(file), workspace.downgrade(), cx));
+            .map(|file| File::open_local(root.join(file), workspace.downgrade(), cx));
         if let Some(file) = &file {
             watch.push(cx.observe(file, |_, _, cx| cx.notify()));
         }

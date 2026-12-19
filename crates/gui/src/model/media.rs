@@ -15,11 +15,14 @@
 //! so which directory to write into is still noted by [`aim`] as a document
 //! opens. One window and one document in front of it, so one target.
 
+use crate::model::{host::Host, mirror::Mirror, project::Machine};
 use bezel::gpui::{
     App, ClipboardEntry, ClipboardItem, Entity, Image, RenderImage, WeakEntity, hash,
 };
 use editor::{AppExt as _, Editor, ImageStore, Mode, PasteContent, PasteContext, Source};
+use futures::channel::oneshot;
 use image::{DynamicImage, ImageResult};
+use protocol::{file, files};
 use runtime::attachment::Png as _;
 use std::{
     path::{Path, PathBuf},
@@ -185,27 +188,34 @@ fn fetch_into(url: String, base: PathBuf, editor: WeakEntity<Editor>, cx: &mut A
                 async move {
                     let path = url.split(['?', '#']).next().unwrap_or(&url);
                     let extension = extension(Path::new(path))?;
-                    let bytes = download(&url).ok()?;
-                    let dir = artifact::article::assets(&artifact::article::content(&base));
-                    let file = store(&dir, &bytes, &extension)?;
-                    let file = file.strip_prefix(&base).unwrap_or(&file).to_owned();
-                    Some(file.to_string_lossy().into_owned())
+                    Some((download(&url).ok()?, extension))
                 }
             })
             .await;
-        let Some(local) = fetched else {
+        let Some((bytes, extension)) = fetched else {
             return;
         };
+        let dir = artifact::article::assets(&artifact::article::content(&base));
+        let Some(file) = cx.update(|cx| keep_seen(&dir, bytes, &extension, cx)) else {
+            return;
+        };
+        let local = file.strip_prefix(&base).unwrap_or(&file);
+        let local = local.to_string_lossy().into_owned();
         let _ = editor.update(cx, |editor, cx| editor.relink(&url, &local, cx));
     })
     .detach();
 }
 
-/// Write `bytes` into `dir` under a name taken from their hash, so the same
-/// picture kept twice is the one file — and gpui, which caches a decoded
+/// The name a picture of `bytes` is kept under: taken from their hash, so the
+/// same picture kept twice is the one file — and gpui, which caches a decoded
 /// picture against its path, is handed the copy it already has.
+fn name(bytes: &[u8], extension: &str) -> String {
+    format!("{MARK}{:x}.{extension}", hash(&bytes))
+}
+
+/// Write `bytes` into `dir` on this machine, under [`name`].
 pub fn store(dir: &Path, bytes: &[u8], extension: &str) -> Option<PathBuf> {
-    let file = dir.join(format!("{MARK}{:x}.{extension}", hash(&bytes)));
+    let file = dir.join(name(bytes, extension));
     if !file.is_file() {
         std::fs::create_dir_all(dir).ok()?;
         std::fs::write(&file, bytes).ok()?;
@@ -213,19 +223,73 @@ pub fn store(dir: &Path, bytes: &[u8], extension: &str) -> Option<PathBuf> {
     Some(file)
 }
 
-/// Keep an attachment in `dir`. A file is copied in rather than pointed at
-/// where it is: a transcript that outlives the download it was sent from is
-/// the reason the picture lives with the project.
-pub fn keep_attachment(dir: &Path, attachment: &Attachment) -> Option<PathBuf> {
-    match attachment {
-        Attachment::Bytes(image) => store(dir, &image.bytes, image.format.extension()),
-        Attachment::File(path) => store_file(dir, path),
+/// Keep `bytes` in `dir` on `machine` under [`name`], answering the file
+/// there. On another machine they are written through its `files` service,
+/// after this answers.
+fn keep_on(
+    machine: Machine,
+    dir: &Path,
+    bytes: Vec<u8>,
+    extension: &str,
+    cx: &App,
+) -> Option<PathBuf> {
+    match machine {
+        Machine::Local => store(dir, &bytes, extension),
+        Machine::Saved(_) => {
+            let file = dir.join(name(&bytes, extension));
+            let path = file.clone();
+            cx.spawn(async move |cx| {
+                let _: oneshot::Receiver<file::Event> = cx.update(|cx| {
+                    Host::ask(cx, machine, move |ticket| files::Request::write {
+                        path,
+                        bytes,
+                        over: None,
+                        ticket,
+                    })
+                });
+            })
+            .detach();
+            Some(file)
+        }
     }
 }
 
-/// The picture file at `path`, copied into `dir` — see [`store`].
-fn store_file(dir: &Path, path: &Path) -> Option<PathBuf> {
-    store(dir, &std::fs::read(path).ok()?, &extension(path)?)
+/// Keep `bytes` in `dir` as this desktop reads it, answering the file there:
+/// on this machine, or where `dir` is the mirror's link of a directory on
+/// another, there, and the mirror links the file once the machine reports
+/// it.
+fn keep_seen(dir: &Path, bytes: Vec<u8>, extension: &str, cx: &App) -> Option<PathBuf> {
+    match Mirror::remote(cx, dir) {
+        Some((id, remote)) => {
+            let file = keep_on(Machine::Saved(id), &remote, bytes, extension, cx)?;
+            Some(dir.join(file.file_name()?))
+        }
+        None => store(dir, &bytes, extension),
+    }
+}
+
+/// Keep an attachment in `dir` on `machine`, answering the file there. A file
+/// is copied in rather than pointed at where it is: a transcript that
+/// outlives the download it was sent from is the reason the picture lives
+/// with the project.
+pub fn keep_attachment(
+    machine: Machine,
+    dir: &Path,
+    attachment: &Attachment,
+    cx: &App,
+) -> Option<PathBuf> {
+    let (bytes, extension) = attachment.bytes()?;
+    keep_on(machine, dir, bytes, &extension, cx)
+}
+
+impl Attachment {
+    /// The picture's bytes and the extension it is kept under.
+    fn bytes(&self) -> Option<(Vec<u8>, String)> {
+        match self {
+            Self::Bytes(image) => Some((image.bytes.clone(), image.format.extension().into())),
+            Self::File(path) => Some((std::fs::read(path).ok()?, extension(path)?)),
+        }
+    }
 }
 
 /// A picture as a message line. The destination is bracketed, since a
@@ -248,13 +312,14 @@ fn extension(path: &Path) -> Option<String> {
 /// article's own folder, or for a card its project's `.cydonia`, so a card's
 /// pictures land in the project's shared `assets/`. An editor with no base
 /// lets the picture go.
-fn keep(source: Source, _: &Entity<Editor>, base: Option<&Path>, _: &App) -> Option<String> {
+fn keep(source: Source, _: &Entity<Editor>, base: Option<&Path>, cx: &App) -> Option<String> {
     let base = base?.to_path_buf();
     let dir = artifact::article::assets(&artifact::article::content(&base));
-    let file = match source {
-        Source::Bytes(image) => store(&dir, &image.bytes, image.format.extension())?,
-        Source::File(path) => store_file(&dir, path)?,
+    let (bytes, extension) = match source {
+        Source::Bytes(image) => (image.bytes.clone(), image.format.extension().to_owned()),
+        Source::File(path) => (std::fs::read(path).ok()?, extension(path)?),
     };
+    let file = keep_seen(&dir, bytes, &extension, cx)?;
     let file = file.strip_prefix(&base).unwrap_or(&file);
     Some(file.to_string_lossy().into_owned())
 }

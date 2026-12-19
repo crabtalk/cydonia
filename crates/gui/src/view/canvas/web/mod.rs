@@ -1,5 +1,8 @@
 use crate::{
-    model::{file::File, workspace::references},
+    model::{
+        file::File, file_url, host::Host, mirror::Mirror, project::Machine,
+        watch::directory::Directory, workspace::references,
+    },
     view::{
         canvas::CanvasView,
         kit::web::{Navigation, WebPresentation, console::ConsoleLog},
@@ -7,7 +10,7 @@ use crate::{
 };
 use artifact::{
     canvas::web::{self, Frame, Source},
-    web::Viewport,
+    web::{self as page, Viewport},
 };
 #[cfg(not(target_os = "linux"))]
 use bezel::gpui::{Bounds, point, size};
@@ -18,16 +21,27 @@ use bezel::{
     },
     theme::{TextStyle, Theme, Typeset as _},
 };
-use browser::{WebView, WebViewEvent};
+use browser::{Request, Response, WebView, WebViewEvent};
 use canvas::{
     Change,
     kind::{self, Card, Chrome},
     model::Node,
 };
-use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc};
+use cupola::client::host::HostId;
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
+use url::Url;
 
 /// The key context a web frame's page binds in.
 pub(super) const KEY_CONTEXT: &str = "CanvasWebFrame";
+/// The scheme a page of another machine's project is loaded on,
+/// `cydonia-file://<machine>/<path there>`; the frame answers it with the
+/// machine's files under the project.
+const SCHEME: &str = "cydonia-file";
 
 actions!(canvas_web, [StopInteracting]);
 
@@ -177,7 +191,10 @@ pub(crate) struct Page {
     interactive: bool,
     navigation: Navigation,
     focus: FocusHandle,
+    /// The file shown, read where it is on this machine.
     source: Option<Entity<File>>,
+    /// The directory of the file shown, watched on its machine.
+    watched: Option<Entity<Directory>>,
     _file: Option<Subscription>,
     _page: Option<Subscription>,
     source_error: Option<String>,
@@ -223,6 +240,7 @@ impl Page {
             navigation: Navigation::default(),
             focus: cx.focus_handle(),
             source: None,
+            watched: None,
             _file: None,
             _page: None,
             source_error: None,
@@ -267,13 +285,14 @@ impl Page {
         self.navigation.reset();
         self._file = None;
         self.source = None;
+        self.watched = None;
         self.source_error = None;
         let resolved = self
             .frame
             .as_ref()
             .map_err(Clone::clone)
             .and_then(|frame| frame.source.resolve(&self.root));
-        let resolved = match resolved {
+        let mut resolved = match resolved {
             Ok(resolved) => resolved,
             Err(error) => {
                 self.browser = None;
@@ -282,6 +301,17 @@ impl Page {
                 return;
             }
         };
+        let remote = resolved
+            .file
+            .as_deref()
+            .and_then(|file| Mirror::remote(cx, file));
+        if let Some((id, file)) = &remote {
+            let Some(url) = file_url::from_path(file) else {
+                self.source_error = Some("cannot make a URL for the HTML file".into());
+                return;
+            };
+            resolved.url = format!("{SCHEME}://{id}{}", url.path());
+        }
         if let Some(page) = &self.browser {
             page.update(cx, |page, _| page.load(resolved.url));
         } else {
@@ -289,6 +319,7 @@ impl Page {
             let page = cx.new(|cx| {
                 WebView::new(resolved.url, window, cx)
                     .with_read_access(root)
+                    .with_scheme(SCHEME)
                     .with_console()
             });
             self._page = Some(cx.subscribe(
@@ -300,15 +331,29 @@ impl Page {
                         cx.notify();
                     }
                     WebViewEvent::Error(_) => cx.notify(),
+                    WebViewEvent::Request(request) => this.answer(request.clone(), cx),
                     _ => {}
                 },
             ));
             self.browser = Some(page);
         }
-        if let Some(path) = resolved.file
+        if let Some((id, file)) = remote {
+            if let Some(dir) = file.parent()
+                && let Some(workspace) = references::current(cx)
+            {
+                let directory = Directory::open(
+                    Machine::Saved(id),
+                    dir.to_path_buf(),
+                    workspace.downgrade(),
+                    cx,
+                );
+                self._file = Some(cx.observe(&directory, |this, _, cx| this.reload(cx)));
+                self.watched = Some(directory);
+            }
+        } else if let Some(path) = resolved.file
             && let Some(workspace) = references::current(cx)
         {
-            let file = File::open(path, workspace.downgrade(), cx);
+            let file = File::open(Machine::Local, path, workspace.downgrade(), cx);
             self._file = Some(cx.observe(&file, |this, file, cx| {
                 match &file.read(cx).result {
                     Some(Ok(_)) => {
@@ -365,6 +410,42 @@ impl Page {
             window.focus(&self.focus, cx);
         }
         cx.notify();
+    }
+
+    /// Answer the page's `request` with the file it names on its machine,
+    /// under the project; anything else is refused.
+    fn answer(&self, request: Request, cx: &mut Context<Self>) {
+        let Some((id, path)) = Self::requested(&request.url) else {
+            request.respond(Response::status(400));
+            return;
+        };
+        let inside = Mirror::remote(cx, &self.root)
+            .is_some_and(|(root_id, root)| root_id == id && path.starts_with(root));
+        if !inside {
+            request.respond(Response::status(403));
+            return;
+        }
+        cx.spawn(async move |_, cx| {
+            let response = match Host::read(cx, Machine::Saved(id), path.clone(), u64::MAX).await {
+                Ok(body) => Response {
+                    status: 200,
+                    content_type: Some(page::mime(&path).into()),
+                    body,
+                },
+                Err(_) => Response::status(404),
+            };
+            request.respond(response);
+        })
+        .detach();
+    }
+
+    /// The machine and the path there a `cydonia-file://` URL names.
+    fn requested(url: &str) -> Option<(HostId, PathBuf)> {
+        let url = Url::parse(url).ok()?;
+        let id = url.host_str()?.parse().ok()?;
+        let mut file = file_url::from_path(Path::new("/"))?;
+        file.set_path(url.path());
+        Some((id, file_url::to_path(&file)?))
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {

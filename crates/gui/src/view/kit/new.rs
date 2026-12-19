@@ -94,7 +94,9 @@ pub(crate) fn offered(
             .iter()
             .map(|identity| {
                 let here = Some(identity.workspace.as_path()) == home;
-                let icon = icons::development::Bot.into();
+                let icon = workspace
+                    .registry_icon(&identity.acp)
+                    .unwrap_or_else(|| icons::development::Bot.into());
                 (
                     identity.id.clone().into(),
                     identity.name.clone(),

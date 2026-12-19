@@ -20,7 +20,7 @@ use futures::channel::oneshot;
 use protocol::{
     agent::Agent,
     article::Change,
-    editors, focus,
+    editors, file, files, focus,
     session::{self, Connection},
     sessions::Handler as _,
     terminals,
@@ -169,6 +169,37 @@ fn a_machines_terminal_run_starts_on_it_and_reports_back_to_it(cx: &mut gpui::Te
         let failed = chat.terminal.as_ref()?.read(cx).state.failed();
         (failed && chat.state.connection == Connection::Lost).then_some(())
     });
+}
+
+#[gpui::test]
+fn a_call_made_while_a_machine_is_not_followed_is_sent_once_it_is(cx: &mut gpui::TestAppContext) {
+    let scratch = Scratch::new("remote-queued");
+    let path = scratch.project("one").join("note.txt");
+    let (_window, _workspace, _machine, saved, remote) = attached(cx);
+    let Machine::Saved(id) = saved else {
+        unreachable!()
+    };
+
+    cx.update(|cx| Host::release(cx, id));
+    let mut answer: oneshot::Receiver<file::Event> = cx.update(|cx| {
+        Host::ask(cx, saved, |ticket| files::Request::write {
+            path: path.clone(),
+            bytes: b"queued".to_vec(),
+            over: None,
+            ticket,
+        })
+    });
+    cx.run_until_parked();
+    assert!(matches!(answer.try_recv(), Ok(None)));
+    assert!(!path.exists());
+
+    cx.update(|cx| Host::reach(cx, id, remote.clone()));
+    let written = until(cx, |_| answer.try_recv().ok().flatten());
+    assert!(matches!(
+        written,
+        file::Event::Written { result: Ok(()), .. }
+    ));
+    assert_eq!(std::fs::read(&path).unwrap(), b"queued");
 }
 
 /// A window, and machine 7 over memory wires, connected, followed and

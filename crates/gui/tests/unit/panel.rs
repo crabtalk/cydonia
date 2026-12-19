@@ -2,6 +2,7 @@ use super::*;
 use crate::model::disk::{self, Files as _};
 use artifact::testing::Scratch;
 use bezel::theme::Appearance;
+use futures::FutureExt as _;
 use std::sync::Arc;
 
 /// Files held in memory, installed as the files the app reads: a file the
@@ -130,7 +131,8 @@ fn dirty_tab_close_requires_a_decision_and_keeps_failed_saves(cx: &mut gpui::Tes
             assert_eq!(panel.closing, Some(id));
             assert_eq!(panel.strip.len(), 1);
             files.write(&path, "agent edit".as_bytes());
-            assert!(!file.update(cx, |file, cx| file.save(false, cx)));
+            let saved = file.update(cx, |file, cx| file.save(false, cx));
+            assert_eq!(saved.now_or_never(), Some(false));
             assert_eq!(files.read_text(&path).unwrap(), "agent edit");
             assert_eq!(panel.strip.len(), 1);
             panel.closing = None;

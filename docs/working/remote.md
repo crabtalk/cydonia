@@ -75,7 +75,8 @@ here.
 
 A remote project holds its sessions, articles, boards, tables, canvases and
 designs, as a project on this computer does. Its **+** offers the agents kept
-on its server, and a session started as one runs there.
+on its server, each with its program's mark where the agent registry lists the
+program, and a session started as one runs there.
 
 ## Pictures and designs on a machine
 
@@ -85,8 +86,18 @@ its content, and shown from the copy. A file changed on the machine is copied
 again. The copies are kept in `~/.local/share/cydonia/remote/`, at most 2 GiB
 of them: past that, the ones shown longest ago are removed first.
 
+A picture pasted or dropped into an article or card of a machine's project,
+or attached to a message in one of its sessions, is written to the machine,
+in the assets folder it would be in on this computer. It shows once the
+machine has it.
+
 A machine's files are not offered to this computer's apps: there is no
 **Reveal in Finder** or open-with button for them.
+
+A canvas web frame showing an HTML file of a machine's project loads it, and
+every file it asks for under the project, from the machine as the page asks.
+The frame loads again when a file in the page's folder changes there. While
+the machine is not connected the page does not load.
 
 ## Terminals and the right panel on a machine
 
@@ -104,6 +115,12 @@ The right panel's file tree and review of a machine's project are read on that
 machine. While it is not connected they wait, and they are read once it is
 connected again.
 
+A file opened from the tree is read and saved on the machine, and read again
+when it changes there. A save made while the machine is not connected is sent
+once it is connected again; the text stays as typed until it is saved. A save
+over a file that changed on the machine since it was read is refused, as on
+this computer. A machine's file has no open-with button.
+
 ## While a machine is not connected
 
 A machine that is not connected keeps its projects listed, and each of its
@@ -114,4 +131,7 @@ the meantime is handled as it is on this machine. Its sessions take no prompt
 and no permission answer, and the composer names the machine that is not
 connected. Pictures and artboards already copied still show.
 
-Connecting again reads the machine afresh, then sends what is waiting.
+Connecting again reads the machine afresh, then sends what is waiting. Each
+change is made on the machine once, even when the connection ended while it
+was being sent. A change the machine had not answered when its server was
+started afresh is lost.

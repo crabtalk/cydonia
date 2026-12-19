@@ -401,3 +401,27 @@ fn a_read_answers_a_files_bytes_from_an_offset_with_its_length() {
         })
     );
 }
+
+#[test]
+fn a_write_over_a_file_that_changed_is_refused() {
+    let project = Dir::new("write");
+    let path = project.path.join("notes/a.md");
+    let mut runtime = Runtime::load();
+    let written = |runtime: &mut Runtime, ticket| {
+        answers(runtime)
+            .into_iter()
+            .find_map(|event| match event {
+                Event::Written { ticket: at, result } if at == ticket => Some(result),
+                _ => None,
+            })
+            .expect("answered")
+    };
+    runtime.write(path.clone(), b"first".to_vec(), None, 1);
+    assert_eq!(written(&mut runtime, 1), Ok(()));
+    let first = artifact::project::version_of(&b"first"[..]).unwrap();
+    runtime.write(path.clone(), b"second".to_vec(), Some(first.clone()), 2);
+    assert_eq!(written(&mut runtime, 2), Ok(()));
+    runtime.write(path.clone(), b"third".to_vec(), Some(first), 3);
+    assert!(written(&mut runtime, 3).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"second");
+}

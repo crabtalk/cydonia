@@ -77,9 +77,13 @@ pub struct Changes {
     receiver: UnboundedReceiver<(HostId, HostStatus)>,
 }
 
-/// Locks are taken in field order: `live`, then `hosts`, then `watch`.
+/// Locks are taken in field order: `live`, then `clients`, then `hosts`,
+/// then `watch`.
 struct Inner<C: Connector> {
     live: Mutex<HashMap<HostId, Live<C::Transport>>>,
+    /// Each host's client, kept from its first session until the host is
+    /// removed.
+    clients: Mutex<HashMap<HostId, Kept>>,
     hosts: Mutex<Hosts>,
     watch: Mutex<Watch>,
     connector: C,
@@ -88,10 +92,16 @@ struct Inner<C: Connector> {
     spawner: Spawner,
 }
 
-/// A connected host's session. Dropping it stops the session and closes its
-/// client.
+/// A connected host's session. Dropping it stops the session.
 struct Live<T: Transport> {
     session: Arc<Session<T>>,
+    abort: AbortHandle,
+}
+
+/// A host's client, answering the server's requests on the controller's
+/// runner. Dropping it closes the client.
+struct Kept {
+    client: Client,
     abort: AbortHandle,
 }
 
@@ -151,6 +161,7 @@ impl<C: Connector> Controller<C> {
         let (spawner, runner) = Runner::new();
         let inner = Inner {
             live: Mutex::default(),
+            clients: Mutex::default(),
             hosts: Mutex::new(hosts),
             watch: Mutex::new(Watch {
                 statuses: HashMap::new(),
@@ -185,26 +196,35 @@ impl<C: Connector> Controller<C> {
         self.inner.hosts.lock().unwrap().rename(id, name)
     }
 
-    /// Disconnects the host, as [`Controller::disconnect`] does, and forgets
-    /// it. Fails for an unknown host, and when the file cannot be written;
-    /// the host stays as it was then.
+    /// Disconnects the host, as [`Controller::disconnect`] does, closes its
+    /// client, and forgets it: a request through a clone of the client that
+    /// a caller still holds fails with [`Error::Closed`](crate::Error::Closed).
+    /// Fails for an unknown host, and when the file cannot be written; the
+    /// host stays as it was then.
     pub fn remove(&self, id: HostId) -> anyhow::Result<()> {
         let mut live = self.inner.live.lock().unwrap();
+        let mut clients = self.inner.clients.lock().unwrap();
         self.inner.hosts.lock().unwrap().remove(id)?;
         let gone = live.remove(&id);
+        let closed = clients.remove(&id);
+        drop(clients);
         let mut watch = self.inner.watch.lock().unwrap();
         watch.set(id, Status::Disconnected.into());
         watch.statuses.remove(&id);
         drop(watch);
         drop(live);
         drop(gone);
+        drop(closed);
         Ok(())
     }
 
-    /// The client of the host's session, which every caller gets until the
-    /// host is disconnected. The first call after that starts a new session
-    /// on the [`Runner`]; its requests go out once it has connected, and the
-    /// server's requests to it are answered while the session runs.
+    /// The host's client, the one every caller gets until the host is
+    /// removed, with a session running it. A call while the host has no
+    /// session starts one on the [`Runner`]; requests made while none is
+    /// connected go out once one is. A session after the first reattaches
+    /// the client to the server it was attached to where that one still
+    /// runs, so what it sent there is carried out there once. The server's
+    /// requests to the client are answered until the host is removed.
     pub fn client(&self, id: HostId) -> anyhow::Result<Client> {
         let mut live = self.inner.live.lock().unwrap();
         if let Some(running) = live.get(&id) {
@@ -220,26 +240,37 @@ impl<C: Connector> Controller<C> {
             .reach()
             .clone();
         let transport = self.inner.connector.transport(&reach)?;
-        let (client, handlers) = Client::new(self.inner.version);
-        self.inner.connector.serve(id, &client);
+        let client = self
+            .inner
+            .clients
+            .lock()
+            .unwrap()
+            .entry(id)
+            .or_insert_with(|| {
+                let (client, handlers) = Client::new(self.inner.version);
+                self.inner.connector.serve(id, &client);
+                let (abort, registration) = AbortHandle::new_pair();
+                self.inner
+                    .spawner
+                    .spawn(Abortable::new(handlers, registration).map(drop));
+                Kept { client, abort }
+            })
+            .client
+            .clone();
         let session = Session::with_heartbeat(client.clone(), transport, self.inner.heartbeat);
         let session = Arc::new(session);
         let (abort, registration) = AbortHandle::new_pair();
         let serve = Inner::serve(Arc::downgrade(&self.inner), id, session.clone());
-        let job = async move {
-            select(pin!(serve), handlers).await;
-        };
         self.inner
             .spawner
-            .spawn(Abortable::new(job, registration).map(drop));
+            .spawn(Abortable::new(serve, registration).map(drop));
         live.insert(id, Live { session, abort });
         Ok(client)
     }
 
-    /// Stops the host's session, if it has one, and closes its client: a
-    /// request through a clone of it that a caller still holds fails with
-    /// [`Error::Closed`](crate::Error::Closed). A session that ends on its own
-    /// closes its client the same way.
+    /// Stops the host's session, if it has one. Its client stays: requests
+    /// through it wait for the host's next session. A session that ends on
+    /// its own leaves its client the same way.
     pub fn disconnect(&self, id: HostId) {
         let mut live = self.inner.live.lock().unwrap();
         if let Some(gone) = live.remove(&id) {
@@ -368,7 +399,13 @@ impl From<Status> for HostStatus {
 impl<T: Transport> Drop for Live<T> {
     fn drop(&mut self) {
         self.abort.abort();
-        self.session.client().close();
+    }
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        self.abort.abort();
+        self.client.close();
     }
 }
 
