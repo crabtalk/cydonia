@@ -1,6 +1,9 @@
 use crate::model::{project::Project, settings::Settings, state::State, workspace::Workspace};
-use bezel::{gpui, theme::Theme};
-use gpui::{div, prelude::*};
+use bezel::{
+    gpui,
+    gpui::{div, prelude::*},
+    theme::Theme,
+};
 use markdown::AppExt as _;
 use protocol::agent::Agent;
 use std::{

@@ -1,6 +1,7 @@
 use super::*;
 use crate::model::host::Host;
 use artifact::testing::Scratch;
+use bezel::gpui;
 use runtime::Runtime;
 
 /// A project holding `README.md` and `src/ui/view.rs`.

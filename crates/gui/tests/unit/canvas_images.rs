@@ -2,9 +2,12 @@ use crate::{
     model::{settings::Settings, state::State, workspace::Workspace},
     view::canvas::image::Images,
 };
-use bezel::gpui::{
-    AppContext as _, Context, Entity, EntityId, Render, TestAppContext, VisualTestContext, Window,
-    div,
+use bezel::{
+    gpui,
+    gpui::{
+        AppContext as _, Context, Entity, EntityId, Render, TestAppContext, VisualTestContext,
+        Window, div,
+    },
 };
 use canvas::model::Node;
 use std::{cell::RefCell, path::Path, rc::Rc};

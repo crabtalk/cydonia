@@ -1,5 +1,6 @@
 use super::*;
 use artifact::testing::Scratch;
+use bezel::gpui;
 
 fn saved(active: usize) -> SavedPanel {
     SavedPanel {

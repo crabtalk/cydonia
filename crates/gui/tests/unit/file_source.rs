@@ -4,7 +4,10 @@ use crate::model::{
     project::Machine,
     workspace::Workspace,
 };
-use bezel::gpui::{TestAppContext, WeakEntity};
+use bezel::{
+    gpui,
+    gpui::{TestAppContext, WeakEntity},
+};
 use std::{path::PathBuf, sync::Arc};
 
 /// Files held in memory, installed as the files the app reads.

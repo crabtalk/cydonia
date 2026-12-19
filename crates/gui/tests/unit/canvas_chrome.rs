@@ -1,5 +1,8 @@
 use crate::view::canvas::chrome::Chrome;
-use bezel::gpui::{AppContext as _, TestAppContext, WeakEntity};
+use bezel::{
+    gpui,
+    gpui::{AppContext as _, TestAppContext, WeakEntity},
+};
 use canvas::{Canvas, CanvasView, layout};
 use std::{cell::Cell, rc::Rc};
 

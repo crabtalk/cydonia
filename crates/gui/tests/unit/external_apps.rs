@@ -1,6 +1,6 @@
 use super::*;
 use crate::model::project::Machine;
-use bezel::gpui::WeakEntity;
+use bezel::{gpui, gpui::WeakEntity};
 use std::os::unix::process::ExitStatusExt;
 
 #[test]

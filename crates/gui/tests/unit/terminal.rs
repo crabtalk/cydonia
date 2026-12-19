@@ -3,6 +3,7 @@ use crate::model::{
     project::Machine,
     terminal::process::{Process, directory},
 };
+use bezel::gpui;
 use futures::{StreamExt, channel::mpsc};
 use portable_pty::{CommandBuilder, PtySize};
 use std::{sync::mpsc as channel, time::Duration};

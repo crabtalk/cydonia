@@ -2,7 +2,10 @@ use artifact::{
     project::{Project as _, fs::Project as Store},
     testing::Scratch,
 };
-use bezel::gpui::{AppContext as _, Entity, TestAppContext};
+use bezel::{
+    gpui,
+    gpui::{AppContext as _, Entity, TestAppContext},
+};
 use canvas::{Canvas, CanvasView, Change, layout};
 use cydonia_gui::model::{canvas::Canvas as HeldCanvas, host::Host};
 use futures::FutureExt as _;

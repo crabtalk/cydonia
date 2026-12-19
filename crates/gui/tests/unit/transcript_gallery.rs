@@ -1,4 +1,5 @@
 use super::*;
+use bezel::gpui;
 
 #[test]
 fn images_keep_send_order_and_are_separate_from_selectable_text() {

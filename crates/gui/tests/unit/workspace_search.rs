@@ -4,6 +4,7 @@ use super::*;
 use crate::view::window::root::Cydonia;
 use artifact::{project::fs, testing::Scratch};
 use bezel::{
+    gpui,
     gpui::{Context, Entity, IntoElement, Window, div, prelude::*, px},
     theme::Theme,
 };

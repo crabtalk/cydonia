@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::settings::CONTENT_TEXT_SIZE;
+use bezel::gpui;
 
 #[test]
 fn zoom_preserves_base_and_follows_a_changed_default() {

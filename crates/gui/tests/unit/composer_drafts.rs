@@ -1,6 +1,5 @@
 use super::*;
-use bezel::theme::Appearance;
-use gpui::TestAppContext;
+use bezel::{gpui, gpui::TestAppContext, theme::Appearance};
 
 #[gpui::test]
 fn switching_to_a_fork_keeps_drafts_and_attachments_separate(cx: &mut TestAppContext) {

@@ -1,9 +1,13 @@
-use bezel::{theme, ui::AppExt as _};
-use cydonia_gui::model::settings::Scrollbars as Visibility;
-use gpui::{
-    Context, Modifiers, MouseButton, Render, TestAppContext, VisualTestContext, Window, div,
-    prelude::*, px, size,
+use bezel::{
+    gpui,
+    gpui::{
+        Context, Modifiers, MouseButton, Render, TestAppContext, VisualTestContext, Window, div,
+        prelude::*, px, size,
+    },
+    theme,
+    ui::AppExt as _,
 };
+use cydonia_gui::model::settings::Scrollbars as Visibility;
 use markdown::{AppExt as _, BlockLayouts, Cursor, Doc, Editing, Layout, Part, parse, render_with};
 fn set_visibility(value: Visibility, cx: &mut gpui::App) {
     cx.set_scrollbar_visibility(value.into());

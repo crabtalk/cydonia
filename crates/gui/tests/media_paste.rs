@@ -1,8 +1,11 @@
 //! A picture's web address pasted into a document.
 
+use bezel::{
+    gpui,
+    gpui::{AppContext as _, ClipboardItem, Focusable, TestAppContext, VisualTestContext},
+};
 use cydonia_gui::model::media::Pasting;
 use editor::{Document, Editor, Mode};
-use gpui::{AppContext as _, ClipboardItem, Focusable, TestAppContext, VisualTestContext};
 
 #[cfg(target_os = "macos")]
 const PASTE: &str = "cmd-v";

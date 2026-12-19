@@ -17,6 +17,7 @@ use crate::model::{
     workspace::{Member, Showing},
 };
 use artifact::{kind::Kind, project::Project as _, space::Side, testing::Scratch};
+use bezel::gpui;
 use futures::FutureExt as _;
 
 /// A workspace on one scratch project holding two boards, and the members that

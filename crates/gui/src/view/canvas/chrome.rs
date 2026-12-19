@@ -228,11 +228,11 @@ impl CanvasView {
             .w_full()
             .flex()
             .justify_center()
-            .child(surface::of(
+            .child(div().occlude().child(surface::of(
                 "canvas-tools",
                 SurfaceStyle::Glass(Glass::Regular),
                 move |_, _, _| row,
-            ))
+            )))
             .into_any_element()
     }
 
@@ -308,6 +308,7 @@ impl CanvasView {
         let view = cx.entity();
         div()
             .relative()
+            .occlude()
             .child(surface::of(
                 "canvas-zoom-glass",
                 SurfaceStyle::Glass(Glass::Regular),

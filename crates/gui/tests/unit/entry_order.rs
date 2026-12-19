@@ -8,7 +8,7 @@
 use super::*;
 use crate::model::{settings::Settings, state, workspace::Showing};
 use artifact::testing::Scratch;
-use gpui::AppContext as _;
+use bezel::{gpui, gpui::AppContext as _};
 
 /// What names the board listed at `ix` in the first project.
 fn board(workspace: &Workspace, ix: usize) -> Showing {

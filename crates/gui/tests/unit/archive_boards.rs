@@ -4,6 +4,7 @@ use artifact::{
     project::{Project as _, fs},
     testing::Scratch,
 };
+use bezel::gpui;
 
 #[gpui::test]
 fn archived_article_releases_its_editor_and_reopens_from_disk(cx: &mut gpui::TestAppContext) {

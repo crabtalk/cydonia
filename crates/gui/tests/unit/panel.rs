@@ -1,7 +1,7 @@
 use super::*;
 use crate::model::disk::{self, Files as _};
 use artifact::testing::Scratch;
-use bezel::theme::Appearance;
+use bezel::{gpui, theme::Appearance};
 use futures::FutureExt as _;
 use std::sync::Arc;
 

@@ -10,6 +10,7 @@ use artifact::{
     testing::Scratch,
 };
 use bezel::{
+    gpui,
     gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, size},
     ui::AppExt as _,
 };

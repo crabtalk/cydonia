@@ -1,4 +1,5 @@
 use super::*;
+use bezel::gpui;
 use futures::FutureExt as _;
 use std::sync::Arc;
 
