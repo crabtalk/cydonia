@@ -15,7 +15,7 @@ use crate::model::{
 };
 use artifact::article::{
     self as layout,
-    comments::{Author, Comment, Comments},
+    comments::{Comment, Comments},
     properties::{CommentDisplay, Properties},
 };
 use bezel::{
@@ -493,23 +493,19 @@ impl Article {
         .detach();
     }
 
-    /// The newest open comment an agent has just filed in `fresh`: a note it
-    /// added, or an answer on one. What the margin opens on when it lands.
+    /// The newest open note an agent has just filed in `fresh`. What the
+    /// margin opens on when it lands.
     fn filed_by_agent(&self, fresh: &Comments) -> Option<u64> {
         fresh
             .comments
             .iter()
-            .filter(|comment| !comment.resolved)
+            .filter(|comment| !comment.resolved && comment.id > self.known_comment)
             .filter(|comment| {
-                match self
+                !self
                     .comments
                     .comments
                     .iter()
-                    .find(|held| held.id == comment.id)
-                {
-                    None => comment.id > self.known_comment,
-                    Some(held) => comment.agent_replies() > held.agent_replies(),
-                }
+                    .any(|held| held.id == comment.id)
             })
             .map(|comment| comment.id)
             .max()
@@ -605,16 +601,6 @@ impl Article {
         if resolved && self.active_comment == Some(id) {
             self.active_comment = None;
         }
-        self.save_comments(cx);
-        self.restate_comments(cx);
-    }
-
-    /// Add the reader's follow-up `question` to comment `id`'s thread.
-    pub fn ask_on_comment(&mut self, id: u64, question: String, cx: &mut App) {
-        let Some(comment) = self.comments.get_mut(id) else {
-            return;
-        };
-        comment.reply(Author::Reader, question, None);
         self.save_comments(cx);
         self.restate_comments(cx);
     }

@@ -2,7 +2,6 @@
 
 pub mod comments;
 mod note;
-pub mod thread;
 
 use crate::{
     model::{
@@ -31,8 +30,8 @@ use crate::{
 use bezel::{
     gpui::{
         self, AnyElement, App, Context, CursorStyle, Div, Entity, Focusable as _, KeyBinding,
-        MouseButton, ObjectFit, PathPromptOptions, Pixels, SharedString, Subscription, WeakEntity,
-        Window, actions, canvas, div, image_cache, img, prelude::*, px, retain_all,
+        MouseButton, ObjectFit, PathPromptOptions, SharedString, Subscription, WeakEntity, Window,
+        actions, canvas, div, image_cache, img, prelude::*, px, retain_all,
     },
     motion::{AppExt as _, Fade, Painter},
     theme::{ControlSize, Sizing as _, TextStyle, Theme, Typeset, ink},
@@ -49,7 +48,7 @@ use bezel::{
 use editor::{AppExt as _, EditorEvent, Mode};
 use markdown::AppExt as _;
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     path::{Path, PathBuf},
     rc::Rc,
 };
@@ -114,11 +113,8 @@ const MARK_SIZE: f32 = 24.;
 
 actions!(
     cydonia_article,
-    [LeaveTitle, ToggleOutline, TogglePlainText, AskFollowUp]
+    [LeaveTitle, ToggleOutline, TogglePlainText]
 );
-
-/// Claimed on an open comment's follow-up field, so `enter` asks.
-const FOLLOW_UP_CONTEXT: &str = "CydoniaCommentFollowUp";
 
 /// `enter` and `down` in the title move to the content. Bound on the field's
 /// own context, which is the only thing deep enough to beat the field itself.
@@ -134,7 +130,6 @@ pub fn bindings() -> Vec<KeyBinding> {
     vec![
         KeyBinding::new("enter", LeaveTitle, ctx),
         KeyBinding::new("down", LeaveTitle, ctx),
-        KeyBinding::new("enter", AskFollowUp, Some(FOLLOW_UP_CONTEXT)),
     ]
 }
 
@@ -665,9 +660,6 @@ pub(crate) struct ArticleView {
     reading: Rc<RefCell<Reading>>,
     /// Where the margin's notes are gliding, held across frames.
     margin: Rc<RefCell<Glide>>,
-    /// How tall the composer under the page stood last frame — see
-    /// [`crate::view::detail::footer`].
-    pub(crate) composer: Rc<Cell<Pixels>>,
     menu: ContextMenu<Self, ArticleMenu>,
     /// Whether the pointer is over the outline's menu, which then keeps the
     /// row it is on lit rather than following the reader.
@@ -678,9 +670,6 @@ pub(crate) struct ArticleView {
     labels: Labels,
     /// The comments button the tab's title row draws for it.
     pub(crate) comments: Entity<comments::CommentsButton>,
-    /// The field under the open comment that asks a follow-up on it. One,
-    /// since one comment is open at a time.
-    follow_up: Entity<TextField>,
     _editor: Option<Subscription>,
 }
 
@@ -708,16 +697,8 @@ impl ArticleView {
             let workspace = workspace.clone();
             cx.new(|cx| comments::CommentsButton::new(workspace, owner, cx))
         };
-        let follow_up = cx.new(|cx| {
-            TextField::new(cx)
-                // The pill is the field's frame.
-                .with_frame(false)
-                .with_key_context(FOLLOW_UP_CONTEXT)
-                .with_placeholder("Ask a follow-up…")
-        });
         Self {
             comments,
-            follow_up,
             article,
             workspace,
             root,
@@ -727,7 +708,6 @@ impl ArticleView {
             scroll: gpui::ScrollHandle::new(),
             reading: Rc::default(),
             margin: Rc::default(),
-            composer: Rc::default(),
             menu: ContextMenu::default(),
             outline_hovered: false,
             find: Find::default(),
@@ -966,13 +946,6 @@ impl ArticleView {
         let wide = article.wide(workspace.wide_pages);
         let stale = article.stale.is_some().then(|| article.path.clone());
         let path = article.path.clone();
-        // What the composer under the article covers of the pane's foot.
-        let covered = match workspace.settings.features.threads()
-            && (workspace.thread_reachable(&path, cx) || workspace.article_wants_agent(&path, cx))
-        {
-            true => f32::from(self.composer.get()) + crate::view::window::root::COMPOSER_BOTTOM,
-            false => 0.,
-        };
         let notes = article.comments_shown(workspace.settings.appearance.comments)
             == crate::model::settings::CommentDisplay::Full;
         let source_offset = source_offset(editor.read(cx), cx);
@@ -1031,16 +1004,13 @@ impl ArticleView {
             .children(watch)
             .child(self.header(cover, field, band, cx))
             .children(self.meta_line(project, at, band, cx))
-            .child(
-                page(
-                    &editor,
-                    band,
-                    source_offset,
-                    margin,
-                    Some(self.on_page_press(path.clone())),
-                )
-                .pb(px(covered)),
-            );
+            .child(page(
+                &editor,
+                band,
+                source_offset,
+                margin,
+                Some(self.on_page_press(path.clone())),
+            ));
         Some(
             div()
                 .flex_1()
@@ -1078,16 +1048,7 @@ impl ArticleView {
                         ))
                         .children(
                             self.outline(&editor, &path, window, cx)
-                                // Held over the composer under the article.
-                                .map(|outline| {
-                                    div()
-                                        .absolute()
-                                        .top_0()
-                                        .left_0()
-                                        .right_0()
-                                        .bottom(px(covered))
-                                        .child(outline)
-                                }),
+                                .map(|outline| div().absolute().inset_0().child(outline)),
                         ),
                 )
                 .into_any_element(),
@@ -1159,11 +1120,6 @@ impl ArticleView {
             open: article.active_comment,
             hovered: article.hovered_comment,
             line,
-            follow_up: workspace
-                .settings
-                .features
-                .threads()
-                .then(|| self.follow_up.clone()),
             path: article.path.clone(),
             root: self.root.clone(),
         };
@@ -1578,8 +1534,6 @@ struct Note {
     hovered: Option<u64>,
     /// How tall a line of the page is.
     line: f32,
-    /// The open comment's follow-up field, while article threads are on.
-    follow_up: Option<Entity<TextField>>,
     path: PathBuf,
     root: gpui::WeakEntity<Cydonia>,
 }
@@ -1738,63 +1692,8 @@ impl Note {
                     .flex_col()
                     .gap(px(8.))
                     .children(text)
-                    .children(note.follow_up_field(comment))
                     .child(note.actions(comment, theme))
             },
-        )
-    }
-
-    /// The field that asks a follow-up on `comment`: what is typed goes into
-    /// its thread and to the article's session, the passage quoted over it.
-    fn follow_up_field(
-        &self,
-        comment: &artifact::article::comments::Comment,
-    ) -> Option<AnyElement> {
-        let field = self.follow_up.clone()?;
-        let (id, path, root) = (comment.id, self.path.clone(), self.root.clone());
-        let quote = comment.quote.clone();
-        let ask = {
-            let field = field.clone();
-            move |_: &AskFollowUp, window: &mut Window, cx: &mut App| {
-                let question = field.read(cx).content().trim().to_owned();
-                if question.is_empty() {
-                    return;
-                }
-                field.update(cx, |field, cx| field.clear(cx));
-                let text = format!(
-                    "{}\n\nFollow-up on note {id}: {question}",
-                    crate::view::component::composer::blockquote(&quote)
-                );
-                root.update(cx, |root, cx| {
-                    root.workspace.update(cx, |workspace, cx| {
-                        workspace.ask_on_comment(&path, id, question, cx);
-                        workspace.send_to_article(&path, text, cx);
-                    })
-                })
-                .ok();
-                window.focus(&field.focus_handle(cx), cx);
-            }
-        };
-        // Its own layer over the card's: inside one glass layer every primitive
-        // shares one draw order, and the pill's glass would not see past the
-        // card's fill.
-        Some(
-            surface::layered(surface::of(
-                ("comment-follow-up", id),
-                crate::view::component::composer::SURFACE,
-                move |_, _, _| {
-                    div()
-                        .rounded_full()
-                        .px(px(12.))
-                        .py(px(6.))
-                        .text_style(TextStyle::Callout)
-                        // The card under it opens and shuts on a press.
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_action(ask)
-                        .child(field)
-                },
-            ))
-            .into_any_element(),
         )
     }
 

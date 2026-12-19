@@ -642,7 +642,7 @@ cupola::service! {
         fn close(project: PathBuf, article: String);
         /// Write the article's comments, their ranges into the markdown the
         /// window holding it open last sent. Comments filed since by another
-        /// writer, and answers given on them, are kept.
+        /// writer are kept.
         fn save_comments(project: PathBuf, article: String, comments: Comments) -> bool;
         /// File `note` against the one occurrence of `quote`; answers the
         /// comment's id. `turn` links back to the turn that filed it.
@@ -653,14 +653,6 @@ cupola::service! {
             note: String,
             turn: Option<String>
         ) -> Result<u64, String>;
-        /// Answer on comment `comment`'s thread, as an agent.
-        fn reply(
-            project: PathBuf,
-            article: String,
-            comment: u64,
-            answer: String,
-            turn: Option<String>
-        ) -> Result<(), String>;
         fn rename(project: PathBuf, article: String, title: String) -> bool;
         /// Give the article exactly `labels`, normalised.
         fn label(project: PathBuf, article: String, labels: Vec<String>) -> bool;

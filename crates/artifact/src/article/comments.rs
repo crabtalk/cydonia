@@ -97,25 +97,6 @@ impl Comment {
 }
 
 impl Comments {
-    /// The comment `id`, to change.
-    pub fn get_mut(&mut self, id: u64) -> Option<&mut Comment> {
-        self.comments.iter_mut().find(|comment| comment.id == id)
-    }
-
-    /// Take the replies `from` holds past the ones each comment here already
-    /// has: what was said in a thread since these were read.
-    pub fn take_replies(&mut self, from: &Comments) {
-        for held in &mut self.comments {
-            let Some(there) = from.comments.iter().find(|there| there.id == held.id) else {
-                continue;
-            };
-            if there.replies.len() > held.replies.len() && there.replies.starts_with(&held.replies)
-            {
-                held.replies = there.replies.clone();
-            }
-        }
-    }
-
     /// An id no comment here has, from `now`.
     pub fn fresh_id(&self, now: u64) -> u64 {
         Thread::fresh_id(now, self.comments.iter().map(|comment| comment.id))

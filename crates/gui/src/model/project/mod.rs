@@ -414,13 +414,9 @@ impl Project {
         self.sessions.iter().map(|held| held.chat.read(cx))
     }
 
-    /// The sessions not archived, most recently touched first, without the
-    /// articles' threads.
+    /// The sessions not archived, most recently touched first.
     pub fn recent_sessions<'a>(&'a self, cx: &'a App) -> Vec<&'a ChatSession> {
-        let mut chats: Vec<&ChatSession> = self
-            .chats(cx)
-            .filter(|chat| !chat.closed && chat.article.is_none())
-            .collect();
+        let mut chats: Vec<&ChatSession> = self.chats(cx).filter(|chat| !chat.closed).collect();
         chats.sort_by_key(|chat| std::cmp::Reverse(chat.touched()));
         chats
     }

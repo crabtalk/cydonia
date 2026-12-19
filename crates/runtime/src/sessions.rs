@@ -14,7 +14,6 @@ use crate::{
     preferences,
 };
 use artifact::{
-    kind::Kind,
     label,
     project::{Project as _, fs::Project},
     session::{chat::ChatItem, mode::Mode, number::Number, record::Record, summary::Summary},
@@ -218,22 +217,6 @@ impl Runtime {
                 session,
             });
         }
-    }
-
-    /// Hold the sessions filed in the open project at `project` under article
-    /// `article`, idle, and announce each.
-    pub(crate) fn restore_article_sessions(&mut self, project: &Path, article: &str) {
-        let Some(ix) = self.open_ix(project) else {
-            return;
-        };
-        let open = &self.projects[ix];
-        let filed = open
-            .store
-            .sessions()
-            .into_iter()
-            .filter(|summary| summary.article.as_deref() == Some(article))
-            .collect();
-        self.restore_filed(open.project.path.clone(), filed);
     }
 
     /// Session `id` as it stands, for a window about to show it. Its events
@@ -479,12 +462,7 @@ impl Runtime {
             self.emit(id, Event::Requeued(content));
             return;
         };
-        let article = held.state.article.as_deref().and_then(|article| {
-            self.store(&held.state.cwd)
-                .number(Kind::Article, article)
-                .ok()
-        });
-        live.prompt(&content, held.state.number.clone(), article);
+        live.prompt(&content, held.state.number.clone());
         let flight = Flight {
             at: SystemTime::now(),
             used: held.state.usage.map_or(0, |usage| usage.used),
@@ -668,7 +646,6 @@ impl Handler for Runtime {
             .unwrap_or_else(|| preferences::load(&opening.cwd, &opening.entry, None));
         let mut state = State::new(id, opening.entry, opening.cwd, opening.mode, preferences);
         state.identity = opening.identity;
-        state.article = opening.article;
         let gui = state.mode == Mode::Gui;
         let seed = match gui {
             true => {
@@ -717,7 +694,6 @@ impl Handler for Runtime {
             preferences: Some(identity.choices),
             seed,
             identity: Some(identity.id),
-            article: None,
         };
         Ok(self.open(opening))
     }

@@ -12,7 +12,6 @@ use std::path::Path;
 pub fn prompt(
     cwd: &Path,
     number: Option<&Number>,
-    article: Option<u64>,
     mcp_available: bool,
     embedded_context: bool,
     mut blocks: Vec<ContentBlock>,
@@ -21,7 +20,6 @@ pub fn prompt(
     let mut context = mcp::context::session(
         cwd,
         session.as_deref(),
-        article,
         mcp_available,
         &super::serve::hidden_resources(),
     );

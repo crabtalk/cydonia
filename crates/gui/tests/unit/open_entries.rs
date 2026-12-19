@@ -667,65 +667,6 @@ fn the_focus_landing_in_a_pane_makes_it_the_focused_one(cx: &mut gpui::TestAppCo
         .unwrap();
 }
 
-/// An article's first send starts as the agent working in its project, and
-/// with none there it starts nothing.
-#[gpui::test]
-fn an_article_session_starts_as_its_projects_agent(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::config_home("article-agent");
-    cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
-    let window = cx.add_window(|window, cx| {
-        Cydonia::new(Settings::default(), state::State::default(), window, cx)
-    });
-    window
-        .update(cx, |root, _, cx| {
-            let project = scratch.project("one");
-            root.workspace.update(cx, |workspace, cx| {
-                workspace.settings.features.sessions = true;
-                workspace.settings.features.article_threads = true;
-                workspace.install_agents(
-                    vec![protocol::agent::Agent {
-                        name: "test".into(),
-                        id: Some("test-acp".into()),
-                        command: String::new(),
-                        args: vec![],
-                        env: Default::default(),
-                    }],
-                    cx,
-                );
-                workspace.open_project(project.clone(), cx);
-                let at = workspace
-                    .create_article(cx)
-                    .now_or_never()
-                    .flatten()
-                    .expect("an article");
-                let path = workspace.projects[0].articles[at].path.clone();
-
-                assert!(workspace.article_wants_agent(&path, cx));
-                assert!(
-                    workspace
-                        .article_session(&path, cx)
-                        .now_or_never()
-                        .flatten()
-                        .is_none()
-                );
-
-                let identity =
-                    Identity::new("Alice", project.clone(), "test-acp", Default::default());
-                let id = workspace.create_identity(identity, cx).expect("kept");
-                assert!(!workspace.article_wants_agent(&path, cx));
-                let session = workspace
-                    .article_session(&path, cx)
-                    .now_or_never()
-                    .flatten()
-                    .expect("a session");
-                let chat = workspace.session(session, cx).expect("held");
-                assert_eq!(chat.identity.as_deref(), Some(id.as_str()));
-                assert!(chat.article.is_some());
-            });
-        })
-        .unwrap();
-}
-
 /// With no session in front, a new session starts as the first agent working
 /// in the project in front.
 #[gpui::test]

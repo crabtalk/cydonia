@@ -232,8 +232,6 @@ impl Workspace {
             .article
             .filter(|open| *open != at)
             .map(|open| if open > at { open - 1 } else { open });
-        // Its sessions went with it, and are held where it landed.
-        self.drop_article_sessions(from, &id, cx);
         let target = self.ids.intern(self.projects[from].machine, to);
         if let Some(there) = self.project_ix(target)
             && let Some(ix) = self.projects[there].article_ix(&landed)
@@ -369,15 +367,6 @@ impl Workspace {
             .detach();
     }
 
-    /// Let go of the sessions opened under article `id` in the project at
-    /// `project`.
-    fn drop_article_sessions(&mut self, project: usize, id: &str, cx: &App) {
-        if let Some(open) = self.projects.get_mut(project) {
-            open.sessions
-                .retain(|held| held.chat.read(cx).article.as_deref() != Some(id));
-        }
-    }
-
     /// Drop the article: its files go with it.
     pub fn delete_article(&mut self, project: usize, ix: usize, cx: &mut Context<Self>) {
         let Some((machine, path, id)) = self.projects.get(project).and_then(|open| {
@@ -389,7 +378,6 @@ impl Workspace {
         }) else {
             return;
         };
-        self.drop_article_sessions(project, &id, cx);
         self.call(
             machine,
             articles::Request::remove {
@@ -506,15 +494,6 @@ impl Workspace {
     pub fn resolve_comment(&mut self, on: &Path, id: u64, resolved: bool, cx: &mut Context<Self>) {
         if let Some(article) = self.article_at_mut(on) {
             article.resolve_comment(id, resolved, cx);
-            self.take_events(cx);
-            cx.notify();
-        }
-    }
-
-    /// Ask a follow-up on one comment — see [`Article::ask_on_comment`].
-    pub fn ask_on_comment(&mut self, on: &Path, id: u64, question: String, cx: &mut Context<Self>) {
-        if let Some(article) = self.article_at_mut(on) {
-            article.ask_on_comment(id, question, cx);
             self.take_events(cx);
             cx.notify();
         }

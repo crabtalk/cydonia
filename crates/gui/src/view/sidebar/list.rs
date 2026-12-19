@@ -85,13 +85,6 @@ impl<'a> List<'a> {
             .into_iter()
             .filter(|kind| *kind != Kind::App)
             .flat_map(|kind| open.every(kind, cx))
-            // An article's thread is reached from its article.
-            .filter(|facts| match facts.showing {
-                crate::model::workspace::Showing::Session(id) => open
-                    .session(id.id, cx)
-                    .is_none_or(|chat| chat.article.is_none()),
-                _ => true,
-            })
             .map(|facts| Ranked {
                 archived: facts.archived,
                 touched: facts.touched,

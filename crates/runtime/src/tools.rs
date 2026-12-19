@@ -536,7 +536,6 @@ impl Runtime {
                 preferences: Some(identity.choices),
                 seed: Some(seed),
                 identity: Some(identity.id),
-                article: None,
             };
             return Ok((cwd, opening));
         }
@@ -550,7 +549,6 @@ impl Runtime {
             mode: Mode::Gui,
             seed: Some(seed),
             identity: None,
-            article: None,
         };
         Ok((cwd, opening))
     }

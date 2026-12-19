@@ -333,7 +333,6 @@ fn minting_a_record_writes_the_session() {
         preferences: Some(Choices::default()),
         seed: None,
         identity: None,
-        article: None,
     });
     let state = runtime.session(id).unwrap();
     assert!(state.unsaid());
@@ -360,7 +359,6 @@ fn terminal_runs_are_filed_and_held_again_as_terminal_sessions() {
         preferences: Some(Choices::default()),
         seed: None,
         identity: None,
-        article: None,
     });
     runtime.terminal_title(id, "✳ Fix the parser".into());
     runtime.terminal_title(id, String::new());

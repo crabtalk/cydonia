@@ -152,10 +152,6 @@ impl Render for NoteText {
                 }
             })
             .collect();
-        let waiting = comment
-            .replies
-            .last()
-            .is_some_and(|reply| reply.from == Author::Reader);
         let thread = div()
             .id(("comment-note", self.id))
             .max_h(px(NOTE_MAX_HEIGHT))
@@ -165,15 +161,7 @@ impl Render for NoteText {
             .gap(px(8.))
             .text_style(TextStyle::Body)
             .child(note)
-            .children(replies)
-            .when(waiting, |el| {
-                el.child(
-                    div()
-                        .text_style(TextStyle::Callout)
-                        .text_color(theme.text_faint)
-                        .child("Waiting for an answer…"),
-                )
-            });
+            .children(replies);
         div()
             .flex()
             .flex_col()

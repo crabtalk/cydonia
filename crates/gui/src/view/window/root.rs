@@ -553,12 +553,6 @@ pub struct Cydonia {
     /// session's id — see [`Cydonia::session_transcript`].
     pub(crate) session_cards:
         std::collections::HashMap<SessionId, Entity<crate::view::component::composer::Composer>>,
-    /// The thread each article's composer opens, by the article's file — see
-    /// [`crate::view::article::thread`].
-    pub(crate) threads: std::collections::HashMap<
-        std::path::PathBuf,
-        Entity<crate::view::article::thread::ThreadView>,
-    >,
     /// The tab the last press came down in: `None` for the library. Where a
     /// link opens — see [`Cydonia::open_reference`].
     pub(crate) pressed_pane: Option<Member>,
@@ -633,12 +627,8 @@ impl Cydonia {
         let previous = session(self, cx);
         self.sync_composer(cx);
         let current = session(self, cx);
-        // An article's composer takes the focus only from a press into it.
         if current.is_some()
             && current != previous
-            && self
-                .leaf()
-                .is_some_and(|leaf| leaf.read(cx).thread_article(cx).is_none())
             && let Some(focus) = self.composer_focus_handle(cx)
         {
             window.focus(&focus, cx);
@@ -791,9 +781,6 @@ impl Cydonia {
                 // pane, which is what moves it.
                 if !matches!(event, ComposerEvent::Draft(..)) {
                     this.focus_pane(&on, window, cx);
-                }
-                if let Some(path) = pane.read(cx).thread_article(cx) {
-                    return this.thread_event(&path, event, window, cx);
                 }
                 let session = composer.read(cx).session();
                 this.composer_event(session, event, window, cx);
@@ -1202,7 +1189,6 @@ impl Cydonia {
             card_docs: Default::default(),
             history: Default::default(),
             session_cards: Default::default(),
-            threads: Default::default(),
             pressed_pane: None,
             dock: docking::Dock::new(Painter::of(cx), {
                 let this = cx.entity().downgrade();

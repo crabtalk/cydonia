@@ -105,23 +105,6 @@ nothing of its own to say is set at the width **Settings › Appearance** asks
 for; a page you have decided about carries that decision itself and ignores the
 preference.
 
-## Asking about a passage
-
-With `article_threads` and `sessions` on in
-[Features](../general/features.md), an article carries a composer under it, and
-the article's newest session above that. Select text and the formatting bar
-offers **Ask**, which takes a question about it, and **Explain**. Either sends
-the passage, quoted, to the article's session, and the answer comes in under
-the page. **New chat** in the thread's head starts another session under the
-article.
-
-An article's session starts as the agent working in the article's project —
-see [Agents](../agents/sessions.md#agents) — with that agent's mode and options.
-A mode or option picked on the article's composer before the first send is
-kept as the agent's. With no agent working in the project, the composer says so
-and offers **New agent…** in that project. `article_read` answers the numbers
-of the sessions opened under an article, newest first.
-
 ## Comments
 
 An agent files a note in an article's margin with `article_comment`, against a
@@ -132,9 +115,7 @@ back to the turn that filed it. Commented words are painted in
 - **Comments** in the pane's bar sets how the margin shows them, beside each
   line or as a mark with a count, and lists every comment; resolved ones come
   last.
-- Press a comment to open it. **Ask a follow-up…** under it sends your question
-  to the article's session, and the agent answers in the comment's thread with
-  `article_comment_reply`.
+- Press a comment to open it.
 - **Resolve** puts a comment away and **Delete** removes it. Picking a resolved
   one in the list opens it again.
 - A comment whose words were deleted from the article is marked **Outdated**.

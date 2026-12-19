@@ -185,8 +185,6 @@ pub struct State {
     pub written: bool,
     /// Whether it is archived. Sending to it clears this.
     pub closed: bool,
-    /// The article it was opened under, by id.
-    pub article: Option<String>,
     /// Its labels, normalised — see [`artifact::label`].
     pub labels: Vec<String>,
     pub streaming: bool,
@@ -304,7 +302,6 @@ pub struct Opening {
     /// Its first prompt, sent as soon as the agent is up.
     pub seed: Option<String>,
     pub identity: Option<String>,
-    pub article: Option<String>,
 }
 
 impl State {
@@ -341,7 +338,6 @@ impl State {
             record: None,
             written: false,
             closed: false,
-            article: None,
             labels: Vec::new(),
             streaming: false,
             queue: VecDeque::new(),
@@ -373,7 +369,6 @@ impl State {
             written: true,
             number: record.number,
             closed: record.closed,
-            article: record.article,
             labels: record.labels,
             ..Self::new(id, entry, cwd, Mode::Gui, preferences)
         }
@@ -416,7 +411,6 @@ impl State {
             labels: self.labels.clone(),
             items: self.items.clone(),
             fork: self.fork.clone(),
-            article: self.article.clone(),
             replay: self.replay,
             draft: self.draft.clone(),
             sent_at: self.sent_at.clone(),

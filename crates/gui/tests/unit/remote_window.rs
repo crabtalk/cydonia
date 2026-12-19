@@ -148,7 +148,6 @@ fn a_machines_terminal_run_starts_on_it_and_reports_back_to_it(cx: &mut gpui::Te
             preferences: None,
             seed: None,
             identity: None,
-            article: None,
         })
     });
     let windows = machine.with(|runtime| runtime.windows.clone());

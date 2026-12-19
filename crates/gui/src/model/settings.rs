@@ -754,9 +754,6 @@ pub struct Features {
     pub canvases: bool,
     pub designs: bool,
     pub tables: bool,
-    /// A session under each article, asked about its passages. Nothing of it
-    /// shows while [`Features::sessions`] is off.
-    pub article_threads: bool,
     /// `[features.panel]`: the right panel's tabs. A table, so it follows
     /// every bare key above.
     pub panel: PanelTabs,
@@ -772,11 +769,6 @@ impl Features {
             Kind::Table => self.tables,
             Kind::Article | Kind::App => true,
         }
-    }
-
-    /// Whether articles carry a session of their own: on, and sessions on.
-    pub fn threads(&self) -> bool {
-        self.sessions && self.article_threads
     }
 
     /// Turns off what this build does not carry, whatever the file says.
@@ -797,7 +789,6 @@ impl Default for Features {
             canvases: true,
             designs: Feature::Designs.available(),
             tables: false,
-            article_threads: true,
             panel: PanelTabs::default(),
         }
     }
@@ -832,7 +823,6 @@ pub enum Feature {
     Canvases,
     Designs,
     Tables,
-    ArticleThreads,
     Review,
     Files,
     Browser,
@@ -841,9 +831,8 @@ pub enum Feature {
 impl Feature {
     /// The order the Features section lists them in. Sessions first: it is the
     /// one that decides whether anything runs on this machine.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 5] = [
         Self::Sessions,
-        Self::ArticleThreads,
         Self::Boards,
         Self::Canvases,
         Self::Designs,
@@ -862,7 +851,6 @@ impl Feature {
             Self::Canvases => "canvases",
             Self::Designs => "designs",
             Self::Tables => "tables",
-            Self::ArticleThreads => "article_threads",
             Self::Review => "review",
             Self::Files => "files",
             Self::Browser => "browser",
@@ -886,7 +874,6 @@ impl Feature {
             Self::Canvases => features.canvases,
             Self::Designs => features.designs,
             Self::Tables => features.tables,
-            Self::ArticleThreads => features.article_threads,
             Self::Review => features.panel.review,
             Self::Files => features.panel.files,
             Self::Browser => features.panel.browser,
@@ -900,7 +887,6 @@ impl Feature {
             Self::Canvases => features.canvases = on,
             Self::Designs => features.designs = on,
             Self::Tables => features.tables = on,
-            Self::ArticleThreads => features.article_threads = on,
             Self::Review => features.panel.review = on,
             Self::Files => features.panel.files = on,
             Self::Browser => features.panel.browser = on,

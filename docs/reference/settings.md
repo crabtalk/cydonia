@@ -84,7 +84,6 @@ fix, so hand-edited sizes are clamped before layout sees them.
 ```toml
 [features]
 sessions = true
-article_threads = true
 boards = true
 canvases = true
 designs = true   # no effect on Linux

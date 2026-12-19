@@ -10,17 +10,14 @@
 //! block is called, and whether code here means a fence — and because the
 //! editor cannot know that this app has spent `cmd-b` elsewhere.
 //!
-//! What it offers: Ask and Explain while the article has a composer under it,
-//! then bold, italic, strikethrough, code, a highlight (`==text==`,
-//! [`editor::HIGHLIGHT_MARK`]) and a link.
+//! What it offers: bold, italic, strikethrough, code, a highlight
+//! (`==text==`, [`editor::HIGHLIGHT_MARK`]) and a link.
 
 use crate::view::{
-    component::composer,
     kit::menu::{self, MenuHost as _},
     pane::{Tab, TabMenu},
     window::root::Cydonia,
 };
-use artifact::reference;
 use bezel::{
     gpui::{
         AnyElement, App, Bounds, Context, Entity, Focusable as _, KeyBinding, Pixels, Point,
@@ -45,9 +42,6 @@ use std::path::Path;
 /// drops it. Everywhere else those two stay a newline and nothing.
 pub const LINK_CONTEXT: &str = "CydoniaArticleLink";
 
-/// Claimed on the ribbon's question field, the same way.
-pub const ASK_CONTEXT: &str = "CydoniaArticleAsk";
-
 /// How far the bar stands off the line it belongs to.
 const GAP: f32 = 8.;
 
@@ -55,26 +49,18 @@ const GAP: f32 = 8.;
 /// the bar takes so the row has one line to sit on.
 const BUTTON: f32 = 26.;
 
-/// The most of a passage Explain's question quotes, in characters.
-const QUESTION_QUOTE: usize = 60;
-
 /// How wide the URL field runs. Wide enough for a link worth reading and no
 /// wider: the bar is anchored to a word, and one that outgrew the column would
 /// stop reading as that word's bar.
 const FIELD_WIDTH: f32 = 240.;
 
-actions!(
-    cydonia_ribbon,
-    [ConfirmLink, DismissLink, ConfirmAsk, DismissAsk]
-);
+actions!(cydonia_ribbon, [ConfirmLink, DismissLink]);
 
 pub fn bindings() -> Vec<KeyBinding> {
-    let (link, ask) = (Some(LINK_CONTEXT), Some(ASK_CONTEXT));
+    let link = Some(LINK_CONTEXT);
     vec![
         KeyBinding::new("enter", ConfirmLink, link),
         KeyBinding::new("escape", DismissLink, link),
-        KeyBinding::new("enter", ConfirmAsk, ask),
-        KeyBinding::new("escape", DismissAsk, ask),
     ]
 }
 
@@ -90,10 +76,6 @@ pub(crate) struct Ribbon {
     /// made where the bar is drawn would be a new entity every frame, and a
     /// new entity every frame is a field that cannot be typed into.
     pub(crate) field: Entity<TextField>,
-    /// Whether the question field is up, over a run being asked about.
-    pub(crate) asking: bool,
-    /// That field, built once like the URL field.
-    pub(crate) question: Entity<TextField>,
 }
 
 impl Ribbon {
@@ -104,18 +86,10 @@ impl Ribbon {
                 .with_key_context(LINK_CONTEXT)
                 .with_placeholder("Paste a link…")
         });
-        let question = cx.new(|cx| {
-            TextField::new(cx)
-                .with_frame(false)
-                .with_key_context(ASK_CONTEXT)
-                .with_placeholder("Ask about this passage…")
-        });
         Self {
             selecting: false,
             linking: None,
             field,
-            asking: false,
-            question,
         }
     }
 }
@@ -244,9 +218,6 @@ impl Tab {
             self.ribbon.field.update(cx, |field, cx| field.clear(cx));
             cx.notify();
         }
-        if std::mem::take(&mut self.ribbon.asking) {
-            cx.notify();
-        }
         self.set_selecting(false, cx);
     }
 
@@ -320,129 +291,11 @@ impl Tab {
         cx.notify();
     }
 
-    /// The selection as the article's markdown spells it with a chip linking
-    /// the lines it is on under it, where the article has a number; and the
-    /// passage alone.
-    fn quoted_selection(&self, cx: &Context<Self>) -> Option<(String, String)> {
-        let editor = self.open_editor(cx)?;
-        let editor = editor.read(cx);
-        let (start, end) = editor.selection().ordered();
-        let (source, at) = markdown::serialize_at_many(
-            editor.doc(),
-            &[start, end],
-            &crate::view::article::marks(),
-        );
-        let (from, to) = (at[0]?, at[1]?);
-        let passage = source.get(from..to)?.trim();
-        if passage.is_empty() {
-            return None;
-        }
-        let start = from + (source[from..to].len() - source[from..to].trim_start().len());
-        let lines = artifact::article::anchor::span_of(
-            &source,
-            start..from + source[from..to].trim_end().len(),
-        );
-        let workspace = self.workspace.read(cx);
-        let article = workspace.article_of(Some(&self.entry), cx)?;
-        let chip = article.number.and_then(|number| {
-            let project = &workspace.projects[workspace.article_at(&article.path)?.0];
-            let name = reference::project_name(&project.path)?;
-            let within = Some(reference::Within::Span(lines));
-            Some(composer::mention_chip(
-                &reference::Reference::entry(None, number, within).to_string(),
-                &reference::Reference::entry(Some(&name), number, within).link(),
-            ))
-        });
-        let quoted = match chip {
-            Some(chip) => format!("{passage}\n\n{chip}"),
-            None => passage.to_owned(),
-        };
-        Some((quoted, passage.to_owned()))
-    }
-
-    /// Send the selection to the article's session with `question` under it.
-    /// The selection collapses: the bar over it has done its work.
-    fn send_about(&mut self, question: &str, cx: &mut Context<Self>) {
-        let (Some(path), Some((quoted, _))) = (self.thread_article(cx), self.quoted_selection(cx))
-        else {
-            return;
-        };
-        let text = format!("{}\n\n{question}", composer::blockquote(&quoted));
-        self.workspace.update(cx, |workspace, cx| {
-            workspace.send_to_article(&path, text, cx)
-        });
-        if let Some(editor) = self.open_editor(cx) {
-            editor.update(cx, |editor, cx| {
-                let (_, end) = editor.selection().ordered();
-                editor.select(markdown::Selection::at(end), cx);
-            });
-        }
-    }
-
-    /// Ask for the selection to be explained, under the passage's opening:
-    /// `Explain “…”`.
-    fn explain(&mut self, cx: &mut Context<Self>) {
-        let Some((_, passage)) = self.quoted_selection(cx) else {
-            return;
-        };
-        let line = passage.lines().next().unwrap_or_default().trim();
-        let mut shown: String = line.chars().take(QUESTION_QUOTE).collect();
-        if shown.len() < passage.len() {
-            shown.push('…');
-        }
-        self.send_about(&format!("Explain “{shown}”"), cx);
-    }
-
-    /// Put the question field up in the bar's place.
-    fn open_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ribbon.question.update(cx, |field, cx| field.clear(cx));
-        self.ribbon.asking = true;
-        window.focus(&self.ribbon.question.read(cx).focus_handle(cx), cx);
-        cx.notify();
-    }
-
-    /// Send what was typed about the selection, and give the caret back to
-    /// the document. An empty field sends nothing.
-    fn confirm_ask(&mut self, _: &ConfirmAsk, window: &mut Window, cx: &mut Context<Self>) {
-        if !std::mem::take(&mut self.ribbon.asking) {
-            return;
-        }
-        let question = self.ribbon.question.read(cx).content().trim().to_string();
-        if !question.is_empty() {
-            self.send_about(&question, cx);
-        }
-        if let Some(editor) = self.open_editor(cx) {
-            window.focus(&editor.focus_handle(cx), cx);
-        }
-        cx.notify();
-    }
-
-    /// Drop the question field and leave the run as it was.
-    fn dismiss_ask(&mut self, _: &DismissAsk, window: &mut Window, cx: &mut Context<Self>) {
-        if !std::mem::take(&mut self.ribbon.asking) {
-            return;
-        }
-        if let Some(editor) = self.open_editor(cx) {
-            window.focus(&editor.focus_handle(cx), cx);
-        }
-        cx.notify();
-    }
-
     /// The open document's editing surface, or nothing where no article is
     /// open — every one of the bar's acts asks for it.
     fn open_editor(&self, cx: &App) -> Option<Entity<Editor>> {
         self.article_shown(cx)
             .and_then(|view| view.read(cx).editor().cloned())
-    }
-
-    /// The article the pane shows, while article threads are on: what its
-    /// composer sends to.
-    pub(crate) fn thread_article(&self, cx: &App) -> Option<std::path::PathBuf> {
-        let workspace = self.workspace.read(cx);
-        if !workspace.settings.features.threads() {
-            return None;
-        }
-        Some(workspace.article_of(Some(&self.entry), cx)?.path.clone())
     }
 
     // ── chrome ───────────────────────────────────────────────────
@@ -474,20 +327,15 @@ impl Tab {
         if formatting.mode != Mode::Blocks {
             return None;
         }
-        // Writing a link, asking and the turn menu take the focus off the
-        // document, and the bar is what is holding what it went to.
+        // Writing a link and the turn menu take the focus off the document,
+        // and the bar is what is holding what it went to.
         let linking = self.ribbon.linking.is_some();
-        let asking = self.ribbon.asking;
         let turning = self.menu.key() == Some(&TabMenu::Turn);
-        if !linking && !asking && !turning && !editor.focus_handle(cx).contains_focused(window, cx)
-        {
+        if !linking && !turning && !editor.focus_handle(cx).contains_focused(window, cx) {
             return None;
         }
         let at = perch(port, head)?;
 
-        let threads = self
-            .thread_article(cx)
-            .is_some_and(|path| self.workspace.read(cx).thread_reachable(&path, cx));
         let theme = Theme::of(cx).clone();
         let card = popover::popover_card(&theme)
             .flex()
@@ -495,42 +343,17 @@ impl Tab {
             .items_center()
             .gap(px(2.))
             .on_action(cx.listener(Self::confirm_link))
-            .on_action(cx.listener(Self::dismiss_link))
-            .on_action(cx.listener(Self::confirm_ask))
-            .on_action(cx.listener(Self::dismiss_ask));
-        let card = match (linking, asking && threads) {
+            .on_action(cx.listener(Self::dismiss_link));
+        let card = match linking {
             // A press elsewhere files the URL typed, the way the rename field
-            // has it, and drops a question.
-            (true, _) => card.child(self.inline_field(
+            // has it.
+            true => card.child(self.inline_field(
                 self.ribbon.field.clone(),
                 &theme,
                 cx,
                 |this, window, cx| this.confirm_link(&ConfirmLink, window, cx),
             )),
-            (false, true) => card.child(self.inline_field(
-                self.ribbon.question.clone(),
-                &theme,
-                cx,
-                |this, window, cx| this.dismiss_ask(&DismissAsk, window, cx),
-            )),
-            (false, false) => card
-                .when(threads, |card| {
-                    card.child(action(
-                        "Ask",
-                        icons::glyph::MessageCircleQuestionMark,
-                        &theme,
-                        cx,
-                        |this: &mut Self, window, cx| this.open_ask(window, cx),
-                    ))
-                    .child(action(
-                        "Explain",
-                        icons::glyph::Lightbulb,
-                        &theme,
-                        cx,
-                        |this: &mut Self, _, cx| this.explain(cx),
-                    ))
-                    .child(divider(&theme))
-                })
+            false => card
                 .child(self.turn_trigger(&formatting, &theme, window, cx))
                 .child(divider(&theme))
                 .children(

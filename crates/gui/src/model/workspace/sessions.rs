@@ -15,7 +15,6 @@ use artifact::{kind::Kind, session::mode::Mode};
 use bezel::gpui::{ClipboardItem, Entity};
 use protocol::{
     agent::{Agent, Interactive},
-    choices::Offers,
     session::Opening,
     sessions,
 };
@@ -87,7 +86,6 @@ impl Workspace {
             preferences: None,
             seed,
             identity: None,
-            article: None,
         };
         self.start_session(ix, front, opening, cx)
     }
@@ -473,178 +471,6 @@ impl Workspace {
             self.note_landing(ix, Kind::Session, record, cx);
         }
         cx.notify();
-    }
-
-    /// The session the article at `path` shows: the newest opened under it, or
-    /// a new one on the preferred agent. Nothing while article threads are
-    /// off.
-    pub fn article_session(
-        &mut self,
-        path: &Path,
-        cx: &mut Context<Self>,
-    ) -> Task<Option<SessionId>> {
-        match self.article_thread(path, cx) {
-            Some(id) => Task::ready(Some(id)),
-            None => self.new_article_session(path, cx),
-        }
-    }
-
-    /// Send `content` to [`Self::article_session`].
-    pub fn send_to_article(&mut self, path: &Path, content: String, cx: &mut Context<Self>) {
-        self.article_session(path, cx)
-            .answered(self, cx, |this, id, cx| {
-                if let Some(id) = id {
-                    this.send(id, content, cx);
-                }
-            })
-            .detach();
-    }
-
-    /// The newest session opened under the article at `path`, opening none.
-    /// Nothing while article threads are off.
-    pub fn article_thread(&self, path: &Path, cx: &App) -> Option<SessionId> {
-        let (ix, article) = self.thread_article(path)?;
-        self.projects[ix]
-            .chats(cx)
-            .filter(|chat| chat.article.as_deref() == Some(article.as_str()))
-            .max_by_key(|chat| chat.touched())
-            .map(|chat| chat.session)
-    }
-
-    /// Open another session under the article at `path`, as the article's
-    /// agent — see [`Self::article_identity`]. The article shows it from then
-    /// on — see [`Self::article_thread`].
-    pub fn new_article_session(
-        &mut self,
-        path: &Path,
-        cx: &mut Context<Self>,
-    ) -> Task<Option<SessionId>> {
-        let Some((ix, article)) = self.thread_article(path) else {
-            return Task::ready(None);
-        };
-        let Some(identity) = self.article_identity(path).cloned() else {
-            return Task::ready(None);
-        };
-        let Some(entry) =
-            Agent::named(&self.settings.agents, Some(&identity.acp), &identity.acp).cloned()
-        else {
-            return Task::ready(None);
-        };
-        let opening = Opening {
-            entry,
-            cwd: identity.workspace.clone(),
-            mode: Mode::Gui,
-            preferences: Some(identity.choices.clone()),
-            seed: None,
-            identity: Some(identity.id.clone()),
-            article: Some(article),
-        };
-        let (project, machine) = (self.projects[ix].id, self.projects[ix].machine);
-        Host::call(cx, machine, sessions::Request::open { opening }).answered(
-            self,
-            cx,
-            move |this, opened, cx| {
-                let sessions::Response::open(id) = opened else {
-                    return None;
-                };
-                let session = SessionId { machine, id };
-                let ix = this.project_ix(project)?;
-                this.hold_session(ix, session, cx)?;
-                Some(session)
-            },
-        )
-    }
-
-    /// The agent an article's session starts as: the first in
-    /// [`Self::listed_identities`] whose workspace is the article's project.
-    /// Nothing where no agent works there.
-    pub fn article_identity(&self, path: &Path) -> Option<&Identity> {
-        let (ix, _) = self.thread_article(path)?;
-        let home = &self.projects[ix].path;
-        self.listed_identities()
-            .into_iter()
-            .find(|identity| &identity.workspace == home)
-    }
-
-    /// What an article's session would start with before one is: its agent's
-    /// program, and that program's offers in the article's project with the
-    /// agent's choices on.
-    pub fn article_offer(&self, path: &Path, cx: &App) -> Option<(Agent, Offers)> {
-        let identity = self.article_identity(path)?;
-        let entry = Agent::named(&self.settings.agents, Some(&identity.acp), &identity.acp)?;
-        let offers =
-            Host::offers(cx, Machine::Local, &identity.workspace, entry).with(&identity.choices);
-        Some((entry.clone(), offers))
-    }
-
-    /// Keep a pick made on an article's composer before its session exists
-    /// as the article's agent's.
-    pub fn set_article_choice(&mut self, path: &Path, choice: AgentChoice, cx: &mut Context<Self>) {
-        let Some(identity) = self
-            .article_identity(path)
-            .map(|identity| identity.id.clone())
-        else {
-            return;
-        };
-        self.edit_identity(
-            &identity,
-            |identity| match choice {
-                AgentChoice::Mode(mode) => identity.choices.mode = Some(mode),
-                AgentChoice::Config { id, value } => {
-                    identity.choices.config.insert(
-                        id,
-                        cydonia_acp::proto::SessionConfigOptionValue::ValueId {
-                            value: value.as_str().into(),
-                        },
-                    );
-                }
-            },
-            cx,
-        );
-        cx.notify();
-    }
-
-    /// Whether the composer under the article at `path` has anywhere to send:
-    /// its session is [`Self::reachable_session`], or it has none yet and
-    /// there is an agent to open one on.
-    pub fn thread_reachable(&self, path: &Path, cx: &App) -> bool {
-        if self.thread_article(path).is_none() {
-            return false;
-        }
-        match self
-            .article_thread(path, cx)
-            .and_then(|id| self.session(id, cx))
-        {
-            Some(chat) => self.reachable_session(chat),
-            None => self.article_offer(path, cx).is_some(),
-        }
-    }
-
-    /// Whether the composer under the article at `path` has nowhere to send
-    /// for want of an agent: the article has no session yet, and no agent
-    /// works in its project — see [`Self::article_identity`].
-    pub fn article_wants_agent(&self, path: &Path, cx: &App) -> bool {
-        self.settings.features.sessions
-            && self.thread_article(path).is_some()
-            && self.article_thread(path, cx).is_none()
-            && self.article_identity(path).is_none()
-    }
-
-    /// The directory of the project holding the article at `path`, while
-    /// article threads are on.
-    pub fn article_cwd(&self, path: &Path) -> Option<PathBuf> {
-        let (ix, _) = self.thread_article(path)?;
-        Some(self.projects[ix].path.clone())
-    }
-
-    /// The project holding the article at `path`, and the article's id, while
-    /// article threads are on.
-    fn thread_article(&self, path: &Path) -> Option<(usize, String)> {
-        if !self.settings.features.threads() {
-            return None;
-        }
-        self.article_at(path)
-            .map(|(ix, article)| (ix, article.id.clone()))
     }
 
     /// Send a message with pictures. Each is kept in the project's assets and

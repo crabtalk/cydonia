@@ -2,11 +2,11 @@
 
 use crate::{
     model::{
-        host::{Answered as _, Host},
+        host::Host,
         machines,
         project::Machine,
         session::{ChatSession, SessionId},
-        workspace::{AgentChoice, Member, Showing, Workspace},
+        workspace::{Member, Showing, Workspace},
     },
     view::{
         component::{composer, transcript},
@@ -46,11 +46,10 @@ use bezel::{
 };
 use cydonia_acp::proto::{PermissionOptionKind, SessionConfigOptionValue};
 use protocol::{
-    choices::Offers,
     session::{Choice, Command, Usage},
     sessions,
 };
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// What the chat keeps for itself while the panel stands beside it.
 const CHAT_MIN: f32 = 240.;
@@ -351,34 +350,11 @@ impl Cydonia {
         let workspace = self.workspace.read(cx);
         let arranged = workspace.active_space().is_some();
         let agents = composer_agents(workspace);
-        let articles: Vec<Option<PathBuf>> = self
-            .leaves
-            .iter()
-            .map(|pane| pane.read(cx).thread_article(cx))
-            .collect();
-        // The session each tab is on. A tab showing an article is on the
-        // article's.
+        // The session each tab is on.
         let pointed: Vec<Pointing> = self
             .leaves
             .iter()
-            .zip(&articles)
-            .map(|(pane, article)| {
-                if let Some(path) = article {
-                    let id = workspace.article_thread(path, cx);
-                    let chat = id.and_then(|id| workspace.session(id, cx));
-                    // The agent the article's first send starts as.
-                    let offer = workspace.article_offer(path, cx);
-                    let first = offer.as_ref().and_then(|(entry, _)| {
-                        agents
-                            .iter()
-                            .position(|agent| agent.name.as_ref() == entry.name)
-                    });
-                    let point = Pointing::of(chat, workspace, &agents, cx).under_article(first);
-                    return match (chat, offer) {
-                        (None, Some((_, offers))) => point.offering(&offers),
-                        _ => point,
-                    };
-                }
+            .map(|pane| {
                 let id = workspace
                     .showing_of(&pane.read(cx).entry, cx)
                     .and_then(|(_, showing)| match showing {
@@ -396,93 +372,15 @@ impl Cydonia {
         // Read out before writing: the composers are updated through `cx`,
         // which the workspace is borrowed from.
         let tabs = workspace.settings.features.panel;
-        let threads: Vec<Option<gpui::AnyView>> = articles
-            .into_iter()
-            .map(|article| article.map(|path| self.thread_view(path, cx).into()))
-            .collect();
-        for ((pane, point), thread) in self.leaves.clone().iter().zip(pointed).zip(threads) {
+        for (pane, point) in self.leaves.clone().iter().zip(pointed) {
             let composer = pane.read(cx).composer.clone();
             composer.update(cx, |composer, cx| {
                 composer.set_tools(!arranged, cx);
                 composer.set_panel_tabs(tabs, cx);
-                composer.set_thread(thread, cx);
                 point.apply(composer, cx);
             });
         }
         self.sync_session_cards(cx);
-    }
-
-    /// The thread the composer under the article at `path` opens.
-    fn thread_view(
-        &mut self,
-        path: PathBuf,
-        cx: &mut Context<Self>,
-    ) -> gpui::Entity<crate::view::article::thread::ThreadView> {
-        if let Some(view) = self.threads.get(&path) {
-            return view.clone();
-        }
-        let (workspace, root) = (self.workspace.clone(), cx.entity().downgrade());
-        let view = cx.new(|cx| {
-            crate::view::article::thread::ThreadView::new(workspace, root, path.clone(), cx)
-        });
-        self.threads.insert(path, view.clone());
-        view
-    }
-
-    /// What a press in the composer under the article at `path` asks for. The
-    /// first send opens the article's session.
-    pub(crate) fn thread_event(
-        &mut self,
-        path: &Path,
-        event: &composer::ComposerEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let session = match event {
-            composer::ComposerEvent::Submit(..) | composer::ComposerEvent::Reconnect => {
-                let opened = self
-                    .workspace
-                    .update(cx, |workspace, cx| workspace.article_session(path, cx));
-                let event = event.clone();
-                opened
-                    .answered_in(self, window, cx, move |this, session, window, cx| {
-                        this.composer_event(session, &event, window, cx)
-                    })
-                    .detach();
-                return;
-            }
-            _ => self.workspace.read(cx).article_thread(path, cx),
-        };
-        if let composer::ComposerEvent::Switch(id, value) = event
-            && session.is_none()
-        {
-            let choice = match id {
-                SwitchId::Mode => AgentChoice::Mode(value.to_string()),
-                SwitchId::Config(config) => AgentChoice::Config {
-                    id: config.to_string(),
-                    value: value.to_string(),
-                },
-            };
-            self.workspace.update(cx, |workspace, cx| {
-                workspace.set_article_choice(path, choice, cx)
-            });
-            return;
-        }
-        self.composer_event(session, event, window, cx);
-    }
-
-    /// Open another session under the article at `path`, once the one it
-    /// shows has been said something in.
-    pub(crate) fn new_thread(&mut self, path: &Path, cx: &mut Context<Self>) {
-        self.workspace.update(cx, |workspace, cx| {
-            let said = workspace
-                .article_thread(path, cx)
-                .and_then(|id| workspace.session(id, cx))
-                .is_some_and(|chat| !chat.unsaid());
-            if said {
-                workspace.new_article_session(path, cx).detach();
-            }
-        });
     }
 
     /// The card the library or the launch view stands in, the library's title
@@ -878,22 +776,6 @@ impl Pointing {
             }),
             usage: live.and_then(|chat| chat.usage),
         }
-    }
-
-    /// Pointed at an article's session. With none opened yet, the mark is
-    /// `first`, the agent the first send opens one on.
-    pub(crate) fn under_article(mut self, first: Option<usize>) -> Self {
-        self.placeholder = "Ask about this article…".to_owned();
-        if self.session.is_none() {
-            self.current = first;
-        }
-        self
-    }
-
-    /// Pointed at an article with no session yet: its agent's offers.
-    pub(crate) fn offering(mut self, offers: &Offers) -> Self {
-        self.switches = Switch::of(offers);
-        self
     }
 
     pub(crate) fn apply(

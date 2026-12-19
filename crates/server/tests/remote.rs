@@ -159,7 +159,6 @@ async fn a_client_takes_the_snapshot_then_follows_the_changes() {
             preferences: Some(Choices::default()),
             seed: None,
             identity: None,
-            article: None,
         })
         .await
         .unwrap();
