@@ -1250,6 +1250,8 @@ impl Cydonia {
         this.take_browser(window, cx);
         #[cfg(unix)]
         this.take_prompts(window, cx);
+        #[cfg(unix)]
+        this.take_losses(window, cx);
         this.take_focus(cx);
         // Where the caret starts. The composer is drawn only over a chat it can
         // send to, and focus on an element no frame draws is focus nowhere.

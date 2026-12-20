@@ -158,6 +158,7 @@ Three layers, from general to specific:
   `ModalLayer`, raised from more than one screen: `agent` (an agent identity,
   new or kept), `confirm` (the delete question), `connect` (a remote project:
   the ssh target, ssh's password and 2FA prompts, then the folder it opens in),
+  `disconnected` (a connected server the window lost, and its Reconnect),
   `new_board`, `install_app` (the reference an app is installed from),
   `palette` (search and commands), `servers` (the saved servers: connected
   to, disconnected from, added or removed), `no_agent` (a session asked for

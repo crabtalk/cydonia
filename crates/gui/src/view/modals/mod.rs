@@ -6,6 +6,8 @@ pub mod agent;
 pub mod confirm;
 #[cfg(unix)]
 pub mod connect;
+#[cfg(unix)]
+pub mod disconnected;
 pub mod error;
 pub mod install_app;
 pub mod new_board;

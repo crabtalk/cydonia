@@ -70,11 +70,17 @@ pub struct Machine {
 /// [`Machines::take_prompt`].
 pub struct Prompted;
 
+/// A machine that had been connected stopped trying to reach it again, on its
+/// own: not through [`Machines::disconnect`].
+pub struct Lost(pub HostId);
+
 /// A connected machine: what the window holds of it, and the task attaching
 /// the window to it on every connection.
 struct Connected {
     remote: Arc<Remote>,
     statuses: UnboundedSender<Status>,
+    /// Whether its connection has been [`Status::Connected`].
+    reached: bool,
     _attach: Task<()>,
 }
 
@@ -128,10 +134,14 @@ impl Machines {
                 while let Some((id, status)) = changes.next().await {
                     let held = this.update(cx, |this, cx| {
                         if status.status() == Status::Disconnected {
-                            if this.connected.remove(&id).is_some() {
+                            if let Some(connected) = this.connected.remove(&id) {
                                 Host::release(cx, id);
+                                if connected.reached {
+                                    cx.emit(Lost(id));
+                                }
                             }
-                        } else if let Some(connected) = this.connected.get(&id) {
+                        } else if let Some(connected) = this.connected.get_mut(&id) {
+                            connected.reached |= status.status() == Status::Connected;
                             let _ = connected.statuses.unbounded_send(status.status());
                             Host::set_connected(cx, id, status.status() == Status::Connected);
                         }
@@ -247,6 +257,7 @@ impl Machines {
             Connected {
                 remote,
                 statuses,
+                reached: status == Status::Connected,
                 _attach: attach,
             },
         );
@@ -281,6 +292,8 @@ impl Machines {
 }
 
 impl EventEmitter<Prompted> for Machines {}
+
+impl EventEmitter<Lost> for Machines {}
 
 impl Machine {
     /// Its status as the sidebar names it.
