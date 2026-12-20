@@ -136,17 +136,18 @@ pub(crate) fn preview(mark: impl IntoElement, caption: Option<impl IntoElement>)
 }
 
 /// A grouped form's section: `header` over a card of `rows`, each a
-/// `bezel` card row (`Scaffolding::card_row`).
+/// `bezel` card row (`Scaffolding::card_row`). `first` for the section that
+/// opens the form. Sections are stacked 10pt apart.
 pub(crate) fn section(
     theme: &Theme,
     header: Option<SharedString>,
+    first: bool,
     rows: impl IntoElement,
 ) -> AnyElement {
     div()
         .flex()
         .flex_col()
-        .gap(px(6.))
-        .children(header.map(|header| theme.field_label(header)))
+        .children(header.map(|header| theme.section_header(header, first)))
         .child(
             theme
                 .group_box()

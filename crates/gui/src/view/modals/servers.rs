@@ -204,6 +204,7 @@ impl Render for Servers {
             false => form::section(
                 &theme,
                 None,
+                true,
                 div()
                     .id("servers-list")
                     .max_h(px(320.))

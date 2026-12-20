@@ -626,7 +626,12 @@ impl Render for Connect {
             false => format!("Connect to {target}"),
         };
         let field = |header: Option<SharedString>, field: &Entity<TextField>| {
-            form::section(&theme, header, theme.card_row(true).child(field.clone()))
+            form::section(
+                &theme,
+                header,
+                true,
+                theme.card_row(true).child(field.clone()),
+            )
         };
         let (title, body, answer): (String, Vec<gpui::AnyElement>, &'static str) =
             match (&self.prompt, self.machine) {
@@ -646,6 +651,7 @@ impl Render for Connect {
                                 form::section(
                                     &theme,
                                     Some("Saved Servers".into()),
+                                    false,
                                     div()
                                         .id("connect-list")
                                         .max_h(px(240.))
