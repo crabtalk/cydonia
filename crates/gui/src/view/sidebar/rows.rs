@@ -183,7 +183,7 @@ impl Sidebar {
         let theme = Theme::of(cx).clone();
         let trail = self.trail(cx);
         let workspace = self.workspace.read(cx);
-        let (name, folded, marks): (String, bool, (Icon, Icon)) = match &group {
+        let (name, folded, mut marks): (String, bool, (Icon, Icon)) = match &group {
             Group::Project(path) => match workspace
                 .project_ix(*path)
                 .and_then(|ix| workspace.projects.get(ix))
@@ -217,9 +217,9 @@ impl Sidebar {
         };
         let folded = folded && self.search.read(cx).query().is_none();
         // A space's mark is its most pressing session's, while one is not
-        // idle; a remote project's, its server's connection, named where the
-        // pointer rests on it.
-        let mut status = match &group {
+        // idle. A remote project's is a server, crossed out while it is not
+        // connected, its connection named where the pointer rests on it.
+        let status = match &group {
             Group::Space(id) => {
                 status::Mark::of_most_pressing(self.workspace.read(cx).space_sessions(id, cx))
             }
@@ -237,7 +237,11 @@ impl Sidebar {
                     .find(|machine| machine.id == id)
             })
         {
-            status = Some(status::Mark::of_machine(&server, window, cx));
+            let mark: Icon = match server.status {
+                Connection::Connected => icons::development::Server.into(),
+                _ => icons::development::ServerOff.into(),
+            };
+            marks = (mark.clone(), mark);
             let place = server.place.as_ref().unwrap_or(&server.name);
             said = Some(match &server.failure {
                 Some(failure) => format!("{} · {place}: {failure}", server.label()),

@@ -82,7 +82,10 @@ enum Choice {
 pub(crate) struct Connect {
     workspace: Entity<Workspace>,
     /// The ssh target: `[user@]host`, or a `Host` from the ssh config.
+    /// Disabled while it is being connected to.
     target: Entity<TextField>,
+    /// Held while the server is being connected to and no field takes it.
+    focus: FocusHandle,
     /// The server connected to, from the target. `None` for a modal raised
     /// for a prompt alone.
     machine: Option<HostId>,
@@ -172,6 +175,7 @@ impl Connect {
         Self {
             workspace,
             target: form::field(CONNECT_CONTEXT, SharedString::default(), "user@host", cx),
+            focus: cx.focus_handle(),
             machine: None,
             alone: prompt.is_some(),
             started: false,
@@ -268,36 +272,44 @@ impl Connect {
             }
         };
         self.machine = Some(id);
+        self.target
+            .update(cx, |field, cx| field.set_disabled(true, window, cx));
+        window.focus(&self.focus, cx);
         self.started = idle;
         self.seen = !idle;
         self.error = None;
-        self._watch = Some(cx.observe(&machines, move |this, machines, cx| {
-            let Some(machine) = machines
-                .read(cx)
-                .listed()
-                .into_iter()
-                .find(|machine| machine.id == id)
-            else {
-                return;
-            };
-            if machine.status != Status::Disconnected {
-                this.seen = true;
-                cx.notify();
-                return;
-            }
-            if this.seen && this.machine == Some(id) && this.home.is_none() {
-                this.error = Some(
-                    machine
-                        .failure
-                        .unwrap_or_else(|| "The connection ended.".to_owned())
-                        .into(),
-                );
-                this.machine = None;
-                this.started = false;
-                this._watch = None;
-                cx.notify();
-            }
-        }));
+        self._watch = Some(
+            cx.observe_in(&machines, window, move |this, machines, window, cx| {
+                let Some(machine) = machines
+                    .read(cx)
+                    .listed()
+                    .into_iter()
+                    .find(|machine| machine.id == id)
+                else {
+                    return;
+                };
+                if machine.status != Status::Disconnected {
+                    this.seen = true;
+                    cx.notify();
+                    return;
+                }
+                if this.seen && this.machine == Some(id) && this.home.is_none() {
+                    this.error = Some(
+                        machine
+                            .failure
+                            .unwrap_or_else(|| "The connection ended.".to_owned())
+                            .into(),
+                    );
+                    this.machine = None;
+                    this.target
+                        .update(cx, |field, cx| field.set_disabled(false, window, cx));
+                    window.focus(&this.target.focus_handle(cx), cx);
+                    this.started = false;
+                    this._watch = None;
+                    cx.notify();
+                }
+            }),
+        );
         self.list(None, window, cx);
         cx.notify();
     }
@@ -612,10 +624,11 @@ impl EventEmitter<DismissEvent> for Connect {}
 
 impl Focusable for Connect {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        match (&self.prompt, &self.home) {
-            (Some((_, answer)), _) => answer.focus_handle(cx),
-            (None, Some(_)) => self.path.focus_handle(cx),
-            (None, None) => self.target.focus_handle(cx),
+        match (&self.prompt, &self.home, self.machine) {
+            (Some((_, answer)), _, _) => answer.focus_handle(cx),
+            (None, Some(_), _) => self.path.focus_handle(cx),
+            (None, None, Some(_)) => self.focus.clone(),
+            (None, None, None) => self.target.focus_handle(cx),
         }
     }
 }
@@ -737,6 +750,7 @@ impl Render for Connect {
             cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
         );
         div()
+            .track_focus(&self.focus)
             .on_action(cx.listener(Self::submit))
             .child(dialog)
             .into_any_element()

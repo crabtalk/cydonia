@@ -68,6 +68,9 @@ pub struct Article {
     pub title: String,
     /// The title's field, once the article has been opened.
     pub field: Option<Entity<TextField>>,
+    /// The renames sent and not yet answered. While there are any, a title
+    /// the runtime reads back is one of them, older than the field's.
+    renaming: Rc<Cell<usize>>,
     /// The document every pane's editor on this article shares, once it has
     /// been opened.
     pub document: Option<Entity<Document>>,
@@ -147,6 +150,7 @@ impl Article {
             preview: OnceCell::new(),
             id: held.id,
             field: None,
+            renaming: Rc::default(),
             document: None,
             mode: Mode::default(),
             sent: String::new(),
@@ -185,7 +189,7 @@ impl Article {
         self.full_width = full_width;
         self.comment_display = comments;
         self.labels = labels;
-        if self.title != title {
+        if self.title != title && self.renaming.get() == 0 {
             self.title = title.clone();
             if let Some(field) = &self.field
                 && *field.read(cx).content() != title
@@ -626,6 +630,8 @@ impl Article {
         }
         self.title = title.clone();
         let (project, article) = (self.project.clone(), self.id.clone());
+        let renaming = self.renaming.clone();
+        renaming.set(renaming.get() + 1);
         Host::call(
             cx,
             self.machine,
@@ -635,6 +641,7 @@ impl Article {
                 title,
             },
         )
+        .answered_in_app(cx, move |_, _| renaming.set(renaming.get() - 1))
         .detach();
         true
     }
