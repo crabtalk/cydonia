@@ -19,7 +19,7 @@ use crate::{
     view::{
         kit::{
             dialog::{self, Dialog},
-            form, list, picker,
+            form, picker,
         },
         window::root::Cydonia,
     },
@@ -35,7 +35,7 @@ use bezel::{
         icons::{self, Icon},
         input::{FieldEvent, TextField},
         loaders, popover, scroll,
-        widgets::ICON_GLYPH,
+        widgets::Scaffolding as _,
     },
 };
 use cupola::client::{host::HostId, session::Status};
@@ -174,7 +174,7 @@ impl Connect {
         .detach();
         Self {
             workspace,
-            target: form::field(CONNECT_CONTEXT, SharedString::default(), "user@host", cx),
+            target: form::row_field(CONNECT_CONTEXT, "user@host", cx),
             focus: cx.focus_handle(),
             machine: None,
             alone: prompt.is_some(),
@@ -217,7 +217,7 @@ impl Connect {
     /// question.
     fn answer_field(prompt: &Prompt, cx: &mut App) -> Entity<TextField> {
         match prompt.text.contains("yes/no") {
-            true => form::field(CONNECT_CONTEXT, SharedString::default(), "", cx),
+            true => form::row_field(CONNECT_CONTEXT, "", cx),
             false => form::secret(CONNECT_CONTEXT, cx),
         }
     }
@@ -568,32 +568,12 @@ impl Connect {
             )
     }
 
-    /// A row of one of the modal's lists: `mark`, then `label`.
-    fn row(
-        &self,
-        key: String,
-        first: bool,
-        mark: impl Into<Icon>,
-        label: String,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        let theme = Theme::of(cx).clone();
-        list::row(&theme, first)
-            .id(SharedString::from(key))
-            .child(
-                icons::icon(mark)
-                    .size(px(ICON_GLYPH))
-                    .flex_none()
-                    .text_color(theme.text_muted),
-            )
-            .child(div().flex_1().min_w_0().truncate().child(label))
-    }
-
     /// The saved servers, each connected to when pressed.
     fn servers(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let Some(machines) = machines::of(cx) else {
             return Vec::new();
         };
+        let theme = Theme::of(cx).clone();
         let saved: Vec<String> = machines
             .read(cx)
             .listed()
@@ -604,17 +584,18 @@ impl Connect {
             .into_iter()
             .enumerate()
             .map(|(ix, place)| {
-                self.row(
-                    format!("connect-server-{ix}"),
-                    ix == 0,
-                    icons::development::Server,
-                    place.clone(),
-                    cx,
-                )
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.connect(place.clone(), window, cx)),
-                )
-                .into_any_element()
+                let hover = theme.element_hover;
+                theme
+                    .card_row(ix == 0)
+                    .id(SharedString::from(format!("connect-server-{ix}")))
+                    .cursor_pointer()
+                    .hover(move |row| row.bg(hover))
+                    .child(theme.row_icon(icons::development::Server))
+                    .child(theme.row_title(place.clone()))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.connect(place.clone(), window, cx)
+                    }))
+                    .into_any_element()
             })
             .collect()
     }
@@ -644,51 +625,37 @@ impl Render for Connect {
             true => "Connect to a Server".to_owned(),
             false => format!("Connect to {target}"),
         };
-        let choices = |rows: Vec<gpui::AnyElement>| {
-            list::inset(&theme)
-                .child(
-                    div()
-                        .id("connect-list")
-                        .max_h(px(240.))
-                        .map(|el| scroll::scrolls(el, scroll::Axes::Vertical))
-                        .flex()
-                        .flex_col()
-                        .children(rows),
-                )
-                .into_any_element()
+        let field = |header: Option<SharedString>, field: &Entity<TextField>| {
+            form::section(&theme, header, theme.card_row(true).child(field.clone()))
         };
         let (title, body, answer): (String, Vec<gpui::AnyElement>, &'static str) =
             match (&self.prompt, self.machine) {
-                (Some((prompt, field)), _) => (
+                (Some((prompt, answer)), _) => (
                     server,
-                    vec![form::stacked(
-                        &theme,
-                        prompt.text.trim().to_owned(),
-                        field.clone(),
-                    )],
+                    vec![field(Some(prompt.text.trim().to_owned().into()), answer)],
                     "Continue",
                 ),
-                (None, Some(_)) => (
-                    server,
-                    vec![form::stacked(
-                        &theme,
-                        "Server address:",
-                        self.target.clone(),
-                    )],
-                    "Connect",
-                ),
+                (None, Some(_)) => (server, vec![field(None, &self.target)], "Connect"),
                 (None, None) => {
                     let servers = self.servers(cx);
                     (
                         "Connect to a Server".to_owned(),
-                        [form::stacked(
-                            &theme,
-                            "Server address:",
-                            self.target.clone(),
-                        )]
-                        .into_iter()
-                        .chain((!servers.is_empty()).then(|| choices(servers)))
-                        .collect(),
+                        [field(None, &self.target)]
+                            .into_iter()
+                            .chain((!servers.is_empty()).then(|| {
+                                form::section(
+                                    &theme,
+                                    Some("Saved Servers".into()),
+                                    div()
+                                        .id("connect-list")
+                                        .max_h(px(240.))
+                                        .map(|el| scroll::scrolls(el, scroll::Axes::Vertical))
+                                        .flex()
+                                        .flex_col()
+                                        .children(servers),
+                                )
+                            }))
+                            .collect(),
                         "Connect",
                     )
                 }

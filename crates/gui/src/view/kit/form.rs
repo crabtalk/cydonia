@@ -11,7 +11,7 @@ use bezel::{
         icons::glyph,
         input::{TextField, Trailing},
         tooltip::{Tooltip, TooltipExt as _},
-        widgets::{ButtonStyle, Buttons},
+        widgets::{ButtonStyle, Buttons, Scaffolding as _},
     },
 };
 use std::rc::Rc;
@@ -41,14 +41,29 @@ pub(crate) fn field(
     field
 }
 
-/// An empty field claiming `context` whose content is drawn hidden, a
-/// password or a one-time code, with a button at its trailing edge that shows
-/// and hides it.
+/// An empty field claiming `context`, drawn without a box: a row of a
+/// [`section`].
+pub(crate) fn row_field(
+    context: &'static str,
+    placeholder: &'static str,
+    cx: &mut App,
+) -> Entity<TextField> {
+    cx.new(|cx| {
+        TextField::new(cx)
+            .with_key_context(context)
+            .with_placeholder(placeholder)
+            .with_frame(false)
+    })
+}
+
+/// A [`row_field`] whose content is drawn hidden, a password or a one-time
+/// code, with a button at its trailing edge that shows and hides it.
 pub(crate) fn secret(context: &'static str, cx: &mut App) -> Entity<TextField> {
     let field = cx.new(|cx| {
         TextField::new(cx)
             .with_key_context(context)
             .with_secure(true)
+            .with_frame(false)
     });
     let weak = field.downgrade();
     let reveal: Trailing = Rc::new(move |field: &TextField, _, cx: &mut App| {
@@ -120,24 +135,25 @@ pub(crate) fn preview(mark: impl IntoElement, caption: Option<impl IntoElement>)
         .children(caption)
 }
 
-/// `field` under `label`, across the form's width: a sheet's field. `label`
-/// is shown as written, its colon included.
-pub(crate) fn stacked(
+/// A grouped form's section: `header` over a card of `rows`, each a
+/// `bezel` card row (`Scaffolding::card_row`).
+pub(crate) fn section(
     theme: &Theme,
-    label: impl Into<SharedString>,
-    field: impl IntoElement,
+    header: Option<SharedString>,
+    rows: impl IntoElement,
 ) -> AnyElement {
     div()
         .flex()
         .flex_col()
-        .gap(px(4.))
+        .gap(px(6.))
+        .children(header.map(|header| theme.field_label(header)))
         .child(
-            div()
+            theme
+                .group_box()
                 .text_style(TextStyle::Body)
                 .text_color(theme.text)
-                .child(label.into()),
+                .child(rows),
         )
-        .child(field)
         .into_any_element()
 }
 

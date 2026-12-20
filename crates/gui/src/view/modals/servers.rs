@@ -10,7 +10,7 @@ use crate::{
     view::{
         kit::{
             dialog::{self, Dialog},
-            form, list,
+            form,
             menu::{self, MenuHost},
         },
         window::root::Cydonia,
@@ -28,7 +28,7 @@ use bezel::{
         icons, loaders,
         menu::Item,
         popover, scroll,
-        widgets::{ButtonStyle, Buttons, Controls},
+        widgets::{ButtonStyle, Buttons, Controls, Scaffolding as _},
     },
 };
 use cupola::client::{host::HostId, session::Status};
@@ -124,8 +124,9 @@ impl Servers {
             window,
             cx,
         ));
-        list::controls(&theme, first)
-            .child(div().flex_1().min_w_0().truncate().child(place))
+        theme
+            .card_row(first)
+            .child(theme.row_title(place).flex_1())
             .children(connecting.then(|| {
                 loaders::mini_gradient_spinner(
                     SharedString::from(format!("server-connecting-{id}")),
@@ -200,17 +201,17 @@ impl Render for Servers {
             .collect();
         let body = match rows.is_empty() {
             true => popover::dialog_body(&theme, "No saved servers.").into_any_element(),
-            false => list::inset(&theme)
-                .child(
-                    div()
-                        .id("servers-list")
-                        .max_h(px(320.))
-                        .map(|el| scroll::scrolls(el, scroll::Axes::Vertical))
-                        .flex()
-                        .flex_col()
-                        .children(rows),
-                )
-                .into_any_element(),
+            false => form::section(
+                &theme,
+                None,
+                div()
+                    .id("servers-list")
+                    .max_h(px(320.))
+                    .map(|el| scroll::scrolls(el, scroll::Axes::Vertical))
+                    .flex()
+                    .flex_col()
+                    .children(rows),
+            ),
         };
         let add = theme
             .button("Connect to a Server\u{2026}", ButtonStyle::Secondary, None)

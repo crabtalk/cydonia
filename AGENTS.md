@@ -136,24 +136,23 @@ Three layers, from general to specific:
 - **`crates/gui/src/view/kit/`**: Cydonia pieces used by more than one screen:
   `add` (the "+ Add …" row a list ends with), `dialog` (a dialog over the window
   and its answer buttons), `document` (the editor over an article's or a card's
-  directory, with its pictures), `form` (labelled fields), `icon` (entry-kind
-  marks), `labels` (the label picker: each view that hangs one holds a `Labels`
-  and implements `LabelHost`), `layout` (the window layout picker, flat or
-  floating, and the track every row of tabs sits on in each), `entry_picker`
-  (the popover that finds an entry and answers its link), `link` (links to
-  entries, and the `@` list in `link::mention`), `list` (the bordered list a
-  dialog offers its choices in), `menu` (the rows and triggers every view's
-  `ContextMenu` is built from, `MenuHost` over the menu a view holds, and the
-  window's own menu: the launch screen's), `new` (the "New …" choices), `orb`
-  (the orb a turn in flight wears), `pager` (the dots under a run of pages or
-  images), `picker` (the frame a picker draws over the window in: the
-  palette's, and the folders `connect` opens in), `rename` (the inline name
-  field, and what it renames), `stamp` and
-  `text` (formatters, and `CardTitle`), `status` (the mark a session's status
-  stands in an icon slot as), `switch` (what an agent can be switched between:
-  its mode and config options), `title` (the title row over a pane or the
-  library: mark and name, then the view's tools), `watch` (the entities and
-  focus handles a view draws from, observed).
+  directory, with its pictures), `form` (labelled fields, and a grouped form's
+  sections), `icon` (entry-kind marks), `labels` (the label picker: each view
+  that hangs one holds a `Labels` and implements `LabelHost`), `layout` (the
+  window layout picker, flat or floating, and the track every row of tabs sits
+  on in each), `entry_picker` (the popover that finds an entry and answers its
+  link), `link` (links to entries, and the `@` list in `link::mention`), `menu`
+  (the rows and triggers every view's `ContextMenu` is built from, `MenuHost`
+  over the menu a view holds, and the window's own menu: the launch screen's),
+  `new` (the "New …" choices), `orb` (the orb a turn in flight wears), `pager`
+  (the dots under a run of pages or images), `picker` (the frame a picker draws
+  over the window in: the palette's, and the folders `connect` opens in),
+  `rename` (the inline name field, and what it renames), `stamp` and `text`
+  (formatters, and `CardTitle`), `status` (the mark a session's status stands in
+  an icon slot as), `switch` (what an agent can be switched between: its mode
+  and config options), `title` (the title row over a pane or the library: mark
+  and name, then the view's tools), `watch` (the entities and focus handles a
+  view draws from, observed).
 - **`crates/gui/src/view/modals/`**: what goes over the window on its
   `ModalLayer`, raised from more than one screen: `agent` (an agent identity,
   new or kept), `confirm` (the delete question), `connect` (a remote project:
