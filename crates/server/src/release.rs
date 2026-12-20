@@ -3,7 +3,7 @@
 
 use crate::{NAME, VERSION};
 use anyhow::{Context as _, ensure};
-use cupola::client::platform::Platform;
+use cupola::client::platform::{Arch, Os, Platform};
 use sha2::{Digest as _, Sha256};
 use std::{
     fs,
@@ -18,6 +18,21 @@ const LIMIT: u64 = 256 << 20;
 const TIMEOUT: Duration = Duration::from_secs(120);
 const SUM_SUFFIX: &str = ".sha256";
 const EXECUTABLE: u32 = 0o755;
+/// The platforms a binary is published for.
+const PUBLISHED: [Platform; 3] = [
+    Platform {
+        os: Os::Linux,
+        arch: Arch::X86_64,
+    },
+    Platform {
+        os: Os::Linux,
+        arch: Arch::Aarch64,
+    },
+    Platform {
+        os: Os::MacOs,
+        arch: Arch::Aarch64,
+    },
+];
 
 /// One platform's binary of [`VERSION`], published as
 /// `cydonia-server-<version>-<platform>` with its sha256 as the first word of
@@ -37,8 +52,14 @@ impl Release {
     }
 
     /// The binary in `cache`, downloaded first unless the one there matches
-    /// the sha256 kept beside it. Blocks until it is there.
+    /// the sha256 kept beside it. Blocks until it is there. Refused for a
+    /// platform outside [`PUBLISHED`].
     pub fn fetch(&self, cache: &Path) -> anyhow::Result<PathBuf> {
+        ensure!(
+            PUBLISHED.contains(&self.platform),
+            "Cydonia does not run on {}",
+            self.platform
+        );
         let name = self.asset();
         let path = cache.join(&name);
         let sums = cache.join(format!("{name}{SUM_SUFFIX}"));
