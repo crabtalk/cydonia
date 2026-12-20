@@ -12,7 +12,7 @@ use bezel::gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, T
 use cupola::{
     Client,
     client::{
-        controller::{Controller, Delegated, Reach, Route},
+        controller::{Controller, Delegated, Reach, Route, Step},
         host::HostId,
         session::{Heartbeat, Status},
     },
@@ -60,6 +60,8 @@ pub struct Machine {
     /// on this machine.
     pub place: Option<String>,
     pub status: Status,
+    /// What its connection is doing while it connects.
+    pub step: Option<Step>,
     /// Why its connection ended, where it ended on its own.
     pub failure: Option<String>,
 }
@@ -182,6 +184,7 @@ impl Machines {
                         Reach::Local => None,
                     },
                     status: status.status(),
+                    step: status.step(),
                     failure: status.failure().map(str::to_owned),
                 }
             })
@@ -288,5 +291,21 @@ impl Machine {
             Status::Reconnecting => "Reconnecting",
             Status::Disconnected => "Gone",
         }
+    }
+
+    /// What its connection is doing, as a line under way: `None` once it is
+    /// connected or gone.
+    pub fn doing(&self) -> Option<String> {
+        if !matches!(self.status, Status::Connecting | Status::Reconnecting) {
+            return None;
+        }
+        let place = self.place.as_deref().unwrap_or(&self.name);
+        Some(match self.step {
+            None | Some(Step::Connecting) => format!("Connecting to {place}\u{2026}"),
+            Some(Step::Checking) => "Checking the server\u{2026}".to_owned(),
+            Some(Step::Fetching) => "Downloading the server\u{2026}".to_owned(),
+            Some(Step::Uploading) => "Uploading the server\u{2026}".to_owned(),
+            Some(Step::Starting) => "Starting the server\u{2026}".to_owned(),
+        })
     }
 }

@@ -146,7 +146,9 @@ Three layers, from general to specific:
   `ContextMenu` is built from, `MenuHost` over the menu a view holds, and the
   window's own menu: the launch screen's), `new` (the "New …" choices), `orb`
   (the orb a turn in flight wears), `pager` (the dots under a run of pages or
-  images), `rename` (the inline name field, and what it renames), `stamp` and
+  images), `picker` (the frame a picker draws over the window in: the
+  palette's, and the folders `connect` opens in), `rename` (the inline name
+  field, and what it renames), `stamp` and
   `text` (formatters, and `CardTitle`), `status` (the mark a session's status
   stands in an icon slot as), `switch` (what an agent can be switched between:
   its mode and config options), `title` (the title row over a pane or the

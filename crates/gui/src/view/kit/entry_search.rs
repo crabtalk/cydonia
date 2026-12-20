@@ -7,6 +7,7 @@ use crate::{
         kit::{
             icon::kind_icon,
             link::mention::{self, Linkables},
+            picker,
             text::CardTitle,
         },
         sidebar::Row,
@@ -235,18 +236,8 @@ impl Hit {
                 },
             )])
         });
-        div()
-            .id(("search-hit", ix))
-            .flex()
-            .flex_row()
+        picker::row(&theme, ("search-hit", ix), selected)
             .items_start()
-            .gap(px(10.))
-            .px(px(8.))
-            .py(px(6.))
-            .rounded(px(Theme::control_radius()))
-            .cursor_pointer()
-            .when(selected, |el| el.bg(theme.element_active))
-            .when(!selected, |el| el.hover(|el| el.bg(theme.element_hover)))
             .child(
                 div()
                     .pt(px(2.))

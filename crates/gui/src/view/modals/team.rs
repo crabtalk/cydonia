@@ -220,7 +220,9 @@ impl Render for TeamModal {
                 None,
                 Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
                 answer,
-                Box::new(cx.listener(|this, _, window, cx| this.save(&SaveTeam, window, cx))),
+                Some(Box::new(cx.listener(|this, _, window, cx| {
+                    this.save(&SaveTeam, window, cx)
+                }))),
             )
             .into_any_element(),
         }

@@ -28,6 +28,7 @@ use crate::{
     Client,
     client::{
         askpass::Askpass,
+        controller::{Progress, Step},
         host::HostId,
         platform::Platform,
         session::{Link, Mode, Transport},
@@ -122,6 +123,7 @@ pub struct Remote<D> {
     master: Mutex<Option<async_process::Child>>,
     /// Set once the server binary is installed.
     platform: Mutex<Option<Platform>>,
+    progress: Progress,
 }
 
 /// Whether a command gets a terminal on the remote.
@@ -387,7 +389,14 @@ impl<D: Delegate> Remote<D> {
             _dir: dir,
             master: Mutex::new(None),
             platform: Mutex::new(None),
+            progress: Progress::none(),
         })
+    }
+
+    /// Reporting to `progress` the step it is on while it opens a link.
+    pub fn with_progress(mut self, progress: Progress) -> Self {
+        self.progress = progress;
+        self
     }
 
     /// The commands through this host's master, which reach the remote only
@@ -413,6 +422,7 @@ impl<D: Delegate> Remote<D> {
             }
             *master = None;
         }
+        self.progress.report(Step::Connecting);
         let askpass = Askpass::bind(self.control.socket.with_file_name(ASKPASS_SOCKET))?;
         let program = self.delegate.askpass_program()?;
         let mut child = async_process::Command::from(self.control.master())
@@ -473,6 +483,7 @@ impl<D: Delegate> Remote<D> {
     /// Detects the remote platform and installs the server binary unless the
     /// one at its path prints [`Delegate::version`].
     async fn install(&self) -> anyhow::Result<Platform> {
+        self.progress.report(Step::Checking);
         let mut uname = Script::new();
         uname.raw("uname -sm");
         let platform = Platform::from_uname(&self.output(&uname).await?)?;
@@ -487,9 +498,11 @@ impl<D: Delegate> Remote<D> {
             return Ok(platform);
         }
 
+        self.progress.report(Step::Fetching);
         let binary = self.delegate.binary(platform).await?;
         let binary =
             std::path::absolute(&binary).with_context(|| format!("locate {}", binary.display()))?;
+        self.progress.report(Step::Uploading);
         let upload = self.server.upload();
         let mut mkdir = Script::new();
         mkdir.raw("mkdir -p").word(SERVER_DIR);
@@ -591,6 +604,7 @@ impl<D: Delegate> Remote<D> {
             let platform = self.install().await?;
             *self.platform.lock().unwrap() = Some(platform);
         }
+        self.progress.report(Step::Starting);
         let args = self.delegate.proxy_args(mode);
         Link::proxy(self.control.proxy(&self.server, &args).into())
     }

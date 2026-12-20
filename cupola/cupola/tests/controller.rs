@@ -17,7 +17,7 @@ use anyhow::anyhow;
 use cupola::{
     Client, Error, Server, Service,
     client::{
-        controller::{Changes, Connector, Controller, HostStatus, Reach},
+        controller::{Changes, Connector, Controller, HostStatus, Progress, Reach, Step},
         host::HostId,
         session::{Heartbeat, Link, Mode, Status, Transport},
         ssh::Host,
@@ -69,6 +69,8 @@ impl Service for Whoami {
 struct Mock {
     server: Server,
     refuse: bool,
+    /// Every open reports [`Step::Starting`].
+    reports: bool,
     made: Arc<AtomicUsize>,
     wires: Arc<Mutex<Vec<Wire>>>,
 }
@@ -77,6 +79,7 @@ struct Served {
     server: Server,
     /// Every open fails with [`REFUSAL`].
     refuse: bool,
+    progress: Option<Progress>,
     wires: Arc<Mutex<Vec<Wire>>>,
 }
 
@@ -90,11 +93,12 @@ struct Probe {
 impl Connector for Mock {
     type Transport = Served;
 
-    fn transport(&self, _: &Reach) -> anyhow::Result<Served> {
+    fn transport(&self, _: &Reach, progress: Progress) -> anyhow::Result<Served> {
         self.made.fetch_add(1, Ordering::SeqCst);
         Ok(Served {
             server: self.server.clone(),
             refuse: self.refuse,
+            progress: self.reports.then_some(progress),
             wires: self.wires.clone(),
         })
     }
@@ -108,6 +112,9 @@ impl Transport for Served {
     fn open(&self, _: Mode) -> BoxFuture<'_, anyhow::Result<Link>> {
         if self.refuse {
             return futures::future::ready(Err(anyhow!(REFUSAL))).boxed();
+        }
+        if let Some(progress) = &self.progress {
+            progress.report(Step::Starting);
         }
         let (wire, near, far) = Wire::pair();
         let server = self.server.clone();
@@ -135,16 +142,17 @@ impl Probe {
 
 /// A controller over the hosts file at `path`, its runner on a tokio task.
 fn open(path: &Path) -> (Controller<Mock>, Probe) {
-    open_with(path, false)
+    open_with(path, false, false)
 }
 
-fn open_with(path: &Path, refuse: bool) -> (Controller<Mock>, Probe) {
+fn open_with(path: &Path, refuse: bool, reports: bool) -> (Controller<Mock>, Probe) {
     let (server, runner) = Server::new(1);
     tokio::spawn(runner);
     server.register::<Stall, _, _>(|()| futures::future::pending());
     let mock = Mock {
         server,
         refuse,
+        reports,
         made: Arc::default(),
         wires: Arc::default(),
     };
@@ -287,6 +295,7 @@ async fn a_bad_destination_fails_the_read() {
     let mock = Mock {
         server: Server::new(1).0,
         refuse: false,
+        reports: false,
         made: Arc::default(),
         wires: Arc::default(),
     };
@@ -403,7 +412,7 @@ async fn statuses_reach_every_subscriber() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_that_gives_up_reports_why() {
     let dir = tempfile::tempdir().unwrap();
-    let (controller, _) = open_with(&hosts_file(&dir), true);
+    let (controller, _) = open_with(&hosts_file(&dir), true, false);
     let id = controller.add("box", Host::new("box").unwrap()).unwrap();
     let (_, mut one) = controller.statuses();
     let (_, mut other) = controller.statuses();
@@ -503,4 +512,21 @@ async fn a_server_that_calls_the_client_on_attach_gets_an_answer() {
     controller.client(id).unwrap();
     let answer = tokio::time::timeout(WAIT, asked).await.unwrap();
     assert_eq!(answer.unwrap(), id.to_string());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_step_shows_while_connecting_and_clears_once_connected() {
+    let dir = tempfile::tempdir().unwrap();
+    let (controller, _probe) = open_with(&hosts_file(&dir), false, true);
+    let id = controller.add("box", Host::new("box").unwrap()).unwrap();
+    let (_, mut changes) = controller.statuses();
+
+    controller.client(id).unwrap();
+    let seen: Vec<_> = until(&mut changes, id, Status::Connected)
+        .await
+        .into_iter()
+        .map(|(_, status)| (status.status(), status.step()))
+        .collect();
+    assert!(seen.contains(&(Status::Connecting, Some(Step::Starting))));
+    assert_eq!(seen.last(), Some(&(Status::Connected, None)));
 }

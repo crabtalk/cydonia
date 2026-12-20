@@ -1,6 +1,8 @@
 //! A project opened on another machine, in one modal: the ssh target, typed or
 //! picked from the saved servers; ssh's password and 2FA prompts while it
-//! connects; then the server's folders, from its home directory down.
+//! connects; then the server's folders, from its home directory down, in a
+//! picker whose query is a path: the folder it names up to its last `/` is
+//! listed, filtered by what follows.
 //!
 //! A prompt that arrives with no `Connect` up, from a reconnection, raises one
 //! holding the prompt alone, which closes once it is answered. Dismissed
@@ -17,7 +19,7 @@ use crate::{
     view::{
         kit::{
             dialog::{self, Dialog},
-            form, list,
+            form, list, picker,
         },
         window::root::Cydonia,
     },
@@ -25,32 +27,55 @@ use crate::{
 use bezel::{
     gpui::{
         self, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
-        SharedString, Subscription, Task, Window, actions, div, prelude::*, px,
+        ScrollHandle, SharedString, Subscription, Task, Window, actions, div, prelude::*, px,
     },
     motion::Painter,
-    theme::Theme,
+    theme::{TextStyle, Theme, Typeset as _},
     ui::{
         icons::{self, Icon},
-        input::TextField,
+        input::{FieldEvent, TextField},
         loaders, popover, scroll,
         widgets::ICON_GLYPH,
     },
 };
 use cupola::client::{host::HostId, session::Status};
 use cydonia_server::delegate::Prompt;
-use protocol::{
-    file::{self, Directories},
-    files,
+use protocol::{file, files};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
 };
-use std::path::PathBuf;
 
 /// Claimed on the modal's fields, so `enter` takes the step shown.
 const CONNECT_CONTEXT: &str = "CydoniaConnect";
+/// Claimed on the folders' query.
+const FOLDERS_CONTEXT: &str = "CydoniaFolders";
 
-actions!(cydonia_connect, [Submit]);
+actions!(
+    cydonia_connect,
+    [Submit, SelectNext, SelectPrev, Pick, Complete]
+);
 
 pub fn bindings() -> Vec<KeyBinding> {
-    vec![KeyBinding::new("enter", Submit, Some(CONNECT_CONTEXT))]
+    let folders = Some(FOLDERS_CONTEXT);
+    vec![
+        KeyBinding::new("enter", Submit, Some(CONNECT_CONTEXT)),
+        KeyBinding::new("down", SelectNext, folders),
+        KeyBinding::new("ctrl-n", SelectNext, folders),
+        KeyBinding::new("up", SelectPrev, folders),
+        KeyBinding::new("ctrl-p", SelectPrev, folders),
+        KeyBinding::new("enter", Pick, folders),
+        KeyBinding::new("tab", Complete, folders),
+    ]
+}
+
+/// A row of the folders' picker.
+#[derive(Clone)]
+enum Choice {
+    /// Open the folder the query names.
+    Open,
+    /// Go into this folder of it.
+    Folder(String),
 }
 
 /// A connection asked for and a folder not yet opened on it, as a modal.
@@ -71,10 +96,19 @@ pub(crate) struct Connect {
     seen: bool,
     /// ssh's prompt waiting for its answer, and the answer's field.
     prompt: Option<(Prompt, Entity<TextField>)>,
-    /// The folder shown: the one listed, or one typed.
+    /// The folders' query: a path.
     path: Entity<TextField>,
-    /// The directory listed, as the server last answered.
-    listed: Option<Directories>,
+    /// The home directory, once the server has listed it: the folders'
+    /// picker is up.
+    home: Option<PathBuf>,
+    /// Each folder's directories as the server answered, or why it could
+    /// not list them, while the modal is up.
+    listings: HashMap<PathBuf, Result<Vec<String>, String>>,
+    /// The folder being listed.
+    reading: Option<PathBuf>,
+    /// The row selected in the folders' picker.
+    selected: usize,
+    scroll: ScrollHandle,
     /// What was wrong last time.
     error: Option<SharedString>,
     _watch: Option<Subscription>,
@@ -86,7 +120,9 @@ impl Cydonia {
     pub(crate) fn ask_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_menu(cx);
         let workspace = self.workspace.clone();
-        self.toggle_modal(window, cx, move |_, cx| Connect::new(workspace, None, cx));
+        self.toggle_modal(window, cx, move |window, cx| {
+            Connect::new(workspace, None, window, cx)
+        });
     }
 
     /// Hand each ssh prompt the machines hold to the `Connect` up, or raise
@@ -112,14 +148,19 @@ impl Cydonia {
             return;
         }
         let workspace = self.workspace.clone();
-        self.toggle_modal(window, cx, move |_, cx| {
-            Connect::new(workspace, Some(prompt), cx)
+        self.toggle_modal(window, cx, move |window, cx| {
+            Connect::new(workspace, Some(prompt), window, cx)
         });
     }
 }
 
 impl Connect {
-    fn new(workspace: Entity<Workspace>, prompt: Option<Prompt>, cx: &mut Context<Self>) -> Self {
+    fn new(
+        workspace: Entity<Workspace>,
+        prompt: Option<Prompt>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.on_release(|this, cx| {
             if let (Some(id), true) = (this.machine, this.started)
                 && let Some(machines) = machines::of(cx)
@@ -139,17 +180,33 @@ impl Connect {
                 let answer = Self::answer_field(&prompt, cx);
                 (prompt, answer)
             }),
-            path: form::field(
-                CONNECT_CONTEXT,
-                SharedString::default(),
-                "/path/to/folder",
-                cx,
-            ),
-            listed: None,
+            path: Self::query(window, cx),
+            home: None,
+            listings: HashMap::new(),
+            reading: None,
+            selected: 0,
+            scroll: ScrollHandle::new(),
             error: None,
             _watch: None,
             _reading: Task::ready(()),
         }
+    }
+
+    /// The folders' query, listing the folder it names as it changes.
+    fn query(window: &mut Window, cx: &mut Context<Self>) -> Entity<TextField> {
+        let field = cx.new(|cx| {
+            TextField::new(cx)
+                .with_frame(false)
+                .with_key_context(FOLDERS_CONTEXT)
+                .with_placeholder("/path/to/folder")
+        });
+        cx.subscribe_in(&field, window, |this, _, event: &FieldEvent, window, cx| {
+            if matches!(event, FieldEvent::Changed(_)) {
+                this.queried(window, cx);
+            }
+        })
+        .detach();
+        field
     }
 
     /// The field `prompt` is answered in: hidden unless ssh asks a yes/no
@@ -169,16 +226,10 @@ impl Connect {
         cx.notify();
     }
 
-    /// `enter` and the prominent button: connect, answer the prompt, or go
-    /// into the folder typed.
+    /// `enter` and the prominent button: connect, or answer the prompt.
     fn submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
         if self.prompt.is_some() {
             self.answer(window, cx);
-        } else if self.listed.is_some() {
-            let path = self.path.read(cx).content().trim().to_owned();
-            if !path.is_empty() {
-                self.list(Some(PathBuf::from(path)), window, cx);
-            }
         } else if self.machine.is_none() {
             let target = self.target.read(cx).content().trim().to_owned();
             self.connect(target, window, cx);
@@ -231,9 +282,10 @@ impl Connect {
             };
             if machine.status != Status::Disconnected {
                 this.seen = true;
+                cx.notify();
                 return;
             }
-            if this.seen && this.machine == Some(id) && this.listed.is_none() {
+            if this.seen && this.machine == Some(id) && this.home.is_none() {
                 this.error = Some(
                     machine
                         .failure
@@ -266,11 +318,14 @@ impl Connect {
     }
 
     /// Ask the server for the directories in `path`, its home directory
-    /// where `None`, and list them once they arrive.
+    /// where `None`, and keep them once they arrive. The home directory's
+    /// listing puts up the folders' picker, its query that directory.
     fn list(&mut self, path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.machine else {
             return;
         };
+        self.reading = path.clone();
+        let asked = path.clone();
         let answer = Host::ask(cx, Machine::Saved(id), |ticket| {
             files::Request::directories { path, ticket }
         });
@@ -279,39 +334,226 @@ impl Connect {
                 return;
             };
             let _ = this.update_in(cx, |this, window, cx| {
-                match directories {
-                    Ok(listed) => {
-                        let shown = listed.path.to_string_lossy().into_owned();
-                        this.path
-                            .update(cx, |field, cx| field.set_content(shown, cx));
-                        let first = this.listed.is_none();
-                        this.listed = Some(listed);
-                        this.error = None;
-                        if first && this.prompt.is_none() {
-                            window.focus(&this.path.focus_handle(cx), cx);
+                this.reading = None;
+                match (directories, asked) {
+                    (Ok(listed), asked) => {
+                        let first = asked.is_none();
+                        let path = Self::folder(&listed.path);
+                        this.listings.insert(path.clone(), Ok(listed.names));
+                        if first {
+                            this.home = Some(path.clone());
+                            this.error = None;
+                            this.path
+                                .update(cx, |field, cx| field.set_content(Self::shown(&path), cx));
+                            if this.prompt.is_none() {
+                                window.focus(&this.path.focus_handle(cx), cx);
+                            }
                         }
                     }
-                    Err(why) => this.error = Some(why.into()),
+                    (Err(why), Some(asked)) => {
+                        this.listings.insert(asked, Err(why));
+                    }
+                    (Err(why), None) => this.error = Some(why.into()),
                 }
                 cx.notify();
             });
         });
     }
 
-    /// Open the folder shown as a project on the server.
-    fn open(&mut self, cx: &mut Context<Self>) {
+    /// `path` with no trailing `/` or `.`, as listings are kept.
+    fn folder(path: &Path) -> PathBuf {
+        path.components().collect()
+    }
+
+    /// `path` as the query shows a folder: ending in `/`.
+    fn shown(path: &Path) -> String {
+        let shown = path.to_string_lossy();
+        match shown.ends_with('/') {
+            true => shown.into_owned(),
+            false => format!("{shown}/"),
+        }
+    }
+
+    /// The folder the query names up to its last `/`, and what follows it.
+    /// A query not starting at `/` is under the home directory, `~` being
+    /// the home directory itself.
+    fn place(&self, cx: &App) -> Option<(PathBuf, String)> {
+        let home = self.home.as_ref()?;
+        let query = self.path.read(cx).content().trim_start().to_owned();
+        let (folder, partial) = match query.rfind('/') {
+            Some(at) => (query[..=at].to_owned(), query[at + 1..].to_owned()),
+            None => (String::new(), query),
+        };
+        let folder = match folder.strip_prefix('~') {
+            Some(rest) => home.join(rest.trim_start_matches('/')),
+            None => home.join(folder),
+        };
+        Some((Self::folder(&folder), partial))
+    }
+
+    /// The query changed: list the folder it names where it is not, and
+    /// select the first row.
+    fn queried(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.selected = 0;
+        self.scroll.scroll_to_item(0);
+        if let Some((folder, _)) = self.place(cx)
+            && !self.listings.contains_key(&folder)
+            && self.reading.as_ref() != Some(&folder)
+        {
+            self.list(Some(folder), window, cx);
+        }
+        cx.notify();
+    }
+
+    /// The folder the query names, and its rows: opening it, then its
+    /// directories, or those whose names hold what follows its last `/`,
+    /// starting with it first. `Err` says why there are none.
+    fn choices(&self, cx: &App) -> (PathBuf, Result<Vec<Choice>, String>) {
+        let Some((folder, partial)) = self.place(cx) else {
+            return (PathBuf::new(), Ok(Vec::new()));
+        };
+        let names = match self.listings.get(&folder) {
+            Some(Ok(names)) => names,
+            Some(Err(why)) => return (folder, Err(why.clone())),
+            None => return (folder, Err("Reading\u{2026}".to_owned())),
+        };
+        if partial.is_empty() {
+            let choices = std::iter::once(Choice::Open)
+                .chain(names.iter().cloned().map(Choice::Folder))
+                .collect();
+            return (folder, Ok(choices));
+        }
+        let partial = partial.to_lowercase();
+        let (mut starting, mut holding) = (Vec::new(), Vec::new());
+        for name in names {
+            let lower = name.to_lowercase();
+            if lower.starts_with(&partial) {
+                starting.push(Choice::Folder(name.clone()));
+            } else if lower.contains(&partial) {
+                holding.push(Choice::Folder(name.clone()));
+            }
+        }
+        starting.append(&mut holding);
+        match starting.is_empty() {
+            true => (folder, Err("No matching folder".to_owned())),
+            false => (folder, Ok(starting)),
+        }
+    }
+
+    fn select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
+        self.step(1, cx);
+    }
+
+    fn select_prev(&mut self, _: &SelectPrev, _: &mut Window, cx: &mut Context<Self>) {
+        self.step(-1, cx);
+    }
+
+    fn step(&mut self, by: isize, cx: &mut Context<Self>) {
+        let len = self.choices(cx).1.map_or(0, |choices| choices.len());
+        if len == 0 {
+            return;
+        }
+        self.selected = (self.selected as isize + by).rem_euclid(len as isize) as usize;
+        self.scroll.scroll_to_item(self.selected);
+        cx.notify();
+    }
+
+    /// `enter`: open the folder, or go into the directory selected.
+    fn pick(&mut self, _: &Pick, _: &mut Window, cx: &mut Context<Self>) {
+        self.choose(self.selected, cx);
+    }
+
+    /// `tab`: go into the directory selected.
+    fn complete(&mut self, _: &Complete, _: &mut Window, cx: &mut Context<Self>) {
+        if let (_, Ok(choices)) = self.choices(cx)
+            && let Some(Choice::Folder(_)) = choices.get(self.selected)
+        {
+            self.choose(self.selected, cx);
+        }
+    }
+
+    /// Take row `ix`: open the folder, or put the directory in the query.
+    fn choose(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let (folder, Ok(choices)) = self.choices(cx) else {
+            return;
+        };
+        match choices.get(ix) {
+            Some(Choice::Open) => self.open(folder, cx),
+            Some(Choice::Folder(name)) => {
+                let shown = Self::shown(&folder.join(name));
+                self.path
+                    .update(cx, |field, cx| field.set_content(shown, cx));
+            }
+            None => {}
+        }
+    }
+
+    /// Open `folder` as a project on the server.
+    fn open(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
         let Some(id) = self.machine else {
             return;
         };
-        let path = self.path.read(cx).content().trim().to_owned();
-        if path.is_empty() {
-            return;
-        }
         self.workspace.update(cx, |workspace, cx| {
-            workspace.open_project_on(Machine::Saved(id), PathBuf::from(path), cx)
+            workspace.open_project_on(Machine::Saved(id), folder, cx)
         });
         self.started = false;
         cx.emit(DismissEvent);
+    }
+
+    /// The folders' picker.
+    fn folders(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = Theme::of(cx).clone();
+        let target = self.target.read(cx).content().trim().to_owned();
+        let (_, choices) = self.choices(cx);
+        let rows: Vec<gpui::AnyElement> = match choices {
+            Ok(choices) => choices
+                .into_iter()
+                .enumerate()
+                .map(|(ix, choice)| {
+                    let (mark, label): (Icon, String) = match choice {
+                        Choice::Open => (
+                            icons::arrows::CornerUpRight.into(),
+                            "Open this folder".to_owned(),
+                        ),
+                        Choice::Folder(name) => (icons::files::Folder.into(), name),
+                    };
+                    picker::row(&theme, ("connect-folder", ix), ix == self.selected)
+                        .child(
+                            icons::icon(mark)
+                                .size(px(14.))
+                                .flex_none()
+                                .text_color(theme.text_muted),
+                        )
+                        .child(div().flex_1().min_w_0().truncate().child(label))
+                        .on_click(cx.listener(move |this, _, _, cx| this.choose(ix, cx)))
+                        .into_any_element()
+                })
+                .collect(),
+            Err(why) => vec![picker::note(&theme, why).into_any_element()],
+        };
+        picker::scrim(&theme, "connect-scrim")
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
+            .child(
+                picker::frame(&theme, "connect-folders")
+                    .h(px(picker::HEIGHT))
+                    .on_action(cx.listener(Self::select_next))
+                    .on_action(cx.listener(Self::select_prev))
+                    .on_action(cx.listener(Self::pick))
+                    .on_action(cx.listener(Self::complete))
+                    .child(picker::bar(
+                        &theme,
+                        Some(icons::development::Server.into()),
+                        target,
+                    ))
+                    .child(picker::bar(&theme, None, self.path.clone()))
+                    .child(
+                        picker::rows("connect-folder-rows")
+                            .track_scroll(&self.scroll)
+                            .text_style(TextStyle::Body)
+                            .text_color(theme.text)
+                            .children(rows),
+                    ),
+            )
     }
 
     /// A row of one of the modal's lists: `mark`, then `label`.
@@ -364,42 +606,13 @@ impl Connect {
             })
             .collect()
     }
-
-    /// The directories listed, each gone into when pressed.
-    fn folders(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
-        let Some(listed) = self.listed.clone() else {
-            return Vec::new();
-        };
-        let parent = listed
-            .parent
-            .map(|parent| ("connect-folder-parent".to_owned(), "..".to_owned(), parent));
-        let names = listed.names.iter().enumerate().map(|(ix, name)| {
-            (
-                format!("connect-folder-{ix}"),
-                name.clone(),
-                listed.path.join(name),
-            )
-        });
-        parent
-            .into_iter()
-            .chain(names)
-            .enumerate()
-            .map(|(ix, (key, label, path))| {
-                self.row(key, ix == 0, icons::files::Folder, label, cx)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.list(Some(path.clone()), window, cx)
-                    }))
-                    .into_any_element()
-            })
-            .collect()
-    }
 }
 
 impl EventEmitter<DismissEvent> for Connect {}
 
 impl Focusable for Connect {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        match (&self.prompt, &self.listed) {
+        match (&self.prompt, &self.home) {
             (Some((_, answer)), _) => answer.focus_handle(cx),
             (None, Some(_)) => self.path.focus_handle(cx),
             (None, None) => self.target.focus_handle(cx),
@@ -409,21 +622,21 @@ impl Focusable for Connect {
 
 impl Render for Connect {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.prompt.is_none() && self.home.is_some() {
+            return self.folders(cx).into_any_element();
+        }
         let theme = Theme::of(cx).clone();
         let target = self.target.read(cx).content().trim().to_owned();
         let server = match target.is_empty() {
             true => "Connect to a Server".to_owned(),
             false => format!("Connect to {target}"),
         };
-        // The folders' list holds its height as it changes; the servers' is
-        // as tall as they are.
-        let choices = |rows: Vec<gpui::AnyElement>, held: bool| {
+        let choices = |rows: Vec<gpui::AnyElement>| {
             list::inset(&theme)
                 .child(
                     div()
                         .id("connect-list")
                         .max_h(px(240.))
-                        .when(held, |el| el.h(px(240.)))
                         .map(|el| scroll::scrolls(el, scroll::Axes::Vertical))
                         .flex()
                         .flex_col()
@@ -432,8 +645,8 @@ impl Render for Connect {
                 .into_any_element()
         };
         let (title, body, answer): (String, Vec<gpui::AnyElement>, &'static str) =
-            match (&self.prompt, self.machine, &self.listed) {
-                (Some((prompt, field)), _, _) => (
+            match (&self.prompt, self.machine) {
+                (Some((prompt, field)), _) => (
                     server,
                     vec![form::stacked(
                         &theme,
@@ -442,15 +655,7 @@ impl Render for Connect {
                     )],
                     "Continue",
                 ),
-                (None, Some(_), Some(_)) => (
-                    format!("Open a Folder on {target}"),
-                    vec![
-                        form::stacked(&theme, "Folder:", self.path.clone()),
-                        choices(self.folders(cx), true),
-                    ],
-                    "Open",
-                ),
-                (None, Some(_), None) => (
+                (None, Some(_)) => (
                     server,
                     vec![form::stacked(
                         &theme,
@@ -459,7 +664,7 @@ impl Render for Connect {
                     )],
                     "Connect",
                 ),
-                (None, None, _) => {
+                (None, None) => {
                     let servers = self.servers(cx);
                     (
                         "Connect to a Server".to_owned(),
@@ -469,13 +674,24 @@ impl Render for Connect {
                             self.target.clone(),
                         )]
                         .into_iter()
-                        .chain((!servers.is_empty()).then(|| choices(servers, false)))
+                        .chain((!servers.is_empty()).then(|| choices(servers)))
                         .collect(),
                         "Connect",
                     )
                 }
             };
-        let connecting = (self.prompt.is_some() || self.machine.is_some()) && self.listed.is_none();
+        let connecting = (self.prompt.is_some() || self.machine.is_some()) && self.home.is_none();
+        let doing = self
+            .machine
+            .and_then(|id| {
+                machines::of(cx)?
+                    .read(cx)
+                    .listed()
+                    .into_iter()
+                    .find(|machine| machine.id == id)?
+                    .doing()
+            })
+            .unwrap_or_else(|| "Connecting\u{2026}".to_owned());
         let lead = connecting.then(|| {
             div()
                 .flex()
@@ -488,10 +704,9 @@ impl Render for Connect {
                     Painter::of(cx),
                     cx,
                 ))
-                .child(dialog::note(&theme, "Connecting\u{2026}"))
+                .child(dialog::note(&theme, doing))
                 .into_any_element()
         });
-        let opens = self.prompt.is_none() && self.listed.is_some();
         let dialog = Dialog {
             id: "connect-dialog",
             wide: true,
@@ -510,10 +725,9 @@ impl Render for Connect {
                 lead,
                 Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
                 answer,
-                Box::new(cx.listener(move |this, _, window, cx| match opens {
-                    true => this.open(cx),
-                    false => this.submit(&Submit, window, cx),
-                })),
+                (self.prompt.is_some() || !connecting).then(|| -> dialog::Answer {
+                    Box::new(cx.listener(|this, _, window, cx| this.submit(&Submit, window, cx)))
+                }),
             )
             .into_any_element(),
         }
@@ -522,6 +736,9 @@ impl Render for Connect {
             window,
             cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
         );
-        div().on_action(cx.listener(Self::submit)).child(dialog)
+        div()
+            .on_action(cx.listener(Self::submit))
+            .child(dialog)
+            .into_any_element()
     }
 }

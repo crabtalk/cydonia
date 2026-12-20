@@ -35,8 +35,9 @@ mod hosts;
 pub trait Connector: Send + Sync + 'static {
     type Transport: Transport;
 
-    /// The transport of a new session to the host `reach` names.
-    fn transport(&self, reach: &Reach) -> anyhow::Result<Self::Transport>;
+    /// The transport of a new session to the host `reach` names, reporting
+    /// to `progress` the step it is on while it opens a link.
+    fn transport(&self, reach: &Reach, progress: Progress) -> anyhow::Result<Self::Transport>;
 
     /// Registers on `client`, host `host`'s, the services it answers the
     /// server with. Called on every new client before its session first opens.
@@ -62,14 +63,38 @@ pub struct Controller<C: Connector> {
     inner: Arc<Inner<C>>,
 }
 
-/// A host's [`Status`], and why it is disconnected when its session ended
-/// on its own.
+/// A host's [`Status`], the step its transport is on while it connects, and
+/// why it is disconnected when its session ended on its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostStatus {
     status: Status,
+    /// Set only with [`Status::Connecting`] and [`Status::Reconnecting`],
+    /// and cleared by the session's next status.
+    step: Option<Step>,
     /// Set only with [`Status::Disconnected`].
     failure: Option<String>,
 }
+
+/// What a host's transport is doing while it opens a link.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Opening the connection to the host.
+    Connecting,
+    /// Reading the host's platform and the server binary installed there.
+    Checking,
+    /// Getting a server binary for the host's platform from the delegate.
+    Fetching,
+    /// Copying the server binary to the host.
+    Uploading,
+    /// Starting the server on the host.
+    Starting,
+}
+
+/// Where a transport reports the [`Step`] it is on, to its host's
+/// [`HostStatus`]: the step stands until the host is connected or
+/// disconnected.
+#[derive(Clone)]
+pub struct Progress(Option<Arc<dyn Fn(Step) + Send + Sync>>);
 
 /// Every host's status change, from the time [`Controller::statuses`] was
 /// called. Ends when the controller and every clone of it are dropped.
@@ -108,6 +133,9 @@ struct Kept {
 struct Watch {
     /// A host missing here is [`Status::Disconnected`] without a failure.
     statuses: HashMap<HostId, HostStatus>,
+    /// The step each connecting host's transport last reported, which may
+    /// come before its session's status does.
+    steps: HashMap<HostId, Step>,
     subscribers: Vec<UnboundedSender<(HostId, HostStatus)>>,
 }
 
@@ -122,11 +150,12 @@ impl<D: Delegate> Delegated<D> {
 impl<D: Delegate> Connector for Delegated<D> {
     type Transport = Route<Arc<D>>;
 
-    fn transport(&self, reach: &Reach) -> anyhow::Result<Self::Transport> {
+    fn transport(&self, reach: &Reach, progress: Progress) -> anyhow::Result<Self::Transport> {
         Ok(match reach {
             Reach::Ssh(host) => Route::Ssh(
                 Remote::new(host.clone(), self.delegate.clone())
-                    .with_context(|| format!("prepare ssh to {host}"))?,
+                    .with_context(|| format!("prepare ssh to {host}"))?
+                    .with_progress(progress),
             ),
             Reach::Local => Route::Local(Local::new(self.delegate.clone())),
         })
@@ -165,6 +194,7 @@ impl<C: Connector> Controller<C> {
             hosts: Mutex::new(hosts),
             watch: Mutex::new(Watch {
                 statuses: HashMap::new(),
+                steps: HashMap::new(),
                 subscribers: Vec::new(),
             }),
             connector,
@@ -211,6 +241,7 @@ impl<C: Connector> Controller<C> {
         let mut watch = self.inner.watch.lock().unwrap();
         watch.set(id, Status::Disconnected.into());
         watch.statuses.remove(&id);
+        watch.steps.remove(&id);
         drop(watch);
         drop(live);
         drop(gone);
@@ -239,7 +270,8 @@ impl<C: Connector> Controller<C> {
             .with_context(|| format!("no host {id}"))?
             .reach()
             .clone();
-        let transport = self.inner.connector.transport(&reach)?;
+        let progress = Inner::progress(Arc::downgrade(&self.inner), id);
+        let transport = self.inner.connector.transport(&reach, progress)?;
         let client = self
             .inner
             .clients
@@ -274,11 +306,10 @@ impl<C: Connector> Controller<C> {
     pub fn disconnect(&self, id: HostId) {
         let mut live = self.inner.live.lock().unwrap();
         if let Some(gone) = live.remove(&id) {
-            self.inner
-                .watch
-                .lock()
-                .unwrap()
-                .set(id, Status::Disconnected.into());
+            let mut watch = self.inner.watch.lock().unwrap();
+            watch.steps.remove(&id);
+            watch.set(id, Status::Disconnected.into());
+            drop(watch);
             drop(live);
             drop(gone);
         }
@@ -325,6 +356,21 @@ impl<C: Connector> Clone for Controller<C> {
 }
 
 impl<C: Connector> Inner<C> {
+    /// Where host `id`'s transport reports its steps.
+    fn progress(inner: Weak<Self>, id: HostId) -> Progress {
+        Progress(Some(Arc::new(move |step| {
+            let Some(inner) = inner.upgrade() else {
+                return;
+            };
+            let mut watch = inner.watch.lock().unwrap();
+            watch.steps.insert(id, step);
+            let status = watch.status(id);
+            if matches!(status.status, Status::Connecting | Status::Reconnecting) {
+                watch.set(id, status);
+            }
+        })))
+    }
+
     /// Runs `session`, passing its statuses on while it is the host's, and
     /// disconnects the host with the session's error when it ends.
     async fn serve(inner: Weak<Self>, id: HostId, session: Arc<Session<C::Transport>>) {
@@ -357,9 +403,13 @@ impl<C: Connector> Inner<C> {
             let gone = live.remove(&id);
             let status = HostStatus {
                 status: Status::Disconnected,
+                step: None,
                 failure,
             };
-            self.watch.lock().unwrap().set(id, status);
+            let mut watch = self.watch.lock().unwrap();
+            watch.steps.remove(&id);
+            watch.set(id, status);
+            drop(watch);
             drop(live);
             drop(gone);
         }
@@ -381,6 +431,11 @@ impl HostStatus {
         self.status
     }
 
+    /// What the host's transport is doing while it connects.
+    pub fn step(&self) -> Option<Step> {
+        self.step
+    }
+
     /// The error the host's session ended with, when it ended on its own.
     pub fn failure(&self) -> Option<&str> {
         self.failure.as_deref()
@@ -391,7 +446,21 @@ impl From<Status> for HostStatus {
     fn from(status: Status) -> Self {
         Self {
             status,
+            step: None,
             failure: None,
+        }
+    }
+}
+
+impl Progress {
+    /// Reports nowhere: for a transport no controller made.
+    pub fn none() -> Self {
+        Self(None)
+    }
+
+    pub fn report(&self, step: Step) {
+        if let Some(report) = &self.0 {
+            report(step);
         }
     }
 }
@@ -417,7 +486,17 @@ impl Watch {
             .unwrap_or_else(|| Status::Disconnected.into())
     }
 
-    fn set(&mut self, id: HostId, status: HostStatus) {
+    /// Sets the host's status, with the step its transport reported while
+    /// it connects.
+    fn set(&mut self, id: HostId, mut status: HostStatus) {
+        status.step = match status.status {
+            Status::Connecting | Status::Reconnecting => self.steps.get(&id).copied(),
+            Status::Connected => {
+                self.steps.remove(&id);
+                None
+            }
+            Status::Disconnected => None,
+        };
         if self.status(id) == status {
             return;
         }

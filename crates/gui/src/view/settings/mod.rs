@@ -660,7 +660,7 @@ impl SettingsWindow {
                         cx.notify();
                     }))),
                     "Save",
-                    Box::new(cx.listener(|this, _, _, cx| this.save_field(cx))),
+                    Some(Box::new(cx.listener(|this, _, _, cx| this.save_field(cx)))),
                 )
                 .into_any_element(),
             }

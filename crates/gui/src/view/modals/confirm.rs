@@ -113,13 +113,13 @@ impl Render for Confirm {
                 None,
                 Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
                 "Delete",
-                Box::new(cx.listener(|this, _, window, cx| {
+                Some(Box::new(cx.listener(|this, _, window, cx| {
                     let doomed = this.doomed.clone();
                     let _ = this
                         .root
                         .update(cx, |root, cx| root.delete_doomed(&doomed, window, cx));
                     cx.emit(DismissEvent);
-                })),
+                }))),
             )
             .into_any_element(),
         }

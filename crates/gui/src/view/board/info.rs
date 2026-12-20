@@ -147,9 +147,9 @@ impl Tab {
                     this.dismiss_info(&DismissInfo, window, cx)
                 }))),
                 "Save",
-                Box::new(
-                    cx.listener(|this, _, window, cx| this.commit_info(&CommitInfo, window, cx)),
-                ),
+                Some(Box::new(cx.listener(|this, _, window, cx| {
+                    this.commit_info(&CommitInfo, window, cx)
+                }))),
             ))
             // Pressing away discards: nothing is filed until Save. The press is
             // spent on the dismissal and reaches nothing behind the panel — the

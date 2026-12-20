@@ -604,7 +604,9 @@ impl Render for AgentModal {
                 None,
                 Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
                 "Save",
-                Box::new(cx.listener(|this, _, window, cx| this.save(&SaveAgent, window, cx))),
+                Some(Box::new(cx.listener(|this, _, window, cx| {
+                    this.save(&SaveAgent, window, cx)
+                }))),
             ));
         // Over the buttons, so it shows however far the body is scrolled.
         let answers = div()

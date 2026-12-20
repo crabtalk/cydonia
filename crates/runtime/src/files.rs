@@ -317,7 +317,7 @@ fn read_directories(path: Option<PathBuf>) -> std::io::Result<Directories> {
     for entry in std::fs::read_dir(&path)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if !name.starts_with('.') && entry.path().is_dir() {
+        if entry.path().is_dir() {
             names.push(name);
         }
     }

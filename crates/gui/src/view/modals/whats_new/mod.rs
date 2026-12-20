@@ -8,7 +8,7 @@ use crate::{
     model::version::Version,
     view::{
         kit::{
-            dialog::{Dialog, Press, answers},
+            dialog::{Answer, Dialog, answers},
             pager,
         },
         window::root::{Cydonia, WhatsNew},
@@ -104,7 +104,7 @@ impl Render for Notes {
                 .on_click(cx.listener(move |this, _, _, cx| this.show(at, cx)))
             }))
         });
-        let answer: Press = match last {
+        let answer: Answer = match last {
             true => Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
             false => Box::new(cx.listener(move |this, _, _, cx| this.show(page + 1, cx))),
         };
@@ -129,7 +129,7 @@ impl Render for Notes {
                         None,
                         None,
                         if last { "Done" } else { "Next" },
-                        answer,
+                        Some(answer),
                     )
                     .mt_0()
                     .flex_1(),

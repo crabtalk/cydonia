@@ -146,9 +146,9 @@ impl Render for InstallApp {
                 None,
                 Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
                 answer,
-                Box::new(
-                    cx.listener(|this, _, window, cx| this.install(&CommitInstall, window, cx)),
-                ),
+                Some(Box::new(cx.listener(|this, _, window, cx| {
+                    this.install(&CommitInstall, window, cx)
+                }))),
             )
             .into_any_element(),
         }

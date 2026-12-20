@@ -429,7 +429,9 @@ impl SettingsWindow {
                     cx.listener(move |this, _, _, cx| dismiss(this, cx)),
                 )),
                 "Install",
-                Box::new(cx.listener(move |this, _, _, cx| this.agreed(ix, cx))),
+                Some(Box::new(
+                    cx.listener(move |this, _, _, cx| this.agreed(ix, cx)),
+                )),
             ),
         )
         .w(px(DIALOG_WIDTH));

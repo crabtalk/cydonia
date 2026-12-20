@@ -194,7 +194,9 @@ impl Render for NewBoard {
                 None,
                 Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
                 "Create",
-                Box::new(cx.listener(|this, _, window, cx| this.make(&CommitBoard, window, cx))),
+                Some(Box::new(cx.listener(|this, _, window, cx| {
+                    this.make(&CommitBoard, window, cx)
+                }))),
             )
             .into_any_element(),
         }

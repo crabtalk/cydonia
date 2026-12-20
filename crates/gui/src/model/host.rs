@@ -340,6 +340,10 @@ struct Reached {
 /// One following of a saved machine, from a connection until it is let go.
 struct Link {
     remote: Arc<Remote>,
+    /// Whether its first snapshot has arrived. Events the machine pushes
+    /// before then, the answers to calls made with a ticket among them, are
+    /// never received.
+    followed: bool,
     _follow: Task<()>,
 }
 
@@ -504,11 +508,11 @@ impl Host {
             return cx.foreground_executor().spawn(std::future::pending());
         };
         match &reached.link {
-            Some(link) => {
+            Some(link) if link.followed => {
                 let (remote, answers) = (link.remote.clone(), reached.answers.clone());
                 send(&remote, &answers, cx);
             }
-            None => reached.queued.push(Box::new(send)),
+            _ => reached.queued.push(Box::new(send)),
         }
         cx.foreground_executor().spawn(async move {
             match answer.await {
@@ -800,6 +804,9 @@ impl Host {
                 let Some(reached) = cx.global_mut::<Self>().reached.get_mut(&id) else {
                     return;
                 };
+                if let Some(link) = &mut reached.link {
+                    link.followed = true;
+                }
                 let queued = std::mem::take(&mut reached.queued);
                 let answers = reached.answers.clone();
                 for send in queued {
@@ -846,6 +853,7 @@ impl Host {
         reached.answers.link(sender);
         reached.link = Some(Link {
             remote,
+            followed: false,
             _follow: follow,
         });
     }

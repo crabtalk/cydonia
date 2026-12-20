@@ -50,7 +50,7 @@ impl Render for ErrorModal {
                     None,
                     None,
                     "OK",
-                    Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
+                    Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
                 )
                 .into_any_element(),
             }

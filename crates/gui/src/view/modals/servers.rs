@@ -239,7 +239,7 @@ impl Render for Servers {
                 Some(add),
                 None,
                 "Done",
-                Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
+                Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
             )
             .into_any_element(),
         }

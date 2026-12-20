@@ -84,7 +84,6 @@ pub struct Directories {
     pub path: PathBuf,
     /// The directory it is in; `None` at the root.
     pub parent: Option<PathBuf>,
-    /// Hidden directories left out.
     pub names: Vec<String>,
 }
 

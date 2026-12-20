@@ -193,13 +193,29 @@ fn a_call_made_while_a_machine_is_not_followed_is_sent_once_it_is(cx: &mut gpui:
     assert!(matches!(answer.try_recv(), Ok(None)));
     assert!(!path.exists());
 
-    cx.update(|cx| Host::reach(cx, id, remote.clone()));
+    // Followed again, but not until its snapshot arrives: a call made now
+    // waits for it too.
+    let mut listed: oneshot::Receiver<file::Event> = cx.update(|cx| {
+        Host::reach(cx, id, remote.clone());
+        Host::ask(cx, saved, |ticket| files::Request::directories {
+            path: path.parent().map(Into::into),
+            ticket,
+        })
+    });
     let written = until(cx, |_| answer.try_recv().ok().flatten());
     assert!(matches!(
         written,
         file::Event::Written { result: Ok(()), .. }
     ));
     assert_eq!(std::fs::read(&path).unwrap(), b"queued");
+    let listed = until(cx, |_| listed.try_recv().ok().flatten());
+    assert!(matches!(
+        listed,
+        file::Event::Directories {
+            directories: Ok(_),
+            ..
+        }
+    ));
 }
 
 /// A window, and machine 7 over memory wires, connected, followed and

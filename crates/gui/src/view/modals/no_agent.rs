@@ -55,7 +55,7 @@ impl Render for NoAgent {
                 None,
                 Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
                 "Install an agent…",
-                Box::new(cx.listener(|this, _, window, cx| {
+                Some(Box::new(cx.listener(|this, _, window, cx| {
                     cx.emit(DismissEvent);
                     let root = this.root.clone();
                     window.defer(cx, move |window, cx| {
@@ -64,7 +64,7 @@ impl Render for NoAgent {
                         })
                         .ok();
                     });
-                })),
+                }))),
             )
             .into_any_element(),
         }

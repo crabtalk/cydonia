@@ -20,7 +20,7 @@ use crate::{
     model::workspace::{Opening, Showing, Workspace},
     view::{
         keymap,
-        kit::{entry_search::Hit, link::mention, text::ShownPath as _},
+        kit::{entry_search::Hit, link::mention, picker, text::ShownPath as _},
         search::{self, SETTLE},
         sidebar::Row,
         window::{
@@ -902,18 +902,7 @@ impl Palette {
     ) -> AnyElement {
         let theme = Theme::of(cx).clone();
         let selected = ix == self.selected;
-        div()
-            .id(("search-hit", ix))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(10.))
-            .px(px(8.))
-            .py(px(6.))
-            .rounded(px(Theme::control_radius()))
-            .cursor_pointer()
-            .when(selected, |el| el.bg(theme.element_active))
-            .when(!selected, |el| el.hover(|el| el.bg(theme.element_hover)))
+        picker::row(&theme, ("search-hit", ix), selected)
             .child(
                 icons::icon(icons::development::SquareTerminal)
                     .size(px(14.))
@@ -1018,33 +1007,11 @@ impl Render for Palette {
             (true, false, true) => Some("Nothing yet"),
             (true, false, false) => Some("No matches"),
         };
-        div()
-            .id("search-scrim")
-            // Whatever is under the scrim takes no pointer, the wheel
-            // included.
-            .occlude()
-            .absolute()
-            .inset_0()
-            .flex()
-            .flex_col()
-            .items_center()
-            .pt(px(96.))
-            .bg(theme.scrim())
-            .child(bezel::ui::cover::cover())
+        picker::scrim(&theme, "search-scrim")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
             .child(
-                div()
-                    .id("search-palette")
-                    .w(px(if preview.is_some() { 720. } else { 560. }))
-                    .max_h(px(440.))
-                    .flex()
-                    .flex_col()
-                    .rounded(px(Theme::panel_radius()))
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.surface)
-                    .overflow_hidden()
-                    .on_click(|_, _, cx| cx.stop_propagation())
+                picker::frame(&theme, "search-palette")
+                    .when(preview.is_some(), |frame| frame.w(px(720.)))
                     .on_action(cx.listener(Self::select_next))
                     .on_action(cx.listener(Self::select_prev))
                     .on_action(cx.listener(Self::open_selected))
@@ -1053,24 +1020,11 @@ impl Render for Palette {
                     .on_action(cx.listener(Self::prev_filter))
                     .on_action(cx.listener(Self::back))
                     .capture_action(cx.listener(Self::backspace))
-                    .child(
-                        div()
-                            .flex_none()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(8.))
-                            .px(px(14.))
-                            .py(px(10.))
-                            .border_b_1()
-                            .border_color(theme.border)
-                            .child(
-                                icons::icon(icons::text::Search)
-                                    .size(px(16.))
-                                    .text_color(theme.text_faint),
-                            )
-                            .child(div().flex_1().min_w_0().child(self.field.clone())),
-                    )
+                    .child(picker::bar(
+                        &theme,
+                        Some(icons::text::Search.into()),
+                        self.field.clone(),
+                    ))
                     .child(
                         div()
                             .flex_1()
@@ -1078,30 +1032,10 @@ impl Render for Palette {
                             .flex()
                             .flex_row()
                             .child(
-                                div()
-                                    .id("search-hits")
-                                    .flex_1()
-                                    .min_h_0()
-                                    .map(|el| {
-                                        bezel::ui::scroll::scrolls(
-                                            el,
-                                            bezel::ui::scroll::Axes::Vertical,
-                                        )
-                                    })
+                                picker::rows("search-hits")
                                     .track_scroll(&self.scroll)
-                                    .p(px(6.))
-                                    .flex()
-                                    .flex_col()
                                     .children(rows)
-                                    .children(note.map(|note| {
-                                        div()
-                                            .px(px(8.))
-                                            .py(px(10.))
-                                            .text_style(TextStyle::Subheadline)
-                                            .text_color(theme.text_faint)
-                                            .child(note)
-                                    }))
-                                    .min_w_0(),
+                                    .children(note.map(|note| picker::note(&theme, note))),
                             )
                             .children(preview),
                     )

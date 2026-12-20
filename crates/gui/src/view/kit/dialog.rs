@@ -8,7 +8,7 @@ use bezel::{
     theme::{TextStyle, Theme, Typeset},
     ui::{
         popover,
-        widgets::{ButtonStyle, Buttons},
+        widgets::{Button, ButtonStyle, Buttons},
     },
 };
 
@@ -17,6 +17,9 @@ const WIDE: f32 = 480.;
 
 /// What a button does when pressed.
 pub(crate) type Press = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// What a dialog's prominent answer does when pressed, by pointer or key.
+pub(crate) type Answer = Box<dyn Fn(&(), &mut Window, &mut App)>;
 
 /// A dialog over the whole window, on bezel's three-part dialog card: in a
 /// window shorter than it, `title` and `answers` stay put and `body` scrolls.
@@ -62,14 +65,15 @@ pub(crate) fn note(theme: &Theme, text: impl Into<SharedString>) -> Div {
 }
 
 /// `lead` at the start, where there is one; then Cancel, where there is one,
-/// and the prominent `answer` at the end. Ids are `(id, 0)` and `(id, 1)`.
+/// and the prominent `answer` at the end, disabled where `on_answer` is
+/// `None`. Ids are `(id, 0)` and `(id, 1)`.
 pub(crate) fn answers(
     theme: &Theme,
     id: &'static str,
     lead: Option<AnyElement>,
     cancel: Option<Press>,
     answer: &'static str,
-    on_answer: Press,
+    on_answer: Option<Answer>,
 ) -> Div {
     div()
         .flex()
@@ -85,9 +89,8 @@ pub(crate) fn answers(
                 .on_click(cancel)
         }))
         .child(
-            theme
-                .button(answer, ButtonStyle::Prominent, None)
-                .id((id, 1usize))
-                .on_click(on_answer),
+            Button::new((id, 1usize), answer)
+                .button_style(ButtonStyle::Prominent)
+                .when_some(on_answer, |button, on_answer| button.on_press(on_answer)),
         )
 }
