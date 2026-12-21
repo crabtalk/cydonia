@@ -1,5 +1,30 @@
 [
   {
+    "version": "0.2.21",
+    "date": "2026-12-22",
+    "summary": "Open a project on another machine over ssh: Cydonia connects to cydonia-server there, shows its sessions, files and terminals in the window, and reconnects when the connection drops. Dialogs are laid out as macOS alerts, and the flat layout's tab bar sits flush under the window's edge.",
+    "new": [
+      "Connect to a project on another machine from the projects menu: give its ssh target, answer ssh's password and 2FA prompts, then pick the folder to open. Its sessions, articles, boards, pictures, files and terminals open in the window as a project here does, marked by a server icon",
+      "When a server's connection gives up, a window says so and offers Reconnect, and Servers lists the saved servers to connect to, disconnect from, add or remove",
+      "cydonia-server is published for Linux and Apple silicon with each release",
+      "Pick the accent colour in Settings, from macOS's accent colours; it starts at the system blue",
+      "Drag a screenshot from its thumbnail into a session, as a picture"
+    ],
+    "changed": [
+      "Dialogs are laid out as macOS alerts, their buttons by the part each plays, with a line under the title and over the buttons only while the text scrolls under them",
+      "Settings rows, switches and section headers take macOS's measured sizes",
+      "The flat layout's tab bar is as tall as a header, ruled off from the panes, with its tabs starting at the sidebar's edge and their × on the right",
+      "Your messages in a session have a hairline edge and a tail corner",
+      "Article threads are removed"
+    ],
+    "fixed": [
+      "A picture waiting in the composer stays there when you switch spaces",
+      "Agents' marks on the left are drawn in the text colour rather than the accent",
+      "A press on a canvas's controls no longer reaches the canvas under them",
+      "A title keeps its new name while its rename is saved"
+    ]
+  },
+  {
     "version": "0.2.20",
     "date": "2026-12-17",
     "summary": "An agent run in its own terminal is filed in the project as a session, named by the title it sets and started again on its own conversation when you come back to it. Table columns resize from their letters, and a selection reaches over whole rows and columns.",

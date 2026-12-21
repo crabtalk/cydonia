@@ -2,65 +2,53 @@
 //! that has something to show; a release that leaves this file alone raises
 //! nothing on launch.
 
-use artifact::table::Range;
 use bezel::{
     gpui::{Context, Div, Hsla, Task, Window, div, prelude::*, px, relative},
     theme::{TextStyle, Theme, Typeset},
     ui::icons,
 };
-use std::time::Duration;
+use std::{cmp::Ordering, time::Duration};
 
 /// The release these notes are for.
-pub(crate) const VERSION: &str = "0.2.19";
+pub(crate) const VERSION: &str = "0.2.21";
 
 /// Each page's line under the title, in page order.
 pub(super) const HEADLINES: [&str; 2] = [
-    "Put agents in teams on the left. Each team has an icon and a description, and its sessions know their teammates.",
-    "A table is laid out as a sheet, with more sheets under it, and agents read and write its cells as ranges such as B2:C3.",
+    "Connect to a server over ssh from the projects menu. Cydonia puts its own server there and opens the folder you pick.",
+    "The server's project sits on the left beside yours, under a server icon. Its sessions, boards and terminals open here and run there.",
 ];
 
-/// The teams on the rail: each one's mark, name, description and agents.
-const TEAMS: [(&[u8], &str, &str, &[&str]); 2] = [
+/// The server connected to, and the folder opened on it.
+const TARGET: &str = "dev@build-box";
+const HOST: &str = "build-box";
+const FOLDER: &str = "~/repos/api";
+
+/// What the connection does, in turn, before the folder is picked.
+const STEPS: [&str; 4] = [
+    "Connecting to build-box",
+    "Checking the server",
+    "Uploading the server",
+    "Starting the server",
+];
+
+/// The server's project's entries: each one's mark, name and what it is
+/// doing there.
+const ENTRIES: [(&[u8], &str, &str); 3] = [
     (
-        icons::glyph::Rocket,
-        "Launch",
-        "Ships the web app: builds features and reviews them before they merge.",
-        &["Claude", "Reviewer"],
+        icons::glyph::Bot,
+        "Fix the login redirect",
+        "@claude is editing src/auth.rs on build-box",
     ),
     (
-        icons::glyph::Megaphone,
-        "Outreach",
-        "Finds leads and writes to them.",
-        &["Codex", "Writer"],
+        icons::glyph::SquareKanban,
+        "Roadmap",
+        "Cards the agents on build-box pick up",
     ),
-];
-
-/// The sheet's columns, with their letters, and its rows.
-const HEADERS: [&str; 3] = ["Company", "Stage", "Owner"];
-const ROWS: [[&str; 3]; 4] = [
-    ["Acme", "Lead", "@codex"],
-    ["Globex", "Call", "@writer"],
-    ["Initech", "Lead", "@codex"],
-    ["Umbrella", "Won", "@writer"],
-];
-
-/// The sheets under the grid; the second is shown.
-const SHEETS: [&str; 2] = ["Leads", "Q4"];
-
-/// The ranges linked in turn, on sheet 2 of table #12.
-const RANGES: [Range; 3] = [
-    Range {
-        columns: Some((0, 0)),
-        rows: Some((0, 0)),
-    },
-    Range {
-        columns: Some((1, 2)),
-        rows: Some((1, 2)),
-    },
-    Range {
-        columns: Some((1, 1)),
-        rows: None,
-    },
+    (
+        icons::glyph::SquareTerminal,
+        "cargo test",
+        "Running in ~/repos/api on build-box",
+    ),
 ];
 
 /// How long a step holds before the next.
@@ -105,8 +93,8 @@ impl Render for Body {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(cx).clone();
         let picture = match self.page {
-            0 => teams(self.at % TEAMS.len(), &theme),
-            _ => sheet(self.at % RANGES.len(), &theme),
+            0 => connect(self.at % (STEPS.len() + 2), &theme),
+            _ => project(self.at % ENTRIES.len(), &theme),
         };
         div().py_2().child(picture)
     }
@@ -125,57 +113,9 @@ fn picture(theme: &Theme) -> Div {
         .bg(theme.content_bg())
 }
 
-/// The rail in miniature at `step`: each team under its mark and name with
-/// its agents, the `step`th lit, beside that team's card.
-fn teams(step: usize, theme: &Theme) -> Div {
-    let marks = [theme.accent, theme.success, theme.warning, theme.danger];
-    let rail = div()
-        .w(px(132.))
-        .h_full()
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .p(px(8.))
-        .border_r_1()
-        .border_color(theme.border)
-        .children(
-            TEAMS
-                .iter()
-                .enumerate()
-                .map(|(at, (glyph, name, _, agents))| {
-                    let lit = at == step;
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .child(row(glyph, name, None, lit, theme))
-                        .children(agents.iter().enumerate().map(|(ix, agent)| {
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(6.))
-                                .pl(px(18.))
-                                .py(px(2.))
-                                .text_style(TextStyle::Caption)
-                                .text_color(theme.text_muted)
-                                .child(
-                                    div()
-                                        .size(px(8.))
-                                        .rounded_full()
-                                        .bg(marks[(at * 2 + ix) % marks.len()]),
-                                )
-                                .child(*agent)
-                        }))
-                }),
-        );
-    let (glyph, name, description, agents) = TEAMS[step];
-    let teammates: Vec<String> = agents
-        .iter()
-        .map(|agent| format!("@{}", agent.to_lowercase()))
-        .collect();
-    let card = div()
-        .w(px(220.))
+/// A small card on a picture.
+fn card(theme: &Theme) -> Div {
+    div()
         .flex()
         .flex_col()
         .gap(px(6.))
@@ -184,6 +124,99 @@ fn teams(step: usize, theme: &Theme) -> Div {
         .border_1()
         .border_color(theme.border)
         .bg(theme.surface_card)
+}
+
+/// The connect window in miniature at `step`: the target typed, each of
+/// [`STEPS`] ticked off up to `step`, then the folder picked.
+fn connect(step: usize, theme: &Theme) -> Div {
+    let field = div()
+        .px(px(6.))
+        .py(px(3.))
+        .rounded(px(5.))
+        .border_1()
+        .border_color(theme.border)
+        .text_style(TextStyle::Caption)
+        .text_color(theme.text)
+        .child(TARGET);
+    let steps = STEPS.iter().enumerate().map(|(at, label)| {
+        let (mark, ink): (Div, Hsla) = match at.cmp(&step) {
+            Ordering::Less => (
+                div().child(
+                    icons::icon(icons::glyph::Check)
+                        .size(px(10.))
+                        .text_color(theme.success),
+                ),
+                theme.text_muted,
+            ),
+            Ordering::Equal => (
+                div().size(px(6.)).rounded_full().bg(theme.accent),
+                theme.text,
+            ),
+            Ordering::Greater => (div(), theme.text_faint),
+        };
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.))
+            .text_style(TextStyle::Caption)
+            .text_color(ink)
+            .child(
+                div()
+                    .size(px(10.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(mark),
+            )
+            .child(*label)
+    });
+    let opened = step >= STEPS.len();
+    let folder = row(
+        icons::glyph::Folder,
+        FOLDER,
+        opened.then_some("Open"),
+        opened,
+        theme,
+    );
+    picture(theme).flex().items_center().justify_center().child(
+        card(theme)
+            .w(px(260.))
+            .gap(px(4.))
+            .child(
+                div()
+                    .text_style(TextStyle::Caption)
+                    .text_color(theme.text)
+                    .child(format!("Connect to {TARGET}")),
+            )
+            .child(field)
+            .children(steps)
+            .child(folder),
+    )
+}
+
+/// The sidebar in miniature at `step`: this machine's project, then the
+/// server's under its server icon with its entries, the `step`th lit, beside
+/// that entry's card.
+fn project(step: usize, theme: &Theme) -> Div {
+    let rail =
+        div()
+            .w(px(168.))
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .p(px(8.))
+            .border_r_1()
+            .border_color(theme.border)
+            .child(row(icons::glyph::Folder, "cydonia", None, false, theme))
+            .child(row(icons::glyph::Server, "api", Some(HOST), false, theme))
+            .children(ENTRIES.iter().enumerate().map(|(at, (glyph, name, _))| {
+                row(glyph, name, None, at == step, theme).ml(px(12.))
+            }));
+    let (glyph, name, doing) = ENTRIES[step];
+    let card = card(theme)
+        .w(px(200.))
         .child(
             div()
                 .flex()
@@ -197,15 +230,24 @@ fn teams(step: usize, theme: &Theme) -> Div {
         )
         .child(
             div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(4.))
                 .text_style(TextStyle::Caption)
                 .text_color(theme.text_muted)
-                .child(description),
+                .child(
+                    icons::icon(icons::glyph::Server)
+                        .size(px(11.))
+                        .text_color(theme.text_muted),
+                )
+                .child(HOST),
         )
         .child(
             div()
                 .text_style(TextStyle::Caption)
-                .text_color(theme.accent)
-                .child(teammates.join("  ")),
+                .text_color(theme.text_muted)
+                .child(doing),
         );
     picture(theme).flex().flex_row().child(rail).child(
         div()
@@ -215,152 +257,6 @@ fn teams(step: usize, theme: &Theme) -> Div {
             .justify_center()
             .child(card),
     )
-}
-
-/// The sheet in miniature at `step`: letters over its columns, numbers
-/// beside its rows, `step`'s range selected and its link over the grid, and
-/// the sheets under it.
-fn sheet(step: usize, theme: &Theme) -> Div {
-    let range = RANGES[step];
-    let (first, last) = range.columns.unwrap_or((0, HEADERS.len() as u32 - 1));
-    let (top, bottom) = range.rows.unwrap_or((0, ROWS.len() as u32 - 1));
-    let link = format!("#12/2!{range}");
-    let gutter = px(22.);
-    let width = px(76.);
-    let band = |label: String, selected: bool| {
-        div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_style(TextStyle::Caption)
-            .text_color(match selected {
-                true => theme.accent,
-                false => theme.text_faint,
-            })
-            .when(selected, |cell| cell.bg(theme.accent.opacity(0.14)))
-            .child(label)
-    };
-    let letters = div()
-        .flex()
-        .flex_row()
-        .h(px(16.))
-        .border_b_1()
-        .border_color(theme.border)
-        .child(div().w(gutter))
-        .children((0..HEADERS.len()).map(|column| {
-            band(
-                Range::letter(column as u32),
-                (first..=last).contains(&(column as u32)),
-            )
-            .w(width)
-        }));
-    let line = |number: String, selected: bool, cells: Vec<Div>| {
-        div()
-            .flex()
-            .flex_row()
-            .h(px(18.))
-            .border_b_1()
-            .border_color(theme.border.opacity(0.6))
-            .child(band(number, selected).w(gutter))
-            .children(cells)
-    };
-    let cell = |text: &'static str, selected: bool, header: bool| {
-        div()
-            .w(width)
-            .px(px(6.))
-            .flex()
-            .items_center()
-            .truncate()
-            .text_style(TextStyle::Caption)
-            .text_color(match header {
-                true => theme.text_muted,
-                false => theme.text,
-            })
-            .when(selected, |cell| cell.bg(theme.accent.opacity(0.12)))
-            .child(text)
-    };
-    let header = line(
-        String::new(),
-        false,
-        HEADERS.iter().map(|name| cell(name, false, true)).collect(),
-    );
-    let rows = ROWS.iter().enumerate().map(|(at, values)| {
-        let selected = (top..=bottom).contains(&(at as u32));
-        line(
-            (at + 1).to_string(),
-            selected,
-            values
-                .iter()
-                .enumerate()
-                .map(|(column, value)| {
-                    let column = column as u32;
-                    cell(value, selected && (first..=last).contains(&column), false)
-                })
-                .collect(),
-        )
-    });
-    let tabs = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(4.))
-        .px(px(6.))
-        .h(px(22.))
-        .border_t_1()
-        .border_color(theme.border)
-        .child(
-            icons::icon(icons::glyph::Plus)
-                .size(px(10.))
-                .text_color(theme.text_muted),
-        )
-        .children(SHEETS.iter().enumerate().map(|(at, name)| {
-            let front = at == 1;
-            div()
-                .px(px(8.))
-                .py(px(1.))
-                .rounded(px(4.))
-                .text_style(TextStyle::Caption)
-                .when(front, |tab| tab.bg(theme.element_active))
-                .text_color(match front {
-                    true => theme.text,
-                    false => theme.text_muted,
-                })
-                .child(*name)
-        }));
-    let chip = div()
-        .absolute()
-        .top(px(8.))
-        .right(px(10.))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(4.))
-        .px(px(6.))
-        .py(px(2.))
-        .rounded(px(5.))
-        .bg(theme.accent.opacity(0.12))
-        .text_style(TextStyle::Caption)
-        .text_color(theme.accent)
-        .child(
-            icons::icon(icons::glyph::Link)
-                .size(px(11.))
-                .text_color(theme.accent),
-        )
-        .child(link);
-    picture(theme)
-        .flex()
-        .flex_col()
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .child(letters)
-                .child(header)
-                .children(rows),
-        )
-        .child(tabs)
-        .child(chip)
 }
 
 /// One row of a menu: its mark, its name and what it is, lit where `lit`.
