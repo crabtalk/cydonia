@@ -8,13 +8,12 @@
 //! Without the `desktop` feature there is one window, and this is drawn inside
 //! it — see [`embed`].
 
+#[cfg(not(target_os = "linux"))]
+use crate::view::kit::dialog::Dialog;
 use crate::{
     agent::Listing,
     model::{update, workspace::Workspace},
-    view::{
-        kit::dialog::Dialog,
-        window::root::{HEADER_HEIGHT, traffic_lights},
-    },
+    view::window::root::{HEADER_HEIGHT, traffic_lights},
 };
 #[cfg(not(target_os = "linux"))]
 use bezel::ui::popover::DialogActions;

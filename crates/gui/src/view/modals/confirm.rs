@@ -1,10 +1,11 @@
 //! The question asked before a delete. Raised from the pane header's `···` and
 //! from a card's, so it lives beside neither.
 
+#[cfg(unix)]
+use crate::model::machines;
 use crate::{
     model::{
         host::Answered as _,
-        machines,
         session::SessionId,
         workspace::{Entry, Showing},
     },
@@ -18,15 +19,13 @@ use crate::{
     },
 };
 use artifact::project::fs;
-#[cfg(unix)]
-use bezel::ui::popover::DialogActions;
 use bezel::{
     gpui::{
         App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, WeakEntity, Window, div,
         prelude::*, px,
     },
     theme::{TextStyle, Theme, Typeset},
-    ui::popover,
+    ui::popover::{self, DialogActions},
 };
 #[cfg(unix)]
 use cupola::client::host::HostId;

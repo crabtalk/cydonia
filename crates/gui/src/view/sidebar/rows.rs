@@ -7,9 +7,10 @@ use super::{
     ROW_HEIGHT, ROW_PILL, Row, SessionRow, Shape, Sidebar, SidebarMenu, TITLE_LINE, key_of, row,
     row_frame, row_label, tint,
 };
+#[cfg(unix)]
+use crate::model::machines;
 use crate::{
     model::{
-        machines,
         project::{Machine, ProjectId},
         session::{SessionId, Status},
         state,
@@ -51,6 +52,7 @@ use bezel::{
         widgets::{ButtonStyle, Buttons, Content, ICON_GLYPH, Layout},
     },
 };
+#[cfg(unix)]
 use cupola::client::{host::HostId, session::Status as Connection};
 use runtime::identity::launch::Creation;
 use std::{rc::Rc, time::Duration};
@@ -183,6 +185,7 @@ impl Sidebar {
         let theme = Theme::of(cx).clone();
         let trail = self.trail(cx);
         let workspace = self.workspace.read(cx);
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let (name, folded, mut marks): (String, bool, (Icon, Icon)) = match &group {
             Group::Project(path) => match workspace
                 .project_ix(*path)
@@ -225,6 +228,7 @@ impl Sidebar {
             }
             Group::Project(_) | Group::Team(_) => None,
         };
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut said: Option<String> = None;
         #[cfg(unix)]
         if let Group::Project(project) = &group
@@ -1764,6 +1768,8 @@ impl Sidebar {
                         this.defer_window(window, cx, |root, window, cx| {
                             #[cfg(unix)]
                             root.ask_servers(window, cx);
+                            #[cfg(not(unix))]
+                            let _ = (root, window, cx);
                         });
                     }))
             }))

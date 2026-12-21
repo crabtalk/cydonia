@@ -1,9 +1,10 @@
 //! The detail column and its floating plan, permission, and composer controls.
 
+#[cfg(unix)]
+use crate::model::machines;
 use crate::{
     model::{
         host::Host,
-        machines,
         media::Attachment,
         project::Machine,
         session::{ChatSession, SessionId},
@@ -781,11 +782,16 @@ impl Pointing {
             }),
             activity: chat.and_then(|chat| {
                 let unreached = match chat.session.machine {
-                    Machine::Saved(id) if !chat.reached => Some(
-                        machines::of(cx)
-                            .and_then(|machines| machines.read(cx).name(id))
-                            .unwrap_or_else(|| "The machine".to_owned()),
-                    ),
+                    Machine::Saved(id) if !chat.reached => {
+                        #[cfg(unix)]
+                        let name = machines::of(cx).and_then(|machines| machines.read(cx).name(id));
+                        #[cfg(not(unix))]
+                        let name = {
+                            let _ = id;
+                            None
+                        };
+                        Some(name.unwrap_or_else(|| "The machine".to_owned()))
+                    }
                     _ => None,
                 };
                 composer::Activity::of(chat, unreached)
