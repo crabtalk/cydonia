@@ -14,7 +14,7 @@ use crate::{
 use bezel::{
     gpui::{AnyElement, Context, div, prelude::*, px},
     theme::Theme,
-    ui::{icons, widgets::Scaffolding},
+    ui::{icons, widgets, widgets::Scaffolding},
 };
 
 impl SettingsWindow {
@@ -22,7 +22,7 @@ impl SettingsWindow {
         div()
             .flex()
             .flex_col()
-            .gap(px(super::GROUP_GAP))
+            .gap(px(widgets::SECTION_GAP))
             .children(self.notifier_row(cx))
             .into_any_element()
     }

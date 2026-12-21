@@ -7,10 +7,7 @@ pub(crate) mod release;
 use crate::{
     model::version::Version,
     view::{
-        kit::{
-            dialog::{Dialog, Press, answers},
-            pager,
-        },
+        kit::{dialog::Dialog, pager},
         window::root::{Cydonia, WhatsNew},
     },
 };
@@ -20,7 +17,7 @@ use bezel::{
         prelude::*,
     },
     theme::Theme,
-    ui::popover,
+    ui::{popover, popover::DialogActions},
 };
 
 /// The notes, over the window.
@@ -104,10 +101,6 @@ impl Render for Notes {
                 .on_click(cx.listener(move |this, _, _, cx| this.show(at, cx)))
             }))
         });
-        let answer: Press = match last {
-            true => Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent))),
-            false => Box::new(cx.listener(move |this, _, _, cx| this.show(page + 1, cx))),
-        };
         let dialog = Dialog {
             id: "whats-new-dialog",
             wide: true,
@@ -117,28 +110,19 @@ impl Render for Notes {
                 popover::dialog_body(&theme, release::HEADLINES[page]).into_any_element(),
                 self.body.clone().into_any_element(),
             ],
-            answers: div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .children(dots)
-                .child(
-                    answers(
-                        &theme,
-                        "whats-new",
-                        None,
-                        if last { "Done" } else { "Next" },
-                        answer,
-                    )
-                    .mt_0()
-                    .flex_1(),
-                )
+            actions: DialogActions::new("whats-new", if last { "Done" } else { "Next" })
+                .when_some(dots, |actions, dots| actions.leading(dots))
+                .on_confirm(cx.listener(move |this, _, _, cx| match last {
+                    true => cx.emit(DismissEvent),
+                    false => this.show(page + 1, cx),
+                }))
                 .into_any_element(),
         }
         .show(
             &theme,
             window,
             cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+            cx,
         );
         div().track_focus(&self.focus).child(dialog)
     }

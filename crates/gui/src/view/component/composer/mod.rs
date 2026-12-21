@@ -7,7 +7,7 @@ pub use activity::Activity;
 
 use super::image_preview::{self, disc};
 use crate::{
-    model::{media::Attachment, settings::PanelTabs},
+    model::{media::Attachment, session::SessionId, settings::PanelTabs},
     view::{
         kit::{
             link::mention,
@@ -36,7 +36,7 @@ use bezel::{
 use commands::Commands;
 use editor::{Mention, MentionInsertion};
 use protocol::session::{Command, Usage};
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 /// Claimed on top of `TextField`/`TextArea`, so `enter` sends here and stays a
 /// newline in every other multi-line field.
@@ -129,8 +129,11 @@ pub struct Agent {
 /// What a row of the tools menu sends when it is chosen.
 type Emit = fn() -> ComposerEvent;
 
+#[derive(Clone)]
 pub enum ComposerEvent {
-    Draft(u64, String),
+    Draft(SessionId, String),
+    /// The pictures going with the next message, after each change to them.
+    Attachments(SessionId, Vec<Attachment>),
     /// The message, and the pictures going with it.
     Submit(String, Vec<Attachment>),
     Cancel,
@@ -252,9 +255,9 @@ fn ruled_off(row: gpui::Div, theme: &Theme, right_inset: f32) -> gpui::Div {
 
 pub struct Composer {
     field: Entity<TextField>,
-    session: Option<u64>,
+    session: Option<SessionId>,
     local_draft: String,
-    saved_attachments: HashMap<Option<u64>, Vec<Attachment>>,
+    local_attachments: Vec<Attachment>,
     /// Pictures pasted or dropped, sent with the next message.
     attachments: Vec<Attachment>,
     /// Which of them is open in the lightbox.
@@ -278,10 +281,6 @@ pub struct Composer {
     /// of them open the window's own panels, which a space divides the room
     /// for — see [`crate::view::pane::arrangement`].
     tools: bool,
-    /// A conversation drawn in the pill over the field, opened by the chevron
-    /// in the tools' place: an article's thread.
-    thread: Option<gpui::AnyView>,
-    thread_open: bool,
     /// Whether there is a field to type into. Off, the composer is the turn's
     /// activity alone, with Stop while one runs.
     input: bool,
@@ -350,7 +349,7 @@ impl Composer {
             field,
             session: None,
             local_draft: String::new(),
-            saved_attachments: HashMap::new(),
+            local_attachments: Vec::new(),
             attachments: Vec::new(),
             preview: None,
             completing: None,
@@ -360,8 +359,6 @@ impl Composer {
             streaming: false,
             last_asked: None,
             tools: true,
-            thread: None,
-            thread_open: false,
             input: true,
             activity: None,
             activity_open: false,
@@ -376,22 +373,30 @@ impl Composer {
         }
     }
 
-    pub fn session(&self) -> Option<u64> {
+    pub fn session(&self) -> Option<SessionId> {
         self.session
     }
 
-    pub fn set_session(&mut self, id: Option<u64>, draft: &str, cx: &mut Context<Self>) {
+    pub fn set_session(
+        &mut self,
+        id: Option<SessionId>,
+        draft: &str,
+        attachments: &[Attachment],
+        cx: &mut Context<Self>,
+    ) {
         if self.session == id {
             return;
         }
         if self.session.is_none() {
             self.local_draft = self.field.read(cx).content().to_string();
+            self.local_attachments = std::mem::take(&mut self.attachments);
         }
-        self.saved_attachments
-            .insert(self.session, std::mem::take(&mut self.attachments));
         self.session = id;
         self.activity_open = false;
-        self.attachments = self.saved_attachments.remove(&id).unwrap_or_default();
+        self.attachments = match id {
+            None => std::mem::take(&mut self.local_attachments),
+            Some(_) => attachments.to_vec(),
+        };
         self.preview = None;
         let draft = if id.is_none() {
             self.local_draft.clone()
@@ -409,6 +414,7 @@ impl Composer {
         let (text, attachments) = runtime::attachment::detach(&text);
         self.attachments
             .splice(0..0, attachments.into_iter().map(Attachment::File));
+        self.attachments_changed(cx);
         self.preview = None;
         let draft = self.field.read(cx).content().to_string();
         let content = if text.is_empty() {
@@ -451,18 +457,6 @@ impl Composer {
             self.tools = tools;
             cx.notify();
         }
-    }
-
-    /// The conversation the chevron opens over the field. Another one, or
-    /// none, closes it.
-    pub fn set_thread(&mut self, thread: Option<gpui::AnyView>, cx: &mut Context<Self>) {
-        let id = |thread: &Option<gpui::AnyView>| thread.as_ref().map(gpui::AnyView::entity_id);
-        if id(&self.thread) == id(&thread) {
-            return;
-        }
-        self.thread = thread;
-        self.thread_open = false;
-        cx.notify();
     }
 
     pub fn set_input(&mut self, input: bool, cx: &mut Context<Self>) {
@@ -543,6 +537,7 @@ impl Composer {
             }
         }
         if self.attachments.len() > before {
+            self.attachments_changed(cx);
             cx.stop_propagation();
             cx.notify();
         }
@@ -553,7 +548,16 @@ impl Composer {
     /// aim a drag at.
     pub fn drop_paths(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
         self.attach(paths);
+        self.attachments_changed(cx);
         cx.notify();
+    }
+
+    /// Hand the pictures to the session they go with, which keeps them past
+    /// this composer.
+    fn attachments_changed(&self, cx: &mut Context<Self>) {
+        if let Some(id) = self.session {
+            cx.emit(ComposerEvent::Attachments(id, self.attachments.clone()));
+        }
     }
 
     fn attach(&mut self, paths: &ExternalPaths) {
@@ -643,6 +647,7 @@ impl Composer {
                         .on_click(cx.listener(move |composer, _, _, cx| {
                             if ix < composer.attachments.len() {
                                 composer.attachments.remove(ix);
+                                composer.attachments_changed(cx);
                             }
                             composer.preview = None;
                             cx.notify();
@@ -810,12 +815,11 @@ impl Composer {
         }
         self.field.update(cx, |field, cx| field.clear(cx));
         self.completing = None;
-        // What was sent is answered in the thread.
-        self.thread_open |= self.thread.is_some();
         cx.emit(ComposerEvent::Submit(
             content.to_string(),
             std::mem::take(&mut self.attachments),
         ));
+        self.attachments_changed(cx);
         cx.notify();
     }
 
@@ -848,15 +852,13 @@ impl Composer {
     }
 
     /// Escape backs out of whatever is happening, outermost first: the agent
-    /// menu, then the picker, then the thread, and the turn in flight once
+    /// menu, then the picker, and the turn in flight once
     /// there is nothing left to close.
     fn command_dismiss(&mut self, _: &CommandDismiss, _: &mut Window, cx: &mut Context<Self>) {
         if self.preview.take().is_some() {
             // The open picture is the outermost thing there is.
         } else if self.completing.take().is_some() {
             // The picker shuts.
-        } else if self.thread_open {
-            self.thread_open = false;
         } else {
             cx.emit(ComposerEvent::Cancel);
         }
@@ -1298,46 +1300,6 @@ impl Composer {
         (items, choose)
     }
 
-    /// The chevron opening the thread over the field, in the tools button's
-    /// place and cut the same.
-    fn thread_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let composer = cx.entity();
-        surface::of("composer-thread-glass", SURFACE, move |theme, _, cx| {
-            composer.update(cx, |this, cx| {
-                let open = this.thread_open;
-                side_button("composer-thread", theme)
-                    .with_tooltip(move |window, cx| {
-                        Tooltip::text(if open { "Hide chat" } else { "Show chat" }, window, cx)
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.thread_open = !this.thread_open;
-                        cx.notify();
-                    }))
-                    // Up while it is shut, where the panel opens; down to close it.
-                    .child(
-                        icons::icon(match open {
-                            true => icons::arrows::ChevronDown,
-                            false => icons::arrows::ChevronUp,
-                        })
-                        .size(px(14.))
-                        .text_color(theme.text_muted),
-                    )
-            })
-        })
-        .into_any_element()
-    }
-
-    /// The open thread, ruled off from what is under it through the capsule's
-    /// padding, as the activity row is.
-    fn thread_panel(&self, theme: &Theme, right_inset: f32) -> Option<AnyElement> {
-        let thread = self.thread.clone().filter(|_| self.thread_open)?;
-        Some(
-            ruled_off(div(), theme, right_inset)
-                .child(thread)
-                .into_any_element(),
-        )
-    }
-
     /// The turn's activity alone, and Stop while it runs: the composer with
     /// no field. Nothing between turns.
     fn status(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -1444,7 +1406,6 @@ impl Composer {
                                             .flex()
                                             .flex_col()
                                             .gap(px(root::COMPOSER_INSET))
-                                            .children(this.thread_panel(theme, right_inset))
                                             .children(this.activity_row(
                                                 theme,
                                                 true,
@@ -1474,10 +1435,7 @@ impl Composer {
                             }))
                             .children(picker),
                     )
-                    .children(match self.thread.is_some() {
-                        true => Some(self.thread_button(cx)),
-                        false => self.tools.then(|| self.tools(window, cx)),
-                    }),
+                    .children(self.tools.then(|| self.tools(window, cx))),
             )
             .children(self.lightbox(window, cx))
             .into_any_element()

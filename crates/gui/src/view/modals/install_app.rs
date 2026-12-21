@@ -4,10 +4,7 @@
 use crate::{
     model::apps::{Http, oci::Reference},
     view::{
-        kit::{
-            dialog::{Dialog, answers},
-            form,
-        },
+        kit::{dialog::Dialog, form},
         window::root::Cydonia,
     },
 };
@@ -17,7 +14,7 @@ use bezel::{
         SharedString, Task, WeakEntity, Window, actions, div, prelude::*,
     },
     theme::Theme,
-    ui::{input::TextField, popover},
+    ui::{input::TextField, popover, popover::DialogActions},
 };
 
 /// Claimed on the dialog's field, so `enter` installs.
@@ -140,21 +137,18 @@ impl Render for InstallApp {
                         .map(|why| form::error(&theme, why).into_any_element()),
                 )
                 .collect(),
-            answers: answers(
-                &theme,
-                "install-app",
-                Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
-                answer,
-                Box::new(
+            actions: DialogActions::new("install-app", answer)
+                .cancel(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
+                .on_confirm(
                     cx.listener(|this, _, window, cx| this.install(&CommitInstall, window, cx)),
-                ),
-            )
-            .into_any_element(),
+                )
+                .into_any_element(),
         }
         .show(
             &theme,
             window,
             cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+            cx,
         );
         div().on_action(cx.listener(Self::install)).child(dialog)
     }

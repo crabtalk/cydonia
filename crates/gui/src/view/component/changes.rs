@@ -5,6 +5,7 @@
 use crate::model::{
     git::{Kind, Preview},
     host::Host,
+    project::Machine,
 };
 use bezel::{
     gpui::{
@@ -22,7 +23,7 @@ use bezel::{
 };
 use protocol::{
     file::{Change, Event, Repository},
-    files::Handler as _,
+    files,
 };
 use std::{collections::HashSet, ops::Range, path::PathBuf, sync::Arc};
 
@@ -30,6 +31,8 @@ pub struct OpenFile(pub PathBuf);
 impl gpui::EventEmitter<OpenFile> for Changes {}
 
 pub struct Changes {
+    /// The machine `cwd` is on, whose `files` service reads its changes.
+    machine: Machine,
     pub cwd: PathBuf,
     repository: Option<Repository>,
     selected: Option<Change>,
@@ -50,8 +53,9 @@ pub struct Changes {
 }
 
 impl Changes {
-    pub fn new(cwd: PathBuf, cx: &mut Context<Self>) -> Self {
+    pub fn new(machine: Machine, cwd: PathBuf, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
+            machine,
             cwd,
             repository: None,
             selected: None,
@@ -79,7 +83,11 @@ impl Changes {
         let selected = self.selected.clone();
         let previous = self.preview.clone();
         self.loading = true;
-        let status = Host::ask(cx, move |runtime, ticket| runtime.status(cwd, ticket));
+        let machine = self.machine;
+        let status = Host::ask(cx, machine, move |ticket| files::Request::status {
+            cwd,
+            ticket,
+        });
         self.load = Some(cx.spawn(async move |this, cx| {
             let Ok(Event::Status { repository, .. }) = status.await else {
                 return;
@@ -104,8 +112,11 @@ impl Changes {
                             let (root, change) = (repo.root.clone(), file.clone());
                             let sources = Preview::highlights(&file.path);
                             let diff = cx.update(|cx| {
-                                Host::ask(cx, move |runtime, ticket| {
-                                    runtime.diff(root, change, sources, ticket)
+                                Host::ask(cx, machine, move |ticket| files::Request::diff {
+                                    root,
+                                    change,
+                                    sources,
+                                    ticket,
                                 })
                             });
                             match diff.await {

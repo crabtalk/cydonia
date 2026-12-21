@@ -8,7 +8,7 @@
 //! and named in what [`page`] answers; so is a file a script fetches at run
 //! time, which no rewriting of the page can see.
 
-use crate::design::INDEX;
+use crate::{design::INDEX, web};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use regex::{Captures, Regex};
 use std::{
@@ -140,7 +140,7 @@ fn data(dir: &Path, base: &Path, reference: &str) -> Option<String> {
     let (at, bytes) = read(dir, base, reference)?;
     Some(format!(
         "data:{};base64,{}",
-        mime(&at),
+        web::mime(&at),
         STANDARD.encode(bytes)
     ))
 }
@@ -182,33 +182,4 @@ fn local(reference: &str) -> bool {
         || reference.starts_with("data:")
         || reference.starts_with("mailto:")
         || reference.starts_with("javascript:"))
-}
-
-fn mime(path: &Path) -> &'static str {
-    match path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("css") => "text/css",
-        Some("js" | "mjs") => "text/javascript",
-        Some("json") => "application/json",
-        Some("png") => "image/png",
-        Some("jpg" | "jpeg") => "image/jpeg",
-        Some("gif") => "image/gif",
-        Some("svg") => "image/svg+xml",
-        Some("webp") => "image/webp",
-        Some("avif") => "image/avif",
-        Some("ico") => "image/x-icon",
-        Some("woff") => "font/woff",
-        Some("woff2") => "font/woff2",
-        Some("ttf") => "font/ttf",
-        Some("otf") => "font/otf",
-        Some("mp4") => "video/mp4",
-        Some("webm") => "video/webm",
-        Some("mp3") => "audio/mpeg",
-        Some("wav") => "audio/wav",
-        _ => "application/octet-stream",
-    }
 }

@@ -3,7 +3,10 @@
 //! name meant.
 
 use crate::{
-    model::workspace::{Entry, Showing, Workspace},
+    model::{
+        session::SessionId,
+        workspace::{Entry, Showing, Workspace},
+    },
     view::sidebar::{Group, Row},
 };
 use artifact::kind::Kind;
@@ -53,7 +56,7 @@ pub(crate) enum Named {
 /// [`crate::view::pane::tab::Tab::open_info`].
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Renaming {
-    Session(u64),
+    Session(SessionId),
     Canvas(Entry),
     Design(Entry),
     Table(Entry),

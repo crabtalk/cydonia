@@ -4,6 +4,7 @@ use anyhow::{Context as _, Result, bail};
 #[cfg(target_os = "macos")]
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bezel::{
+    gpui,
     gpui::{App, Context, Div, ElementId, Entity, Global, Stateful, Task},
     theme::ControlSize,
     ui::{

@@ -14,8 +14,11 @@ pub mod host;
 pub mod http;
 pub mod language;
 pub mod link;
+#[cfg(unix)]
+pub mod machines;
 pub mod media;
 pub mod migrate;
+pub mod mirror;
 pub mod notify;
 pub mod prices;
 pub mod project;

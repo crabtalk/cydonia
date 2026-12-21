@@ -8,7 +8,7 @@ use crate::view::{
 };
 use artifact::{design::Design, web::Viewport};
 use bezel::{
-    gpui::{Context, Div, Entity, Render, WeakEntity, Window, div, prelude::*, px},
+    gpui::{Context, Div, Entity, Render, Task, WeakEntity, Window, div, prelude::*, px},
     theme::{Glass, SurfaceStyle, Theme},
     ui::{
         context_menu::{ContextMenu, Place},
@@ -69,7 +69,7 @@ impl ViewportButton {
                 cx,
                 move |workspace, entry, cx| {
                     workspace.set_design_viewport(entry, preset, cx);
-                    Ok(())
+                    Task::ready(Ok(()))
                 },
                 |_, (), _| {},
             );

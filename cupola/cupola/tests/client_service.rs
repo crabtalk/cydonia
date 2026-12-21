@@ -174,3 +174,44 @@ async fn an_attachment_ends_with_its_connection_and_not_with_the_next() {
     let still = tokio::time::timeout(Duration::from_millis(50), second.ended()).await;
     assert!(still.is_err());
 }
+
+#[tokio::test]
+async fn a_request_sent_over_an_attachment_is_not_resent_after_it_ends() {
+    let server = server();
+    let (attached, mut attachments) = mpsc::unbounded();
+    server.register_attached::<Relay, _, _>(move |text, attachment| {
+        let _ = attached.unbounded_send(attachment);
+        async move { Ok(text) }
+    });
+    let (client, runner) = Client::new(1);
+    tokio::spawn(runner);
+    let (asked, mut asks) = mpsc::unbounded();
+    client.register::<Shout, _, _>(move |ask| {
+        let _ = asked.unbounded_send(ask);
+        async { Ok(String::new()) }
+    });
+    let shout = server.service::<Shout>();
+
+    let (wire, client_side, server_side) = attach(&client, &server);
+    client
+        .service::<Relay>()
+        .request(&"attach".to_owned())
+        .await
+        .unwrap();
+    let attachment = attachments.next().await.unwrap();
+    wire.sever();
+    let lost = shout.send_over(&Ask::Shout("lost".into()), &attachment);
+    client_side.await.unwrap();
+    server_side.await.unwrap();
+    assert!(matches!(lost.await, Err(Error::Detached)));
+    assert!(matches!(
+        shout
+            .send_over(&Ask::Shout("late".into()), &attachment)
+            .await,
+        Err(Error::Detached)
+    ));
+
+    let _link = attach(&client, &server);
+    shout.request(&Ask::Shout("next".into())).await.unwrap();
+    assert_eq!(asks.next().await, Some(Ask::Shout("next".into())));
+}

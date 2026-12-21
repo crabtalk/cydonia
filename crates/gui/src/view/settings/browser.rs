@@ -12,7 +12,10 @@ use ::browser::{DataStore, Usage};
 use bezel::{
     gpui::{AnyElement, Context, Div, Stateful, Task, div, prelude::*, px},
     theme::{TextStyle, Theme, Typeset},
-    ui::widgets::{ButtonStyle, Buttons, Controls, Scaffolding},
+    ui::{
+        widgets,
+        widgets::{ButtonStyle, Buttons, Controls, Scaffolding},
+    },
 };
 
 #[derive(Default)]
@@ -28,7 +31,7 @@ impl SettingsWindow {
         div()
             .flex()
             .flex_col()
-            .gap(px(settings::GROUP_GAP))
+            .gap(px(widgets::SECTION_GAP))
             .child(
                 theme
                     .group_box()

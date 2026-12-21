@@ -14,7 +14,6 @@ use crate::{
     preferences,
 };
 use artifact::{
-    kind::Kind,
     label,
     project::{Project as _, fs::Project},
     session::{chat::ChatItem, mode::Mode, number::Number, record::Record, summary::Summary},
@@ -220,22 +219,6 @@ impl Runtime {
         }
     }
 
-    /// Hold the sessions filed in the open project at `project` under article
-    /// `article`, idle, and announce each.
-    pub(crate) fn restore_article_sessions(&mut self, project: &Path, article: &str) {
-        let Some(ix) = self.open_ix(project) else {
-            return;
-        };
-        let open = &self.projects[ix];
-        let filed = open
-            .store
-            .sessions()
-            .into_iter()
-            .filter(|summary| summary.article.as_deref() == Some(article))
-            .collect();
-        self.restore_filed(open.project.path.clone(), filed);
-    }
-
     /// Session `id` as it stands, for a window about to show it. Its events
     /// still in the outbox are taken out: the state already carries them.
     pub fn show(&mut self, id: u64) -> Option<State> {
@@ -277,16 +260,7 @@ impl Runtime {
         let Some(state) = self.session(id) else {
             return Offers::default();
         };
-        match state.live() {
-            true => Offers {
-                modes: state.modes.clone(),
-                config: state.config.clone(),
-            },
-            false => self
-                .offers
-                .get(&state.cwd, &state.entry)
-                .with(&state.preferences),
-        }
+        state.offering(&self.offers.get(&state.cwd, &state.entry))
     }
 
     /// Answer `reply` when this session settles: at once if it already has.
@@ -307,6 +281,15 @@ impl Runtime {
         let id = self.next;
         self.next += 1;
         id
+    }
+
+    /// Hold `state` as session `id`, and announce it.
+    fn hold(&mut self, id: u64, state: State) {
+        self.outbox.sessions.push(Change {
+            session: id,
+            event: Event::Held(Box::new(state.clone())),
+        });
+        self.sessions.insert(id, Held::new(state));
     }
 
     pub(crate) fn emit(&mut self, id: u64, event: Event) {
@@ -479,12 +462,7 @@ impl Runtime {
             self.emit(id, Event::Requeued(content));
             return;
         };
-        let article = held.state.article.as_deref().and_then(|article| {
-            self.store(&held.state.cwd)
-                .number(Kind::Article, article)
-                .ok()
-        });
-        live.prompt(&content, held.state.number.clone(), article);
+        live.prompt(&content, held.state.number.clone());
         let flight = Flight {
             at: SystemTime::now(),
             used: held.state.usage.map_or(0, |usage| usage.used),
@@ -663,15 +641,11 @@ impl Runtime {
 impl Handler for Runtime {
     fn open(&mut self, opening: Opening) -> u64 {
         let id = self.mint();
-        let mut state = State::new(
-            id,
-            opening.entry,
-            opening.cwd,
-            opening.mode,
-            opening.preferences,
-        );
+        let preferences = opening
+            .preferences
+            .unwrap_or_else(|| preferences::load(&opening.cwd, &opening.entry, None));
+        let mut state = State::new(id, opening.entry, opening.cwd, opening.mode, preferences);
         state.identity = opening.identity;
-        state.article = opening.article;
         let gui = state.mode == Mode::Gui;
         let seed = match gui {
             true => {
@@ -689,7 +663,7 @@ impl Handler for Runtime {
             record: state.record.clone(),
             ..acp::Launch::new(state.cwd.clone())
         };
-        self.sessions.insert(id, Held::new(state));
+        self.hold(id, state);
         match gui {
             true => self.start(id, launch),
             false => {
@@ -698,6 +672,30 @@ impl Handler for Runtime {
             }
         }
         id
+    }
+
+    fn open_as(
+        &mut self,
+        identity: String,
+        seed: Option<String>,
+        mode: Option<Mode>,
+    ) -> Result<u64, String> {
+        let identity = Shelf::all()
+            .into_iter()
+            .find(|held| held.id == identity)
+            .ok_or_else(|| "the agent is gone".to_owned())?;
+        let entry = Agent::named(&self.listed, Some(&identity.acp), &identity.acp)
+            .cloned()
+            .ok_or_else(|| format!("no agent named {}", identity.acp))?;
+        let opening = Opening {
+            entry,
+            cwd: identity.workspace,
+            mode: identity.creation.resolve(mode),
+            preferences: Some(identity.choices),
+            seed,
+            identity: Some(identity.id),
+        };
+        Ok(self.open(opening))
     }
 
     fn restore(
@@ -723,7 +721,7 @@ impl Handler for Runtime {
                 state.preferences = choices;
             }
         }
-        self.sessions.insert(id, Held::new(state));
+        self.hold(id, state);
         id
     }
 
@@ -743,19 +741,28 @@ impl Handler for Runtime {
         let mut state = State::restore(id, cwd, entry, record, choices);
         state.record = None;
         state.written = false;
-        self.sessions.insert(id, Held::new(state));
+        self.hold(id, state);
         self.flush(id);
         Some(id)
     }
 
     fn remove(&mut self, session: u64) {
-        self.sessions.remove(&session);
+        if self.sessions.remove(&session).is_some() {
+            self.outbox.sessions.push(Change {
+                session,
+                event: Event::Released,
+            });
+        }
     }
 
     fn delete(&mut self, session: u64) {
         let Some(held) = self.sessions.remove(&session) else {
             return;
         };
+        self.outbox.sessions.push(Change {
+            session,
+            event: Event::Released,
+        });
         let Some(record) = held.state.record.clone() else {
             return;
         };
@@ -1006,6 +1013,29 @@ impl Handler for Runtime {
         self.flush(session);
     }
 
+    fn deliver(&mut self, session: u64, content: String) -> Result<(), String> {
+        if !self.load_history(session) {
+            return Err("the session is not open in Cydonia".to_owned());
+        }
+        let (sessions, _) = self.gates;
+        if !sessions && !self.session(session).is_some_and(|state| state.live()) {
+            let off = "sessions are off — turn them on in Settings › Features".to_owned();
+            self.notice(session, true, off.clone());
+            return Err(off);
+        }
+        if self.session(session).is_some_and(|state| state.closed) {
+            self.unarchive(session);
+        }
+        if self
+            .session(session)
+            .is_some_and(|state| state.idle() && state.resumable())
+        {
+            self.resume(session);
+        }
+        self.send(session, content);
+        Ok(())
+    }
+
     fn send(&mut self, session: u64, content: String) {
         let Some(state) = self.session(session) else {
             return;
@@ -1060,6 +1090,10 @@ impl Handler for Runtime {
 
     fn offered(&mut self, session: u64) -> Offers {
         self.offering(session)
+    }
+
+    fn offers(&mut self, cwd: PathBuf, agent: Agent) -> Offers {
+        self.offers.get(&cwd, &agent)
     }
 
     /// Applied here as well as sent: the agent's `CurrentModeUpdate` is the
@@ -1221,6 +1255,10 @@ impl Handler for Runtime {
             };
             let _ = starter.send(started);
         }
+    }
+
+    fn identities(&mut self) -> Vec<protocol::agent::Identity> {
+        Shelf::all().iter().map(Into::into).collect()
     }
 
     fn snapshot(&mut self) -> Vec<State> {

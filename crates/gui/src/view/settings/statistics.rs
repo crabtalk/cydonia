@@ -5,11 +5,12 @@ use crate::{
     model::{
         host::Host,
         prices::{self, Prices},
+        project::Machine,
         statistics::{Activity, RANGES, Summary},
     },
     view::{
         kit::text::{grouped, tokens},
-        settings::{GROUP_GAP, LABEL_GAP, SettingsWindow},
+        settings::SettingsWindow,
     },
 };
 use bezel::{
@@ -17,12 +18,13 @@ use bezel::{
     theme::{Appearance, TextStyle, Theme, Typeset},
     ui::{
         tooltip::{Tooltip, TooltipExt as _},
+        widgets,
         widgets::{Controls, Scaffolding},
     },
 };
 use protocol::{
     project::{self, Spend, Tokens, Usage},
-    projects::Handler as _,
+    projects,
 };
 use std::rc::Rc;
 
@@ -130,8 +132,10 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> impl Future<Output = Option<Usage>> + use<> {
         let days = self.statistics.days;
-        let answer = Host::ask(cx, move |runtime, ticket| {
-            runtime.usage(days, refresh, ticket)
+        let answer = Host::ask(cx, Machine::Local, move |ticket| projects::Request::usage {
+            days,
+            refresh,
+            ticket,
         });
         async move {
             match answer.await {
@@ -180,7 +184,7 @@ impl SettingsWindow {
         div()
             .flex()
             .flex_col()
-            .gap(px(GROUP_GAP))
+            .gap(px(widgets::SECTION_GAP))
             .child(heatmap(&theme, summary))
             .when(sessions, |body| {
                 body.child(self.spend(&theme, summary, prices.as_deref(), unavailable, cx))
@@ -331,13 +335,12 @@ impl SettingsWindow {
         div()
             .flex()
             .flex_col()
-            .gap(px(LABEL_GAP))
             .child(
-                div()
+                theme
+                    .section_header("Tokens", false)
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(theme.field_label("Tokens"))
                     .child(theme.segmented(
                         "statistics-range",
                         RANGES.map(|days| format!("{days} days")),

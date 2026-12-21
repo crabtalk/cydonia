@@ -2,7 +2,7 @@
 //! article, a canvas, a design or a table.
 
 use crate::{
-    model::workspace::Workspace,
+    model::{host::Host, project::Machine, workspace::Workspace},
     view::kit::{
         icon,
         menu::{self, Act},
@@ -10,7 +10,7 @@ use crate::{
 };
 use artifact::kind::Kind;
 use bezel::{
-    gpui::{Context, SharedString, Window},
+    gpui::{App, Context, SharedString, Window},
     ui::{
         icons::{self, Icon},
         menu::Item,
@@ -64,20 +64,52 @@ pub(crate) struct Offered {
     pub(crate) kinds: Vec<New>,
 }
 
-/// What `workspace` offers to make, the agents whose workspace is `home`
-/// first.
-pub(crate) fn offered(workspace: &Workspace, home: Option<&Path>) -> Offered {
+/// What `workspace` offers to make on `machine`, the agents `machine` keeps
+/// whose workspace is `home` first.
+pub(crate) fn offered(
+    workspace: &Workspace,
+    machine: Machine,
+    home: Option<&Path>,
+    cx: &App,
+) -> Offered {
     let features = &workspace.settings.features;
-    let mut agents = workspace.listed_identities();
-    agents.sort_by_key(|identity| Some(identity.workspace.as_path()) != home);
+    let mut agents: Vec<(SharedString, String, Icon, bool)> = match machine {
+        Machine::Local => workspace
+            .listed_identities()
+            .into_iter()
+            .map(|identity| {
+                let icon = workspace
+                    .identity_icon(identity)
+                    .unwrap_or_else(|| icons::social::MessageCircle.into());
+                let here = Some(identity.workspace.as_path()) == home;
+                (
+                    identity.id.clone().into(),
+                    identity.name.clone(),
+                    icon,
+                    here,
+                )
+            })
+            .collect(),
+        Machine::Saved(id) => Host::identities(cx, id)
+            .iter()
+            .map(|identity| {
+                let here = Some(identity.workspace.as_path()) == home;
+                let icon = workspace
+                    .registry_icon(&identity.acp)
+                    .unwrap_or_else(|| icons::development::Bot.into());
+                (
+                    identity.id.clone().into(),
+                    identity.name.clone(),
+                    icon,
+                    here,
+                )
+            })
+            .collect(),
+    };
+    agents.sort_by_key(|(.., here)| !here);
     let agents = agents
         .into_iter()
-        .map(|identity| {
-            let icon = workspace
-                .identity_icon(identity)
-                .unwrap_or_else(|| icons::social::MessageCircle.into());
-            (identity.id.clone().into(), identity.name.clone(), icon)
-        })
+        .map(|(id, name, icon, _)| (id, name, icon))
         .collect();
     let kinds = [
         (features.boards, New::Board),

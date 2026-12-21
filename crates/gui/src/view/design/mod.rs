@@ -1,6 +1,8 @@
 use crate::{
     model::{
+        host::Answered as _,
         media::Png,
+        mirror::{Mirror, Tracked},
         workspace::{Entry, Workspace},
     },
     view::{
@@ -23,7 +25,6 @@ use crate::{
 use artifact::{
     canvas::web::Source,
     design::{Artboard, Cell, Design},
-    kind::Kind,
     web::Viewport,
 };
 use bezel::{
@@ -44,7 +45,7 @@ use browser::{WebView, WebViewEvent};
 use canvas::{CONTEXT as CANVAS, CanvasView as Surface, Document, Opening, keys};
 use std::{
     collections::{HashMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -88,7 +89,8 @@ pub(crate) fn bindings() -> Vec<KeyBinding> {
 pub(crate) struct DesignView {
     pub(crate) entry: Entry,
     source: Entity<Design>,
-    store: artifact::project::fs::Project,
+    /// The design's directory, on its project's machine.
+    folder: Option<PathBuf>,
     root: WeakEntity<Cydonia>,
     focus: FocusHandle,
     open: Option<String>,
@@ -117,6 +119,9 @@ pub(crate) struct DesignView {
     error: Option<String>,
     grid: surface::Grid,
     surface_events: Option<Subscription>,
+    /// The design's directory as the mirror tracks it, for a design on
+    /// another machine.
+    _tracked: Option<(Entity<Tracked>, Subscription)>,
 }
 
 /// What a press on the design does.
@@ -189,13 +194,13 @@ impl Cydonia {
     ) {
         self.commit(cx);
         self.select_project(project, cx);
-        let made = self
-            .workspace
-            .update(cx, |workspace, cx| workspace.new_design(project, cx));
-        match made {
-            Ok(member) => self.land_member(member, window, cx),
-            Err(error) => self.show_error("Cannot create design".into(), error, window, cx),
-        }
+        self.workspace
+            .update(cx, |workspace, cx| workspace.new_design(project, cx))
+            .answered_in(self, window, cx, |this, made, window, cx| match made {
+                Ok(member) => this.land_member(member, window, cx),
+                Err(error) => this.show_error("Cannot create design".into(), error, window, cx),
+            })
+            .detach();
     }
 }
 
@@ -203,7 +208,7 @@ impl DesignView {
     pub(crate) fn new(
         entry: Entry,
         source: Entity<Design>,
-        store: artifact::project::fs::Project,
+        folder: Option<PathBuf>,
         root: WeakEntity<Cydonia>,
         workspace: Entity<Workspace>,
         cx: &mut Context<Self>,
@@ -233,10 +238,34 @@ impl DesignView {
         );
         let owner = cx.entity().downgrade();
         let viewport_button = cx.new(|cx| ViewportButton::new(owner, source.clone(), cx));
+        // Files of another machine land after the revision naming them: the
+        // pages and pictures made before are made again once all have.
+        let tracked = folder
+            .as_deref()
+            .and_then(|folder| Mirror::track(cx, folder))
+            .map(|tracked| {
+                let mut made = 0;
+                let watch = cx.observe(&tracked, move |this: &mut Self, tracked, cx| {
+                    let tracked = tracked.read(cx);
+                    if tracked.ready && tracked.landed != made {
+                        made = tracked.landed;
+                        this.live = None;
+                        this.hover = None;
+                        this.thumbnails.clear();
+                        for detail in std::mem::take(&mut this.details).into_values() {
+                            if let Some(preview) = detail.preview {
+                                cx.drop_image(preview.image, None);
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+                (tracked, watch)
+            });
         Self {
             entry,
             source,
-            store,
+            folder,
             root,
             focus: cx.focus_handle(),
             open: None,
@@ -260,6 +289,7 @@ impl DesignView {
             error: None,
             grid: surface::Grid::default(),
             surface_events: None,
+            _tracked: tracked,
         }
     }
 
@@ -297,10 +327,7 @@ impl DesignView {
             return;
         };
         let key = DesignMenu::Artboard(id.clone());
-        let folder = self
-            .store
-            .place(Kind::Design, &self.entry.id)
-            .map(|folder| folder.join(&id));
+        let folder = self.folder.as_ref().map(|folder| folder.join(&id));
         let pictured = self.preview_of(&id, cx).is_some();
         let (expanded, browsed, renamed, copied) = (id.clone(), id.clone(), id.clone(), id.clone());
         let mut rows: Vec<(Item, Act<Self>)> = vec![
@@ -317,7 +344,12 @@ impl DesignView {
                 },
             ),
         ];
-        rows.extend(folder.into_iter().flat_map(menu::on_disk::<Self>));
+        rows.extend(
+            folder
+                .filter(|folder| Mirror::remote(cx, folder).is_none())
+                .into_iter()
+                .flat_map(menu::on_disk::<Self>),
+        );
         rows.extend([
             menu::row(Item::Separator, |_: &mut Self, _, _| {}),
             menu::row(
@@ -427,7 +459,7 @@ impl DesignView {
 
     /// The URL of artboard `id`'s page.
     pub(super) fn page_url(&self, id: &str, cx: &App) -> Option<String> {
-        let folder = self.store.place(Kind::Design, &self.entry.id)?;
+        let folder = self.folder.clone()?;
         let artboard = self
             .source
             .read(cx)
@@ -460,7 +492,7 @@ impl DesignView {
             return;
         }
         let record = self.source.read(cx).clone();
-        let Some(folder) = self.store.place(Kind::Design, &record.id) else {
+        let Some(folder) = self.folder.clone() else {
             return;
         };
         let mut boards: Vec<(Cell, Artboard)> = record
@@ -715,26 +747,30 @@ impl DesignView {
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
-        edit: impl FnOnce(&mut Workspace, &Entry, &mut Context<Workspace>) -> Result<T, String>
+        edit: impl FnOnce(&mut Workspace, &Entry, &mut Context<Workspace>) -> Task<Result<T, String>>
         + 'static,
         saved: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     ) {
         let view = cx.weak_entity();
         let entry = self.entry.clone();
         self.defer_window(window, cx, move |root, _, cx| {
-            let result = root
+            let edited = root
                 .workspace
                 .update(cx, |workspace, cx| edit(workspace, &entry, cx));
-            let _ = view.update(cx, |this, cx| {
-                match result {
-                    Ok(value) => {
-                        this.error = None;
-                        saved(this, value, cx);
-                    }
-                    Err(error) => this.error = Some(error),
-                }
-                cx.notify();
-            });
+            edited
+                .answered_in_app(cx, move |result, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        match result {
+                            Ok(value) => {
+                                this.error = None;
+                                saved(this, value, cx);
+                            }
+                            Err(error) => this.error = Some(error),
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
         });
     }
 
@@ -954,7 +990,7 @@ impl Render for DesignView {
         }
         let record = self.source.read(cx).clone();
         let theme = Theme::of(cx).clone();
-        let folder = self.store.place(Kind::Design, &record.id);
+        let folder = self.folder.clone();
         let shown_key = self
             .open
             .as_ref()

@@ -272,6 +272,7 @@ impl Browser {
             WebViewEvent::Load(_)
             | WebViewEvent::History { .. }
             | WebViewEvent::Magnified
+            | WebViewEvent::Request(_)
             | WebViewEvent::Error(_) => {}
             WebViewEvent::Console(message) => {
                 let log = cx.default_global::<Logs>().0.entry(self.id).or_default();

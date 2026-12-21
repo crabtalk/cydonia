@@ -24,7 +24,7 @@ fn long_session_renders_nearby_turns_and_navigates_without_losing_selection(
     let workspace = cx.new(|cx| Workspace::new(Settings::default(), state::State::default(), cx));
     workspace.update(cx, |workspace, cx| {
         let cwd = std::path::PathBuf::from("/nonexistent/cydonia-virtual-test");
-        let mut project = Project::new(workspace.intern(&cwd), protocol::project::Project::new(cwd.clone()), artifact::project::fs::Project::new(&cwd), cx);
+        let mut project = Project::new(workspace.intern(crate::model::project::Machine::Local, &cwd), crate::model::project::Machine::Local, protocol::project::Project::new(cwd.clone()));
         let mut record: artifact::session::record::Record = serde_json::from_value(serde_json::json!({"id":"test", "agent":"test", "title":"", "name":null, "updated":1, "items":[]})).unwrap();
         for i in 0..1000 { record.items.push(ChatItem::User(format!("Question {i}"))); record.items.push(ChatItem::Agent(format!("Answer {i}\n\nAnother paragraph with **bold** text."))); }
         let chat = crate::model::project::HeldSession::restore(cwd, Agent {name:"test".into(), id:None, command:String::new(), args:vec![], env:Default::default()}, Ok(record), None, cx).expect("held");
@@ -33,7 +33,7 @@ fn long_session_renders_nearby_turns_and_navigates_without_losing_selection(
     let window = cx.add_window(|_, cx| ChatView {
         view: cx.new(|cx| {
             SessionView::new(
-                1,
+                crate::model::session::SessionId::local(1),
                 None,
                 Drawn::Pane,
                 0.,
@@ -89,7 +89,10 @@ fn long_session_renders_nearby_turns_and_navigates_without_losing_selection(
         assert_eq!(view.state.list.state.logical_scroll_top().item_ix, 600);
     });
     workspace.update(&mut visual, |workspace, cx| {
-        let chat = workspace.session_entity(1).cloned().expect("held");
+        let chat = workspace
+            .session_entity(crate::model::session::SessionId::local(1))
+            .cloned()
+            .expect("held");
         chat.update(cx, |chat, cx| chat.apply(&[notice("More output")], cx));
     });
     visual.run_until_parked();
@@ -140,7 +143,7 @@ fn a_running_turn_lists_its_work_a_step_at_a_time(cx: &mut gpui::TestAppContext)
     let workspace = cx.new(|cx| Workspace::new(Settings::default(), state::State::default(), cx));
     workspace.update(cx, |workspace, cx| {
         let cwd = std::path::PathBuf::from("/nonexistent/cydonia-running-test");
-        let mut project = Project::new(workspace.intern(&cwd), protocol::project::Project::new(cwd.clone()), artifact::project::fs::Project::new(&cwd), cx);
+        let mut project = Project::new(workspace.intern(crate::model::project::Machine::Local, &cwd), crate::model::project::Machine::Local, protocol::project::Project::new(cwd.clone()));
         let record = serde_json::from_value(serde_json::json!({"id":"test", "agent":"test", "title":"", "name":null, "updated":1, "items":[]})).unwrap();
         let chat = crate::model::project::HeldSession::restore(cwd, Agent {name:"test".into(), id:None, command:String::new(), args:vec![], env:Default::default()}, Ok(record), None, cx).expect("held");
         // A turn in flight, as the runtime reports one.
@@ -171,7 +174,7 @@ fn a_running_turn_lists_its_work_a_step_at_a_time(cx: &mut gpui::TestAppContext)
     let window = cx.add_window(|_, cx| ChatView {
         view: cx.new(|cx| {
             SessionView::new(
-                1,
+                crate::model::session::SessionId::local(1),
                 None,
                 Drawn::Pane,
                 0.,
@@ -200,7 +203,10 @@ fn a_running_turn_lists_its_work_a_step_at_a_time(cx: &mut gpui::TestAppContext)
         assert!(visible < 50, "{visible} rows on screen");
     });
     workspace.update(&mut visual, |workspace, cx| {
-        let chat = workspace.session_entity(1).cloned().expect("held");
+        let chat = workspace
+            .session_entity(crate::model::session::SessionId::local(1))
+            .cloned()
+            .expect("held");
         chat.update(cx, |chat, cx| chat.apply(&[notice("Done")], cx));
     });
     visual.run_until_parked();

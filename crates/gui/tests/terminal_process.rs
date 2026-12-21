@@ -6,12 +6,13 @@ use portable_pty::{CommandBuilder, PtySize};
 use std::{sync::mpsc, time::Duration};
 
 #[test]
-fn native_command_preserves_arguments_environment_directory_resize_and_exit() {
+fn a_std_command_keeps_its_arguments_environment_directory_resize_and_exit() {
     let cwd = std::env::temp_dir().canonicalize().unwrap();
-    let mut command = CommandBuilder::new("/bin/sh");
-    command.args(["-c", "read ready; printf 'ARG:%s|ENV:%s|CWD:%s\\n' \"$1\" \"$CYDONIA_TEST_VALUE\" \"$PWD\"; stty size; exit 7", "agent", "value with spaces"]);
+    let mut command = std::process::Command::new("/bin/sh");
+    command.args(["-c", "read ready; printf 'ARG:%s|ENV:%s|CWD:%s|TERM:%s\\n' \"$1\" \"$CYDONIA_TEST_VALUE\" \"$PWD\" \"$TERM_PROGRAM\"; stty size; exit 7", "agent", "value with spaces"]);
     command.env("CYDONIA_TEST_VALUE", "native environment");
-    let (mut process, mut output) = Process::spawn(&cwd, command).unwrap();
+    command.current_dir(&cwd);
+    let (mut process, mut output) = Process::spawn_std(&command).unwrap();
     process
         .master
         .resize(PtySize {
@@ -40,7 +41,10 @@ fn native_command_preserves_arguments_environment_directory_resize_and_exit() {
         text.contains("ARG:value with spaces|ENV:native environment"),
         "{text}"
     );
-    assert!(text.contains(&format!("CWD:{}", cwd.display())), "{text}");
+    assert!(
+        text.contains(&format!("CWD:{}|TERM:cydonia", cwd.display())),
+        "{text}"
+    );
     assert!(text.contains("37 101"), "{text}");
     assert_eq!(exit.exit_code(), 7);
     assert!(!exit.success());
@@ -49,14 +53,14 @@ fn native_command_preserves_arguments_environment_directory_resize_and_exit() {
 #[test]
 fn missing_interactive_executable_reports_launch_failure() {
     let command = CommandBuilder::new("/no/such/cydonia-agent");
-    assert!(Process::spawn(&std::env::temp_dir(), command).is_err());
+    assert!(Process::spawn(command).is_err());
 }
 
 #[test]
 fn dropping_the_process_terminates_a_running_agent() {
     let mut command = CommandBuilder::new("/bin/sh");
     command.args(["-c", "read forever"]);
-    let (mut process, _output) = Process::spawn(&std::env::temp_dir(), command).unwrap();
+    let (mut process, _output) = Process::spawn(command).unwrap();
     let exit = process.exit.take().unwrap();
     drop(process);
     let (done, result) = mpsc::channel();

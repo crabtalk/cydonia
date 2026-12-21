@@ -3,7 +3,7 @@ members = ["acp/*", "apps/*", "crates/*", "cupola/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.2.20"
+version = "0.2.21"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
@@ -19,31 +19,30 @@ artifact = { version = "0.2.0", path = "crates/artifact", package = "cydonia-art
 runtime = { version = "0.2.0", path = "crates/runtime", package = "cydonia-runtime" }
 protocol = { version = "0.2.0", path = "crates/protocol", package = "cydonia-protocol" }
 cupola = { version = "0.2.0", path = "cupola/cupola" }
+cydonia-server = { version = "0.2.0", path = "crates/server" }
 anyhow = "1"
 async-io = "2"
 async-net = "2"
 async-process = "2"
 axum = "0.8"
 base64 = "0.22"
-bezel = "0.3.2"
+bezel = "0.3.3"
 blocking = "1"
-browser = { version = "0.3.2", package = "bezel-browser", features = ["inspector"] }
-canvas = { version = "0.3.2", package = "bezel-canvas", default-features = false }
+browser = { version = "0.3.3", package = "bezel-browser", features = ["inspector"] }
+canvas = { version = "0.3.3", package = "bezel-canvas", default-features = false }
 chrono = "0.4"
 csv = "1.4"
 dirs = "6"
-editor = { version = "0.3.2", package = "bezel-editor" }
+editor = { version = "0.3.3", package = "bezel-editor" }
 futures = "0.3"
 guest = { version = "0.2.0", path = "crates/guest", package = "cydonia-guest" }
 guest-macros = { version = "0.2.0", path = "crates/guest-macros", package = "cydonia-guest-macros" }
 gui = { version = "0.2.0", path = "crates/gui", package = "cydonia-gui", default-features = false }
 global-hotkey = "0.8"
-gpui = { version = "0.4.0", package = "bezel-gpui", features = ["headless-renderer"] }
-gpui_platform = { version = "0.4.0", package = "bezel-gpui-platform", default-features = false, features = ["font-kit", "headless-renderer"] }
 image = "0.25"
 lopdf = { git = "https://github.com/crabtalk/lopdf", branch = "main", default-features = false }
 manifest = { version = "0.2.0", path = "crates/manifest", package = "cydonia-manifest" }
-markdown = { version = "0.3.2", package = "bezel-markdown", default-features = false }
+markdown = { version = "0.3.3", package = "bezel-markdown", default-features = false }
 mcp = { version = "0.2.0", path = "crates/mcp", package = "cydonia-mcp", default-features = false }
 notify = "8"
 portable-pty = "0.9"
@@ -61,10 +60,10 @@ sha2 = "0.10"
 similar = "2"
 skills = { version = "0.2.0", path = "crates/skills", package = "cydonia-skills" }
 thiserror = "2"
-syntax = { version = "0.3.2", package = "bezel-syntax", features = ["wasm"] }
+syntax = { version = "0.3.3", package = "bezel-syntax", features = ["wasm"] }
 prompts = { version = "0.2.0", path = "crates/prompts", package = "cydonia-prompts" }
 tempfile = "3"
-terminal = { version = "0.3.2", package = "bezel-terminal" }
+terminal = { version = "0.3.3", package = "bezel-terminal" }
 tokio = "1"
 toml = "0.8"
 toml_edit = "0.22"

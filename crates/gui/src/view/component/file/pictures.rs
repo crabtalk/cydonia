@@ -6,9 +6,16 @@
 //! an editor to relink, the document is pointed at the copy; without one it
 //! keeps pointing at the web. A picture on disk is watched once it is
 //! handed over, and repainted when the other application saves it.
+//!
+//! A picture of a project on another machine is read from the mirror, which
+//! tracks its document's `assets/` and each picture drawn, and has no button.
 
 use crate::{
-    model::{settings::Opens, workspace::Workspace},
+    model::{
+        mirror::{Mirror, Tracked},
+        settings::Opens,
+        workspace::Workspace,
+    },
     view::component::file::{
         external::{self, Application, Applications, Target},
         picture::Picture,
@@ -50,6 +57,10 @@ pub(crate) struct Pictures {
     /// The document to point at a fetched copy, as one undo step.
     editor: Option<WeakEntity<editor::Editor>>,
     watching: HashMap<PathBuf, (Entity<Picture>, Subscription)>,
+    /// Whether `base` is the mirror of a directory on another machine.
+    remote: bool,
+    /// What the mirror tracks for these pictures, by the path here.
+    tracked: HashMap<PathBuf, (Entity<Tracked>, Subscription)>,
 }
 
 /// A picture's kind, off the extension of its URL's path.
@@ -63,9 +74,10 @@ impl Pictures {
         base: PathBuf,
         assets: Assets,
         workspace: WeakEntity<Workspace>,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Self {
-        Self {
+        let mut this = Self {
+            remote: Mirror::remote(cx, &base).is_some(),
             base,
             assets,
             error: None,
@@ -75,6 +87,23 @@ impl Pictures {
             menu: popover::Popup::default(),
             editor: None,
             watching: HashMap::new(),
+            tracked: HashMap::new(),
+        };
+        if let Assets::Dir(dir) = &this.assets {
+            this.track(dir.clone(), cx);
+        }
+        this
+    }
+
+    /// Have the mirror track `path`, where it is the link of one on another
+    /// machine.
+    fn track(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self.tracked.contains_key(&path) {
+            return;
+        }
+        if let Some(tracked) = Mirror::track(cx, &path) {
+            let watch = cx.observe(&tracked, |_, _, cx| cx.notify());
+            self.tracked.insert(path, (tracked, watch));
         }
     }
 
@@ -85,6 +114,9 @@ impl Pictures {
         let path = self.base.join(url);
         if self.watching.contains_key(&path) {
             return;
+        }
+        if self.remote && !matches!(&self.assets, Assets::Dir(dir) if path.starts_with(dir)) {
+            self.track(path.clone(), cx);
         }
         let picture = Picture::open(path.clone(), self.workspace.clone(), cx);
         let watch = cx.observe(&picture, |_, _, cx| cx.notify());
@@ -116,6 +148,9 @@ impl Pictures {
                     .contains_key(&pictures.read(cx).base.join(url))
             {
                 pictures.update(cx, |this, cx| this.watch(url, cx));
+            }
+            if pictures.read(cx).remote {
+                return None;
             }
             let kind = kind(url)?;
             if !pictures.read(cx).apps.contains_key(&kind) {

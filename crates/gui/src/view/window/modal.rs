@@ -2,6 +2,8 @@
 //! [`DismissEvent`] or `escape` is pressed. The view draws its own scrim.
 
 use crate::view::window::root::Cydonia;
+#[cfg(unix)]
+use bezel::gpui::Entity;
 use bezel::gpui::{
     AnyView, Context, DismissEvent, FocusHandle, KeyBinding, ManagedView, Subscription, Window,
     actions, div, prelude::*,
@@ -62,6 +64,12 @@ impl ModalLayer {
         });
         cx.defer_in(window, move |_, window, cx| window.focus(&target, cx));
         cx.notify();
+    }
+
+    /// The modal up, where it is a `V`.
+    #[cfg(unix)]
+    pub(crate) fn active<V: ManagedView>(&self) -> Option<Entity<V>> {
+        self.active.as_ref()?.view.clone().downcast::<V>().ok()
     }
 
     /// Take the modal down. Whether there was one.

@@ -3,8 +3,9 @@
 
 use crate::{
     model::{
-        host::Host,
-        session::ChatSession,
+        host::{Answered as _, Host},
+        project::Machine,
+        session::{ChatSession, SessionId},
         settings::Settings,
         state::State,
         workspace::{ExportFailed, Member, Opening, Reloaded, Showing, Slot, Workspace},
@@ -17,7 +18,7 @@ use crate::{
             terminal::TerminalPanel,
         },
         design::preview,
-        kit::{menu::Menu, watch::Watch},
+        kit::{menu::Menu, new, watch::Watch},
         pane::{Pane, Tab},
         settings,
         sidebar::{Row, Sidebar},
@@ -452,7 +453,7 @@ pub fn on_notification(cx: &mut App) {
                 continue;
             };
             let _ = window.update(cx, |root, window, cx| {
-                root.select_session(id, Opening::Preview, window, cx)
+                root.select_session(SessionId::local(id), Opening::Preview, window, cx)
             });
         }
     });
@@ -512,8 +513,8 @@ pub struct Cydonia {
     /// article and a board that share a working directory share the panel.
     /// [`Cydonia::shell_cwd`] is what names it, the same answer the bottom
     /// panel's shells open in.
-    pub(crate) changes_for: Option<std::path::PathBuf>,
-    pub(crate) changes_shown: std::collections::HashMap<std::path::PathBuf, bool>,
+    pub(crate) changes_for: Option<(Machine, std::path::PathBuf)>,
+    pub(crate) changes_shown: std::collections::HashMap<(Machine, std::path::PathBuf), bool>,
     /// The share of the row the right-hand panel was dragged to, and `None`
     /// for one nobody has dragged. See [`crate::view::detail::panel_width`].
     pub(crate) changes_share: Option<f32>,
@@ -534,8 +535,10 @@ pub struct Cydonia {
     /// The press on a [`crate::view::window::chrome::grip`], shared by every band in the
     /// window that carries one.
     pub(crate) drag: bezel::ui::titlebar::DragState,
-    pub(crate) right_panels:
-        std::collections::HashMap<std::path::PathBuf, Entity<crate::view::component::panel::Panel>>,
+    pub(crate) right_panels: std::collections::HashMap<
+        (Machine, std::path::PathBuf),
+        Entity<crate::view::component::panel::Panel>,
+    >,
     /// The right panel while the library is up — see [`Cydonia::library_panel`].
     pub(crate) library_panel: Option<Entity<crate::view::component::panel::Panel>>,
     /// The buffer each card's orb paints into, by card id — see
@@ -549,13 +552,7 @@ pub struct Cydonia {
     /// The composer each session drawn in a drawer types into, by the
     /// session's id — see [`Cydonia::session_transcript`].
     pub(crate) session_cards:
-        std::collections::HashMap<u64, Entity<crate::view::component::composer::Composer>>,
-    /// The thread each article's composer opens, by the article's file — see
-    /// [`crate::view::article::thread`].
-    pub(crate) threads: std::collections::HashMap<
-        std::path::PathBuf,
-        Entity<crate::view::article::thread::ThreadView>,
-    >,
+        std::collections::HashMap<SessionId, Entity<crate::view::component::composer::Composer>>,
     /// The tab the last press came down in: `None` for the library. Where a
     /// link opens — see [`Cydonia::open_reference`].
     pub(crate) pressed_pane: Option<Member>,
@@ -630,12 +627,8 @@ impl Cydonia {
         let previous = session(self, cx);
         self.sync_composer(cx);
         let current = session(self, cx);
-        // An article's composer takes the focus only from a press into it.
         if current.is_some()
             && current != previous
-            && self
-                .leaf()
-                .is_some_and(|leaf| leaf.read(cx).thread_article(cx).is_none())
             && let Some(focus) = self.composer_focus_handle(cx)
         {
             window.focus(&focus, cx);
@@ -674,7 +667,7 @@ impl Cydonia {
             .flex()
             .flex_col()
             .child(
-                chrome::top_band(self.workspace.read(cx).settings.appearance.global_tabs())
+                chrome::top_band(self.workspace.read(cx).settings.appearance.tall_band())
                     .child(chrome::grip("sidebar-grip", &self.drag, window)),
             )
             .child(
@@ -789,9 +782,6 @@ impl Cydonia {
                 if !matches!(event, ComposerEvent::Draft(..)) {
                     this.focus_pane(&on, window, cx);
                 }
-                if let Some(path) = pane.read(cx).thread_article(cx) {
-                    return this.thread_event(&path, event, window, cx);
-                }
                 let session = composer.read(cx).session();
                 this.composer_event(session, event, window, cx);
             },
@@ -803,12 +793,13 @@ impl Cydonia {
     fn take_focus(&self, cx: &mut Context<Self>) {
         let mut asks = Host::serve::<focus::Service>(cx);
         cx.spawn(async move |this, cx| {
-            while let Some((request, reply)) = asks.next().await {
+            while let Some((machine, request, reply)) = asks.next().await {
                 let answer = this.update(cx, |this, cx| match request {
-                    focus::Request::shown {} => focus::Response::shown(this.shown(cx)),
+                    focus::Request::shown {} => focus::Response::shown(this.shown(machine, cx)),
                     focus::Request::front { project } => {
-                        this.workspace
-                            .update(cx, |workspace, cx| workspace.open_project(project, cx));
+                        this.workspace.update(cx, |workspace, cx| {
+                            workspace.open_project_on(machine, project, cx)
+                        });
                         focus::Response::front(())
                     }
                     focus::Request::Snapshot => focus::Response::Snapshot(()),
@@ -822,8 +813,9 @@ impl Cydonia {
         .detach();
     }
 
-    /// The entries on screen, as the `focus` service answers them.
-    fn shown(&self, cx: &App) -> Vec<Shown> {
+    /// The entries of `machine`'s projects on screen, as the `focus` service
+    /// answers them.
+    fn shown(&self, machine: Machine, cx: &App) -> Vec<Shown> {
         // A session is the chat the tools are talking in, not a thing shown.
         let kind = |kind: Kind| (kind != Kind::Session).then_some(kind);
         let fronts = self
@@ -838,6 +830,9 @@ impl Cydonia {
             .filter(|(_, leaf)| fronts.contains(&leaf.read(cx).entry))
             .filter_map(|(ix, leaf)| {
                 let entry = leaf.read(cx).entry.entry()?;
+                if workspace.machine_of(entry.project) != machine {
+                    return None;
+                }
                 Some(Shown {
                     project: workspace.path_of(entry.project).to_path_buf(),
                     kind: kind(entry.kind)?,
@@ -1194,7 +1189,6 @@ impl Cydonia {
             card_docs: Default::default(),
             history: Default::default(),
             session_cards: Default::default(),
-            threads: Default::default(),
             pressed_pane: None,
             dock: docking::Dock::new(Painter::of(cx), {
                 let this = cx.entity().downgrade();
@@ -1231,6 +1225,10 @@ impl Cydonia {
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 Host::activate(cx);
+                #[cfg(unix)]
+                if let Some(machines) = crate::model::machines::of(cx) {
+                    machines.read(cx).activate(cx);
+                }
                 this.workspace
                     .update(cx, |workspace, cx| workspace.reload_projects(cx));
             }
@@ -1250,6 +1248,10 @@ impl Cydonia {
         this.sync_composer(cx);
         #[cfg(not(target_os = "linux"))]
         this.take_browser(window, cx);
+        #[cfg(unix)]
+        this.take_prompts(window, cx);
+        #[cfg(unix)]
+        this.take_losses(window, cx);
         this.take_focus(cx);
         // Where the caret starts. The composer is drawn only over a chat it can
         // send to, and focus on an element no frame draws is focus nowhere.
@@ -1271,7 +1273,7 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.new_session_as(&action.identity, None, window, cx);
+        self.new_session_as(Machine::Local, &action.identity, None, window, cx);
     }
 
     /// Show the current session of the identity with this id, as its own row
@@ -1285,24 +1287,30 @@ impl Cydonia {
     ) {
         match self.workspace.read(cx).current_session(identity, cx) {
             Some(id) => self.select_session(id, Opening::Preview, window, cx),
-            None => self.new_session_as(identity, None, window, cx),
+            None => self.new_session_as(Machine::Local, identity, None, window, cx),
         }
     }
 
-    /// Start a session as the identity with this id, and show it.
+    /// Start a session as the identity with this id on `machine`, and show
+    /// it once it is made.
     pub(crate) fn new_session_as(
         &mut self,
+        machine: Machine,
         identity: &str,
         mode: Option<Mode>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let id = self.workspace.update(cx, |workspace, cx| {
-            workspace.new_session_as(identity, None, mode, true, cx)
-        });
-        if let Some(id) = id {
-            self.land_session(id, window, cx);
-        }
+        self.workspace
+            .update(cx, |workspace, cx| {
+                workspace.new_session_as(machine, identity, None, mode, true, cx)
+            })
+            .answered_in(self, window, cx, |this, id, window, cx| {
+                if let Some(id) = id {
+                    this.land_session(id, window, cx);
+                }
+            })
+            .detach();
     }
 
     /// In a session run as an agent, a new session of that agent in its
@@ -1326,12 +1334,25 @@ impl Cydonia {
             self.new_session_in(&focused, &identity, window, cx);
             return;
         }
+        // A project on another machine starts a session as one of its agents.
+        if let Some(open) = workspace
+            .active_project()
+            .filter(|open| open.machine != Machine::Local)
+        {
+            let machine = open.machine;
+            let offered = new::offered(workspace, machine, Some(&open.path), cx);
+            if let Some((identity, ..)) = offered.agents.first() {
+                let identity = identity.to_string();
+                self.new_session_as(machine, &identity, None, window, cx);
+            }
+            return;
+        }
         let identity = workspace
             .session_identity(cx)
             .map(|identity| identity.id.clone());
         let installed = !workspace.settings.agents.is_empty();
         match identity {
-            Some(identity) => self.new_session_as(&identity, None, window, cx),
+            Some(identity) => self.new_session_as(Machine::Local, &identity, None, window, cx),
             None if installed => {
                 let new = EditAgent {
                     id: None,
@@ -1430,14 +1451,14 @@ impl Cydonia {
     /// a message leaves the focus where it was.
     pub(crate) fn select_session(
         &mut self,
-        id: u64,
+        id: SessionId,
         opening: Opening,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let member = self.workspace.update(cx, |workspace, cx| {
             workspace.select_session(id, cx);
-            workspace.mint_record(id, cx);
+            workspace.mint_record(id, cx).detach();
             workspace.member_of_session(id, cx)
         });
         let Some(member) = member else {
@@ -1452,7 +1473,7 @@ impl Cydonia {
     /// Put the caret in the composer of session `id`, where it can be sent to.
     pub(crate) fn focus_composer_of(
         &mut self,
-        id: u64,
+        id: SessionId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1590,7 +1611,7 @@ impl Cydonia {
 impl Render for Cydonia {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.track_history(cx);
-        let band = chrome::top_height(self.workspace.read(cx).settings.appearance.global_tabs());
+        let band = chrome::top_height(self.workspace.read(cx).settings.appearance.tall_band());
         if self.lights_band != band {
             lights::fit(window, band, cx);
             self.lights_band = band;
@@ -1719,3 +1740,7 @@ impl Render for Cydonia {
         bezel::ui::window::frame(surface, window, cx)
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/remote_window.rs"]
+pub(crate) mod remote_window_tests;

@@ -23,7 +23,7 @@ fn arranged_session_measures_its_own_composer(cx: &mut gpui::TestAppContext) {
         let member = root.update(cx, |root, cx| {
             let member = root.workspace.update(cx, |workspace, cx| {
                 let cwd = std::path::PathBuf::from("/nonexistent/cydonia-pane-footer");
-                let mut project = Project::new(workspace.intern(&cwd), protocol::project::Project::new(cwd.clone()), artifact::project::fs::Project::new(&cwd), cx);
+                let mut project = Project::new(workspace.intern(crate::model::project::Machine::Local, &cwd), crate::model::project::Machine::Local, protocol::project::Project::new(cwd.clone()));
                 for id in [1, 2] {
                     let record = serde_json::from_value(serde_json::json!({
                         "id":id.to_string(), "agent":"test", "title":"", "name":null, "updated":1, "items":[]
@@ -35,7 +35,7 @@ fn arranged_session_measures_its_own_composer(cx: &mut gpui::TestAppContext) {
                 project.active = Some(1);
                 workspace.projects.push(project);
                 workspace.active = Some(0);
-                workspace.member_of(0, Showing::Session(2), cx).unwrap()
+                workspace.member_of(0, Showing::Session(crate::model::session::SessionId::local(2)), cx).unwrap()
             });
             root.workspace.update(cx, |workspace, cx| {
                 workspace.open_tab(member.clone(), crate::model::workspace::Opening::Kept, cx)
@@ -49,7 +49,7 @@ fn arranged_session_measures_its_own_composer(cx: &mut gpui::TestAppContext) {
             root.panes.push(pane);
             let composer = tab.read(cx).composer.clone();
             composer.update(cx, |composer, cx| {
-                composer.set_session(Some(2), "line\nline\nline\nline\nline\nline", cx);
+                composer.set_session(Some(crate::model::session::SessionId::local(2)), "line\nline\nline\nline\nline\nline", &[], cx);
             });
             member
         });
@@ -71,8 +71,11 @@ fn arranged_session_measures_its_own_composer(cx: &mut gpui::TestAppContext) {
                     .first()
                     .map_or(px(0.), |view| view.read(cx).state.footer_height.get())
             };
-            assert!(height(2) > px(crate::view::window::root::composer_height()));
-            assert_eq!(height(1), px(0.));
+            assert!(
+                height(crate::model::session::SessionId::local(2))
+                    > px(crate::view::window::root::composer_height())
+            );
+            assert_eq!(height(crate::model::session::SessionId::local(1)), px(0.));
         })
         .unwrap();
 }

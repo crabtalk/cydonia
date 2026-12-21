@@ -120,7 +120,6 @@ fn place_is_an_articles_directory_and_a_boards_directory() {
         store.place(Kind::Board, &board.id),
         Some(cydonia.join("boards").join(&board.id))
     );
-    assert_eq!(store.place(Kind::Board, "missing"), None);
     assert_eq!(store.place(Kind::Table, &board.id), None);
 }
 

@@ -1,5 +1,5 @@
 use crate::{
-    model::workspace::references,
+    model::{host::Answered as _, mirror::Mirror, workspace::references},
     view::{
         canvas::{CanvasView, embed, image},
         component::file::external,
@@ -232,7 +232,11 @@ impl CanvasView {
                 cx.open_url(&url);
             }
         } else if let Some(file) = &node.file {
-            external::launch(self.path.join(file), cx);
+            let path = self.path.join(file);
+            // Another machine's file is not handed to this one's apps.
+            if Mirror::remote(cx, &path).is_none() {
+                external::launch(path, cx);
+            }
         }
     }
 
@@ -249,13 +253,14 @@ impl CanvasView {
         let made = self
             .source
             .update(cx, |source, cx| source.convert_to_article(id, &name, cx));
-        match made {
+        made.answered_in(self, window, cx, move |this, made, window, cx| match made {
             Ok(_) => workspace.update(cx, |workspace, cx| {
-                workspace.reload_project(self.canvas.project, cx)
+                workspace.reload_project(this.canvas.project, cx)
             }),
-            Err(error) => self.defer_window(window, cx, move |root, window, cx| {
+            Err(error) => this.defer_window(window, cx, move |root, window, cx| {
                 root.show_error("Cannot convert card".into(), error, window, cx)
             }),
-        }
+        })
+        .detach();
     }
 }

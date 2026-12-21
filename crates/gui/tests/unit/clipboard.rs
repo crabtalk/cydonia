@@ -1,4 +1,7 @@
-use bezel::gpui::{AnyView, ClipboardItem, Context, Render, Window, div, prelude::*};
+use bezel::{
+    gpui,
+    gpui::{AnyView, ClipboardItem, Context, Render, Window, div, prelude::*},
+};
 
 pub struct CopyRoot(pub AnyView);
 

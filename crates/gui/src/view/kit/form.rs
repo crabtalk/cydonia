@@ -1,11 +1,23 @@
 //! Labelled fields, as the board dialogs ask for a name and a key and the
 //! agent modal for an identity's.
 
+#[cfg(unix)]
+use bezel::{
+    gpui::MouseButton,
+    ui::{
+        icons::glyph,
+        input::Trailing,
+        tooltip::{Tooltip, TooltipExt as _},
+        widgets::{ButtonStyle, Buttons, Scaffolding as _},
+    },
+};
 use bezel::{
     gpui::{AnyElement, App, AppContext as _, Div, Entity, SharedString, div, prelude::*, px},
     theme::{ControlSize, TextStyle, Theme, Typeset},
     ui::input::TextField,
 };
+#[cfg(unix)]
+use std::rc::Rc;
 
 /// How wide a field's label runs, so the fields in one form start on one edge.
 const LABEL_WIDTH: f32 = 34.;
@@ -29,6 +41,57 @@ pub(crate) fn field(
             .with_placeholder(placeholder)
     });
     field.update(cx, |field, cx| field.set_content(content.into(), cx));
+    field
+}
+
+/// An empty field claiming `context`, drawn without a box: a row of a
+/// [`section`].
+#[cfg(unix)]
+pub(crate) fn row_field(
+    context: &'static str,
+    placeholder: &'static str,
+    cx: &mut App,
+) -> Entity<TextField> {
+    cx.new(|cx| {
+        TextField::new(cx)
+            .with_key_context(context)
+            .with_placeholder(placeholder)
+            .with_frame(false)
+    })
+}
+
+/// A [`row_field`] whose content is drawn hidden, a password or a one-time
+/// code, with a button at its trailing edge that shows and hides it.
+#[cfg(unix)]
+pub(crate) fn secret(context: &'static str, cx: &mut App) -> Entity<TextField> {
+    let field = cx.new(|cx| {
+        TextField::new(cx)
+            .with_key_context(context)
+            .with_secure(true)
+            .with_frame(false)
+    });
+    let weak = field.downgrade();
+    let reveal: Trailing = Rc::new(move |field: &TextField, _, cx: &mut App| {
+        let (mark, tip) = match field.secure() {
+            true => (glyph::Eye, "Show Password"),
+            false => (glyph::EyeOff, "Hide Password"),
+        };
+        let line = px(TextStyle::Body.painted_line_height());
+        let weak = weak.clone();
+        Theme::of(cx)
+            .icon_button(mark, ButtonStyle::Ghost, None)
+            .id("secret-reveal")
+            .w(line)
+            .h(line)
+            .min_h(line)
+            .with_tooltip(move |window, cx| Tooltip::text(tip, window, cx))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_, _, cx| {
+                let _ = weak.update(cx, |field, cx| field.set_secure(!field.secure(), cx));
+            })
+            .into_any_element()
+    });
+    field.update(cx, |field, cx| field.set_trailing(Some(reveal), cx));
     field
 }
 
@@ -75,6 +138,30 @@ pub(crate) fn preview(mark: impl IntoElement, caption: Option<impl IntoElement>)
         .py(px(PREVIEW_PAD))
         .child(mark)
         .children(caption)
+}
+
+/// A grouped form's section: `header` over a card of `rows`, each a
+/// `bezel` card row (`Scaffolding::card_row`). `first` for the section that
+/// opens the form. Sections are stacked 10pt apart.
+#[cfg(unix)]
+pub(crate) fn section(
+    theme: &Theme,
+    header: Option<SharedString>,
+    first: bool,
+    rows: impl IntoElement,
+) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .children(header.map(|header| theme.section_header(header, first)))
+        .child(
+            theme
+                .group_box()
+                .text_style(TextStyle::Body)
+                .text_color(theme.text)
+                .child(rows),
+        )
+        .into_any_element()
 }
 
 /// Why the form was refused.

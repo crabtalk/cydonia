@@ -3,7 +3,7 @@
 //! events each side pushes, all over one [`Peer`].
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     future::Future,
     marker::PhantomData,
     pin::Pin,
@@ -36,6 +36,14 @@ enum Answer {
     Restarted,
 }
 
+/// A request sent: where its answer arrives, the epoch it was sent in and
+/// its id.
+struct Sent {
+    receiver: oneshot::Receiver<Answer>,
+    epoch: Epoch,
+    id: u64,
+}
+
 /// What a subscription to a service's events is handed.
 enum Pushed {
     Event(Vec<u8>),
@@ -54,14 +62,24 @@ pub(crate) struct Epoch(u64);
 struct Calls {
     epoch: u64,
     waiting: HashMap<u64, oneshot::Sender<Answer>>,
+    /// The requests waiting that belong to the epoch they were sent in.
+    bound: HashSet<u64>,
     /// Set by [`Endpoint::close`]; never unset.
     closed: bool,
+}
+
+/// One subscription to a service's events.
+struct Subscriber {
+    sender: UnboundedSender<Pushed>,
+    /// The request whose answer the subscription waits for, handed none of
+    /// the events that arrive before it.
+    after: Option<u64>,
 }
 
 /// Locks are taken in field order: `subscribers`, then `calls`, then the
 /// peer's own.
 pub(crate) struct Endpoint {
-    subscribers: Mutex<HashMap<&'static str, Vec<UnboundedSender<Pushed>>>>,
+    subscribers: Mutex<HashMap<&'static str, Vec<Subscriber>>>,
     calls: Mutex<Calls>,
     peer: Peer,
     handlers: Mutex<HashMap<&'static str, Handler>>,
@@ -178,31 +196,50 @@ impl Endpoint {
     /// Exchanges envelopes over `connection` until it ends.
     pub(crate) async fn attach(self: &Arc<Self>, connection: Connection) -> Result<(), Error> {
         self.peer
-            .attach(connection, |envelope, attachment| {
-                self.receive(envelope, attachment)
-            })
+            .attach(
+                connection,
+                || self.reset(),
+                |envelope, attachment| self.receive(envelope, attachment),
+            )
             .await
+    }
+
+    /// Whether a connection has been attached.
+    pub(crate) fn attached_before(&self) -> bool {
+        self.peer.attached_before()
     }
 
     /// Readies the side for a peer started afresh: every request waiting on
     /// the one before fails with [`Error::Restarted`], every [`Events`]
-    /// yields it, nothing is resent to the new one, requests sent within the
-    /// epoch before fail with it unsent, and the answers to requests that
-    /// arrived within it are never sent. Called while no connection is
-    /// attached.
+    /// yields it, and nothing else handed to a connection is resent to the
+    /// new one. A request never handed to a connection, and not sent within
+    /// an epoch, goes to the new one. Requests sent within the epoch before
+    /// fail with it unsent, and the answers to requests that arrived within
+    /// it are never sent. Called while no connection is attached, or before
+    /// one exchanges anything.
     pub(crate) fn reset(&self) {
         let mut subscribers = self.subscribers.lock().unwrap();
         let waiting = {
             let mut calls = self.calls.lock().unwrap();
-            self.peer.reset();
+            let kept = self.peer.reset();
             calls.epoch += 1;
-            std::mem::take(&mut calls.waiting)
+            let mut waiting = std::mem::take(&mut calls.waiting);
+            let bound = std::mem::take(&mut calls.bound);
+            for id in kept {
+                if !bound.contains(&id)
+                    && let Some(sender) = waiting.remove(&id)
+                {
+                    calls.waiting.insert(id, sender);
+                }
+            }
+            waiting
         };
         for (_, sender) in waiting {
             let _ = sender.send(Answer::Restarted);
         }
         for senders in subscribers.values_mut() {
-            senders.retain(|sender| sender.unbounded_send(Pushed::Restarted).is_ok());
+            senders
+                .retain(|subscriber| subscriber.sender.unbounded_send(Pushed::Restarted).is_ok());
         }
     }
 
@@ -216,6 +253,7 @@ impl Endpoint {
             let mut calls = self.calls.lock().unwrap();
             calls.closed = true;
             self.peer.reset();
+            calls.bound.clear();
             std::mem::take(&mut calls.waiting)
         };
         drop(waiting);
@@ -225,19 +263,23 @@ impl Endpoint {
     fn receive(self: &Arc<Self>, envelope: Envelope, attachment: &Attachment) {
         match envelope.kind {
             Kind::Request => self.serve(envelope, attachment),
-            Kind::Response { to } => self.answer(to, Answer::Payload(envelope.payload)),
+            Kind::Response { to } => {
+                self.answer(&envelope.service, to, Answer::Payload(envelope.payload))
+            }
             Kind::Failure { to } => {
                 let fault = payload::decode(&envelope.payload)
                     .unwrap_or_else(|error| Fault::Failed(format!("decode failure: {error}")));
-                self.answer(to, Answer::Fault(fault));
+                self.answer(&envelope.service, to, Answer::Fault(fault));
             }
             Kind::Event => {
                 let mut subscribers = self.subscribers.lock().unwrap();
                 if let Some(senders) = subscribers.get_mut(envelope.service.as_str()) {
-                    senders.retain(|sender| {
-                        sender
-                            .unbounded_send(Pushed::Event(envelope.payload.clone()))
-                            .is_ok()
+                    senders.retain(|subscriber| {
+                        subscriber.after.is_some()
+                            || subscriber
+                                .sender
+                                .unbounded_send(Pushed::Event(envelope.payload.clone()))
+                                .is_ok()
                     });
                 }
             }
@@ -294,8 +336,20 @@ impl Endpoint {
         let _ = self.peer.send(service, Kind::Failure { to }, bytes);
     }
 
-    fn answer(&self, to: u64, answer: Answer) {
-        if let Some(sender) = self.calls.lock().unwrap().waiting.remove(&to) {
+    /// Hands the answer to request `to` of `service` to its caller, and the
+    /// events after it to the subscription that waited for it.
+    fn answer(&self, service: &str, to: u64, answer: Answer) {
+        let mut subscribers = self.subscribers.lock().unwrap();
+        if let Some(senders) = subscribers.get_mut(service) {
+            for subscriber in senders {
+                if subscriber.after == Some(to) {
+                    subscriber.after = None;
+                }
+            }
+        }
+        let mut calls = self.calls.lock().unwrap();
+        calls.bound.remove(&to);
+        if let Some(sender) = calls.waiting.remove(&to) {
             let _ = sender.send(answer);
         }
     }
@@ -315,8 +369,65 @@ impl<S: Service> Handle<S> {
         &self,
         request: &S::Request,
     ) -> impl Future<Output = Result<S::Response, Error>> + Send + use<S> {
-        let sent = self.sent(request, None);
-        async move { Self::answered(sent?.0).await }
+        let sent = self.sent(request, None, false);
+        async move { Self::answered(sent?.receiver).await }
+    }
+
+    /// [`Handle::send`] over the connection of `attachment` alone: written
+    /// while it is attached and never resent. Fails with [`Error::Detached`]
+    /// when that attachment has ended before an answer arrives, at once where
+    /// it already has; the other side may have received the request then, but
+    /// not over any later connection.
+    pub fn send_over(
+        &self,
+        request: &S::Request,
+        attachment: &Attachment,
+    ) -> impl Future<Output = Result<S::Response, Error>> + Send + use<S> {
+        let sent = payload::encode(request).and_then(|bytes| {
+            let (sender, receiver) = oneshot::channel();
+            let mut calls = self.endpoint.calls.lock().unwrap();
+            if calls.closed {
+                return Err(Error::Closed);
+            }
+            let id = self
+                .endpoint
+                .peer
+                .send_over(S::NAME, Kind::Request, bytes, attachment)?;
+            calls.waiting.insert(id, sender);
+            Ok((receiver, id))
+        });
+        let (endpoint, ended) = (self.endpoint.clone(), attachment.ended());
+        async move {
+            let (receiver, id) = sent?;
+            match futures::future::select(Self::answered(receiver).boxed(), ended.boxed()).await {
+                futures::future::Either::Left((answer, _)) => answer,
+                futures::future::Either::Right(((), _)) => {
+                    endpoint.calls.lock().unwrap().waiting.remove(&id);
+                    Err(Error::Detached)
+                }
+            }
+        }
+    }
+
+    /// [`Handle::request`], and the events of `S` pushed after its answer
+    /// arrived: none pushed before it. Asking for a snapshot this way, the
+    /// events continue it with nothing missed and nothing it already holds.
+    pub async fn follow(&self, request: &S::Request) -> Result<(S::Response, Events<S>), Error> {
+        let (sender, receiver) = mpsc::unbounded();
+        let sent = {
+            let mut subscribers = self.endpoint.subscribers.lock().unwrap();
+            let sent = self.sent(request, None, false)?;
+            subscribers.entry(S::NAME).or_default().push(Subscriber {
+                sender,
+                after: Some(sent.id),
+            });
+            sent
+        };
+        let events = Events {
+            receiver,
+            service: PhantomData,
+        };
+        Ok((Self::answered(sent.receiver).await?, events))
     }
 
     /// [`Handle::request`], answering the epoch it was sent in. With
@@ -327,15 +438,19 @@ impl<S: Service> Handle<S> {
         request: &S::Request,
         within: Option<Epoch>,
     ) -> Result<(S::Response, Epoch), Error> {
-        let (receiver, epoch) = self.sent(request, within)?;
-        Ok((Self::answered(receiver).await?, epoch))
+        let sent = self.sent(request, within, true)?;
+        Ok((Self::answered(sent.receiver).await?, sent.epoch))
     }
 
+    /// Sends `request`, waiting for its answer. With `within`, fails with
+    /// [`Error::Restarted`] unless that epoch is the current one; a request
+    /// sent `bound` belongs to its epoch.
     fn sent(
         &self,
         request: &S::Request,
         within: Option<Epoch>,
-    ) -> Result<(oneshot::Receiver<Answer>, Epoch), Error> {
+        bound: bool,
+    ) -> Result<Sent, Error> {
         let bytes = payload::encode(request)?;
         let (sender, receiver) = oneshot::channel();
         let mut calls = self.endpoint.calls.lock().unwrap();
@@ -348,7 +463,14 @@ impl<S: Service> Handle<S> {
         }
         let id = self.endpoint.peer.send(S::NAME, Kind::Request, bytes)?;
         calls.waiting.insert(id, sender);
-        Ok((receiver, epoch))
+        if bound {
+            calls.bound.insert(id);
+        }
+        Ok(Sent {
+            receiver,
+            epoch,
+            id,
+        })
     }
 
     async fn answered(receiver: oneshot::Receiver<Answer>) -> Result<S::Response, Error> {
@@ -367,7 +489,10 @@ impl<S: Service> Handle<S> {
         let (sender, receiver) = mpsc::unbounded();
         let mut subscribers = self.endpoint.subscribers.lock().unwrap();
         if !self.endpoint.calls.lock().unwrap().closed {
-            subscribers.entry(S::NAME).or_default().push(sender);
+            subscribers.entry(S::NAME).or_default().push(Subscriber {
+                sender,
+                after: None,
+            });
         }
         drop(subscribers);
         Events {

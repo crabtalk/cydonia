@@ -35,24 +35,53 @@ pub const OUTPUT_KEEP: usize = 40;
 /// How long fetching one icon may take, connecting to reading the body.
 const ICON_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Where a `Workspace` gets its configured agents' icons from. The app
-/// installs [`icons`] with [`init`]; where none is installed, a `Workspace`
-/// loads no icons and makes no request.
+/// Where a `Workspace` gets agents' icons from: its configured agents' by
+/// name, and by registry id the agents another machine's identities run on.
+/// The app installs [`icons`] and [`marks`] with [`init`]; where none is
+/// installed, a `Workspace` loads no icons and makes no request.
 #[derive(Clone, Copy)]
-pub struct IconLoader(pub fn(&[Agent]) -> HashMap<String, Icon>);
+pub struct IconLoader {
+    pub configured: fn(&[Agent]) -> HashMap<String, Icon>,
+    pub registry: fn(&[String]) -> HashMap<String, Icon>,
+}
 
 impl Global for IconLoader {}
 
-/// Install [`icons`] as the [`IconLoader`]. Called once, beside the other
-/// `init`s.
+/// Install [`icons`] and [`marks`] as the [`IconLoader`]. Called once, beside
+/// the other `init`s.
 pub fn init(cx: &mut App) {
-    cx.set_global(IconLoader(icons));
+    cx.set_global(IconLoader {
+        configured: icons,
+        registry: marks,
+    });
 }
 
 /// Where the fetched catalog and the icons beside it are kept — a cache under
 /// the config directory, not among the files a person edits.
 pub fn cache_dir() -> Option<PathBuf> {
     runtime::config::dir().ok().map(|dir| dir.join("cache"))
+}
+
+/// The registry's mark for each of `ids`, by registry id.
+///
+/// Blocking, as [`icons`] is.
+pub fn marks(ids: &[String]) -> HashMap<String, Icon> {
+    let Some(cache) = cache_dir() else {
+        return HashMap::new();
+    };
+    let Some(catalog) = registry::catalog(&cache) else {
+        return HashMap::new();
+    };
+    let dir = cache.join("icons");
+    catalog
+        .agents
+        .iter()
+        .filter(|agent| ids.contains(&agent.id))
+        .filter_map(|agent| {
+            let path = fetch(&dir, &agent.id, agent.icon.as_deref()?)?;
+            Some((agent.id.clone(), Icon::file(path)))
+        })
+        .collect()
 }
 
 /// The registry's mark for each configured agent, by name.

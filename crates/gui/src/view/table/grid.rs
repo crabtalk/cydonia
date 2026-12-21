@@ -80,19 +80,6 @@ gpui::actions!(
 
 pub(super) struct GridDrag(pub(super) EntityId);
 
-#[derive(Clone, Copy)]
-pub(super) enum Paint {
-    Plain,
-    Selected,
-    Active,
-    /// A cell of a whole column selected: the band's wash, its sides, and
-    /// its ends at the first and last rows.
-    Band {
-        top: bool,
-        bottom: bool,
-    },
-}
-
 pub(super) fn bindings() -> Vec<KeyBinding> {
     let mut bindings = vec![
         KeyBinding::new("enter", EditGridCell, Some(CONTEXT)),

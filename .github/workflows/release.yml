@@ -1,10 +1,10 @@
 name: release
 
-# Pushing `v<version>` publishes the tarballs, installers and disk images of
-# the `nightly` pre-release built from that same commit as a release on the
-# tag, with the version's changelog.json entry as its notes, and makes it the
-# latest release. The nightly pre-release stays as it is, and the app is not
-# rebuilt.
+# Pushing `v<version>` publishes the tarballs, installers, disk images and
+# server binaries of the `nightly` pre-release built from that same commit as a
+# release on the tag, with the version's changelog.json entry as its notes, and
+# makes it the latest release. The nightly pre-release stays as it is, and the
+# app is not rebuilt.
 on:
   push:
     tags: ["v*"]
@@ -41,6 +41,7 @@ jobs:
       - name: publish
         run: |
           gh release download nightly --dir dist \
-            --pattern '*.tar.xz' --pattern '*.exe' --pattern '*.dmg'
+            --pattern '*.tar.xz' --pattern '*.exe' --pattern '*.dmg' \
+            --pattern 'cydonia-server-*'
           gh release create "$TAG" dist/* --title "$TAG" --notes-file notes.md \
             --verify-tag --latest

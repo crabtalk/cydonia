@@ -10,6 +10,7 @@ use artifact::{
     testing::Scratch,
 };
 use bezel::{
+    gpui,
     gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, size},
     ui::AppExt as _,
 };
@@ -312,7 +313,7 @@ fn a_draft_over_an_agents_rewrite_is_kept_until_discarded(cx: &mut TestAppContex
             member.id.clone(),
             cards[0].clone(),
         );
-        crate::model::host::Host::run(cx, |runtime| {
+        crate::model::host::Host::local(cx, |runtime| {
             use protocol::boards::Handler as _;
             runtime
                 .boards()
@@ -907,7 +908,7 @@ fn busy_orb_opens_its_session_without_opening_the_card(cx: &mut TestAppContext) 
                     cx,
                 )
                 .expect("held");
-                let id = chat.id;
+                let id = chat.id.id;
                 project.sessions.push(chat);
                 id
             });
@@ -932,7 +933,13 @@ fn busy_orb_opens_its_session_without_opening_the_card(cx: &mut TestAppContext) 
             )
             .unwrap();
             assert!(!idle.busy);
-            assert_eq!(idle.session, Some((held, "Polish boards".into())));
+            assert_eq!(
+                idle.session,
+                Some((
+                    crate::model::session::SessionId::local(held),
+                    "Polish boards".into()
+                ))
+            );
             root.workspace.read(cx).projects[0].boards[0]
                 .board
                 .clone()
@@ -952,7 +959,13 @@ fn busy_orb_opens_its_session_without_opening_the_card(cx: &mut TestAppContext) 
             )
             .unwrap();
             assert!(working.busy);
-            assert_eq!(working.session, Some((held, "Polish boards".into())));
+            assert_eq!(
+                working.session,
+                Some((
+                    crate::model::session::SessionId::local(held),
+                    "Polish boards".into()
+                ))
+            );
             cx.notify();
             held
         })
@@ -980,7 +993,10 @@ fn list_cards_drop_into_a_collapsed_group_without_unfolding(cx: &mut TestAppCont
             root.update(cx, |root, cx| {
                 root.close_drawer(None, window, cx);
                 let project = &root.workspace.read(cx).projects[0];
-                let (store, board) = (project.store.clone(), project.boards[0].board.clone());
+                let (store, board) = (
+                    artifact::project::fs::Project::new(&project.path),
+                    project.boards[0].board.clone(),
+                );
                 let target = board.update(cx, |board, cx| {
                     cx.notify();
                     board.view = View::List;

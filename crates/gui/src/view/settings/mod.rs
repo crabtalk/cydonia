@@ -9,12 +9,14 @@
 //! it — see [`embed`].
 
 #[cfg(not(target_os = "linux"))]
-use crate::view::kit::dialog::{Dialog, answers};
+use crate::view::kit::dialog::Dialog;
 use crate::{
     agent::Listing,
     model::{update, workspace::Workspace},
     view::window::root::{HEADER_HEIGHT, traffic_lights},
 };
+#[cfg(not(target_os = "linux"))]
+use bezel::ui::popover::DialogActions;
 #[cfg(not(target_os = "linux"))]
 use bezel::{gpui::Focusable as _, ui::popover};
 use bezel::{
@@ -52,11 +54,8 @@ mod typography;
 /// The section sidebar's width, whatever its rows hold.
 const SIDEBAR_WIDTH: f32 = 180.;
 
-/// The gap between a group and the label of the next one, and between a label
-/// and the box under it.
-pub(super) const GROUP_GAP: f32 = 20.;
-pub(super) const LABEL_GAP: f32 = 8.;
-
+/// Under the page's title and subtitle, over its first group.
+const HEADER_GAP: f32 = 20.;
 /// The reading column's width in its own window, which is never narrower than
 /// the sidebar and this column together.
 const CONTENT_WIDTH: f32 = 640.;
@@ -498,14 +497,7 @@ impl SettingsWindow {
         let theme = Theme::of(cx).clone();
         theme
             .card_row(switch.first)
-            .children(switch.glyph.map(|glyph| {
-                lead().child(
-                    icons::icon(glyph)
-                        .size(px(16.))
-                        .flex_none()
-                        .text_color(theme.text_muted),
-                )
-            }))
+            .children(switch.glyph.map(|glyph| theme.row_icon(glyph)))
             .child(labelled(
                 &theme,
                 switch.title,
@@ -561,23 +553,17 @@ pub(super) fn labelled(
         )
 }
 
-/// A group's label over the column it heads; the caller adds its group box.
-pub(super) fn group(theme: &Theme, label: impl Into<SharedString>) -> bezel::gpui::Div {
+/// A group's header over the column it heads; the caller adds its group box.
+/// `first` for the group that opens its page.
+pub(super) fn group(
+    theme: &Theme,
+    label: impl Into<SharedString>,
+    first: bool,
+) -> bezel::gpui::Div {
     div()
         .flex()
         .flex_col()
-        .gap(px(LABEL_GAP))
-        .child(theme.field_label(label))
-}
-
-/// The 18px column down a row's left that holds its mark.
-pub(super) fn lead() -> bezel::gpui::Div {
-    div()
-        .flex_none()
-        .size(px(18.))
-        .flex()
-        .items_center()
-        .justify_center()
+        .child(theme.section_header(label, first))
 }
 
 /// A value typed into a dialog rather than switched on its row.
@@ -639,7 +625,7 @@ impl SettingsWindow {
 
     /// The open field's dialog, over a scrim that takes the press that
     /// dismisses it.
-    fn field_dialog(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn field_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (field, input) = self.editing.clone()?;
         let theme = Theme::of(cx).clone();
         Some(
@@ -651,17 +637,13 @@ impl SettingsWindow {
                     popover::dialog_body(&theme, field.note()).into_any_element(),
                     input.into_any_element(),
                 ],
-                answers: answers(
-                    &theme,
-                    "field",
-                    Some(Box::new(cx.listener(|this, _, _, cx| {
+                actions: DialogActions::new("field", "Save")
+                    .cancel(cx.listener(|this, _, _, cx| {
                         this.editing = None;
                         cx.notify();
-                    }))),
-                    "Save",
-                    Box::new(cx.listener(|this, _, _, cx| this.save_field(cx))),
-                )
-                .into_any_element(),
+                    }))
+                    .on_confirm(cx.listener(|this, _, _, cx| this.save_field(cx)))
+                    .into_any_element(),
             }
             .show(
                 &theme,
@@ -670,6 +652,7 @@ impl SettingsWindow {
                     this.editing = None;
                     cx.notify();
                 }),
+                cx,
             ),
         )
     }
@@ -829,7 +812,7 @@ impl Render for SettingsWindow {
                             // section that opens on a label rather than a box.
                             .child(
                                 div()
-                                    .mb(px(GROUP_GAP))
+                                    .mb(px(HEADER_GAP))
                                     // Chrome above a section that scrolls
                                     // itself: it keeps its height and the list
                                     // below takes what is left.

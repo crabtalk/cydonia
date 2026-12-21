@@ -1,10 +1,15 @@
 //! A card as a link embeds it: a view of its own that observes the card's
-//! board, so whatever it is embedded in redraws when the card changes.
+//! board and its pictures, so whatever it is embedded in redraws when the
+//! card changes or, on another machine, a picture of it lands.
 
 use super::{Docs, Tags, card_preview};
 use crate::{
     model::{project::ProjectId, workspace::references},
-    view::{kit::watch::Watch, window::root::Cydonia},
+    view::{
+        component::file::pictures::{Assets, Pictures},
+        kit::watch::Watch,
+        window::root::Cydonia,
+    },
 };
 use artifact::board::Board;
 use bezel::{
@@ -31,6 +36,9 @@ pub(crate) struct CardEmbed {
     overflow: Entity<bool>,
     /// The boards holding the cards it waits on.
     watch: Watch,
+    /// The pictures beside the card, which the mirror tracks for a card on
+    /// another machine.
+    _pictures: Option<(Entity<Pictures>, Subscription)>,
     _board: Subscription,
 }
 
@@ -46,7 +54,18 @@ impl CardEmbed {
         root: WeakEntity<Cydonia>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let pictures = base
+            .clone()
+            .zip(references::current(cx))
+            .map(|(base, workspace)| {
+                let assets = artifact::document::assets(&artifact::document::content(&base));
+                let pictures = cx
+                    .new(|cx| Pictures::new(base, Assets::Dir(assets), workspace.downgrade(), cx));
+                let watch = cx.observe(&pictures, |_, _, cx| cx.notify());
+                (pictures, watch)
+            });
         Self {
+            _pictures: pictures,
             _board: cx.observe(&board, |_, _, cx| cx.notify()),
             overflow: cx.new(|_| false),
             watch: Watch::default(),

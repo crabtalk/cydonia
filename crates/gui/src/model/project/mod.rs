@@ -1,37 +1,35 @@
 //! A project: a directory, the sessions running in it, its boards and its
 //! articles.
 //!
-//! Named by its [`ProjectId`] inside the app. Its path is what every session
-//! in it is spawned with as its `cwd`, and what [`crate::model::state`]
-//! persists.
+//! Named by its [`ProjectId`] inside the app, by its machine and its path.
+//! Its path is what every session in it is spawned with as its `cwd`, and, on
+//! this machine, what [`crate::model::state`] persists.
 
 use crate::model::{
     article::Article,
     canvas::Canvas,
     host::Host,
-    session::ChatSession,
+    mirror::Mirror,
+    session::{ChatSession, SessionId},
     table::Table,
-    workspace::{Entry, Showing, Workspace},
+    workspace::{Entry, Showing},
 };
 use artifact::{
     board::Board,
     canvas::Canvas as CanvasRecord,
     design::Design,
     kind::Kind,
-    project::fs::Touched,
+    project::{Root, fs::Touched},
     session::number::Number,
-    table::{Home, Table as TableRecord},
+    table::Table as TableRecord,
     text,
 };
-use bezel::gpui::{App, AppContext as _, Context, Entity};
-use protocol::{
-    articles::Handler as _, boards::Handler as _, canvases::Handler as _, designs::Handler as _,
-    sessions::Handler as _, tables::Handler as _,
-};
+use bezel::gpui::{App, AppContext as _, Entity};
+use protocol::{articles, boards, canvases, designs, sessions};
 use std::{collections::HashMap, path::PathBuf};
 
 mod id;
-pub use id::{ProjectId, ProjectIds};
+pub use id::{Machine, ProjectId, ProjectIds};
 
 /// What every entry has, whatever its kind. `touched` is in milliseconds.
 #[derive(PartialEq)]
@@ -77,14 +75,14 @@ impl HeldBoard {
 /// which every view drawing any of it observes.
 #[derive(Clone)]
 pub struct HeldSession {
-    pub id: u64,
+    pub id: SessionId,
     pub chat: Entity<ChatSession>,
 }
 
 impl HeldSession {
     /// Hold session `id`, as the window shows it.
-    pub fn show(id: u64, cx: &mut App) -> Option<Self> {
-        let chat = crate::model::host::Host::show(cx, id)?;
+    pub fn show(id: SessionId, cx: &mut App) -> Option<Self> {
+        let chat = Host::show(cx, id)?;
         Some(Self { id, chat })
     }
 
@@ -96,10 +94,10 @@ impl HeldSession {
         identity: Option<(String, Option<protocol::choices::Choices>)>,
         cx: &mut App,
     ) -> Option<Self> {
-        let id = crate::model::host::Host::run(cx, |runtime| {
-            runtime.restore(cwd, entry, stored, identity)
+        let id = Host::local(cx, |runtime| {
+            sessions::Handler::restore(runtime, cwd, entry, stored, identity)
         });
-        Self::show(id, cx)
+        Self::show(SessionId::local(id), cx)
     }
 }
 
@@ -124,10 +122,10 @@ pub struct HeldCanvas {
 }
 
 impl HeldCanvas {
-    pub fn new(record: CanvasRecord, project: PathBuf, cx: &mut App) -> Self {
+    pub fn new(record: CanvasRecord, machine: Machine, project: PathBuf, cx: &mut App) -> Self {
         Self {
             id: record.id.clone(),
-            canvas: cx.new(|cx| Canvas::new(record, project, cx)),
+            canvas: cx.new(|cx| Canvas::new(record, machine, project, cx)),
         }
     }
 }
@@ -143,10 +141,10 @@ pub struct HeldTable {
 }
 
 impl HeldTable {
-    pub fn new(record: TableRecord, project: PathBuf, cx: &mut App) -> Self {
+    pub fn new(record: TableRecord, machine: Machine, project: PathBuf, cx: &mut App) -> Self {
         let mut held = Self {
             key: record.key.clone(),
-            table: cx.new(|_| Table::new(record.clone(), project)),
+            table: cx.new(|_| Table::new(record.clone(), machine, project)),
             sheets: Vec::new(),
         };
         held.adopt_sheets(&record, cx);
@@ -162,7 +160,10 @@ impl HeldTable {
     /// Hold an entity for each sheet of `record` stored under a key of its
     /// own, keeping those already held.
     fn adopt_sheets(&mut self, record: &TableRecord, cx: &mut App) {
-        let project = self.table.read(cx).project.clone();
+        let (machine, project) = {
+            let table = self.table.read(cx);
+            (table.machine, table.project.clone())
+        };
         let mut held = std::mem::take(&mut self.sheets);
         self.sheets = record
             .sheets
@@ -187,7 +188,10 @@ impl HeldTable {
                         table.update(cx, |table, cx| table.adopt(own, cx));
                         (id, table)
                     }
-                    None => (sheet.id, cx.new(|_| Table::new(own, project.clone()))),
+                    None => (
+                        sheet.id,
+                        cx.new(|_| Table::new(own, machine, project.clone())),
+                    ),
                 }
             })
             .collect();
@@ -216,7 +220,7 @@ impl HeldTable {
 
 /// Whether a run of changed paths names the tables, which the window reads
 /// itself.
-fn tables_touched(paths: &[PathBuf]) -> bool {
+pub(crate) fn tables_touched(paths: &[PathBuf]) -> bool {
     paths
         .iter()
         .any(|path| matches!(Touched::of(path), Touched::Data | Touched::Everything))
@@ -224,11 +228,11 @@ fn tables_touched(paths: &[PathBuf]) -> bool {
 
 pub struct Project {
     pub id: ProjectId,
+    /// The machine it is on, as its id names it.
+    pub machine: Machine,
     pub path: PathBuf,
     /// What the sidebar and the tabs call it — [`protocol::project::Project`].
     pub name: String,
-    /// The runtime's store for it — [`runtime::Runtime::store`].
-    pub store: artifact::project::fs::Project,
     pub sessions: Vec<HeldSession>,
     pub active: Option<u64>,
     pub boards: Vec<HeldBoard>,
@@ -251,16 +255,13 @@ pub struct Project {
 }
 
 impl Project {
-    /// The window's hold on `project`, which the runtime opened with `store`.
-    pub fn new(
-        id: ProjectId,
-        project: protocol::project::Project,
-        store: artifact::project::fs::Project,
-        cx: &mut App,
-    ) -> Self {
+    /// The window's hold on `project` on `machine`, its tables not yet
+    /// listed.
+    pub fn new(id: ProjectId, machine: Machine, project: protocol::project::Project) -> Self {
         let protocol::project::Project { path, name } = project;
-        let mut this = Self {
+        Self {
             id,
+            machine,
             boards: Vec::new(),
             articles: Vec::new(),
             canvases: Vec::new(),
@@ -269,7 +270,6 @@ impl Project {
             design: None,
             path,
             name,
-            store,
             sessions: Vec::new(),
             active: None,
             board: None,
@@ -278,9 +278,18 @@ impl Project {
             table: None,
             expanded: true,
             label: None,
-        };
-        this.reload_tables(cx);
-        this
+        }
+    }
+
+    /// Where its entries are under its directory, on its machine.
+    pub fn root(&self) -> Root {
+        Root::new(self.path.clone())
+    }
+
+    /// Where its entries' files are read on this desktop: its directory on
+    /// this machine, and where the mirror links them for a saved one.
+    pub fn local_root(&self, cx: &App) -> Root {
+        Root::new(Mirror::local(cx, self.machine, &self.path))
     }
 
     /// The board whose key is `key`, matched as a handle matches it.
@@ -296,47 +305,58 @@ impl Project {
         Some(self.boards.get(ix)?.board.read(cx))
     }
 
-    /// Re-read everything off disk and merge it into what is held; articles,
-    /// boards, canvases and designs are read again by the runtime, and arrive
-    /// as its events, the artboards' revisions read for the designs in
-    /// `shown`.
-    /// Answers whether the list of tables moved.
-    pub fn reload(&mut self, shown: &[Entry], cx: &mut Context<Workspace>) -> bool {
-        let path = self.path.clone();
+    /// Have the runtime read the articles, boards, canvases and designs
+    /// again off disk; they arrive as its events, the artboards' revisions
+    /// read for the designs in `shown`.
+    pub fn reload(&mut self, shown: &[Entry], cx: &mut App) {
         let shown = shown
             .iter()
             .filter(|entry| entry.project == self.id)
             .map(|entry| entry.id.clone())
             .collect();
-        Host::run(cx, |runtime| {
-            runtime.articles().reload(path.clone());
-            runtime.canvases().reload(path.clone());
-            runtime.designs().reload(path.clone(), None, shown);
-            runtime.boards().reload(path, None);
-        });
-        let before = self.shape();
-        self.reload_tables(cx);
-        before != self.shape()
+        let project = self.path.clone();
+        let machine = self.machine;
+        Host::call(
+            cx,
+            machine,
+            articles::Request::reload {
+                project: project.clone(),
+            },
+        )
+        .detach();
+        Host::call(
+            cx,
+            machine,
+            canvases::Request::reload {
+                project: project.clone(),
+            },
+        )
+        .detach();
+        Host::call(
+            cx,
+            machine,
+            designs::Request::reload {
+                project: project.clone(),
+                paths: None,
+                shown,
+            },
+        )
+        .detach();
+        Host::call(
+            cx,
+            machine,
+            boards::Request::reload {
+                project,
+                boards: None,
+            },
+        )
+        .detach();
     }
 
-    /// Re-read the tables where `paths` name them — see [`Touched`] — as the
-    /// runtime's [`protocol::project::Event::Changed`] lists them. Answers
-    /// whether the list of tables moved.
-    pub fn changed(&mut self, paths: &[PathBuf], cx: &mut Context<Workspace>) -> bool {
-        let before = self.shape();
-        if tables_touched(paths) {
-            self.reload_tables(cx);
-        }
-        before != self.shape()
-    }
-
-    fn shape(&self) -> Vec<String> {
-        self.tables.iter().map(|table| table.key.clone()).collect()
-    }
-
-    pub fn reload_tables(&mut self, cx: &mut App) {
-        let path = self.path.clone();
-        let records = match Host::run(cx, |runtime| runtime.list_tables(Home::Project(path))) {
+    /// Take the tables as listed, held tables kept by key; an error is shown
+    /// on every table held. Answers whether the list of tables moved.
+    pub fn take_tables(&mut self, listed: Result<Vec<TableRecord>, String>, cx: &mut App) -> bool {
+        let records = match listed {
             Ok(records) => records,
             Err(error) => {
                 for held in &self.tables {
@@ -345,9 +365,10 @@ impl Project {
                         cx.notify();
                     });
                 }
-                return;
+                return false;
             }
         };
+        let before: Vec<String> = self.tables.iter().map(|table| table.key.clone()).collect();
         let open = self
             .table
             .and_then(|ix| self.tables.get(ix))
@@ -364,10 +385,11 @@ impl Project {
                     held.adopt(record, cx);
                     held
                 }
-                None => HeldTable::new(record, self.path.clone(), cx),
+                None => HeldTable::new(record, self.machine, self.path.clone(), cx),
             })
             .collect();
         self.table = open.and_then(|key| self.table_ix(&key));
+        !self.tables.iter().map(|table| &table.key).eq(before.iter())
     }
 
     pub fn load_table(&self, ix: usize, cx: &mut App) {
@@ -383,7 +405,7 @@ impl Project {
     pub fn session_entity(&self, id: u64) -> Option<&Entity<ChatSession>> {
         self.sessions
             .iter()
-            .find(|held| held.id == id)
+            .find(|held| held.id.id == id)
             .map(|held| &held.chat)
     }
 
@@ -392,13 +414,9 @@ impl Project {
         self.sessions.iter().map(|held| held.chat.read(cx))
     }
 
-    /// The sessions not archived, most recently touched first, without the
-    /// articles' threads.
+    /// The sessions not archived, most recently touched first.
     pub fn recent_sessions<'a>(&'a self, cx: &'a App) -> Vec<&'a ChatSession> {
-        let mut chats: Vec<&ChatSession> = self
-            .chats(cx)
-            .filter(|chat| !chat.closed && chat.article.is_none())
-            .collect();
+        let mut chats: Vec<&ChatSession> = self.chats(cx).filter(|chat| !chat.closed).collect();
         chats.sort_by_key(|chat| std::cmp::Reverse(chat.touched()));
         chats
     }
@@ -408,7 +426,7 @@ impl Project {
     pub fn stored(&self, kind: Kind, id: &str, cx: &App) -> Option<Showing> {
         let ix = self.stored_ix(kind, id, cx)?;
         Some(match kind {
-            Kind::Session => Showing::Session(self.sessions[ix].chat.read(cx).id),
+            Kind::Session => Showing::Session(self.sessions[ix].id),
             Kind::Board => Showing::Board(self.boards[ix].id.clone()),
             Kind::Article => Showing::Article(self.articles[ix].id.clone()),
             Kind::Table => Showing::Table(self.tables[ix].key.clone()),
@@ -459,7 +477,7 @@ impl Project {
             Kind::Session => {
                 let chat = self.sessions[ix].chat.read(cx);
                 Facts {
-                    showing: Showing::Session(chat.id),
+                    showing: Showing::Session(chat.session),
                     title: chat.title.clone(),
                     label: chat.label(),
                     number: chat.number.clone(),

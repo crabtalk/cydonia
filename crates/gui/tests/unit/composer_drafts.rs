@@ -1,32 +1,61 @@
 use super::*;
-use bezel::theme::Appearance;
-use gpui::TestAppContext;
+use bezel::{gpui, gpui::TestAppContext, theme::Appearance};
 
 #[gpui::test]
-fn switching_to_a_fork_keeps_drafts_and_attachments_separate(cx: &mut TestAppContext) {
+fn pictures_go_to_the_session_and_come_back_from_it(cx: &mut TestAppContext) {
+    let (one, two) = (
+        crate::model::session::SessionId::local(1),
+        crate::model::session::SessionId::local(2),
+    );
     let composer = cx.update(|cx| {
         Theme::install(Appearance::Dark, cx);
         cx.new(Composer::new)
     });
+    let reported = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    cx.update(|cx| {
+        let reported = reported.clone();
+        cx.subscribe(&composer, move |_, event: &ComposerEvent, _| {
+            if let ComposerEvent::Attachments(id, attachments) = event {
+                reported.borrow_mut().push((*id, attachments.len()));
+            }
+        })
+        .detach();
+    });
     composer.update(cx, |composer, cx| {
-        composer.set_session(Some(1), "original draft", cx);
-        composer
-            .attachments
-            .push(Attachment::File("/tmp/original.png".into()));
-        composer.set_session(Some(2), "fork draft", cx);
+        composer.set_session(Some(one), "original draft", &[], cx);
+        composer.drop_paths(
+            &gpui::ExternalPaths(vec!["/tmp/original.png".into(), "/tmp/notes.txt".into()].into()),
+            cx,
+        );
+        composer.set_session(Some(two), "fork draft", &[], cx);
         assert_eq!(composer.field.read(cx).content().as_ref(), "fork draft");
         assert!(composer.attachments.is_empty());
         composer
             .field
             .update(cx, |field, cx| field.set_content("edited fork", cx));
-        composer.set_session(Some(2), "fork draft", cx);
+        composer.set_session(Some(two), "fork draft", &[], cx);
         assert_eq!(composer.field.read(cx).content().as_ref(), "edited fork");
-        composer.set_session(Some(1), "original draft", cx);
+        composer.set_session(
+            Some(one),
+            "original draft",
+            &[Attachment::File("/tmp/original.png".into())],
+            cx,
+        );
         assert_eq!(composer.field.read(cx).content().as_ref(), "original draft");
         assert_eq!(composer.attachments.len(), 1);
-        composer.set_session(Some(2), "edited fork", cx);
-        assert!(composer.attachments.is_empty());
-        assert_eq!(composer.field.read(cx).content().as_ref(), "edited fork");
+    });
+    assert_eq!(*reported.borrow(), [(one, 1)]);
+    // A composer made afresh on the session, as a pane is after a space
+    // switch, shows the pictures the session holds.
+    let fresh = cx.new(Composer::new);
+    fresh.update(cx, |composer, cx| {
+        composer.set_session(
+            Some(one),
+            "original draft",
+            &[Attachment::File("/tmp/original.png".into())],
+            cx,
+        );
+        assert_eq!(composer.attachments.len(), 1);
     });
 }
 
@@ -38,7 +67,12 @@ fn macos_word_navigation_and_selection(cx: &mut TestAppContext) {
     });
     let composer = cx.new(Composer::new);
     composer.update(cx, |composer, cx| {
-        composer.set_session(Some(1), "one two three", cx)
+        composer.set_session(
+            Some(crate::model::session::SessionId::local(1)),
+            "one two three",
+            &[],
+            cx,
+        )
     });
     let window = cx.add_window(|window, cx| {
         window.focus(&composer.focus_handle(cx), cx);
@@ -158,7 +192,12 @@ fn editing_queued_images_restores_attachments_and_preserves_draft(cx: &mut TestA
     let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
     visual.update(|_, cx| {
         composer.update(cx, |composer, cx| {
-            composer.set_session(Some(1), "current draft", cx);
+            composer.set_session(
+                Some(crate::model::session::SessionId::local(1)),
+                "current draft",
+                &[],
+                cx,
+            );
             composer
                 .attachments
                 .push(Attachment::File("/tmp/draft.png".into()));
@@ -184,7 +223,12 @@ fn editing_queued_images_restores_attachments_and_preserves_draft(cx: &mut TestA
                 paths,
                 ["/tmp/first image.png", "/tmp/second.png", "/tmp/draft.png"]
             );
-            composer.set_session(Some(2), "", cx);
+            composer.set_session(
+                Some(crate::model::session::SessionId::local(2)),
+                "",
+                &[],
+                cx,
+            );
             assert!(composer.attachments.is_empty());
             composer.restore("![](</tmp/image-only.png>)".into(), cx);
             assert!(composer.field.read(cx).content().is_empty());
@@ -192,47 +236,4 @@ fn editing_queued_images_restores_attachments_and_preserves_draft(cx: &mut TestA
             assert!(!composer.is_empty(cx));
         });
     });
-}
-
-struct Thread;
-
-impl Render for Thread {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .debug_selector(|| "thread-body".into())
-            .h(px(40.))
-            .w_full()
-    }
-}
-
-#[gpui::test]
-fn the_chevron_opens_the_thread_and_escape_folds_it(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        Theme::install(Appearance::Light, cx);
-        crate::view::keymap::bind_all(&crate::model::settings::Shortcuts::default(), cx);
-    });
-    let thread = cx.new(|_| Thread);
-    let composer = cx.new(|cx| {
-        let mut composer = Composer::new(cx);
-        composer.set_thread(Some(thread.into()), cx);
-        composer
-    });
-    let window = cx.add_window(|window, cx| {
-        window.focus(&composer.focus_handle(cx), cx);
-        PopoverComposer(composer.clone())
-    });
-    let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
-    visual.run_until_parked();
-    assert!(visual.debug_bounds("thread-body").is_none());
-    let chevron = visual
-        .debug_bounds("composer-thread")
-        .expect("the chevron is painted");
-    visual.simulate_click(chevron.center(), gpui::Modifiers::default());
-    visual.run_until_parked();
-    assert!(visual.debug_bounds("thread-body").is_some());
-    let field = composer.read_with(&visual, |composer, cx| composer.focus_handle(cx));
-    visual.update(|window, cx| window.focus(&field, cx));
-    visual.simulate_keystrokes("escape");
-    visual.run_until_parked();
-    assert!(!composer.read_with(&visual, |composer, _| composer.thread_open));
 }

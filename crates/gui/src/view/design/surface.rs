@@ -5,10 +5,7 @@ use crate::view::{
     },
     kit::canvas as canvas_kit,
 };
-use artifact::{
-    design::{Cell, Design},
-    kind::Kind,
-};
+use artifact::design::{Cell, Design};
 use bezel::{
     gpui::{
         AnyElement, AppContext as _, Context, Entity, ObjectFit, SharedString, StyledImage as _,
@@ -155,8 +152,15 @@ impl DesignView {
                             if !dropped.is_empty() {
                                 workspace.place_artboards(entry, dropped, cx);
                             }
-                            renamed.iter().try_for_each(|(id, title)| {
-                                workspace.rename_artboard(entry, id, title, cx)
+                            let renames: Vec<_> = renamed
+                                .iter()
+                                .map(|(id, title)| workspace.rename_artboard(entry, id, title, cx))
+                                .collect();
+                            cx.background_spawn(async move {
+                                for rename in renames {
+                                    rename.await?;
+                                }
+                                Ok(())
                             })
                         },
                         |_, (), _| {},
@@ -356,7 +360,7 @@ impl DesignView {
             height: preview.height,
             ..viewport
         };
-        if let Some(folder) = self.store.place(Kind::Design, &self.entry.id)
+        if let Some(folder) = self.folder.clone()
             && let Ok(page) = preview::open(&folder, &artboard, full, false, window, cx)
         {
             let events = cx.observe(&page.browser, |_, _, cx| cx.notify());

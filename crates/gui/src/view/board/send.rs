@@ -5,7 +5,11 @@
 
 use super::{BoardMenu, BoardView, card_action};
 use crate::{
-    model::session::ChatSession,
+    model::{
+        host::Answered as _,
+        project::Machine,
+        session::{ChatSession, SessionId},
+    },
     view::{
         component::composer,
         kit::{
@@ -17,7 +21,7 @@ use crate::{
 };
 use artifact::reference::{self, Reference, Target};
 use bezel::{
-    gpui::{AnyElement, App, Context, SharedString, Window, prelude::*},
+    gpui::{AnyElement, App, Context, SharedString, Task, Window, prelude::*},
     ui::{icons, menu::Item},
 };
 
@@ -36,7 +40,7 @@ pub(crate) enum Sent {
 /// Where the cards go.
 #[derive(Clone)]
 enum To {
-    Session(u64),
+    Session(SessionId),
     /// A new session, as the agent [`New::Session`] names.
     New(Option<SharedString>),
 }
@@ -147,7 +151,7 @@ impl BoardView {
                 Sent::Lane(_) => None,
             };
             let row = |chat: &ChatSession| {
-                let (on, sent, to) = (on.clone(), sent.clone(), To::Session(chat.id));
+                let (on, sent, to) = (on.clone(), sent.clone(), To::Session(chat.session));
                 let icon = session_icon(&chat.entry.name, workspace);
                 menu::row::<Self>(
                     Item::action(chat.label()).with_icon(icon),
@@ -166,9 +170,17 @@ impl BoardView {
                         .collect()
                 })
                 .unwrap_or_default();
+            let machine = workspace
+                .project(this.board.project)
+                .map_or(Machine::Local, |project| project.machine);
             let offered = new::Offered {
                 kinds: Vec::new(),
-                ..new::offered(workspace, Some(workspace.path_of(this.board.project)))
+                ..new::offered(
+                    workspace,
+                    machine,
+                    Some(workspace.path_of(this.board.project)),
+                    cx,
+                )
             };
             let fresh = new::rows(offered, |kind| {
                 let (on, sent) = (on.clone(), sent.clone());
@@ -195,25 +207,40 @@ impl BoardView {
             let id = match to {
                 To::Session(id) => {
                     workspace.send(id, text, cx);
-                    id
+                    Task::ready(Some(id))
                 }
                 To::New(at) => {
-                    let identity = at.map(String::from).or_else(|| {
-                        let home = workspace.path_of(project).to_path_buf();
-                        Some(workspace.identity_for(&home, cx)?.id.clone())
+                    let machine = workspace
+                        .project(project)
+                        .map_or(Machine::Local, |open| open.machine);
+                    let home = workspace.path_of(project).to_path_buf();
+                    let identity = at.map(String::from).or_else(|| match machine {
+                        Machine::Local => Some(workspace.identity_for(&home, cx)?.id.clone()),
+                        Machine::Saved(_) => {
+                            let offered = new::offered(workspace, machine, Some(&home), cx);
+                            Some(offered.agents.first()?.0.to_string())
+                        }
                     });
-                    let Some(id) = identity.and_then(|identity| {
-                        workspace.new_session_as(&identity, Some(text), None, true, cx)
-                    }) else {
-                        return;
-                    };
-                    id
+                    match identity {
+                        Some(identity) => {
+                            workspace.new_session_as(machine, &identity, Some(text), None, true, cx)
+                        }
+                        None => Task::ready(None),
+                    }
                 }
             };
-            let Some(record) = workspace.mint_record(id, cx) else {
-                return;
-            };
-            workspace.hold_cards(&on, &cards, &record, cx);
+            id.answered(workspace, cx, |workspace, id, cx| {
+                workspace
+                    .mint_record(id?, cx)
+                    .answered(workspace, cx, move |workspace, record, cx| {
+                        if let Some(record) = record {
+                            workspace.hold_cards(&on, &cards, &record, cx);
+                        }
+                    })
+                    .detach();
+                Some(())
+            })
+            .detach();
         });
         cx.notify();
     }

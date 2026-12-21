@@ -9,6 +9,22 @@ use std::{
     sync::mpsc as channel,
 };
 
+/// What every terminal's program is given over its environment, here or on
+/// another machine.
+///
+/// `TERM_PROGRAM` is what a program reads to know which terminal it is
+/// talking to. The grid draws kitty graphics, and `KITTY_WINDOW_ID` is the
+/// variable programs sniff for them; the emulator also answers the protocol's
+/// own `a=q` query. TERM stays `xterm-256color`: `xterm-kitty` is a terminfo
+/// entry that only exists on a machine with kitty installed.
+pub const ENV: [(&str, &str); 5] = [
+    ("TERM", "xterm-256color"),
+    ("COLORTERM", "truecolor"),
+    ("TERM_PROGRAM", "cydonia"),
+    ("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION")),
+    ("KITTY_WINDOW_ID", "1"),
+];
+
 /// Dropping the panel's owner terminates the shell; a waiter reaps it off-thread.
 pub struct Process {
     pub pid: Option<u32>,
@@ -38,20 +54,40 @@ impl Process {
         // `$SHELL` is unset on Windows unless something like Git Bash put it
         // there, and `-l` is a unix shell's flag.
         #[cfg(windows)]
-        let command = CommandBuilder::new(shell.unwrap_or_else(|| "powershell.exe".into()));
+        let mut command = CommandBuilder::new(shell.unwrap_or_else(|| "powershell.exe".into()));
         #[cfg(not(windows))]
-        let command = {
+        let mut command = {
             let mut command = CommandBuilder::new(shell.unwrap_or_else(|| "/bin/zsh".into()));
             command.arg("-l");
             command
         };
-        Self::spawn(cwd, command)
+        command.cwd(cwd);
+        Self::spawn(command)
     }
 
-    pub fn spawn(
-        cwd: &Path,
-        mut command: CommandBuilder,
+    /// `command`, a process of this machine's that reaches another, as
+    /// `ssh` does: its program, arguments and environment, and its directory
+    /// where it has one.
+    pub fn spawn_std(
+        command: &std::process::Command,
     ) -> anyhow::Result<(Self, mpsc::Receiver<Vec<u8>>)> {
+        let mut built = CommandBuilder::new(command.get_program());
+        built.args(command.get_args());
+        for (key, value) in command.get_envs() {
+            match value {
+                Some(value) => built.env(key, value),
+                None => built.env_remove(key),
+            }
+        }
+        if let Some(dir) = command.get_current_dir() {
+            built.cwd(dir);
+        }
+        Self::spawn(built)
+    }
+
+    /// `command` in a new terminal, at the directory it was given, with
+    /// [`ENV`] over its environment.
+    pub fn spawn(mut command: CommandBuilder) -> anyhow::Result<(Self, mpsc::Receiver<Vec<u8>>)> {
         let pair = native_pty_system().openpty(PtySize {
             rows: 24,
             cols: 80,
@@ -60,18 +96,9 @@ impl Process {
         })?;
         let mut reader = pair.master.try_clone_reader()?;
         let mut writer = pair.master.take_writer()?;
-        command.cwd(cwd);
-        command.env("TERM", "xterm-256color");
-        command.env("COLORTERM", "truecolor");
-        // What a program reads to know which terminal it is talking to.
-        command.env("TERM_PROGRAM", "cydonia");
-        command.env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
-        // The grid draws kitty graphics, and this is the variable programs
-        // sniff for them — the emulator also answers the protocol's own `a=q`
-        // query, which the ones that ask get a truthful answer from. TERM stays
-        // `xterm-256color`: `xterm-kitty` is a terminfo entry that only exists
-        // on a machine with kitty installed.
-        command.env("KITTY_WINDOW_ID", "1");
+        for (key, value) in ENV {
+            command.env(key, value);
+        }
         let mut child = pair.slave.spawn_command(command)?;
         let pid = child.process_id();
         let killer = child.clone_killer();

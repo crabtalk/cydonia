@@ -2,7 +2,12 @@
 //! it, name it, and the rows of its menu — whichever view's menu asked.
 
 use crate::{
-    model::workspace::{Entry, Member, Opening, Showing},
+    model::{
+        host::Answered as _,
+        project::Machine,
+        session::SessionId,
+        workspace::{Entry, Member, Opening, Showing},
+    },
     view::{
         article::TogglePlainText,
         design::{DesignView, Rendered},
@@ -63,9 +68,9 @@ impl Cydonia {
             menu::row::<Cydonia>(Item::Separator, |_, _, _| {}),
         ];
         rows.extend(sessions.into_iter().map(|chat| {
-            let (from, to) = (entry.clone(), chat.id);
+            let (from, to) = (entry.clone(), chat.session);
             menu::row::<Cydonia>(
-                Item::action(chat.label()).checked(shown == Some(Showing::Session(chat.id))),
+                Item::action(chat.label()).checked(shown == Some(Showing::Session(chat.session))),
                 move |root, window, cx| root.switch_session(&from, to, window, cx),
             )
         }));
@@ -77,26 +82,30 @@ impl Cydonia {
     pub(crate) fn switch_session(
         &mut self,
         from: &Member,
-        to: u64,
+        to: SessionId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let member = self.workspace.update(cx, |workspace, cx| {
-            workspace.mint_record(to, cx)?;
-            workspace.member_of_session(to, cx)
-        });
-        let Some(member) = member else {
-            return;
-        };
-        if member != *from && self.workspace.read(cx).space_holding(&member).is_some() {
-            self.select_session(to, Opening::Preview, window, cx);
-            return;
-        }
-        if member != *from {
-            self.workspace
-                .update(cx, |workspace, cx| workspace.repoint_tab(from, member, cx));
-        }
-        self.select_session(to, Opening::Kept, window, cx);
+        let minted = self
+            .workspace
+            .update(cx, |workspace, cx| workspace.mint_record(to, cx));
+        let from = from.clone();
+        minted
+            .answered_in(self, window, cx, move |this, record, window, cx| {
+                record?;
+                let member = this.workspace.read(cx).member_of_session(to, cx)?;
+                if member != from && this.workspace.read(cx).space_holding(&member).is_some() {
+                    this.select_session(to, Opening::Preview, window, cx);
+                    return Some(());
+                }
+                if member != from {
+                    this.workspace
+                        .update(cx, |workspace, cx| workspace.repoint_tab(&from, member, cx));
+                }
+                this.select_session(to, Opening::Kept, window, cx);
+                Some(())
+            })
+            .detach();
     }
 
     /// Start a session as the identity with this id, shown where `from`
@@ -108,12 +117,23 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let id = self.workspace.update(cx, |workspace, cx| {
-            workspace.new_session_as(identity, None, None, true, cx)
-        });
-        if let Some(id) = id {
-            self.switch_session(from, id, window, cx);
-        }
+        let machine = self
+            .workspace
+            .read(cx)
+            .showing_of(from, cx)
+            .and_then(|(ix, _)| self.workspace.read(cx).projects.get(ix))
+            .map_or(Machine::Local, |project| project.machine);
+        let from = from.clone();
+        self.workspace
+            .update(cx, |workspace, cx| {
+                workspace.new_session_as(machine, identity, None, None, true, cx)
+            })
+            .answered_in(self, window, cx, move |this, id, window, cx| {
+                if let Some(id) = id {
+                    this.switch_session(&from, id, window, cx);
+                }
+            })
+            .detach();
     }
 
     /// What the window is showing, as the sidebar's rows light against it.
@@ -191,8 +211,7 @@ impl Cydonia {
                 }
             }
             // A heading over a section, and nothing to open.
-            Row::Group(Group::Team(_)) => {}
-            Row::Heading(_) => {}
+            Row::Group(Group::Team(_)) | Row::Heading(_) => {}
         }
     }
 
@@ -362,13 +381,14 @@ impl Cydonia {
         }
         // A session no identity owns, made the first of a new one's.
         if let Some(Showing::Session(id)) = entry.showing()
+            && id.machine == Machine::Local
             && self
                 .workspace
                 .read(cx)
                 .session(*id, cx)
                 .is_some_and(|chat| chat.identity.is_none())
         {
-            let from = *id;
+            let from = id.id;
             held.push(menu::row::<Cydonia>(
                 Item::action("Make agent from this…").with_icon(icons::development::Bot),
                 move |this, window, cx| {
@@ -671,31 +691,39 @@ impl Cydonia {
         let Row::Entry { project, showing } = entry else {
             return;
         };
-        if let Showing::Canvas(id) = showing {
-            let entry = Entry {
-                project: *project,
-                kind: Kind::Canvas,
-                id: id.clone(),
-            };
-            let saved = self.workspace.update(cx, |workspace, cx| {
-                workspace.archive_canvas(&entry, archived, cx)
-            });
-            if !saved {
-                return;
+        let saved = match showing {
+            Showing::Canvas(id) => {
+                let entry = Entry {
+                    project: *project,
+                    kind: Kind::Canvas,
+                    id: id.clone(),
+                };
+                Some(self.workspace.update(cx, |workspace, cx| {
+                    workspace.archive_canvas(&entry, archived, cx)
+                }))
             }
-        }
-        if let Showing::Design(id) = showing {
-            let entry = Entry {
-                project: *project,
-                kind: Kind::Design,
-                id: id.clone(),
-            };
-            let saved = self.workspace.update(cx, |workspace, cx| {
-                workspace.archive_design(&entry, archived, cx)
-            });
-            if !saved {
-                return;
+            Showing::Design(id) => {
+                let entry = Entry {
+                    project: *project,
+                    kind: Kind::Design,
+                    id: id.clone(),
+                };
+                Some(self.workspace.update(cx, |workspace, cx| {
+                    workspace.archive_design(&entry, archived, cx)
+                }))
             }
+            _ => None,
+        };
+        if let Some(saved) = saved {
+            let entry = entry.clone();
+            saved
+                .answered_in(self, window, cx, move |this, saved, window, cx| {
+                    if saved {
+                        this.put_away(&entry, archived, landing, window, cx);
+                    }
+                })
+                .detach();
+            return;
         }
         if let Showing::Table(key) = showing {
             let table = Entry {
@@ -843,7 +871,7 @@ impl Cydonia {
         else {
             return;
         };
-        let dir = match project.store.design_dir(&entry.id) {
+        let dir = match project.local_root(cx).design_dir(&entry.id) {
             Ok(dir) => dir,
             Err(error) => {
                 self.show_error("Cannot export design".into(), error.to_string(), window, cx);

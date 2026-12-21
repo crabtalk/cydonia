@@ -84,7 +84,8 @@ struct SavedPanels {
     /// Absent until the bottom panel is dragged.
     #[serde(skip_serializing_if = "Option::is_none")]
     terminal_height: Option<f32>,
-    /// One panel per working directory — see [`Cydonia::changes_for`].
+    /// One panel per working directory on this machine — see
+    /// [`Cydonia::changes_for`].
     projects: BTreeMap<PathBuf, SavedPanel>,
 }
 
@@ -109,10 +110,22 @@ impl Panel {
                 ..saved.clone()
             };
         }
+        // A saved machine's terminals end with its connection.
+        let kept: Vec<(usize, &Tab)> = self
+            .ordered()
+            .filter(|(_, tab)| {
+                !(matches!(tab.content, Content::Terminal(_))
+                    && matches!(self.machine, Machine::Saved(_)))
+            })
+            .collect();
         SavedPanel {
             open,
-            tabs: self
-                .ordered()
+            active: self
+                .strip
+                .active()
+                .and_then(|active| kept.iter().position(|(id, _)| id == active)),
+            tabs: kept
+                .into_iter()
                 .map(|(_, tab)| match &tab.content {
                     Content::Review(_) => SavedTab::Review,
                     Content::Terminal(terminal) => {
@@ -136,7 +149,6 @@ impl Panel {
                     }
                 })
                 .collect(),
-            active: self.strip.active().and_then(|id| self.strip.index_of(id)),
             files_open: self.files_open,
             files_width: self.files_width,
         }
@@ -241,10 +253,13 @@ impl Cydonia {
         }
         // What the directory in front is at has not been written back to the
         // map yet — `follow_changes` only does that on the way out of one.
-        for (cwd, panel) in &self.right_panels {
-            let open = match self.changes_for.as_ref() == Some(cwd) {
+        for (place, panel) in &self.right_panels {
+            let (Machine::Local, cwd) = place else {
+                continue;
+            };
+            let open = match self.changes_for.as_ref() == Some(place) {
                 true => self.changes_open,
-                false => self.changes_shown.get(cwd).copied().unwrap_or(false),
+                false => self.changes_shown.get(place).copied().unwrap_or(false),
             };
             saved
                 .projects
@@ -259,7 +274,12 @@ impl Cydonia {
     }
 }
 
-pub(super) fn saved_panel(cwd: &std::path::Path) -> Option<SavedPanel> {
+/// What was saved of the panel for directory `place`. Only this machine's
+/// panels are saved.
+pub(super) fn saved_panel(place: &(Machine, PathBuf)) -> Option<SavedPanel> {
+    let (Machine::Local, cwd) = place else {
+        return None;
+    };
     load().projects.get(cwd).cloned()
 }
 

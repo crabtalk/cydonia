@@ -1,5 +1,6 @@
 use super::*;
 use bezel::{
+    gpui,
     gpui::{TestAppContext, VisualTestContext, size},
     theme::Appearance,
 };

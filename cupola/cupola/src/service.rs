@@ -53,14 +53,17 @@ pub trait Service: 'static {
 /// - `Client`, the typed caller: `From<Handle<Service>>`, `Deref` to that
 ///   [`Handle`](crate::Handle), and
 ///   `async fn say(&self, text: String) -> Result<usize, Error>` per
-///   operation and `async fn snapshot(&self) -> Result<Snapshot, Error>`.
+///   operation, `async fn snapshot(&self) -> Result<Snapshot, Error>`, and
+///   `async fn follow(&self) -> Result<(Snapshot, Events<Service>), Error>`:
+///   the snapshot, and the events pushed after it
+///   ([`Handle::follow`](crate::Handle::follow)).
 ///
 /// Events are pushed with the side's
 /// [`Emitter<echo::Service>`](crate::Emitter), which the handler holds.
 ///
 /// Items of the module the macro is invoked in are in scope inside `echo`.
 /// The invoking crate depends on `serde` with its `derive` feature. No
-/// operation is named `snapshot`.
+/// operation is named `snapshot` or `follow`.
 #[macro_export]
 macro_rules! service {
     (@output) => { () };
@@ -183,6 +186,15 @@ macro_rules! service {
                 pub async fn snapshot(&self) -> ::std::result::Result<Snapshot, $crate::Error> {
                     match self.handle.request(&Request::Snapshot).await? {
                         Response::Snapshot(snapshot) => Ok(snapshot),
+                        _ => Err($crate::Error::Mismatched($wire.to_owned())),
+                    }
+                }
+
+                pub async fn follow(
+                    &self,
+                ) -> ::std::result::Result<(Snapshot, $crate::Events<Service>), $crate::Error> {
+                    match self.handle.follow(&Request::Snapshot).await? {
+                        (Response::Snapshot(snapshot), events) => Ok((snapshot, events)),
                         _ => Err($crate::Error::Mismatched($wire.to_owned())),
                     }
                 }

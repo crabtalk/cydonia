@@ -1,9 +1,9 @@
 //! The machine's one [`Runtime`], answering the projects, sessions, tables,
 //! articles, boards, canvases, designs, files and windows services.
 
-use cupola::{Emitter, Server};
-use protocol::{articles, boards, canvases, designs, files, projects, sessions, tables};
-use runtime::Runtime;
+use cupola::{Emitter, Server, Service};
+use protocol::{articles, boards, canvases, designs, files, projects, session, sessions, tables};
+use runtime::{Runtime, answer::Answer};
 use std::{
     future,
     sync::{Arc, Mutex, PoisonError},
@@ -43,52 +43,28 @@ impl Machine {
             canvases: server.emitter(),
             designs: server.emitter(),
         };
-        let answering = machine.clone();
-        server.register::<sessions::Service, _, _>(move |request| {
-            let response = answering.with(|runtime| sessions::dispatch(runtime, request));
-            future::ready(Ok(response))
-        });
-        let answering = machine.clone();
-        server.register::<projects::Service, _, _>(move |request| {
-            let response = answering.with(|runtime| projects::dispatch(runtime, request));
-            future::ready(Ok(response))
-        });
-        let answering = machine.clone();
-        server.register::<tables::Service, _, _>(move |request| {
-            let response = answering.with(|runtime| tables::dispatch(runtime, request));
-            future::ready(Ok(response))
-        });
-        let answering = machine.clone();
-        server.register::<articles::Service, _, _>(move |request| {
-            let response =
-                answering.with(|runtime| articles::dispatch(&mut *runtime.articles(), request));
-            future::ready(Ok(response))
-        });
-        let answering = machine.clone();
-        server.register::<boards::Service, _, _>(move |request| {
-            let response =
-                answering.with(|runtime| boards::dispatch(&mut *runtime.boards(), request));
-            future::ready(Ok(response))
-        });
-        let answering = machine.clone();
-        server.register::<files::Service, _, _>(move |request| {
-            let response = answering.with(|runtime| files::dispatch(runtime, request));
-            future::ready(Ok(response))
-        });
-        let answering = machine.clone();
-        server.register::<canvases::Service, _, _>(move |request| {
-            let response =
-                answering.with(|runtime| canvases::dispatch(&mut *runtime.canvases(), request));
-            future::ready(Ok(response))
-        });
-        let answering = machine.clone();
-        server.register::<designs::Service, _, _>(move |request| {
-            let response =
-                answering.with(|runtime| designs::dispatch(&mut *runtime.designs(), request));
-            future::ready(Ok(response))
-        });
+        machine.answer::<sessions::Service>(server);
+        machine.answer::<projects::Service>(server);
+        machine.answer::<tables::Service>(server);
+        machine.answer::<articles::Service>(server);
+        machine.answer::<boards::Service>(server);
+        machine.answer::<files::Service>(server);
+        machine.answer::<canvases::Service>(server);
+        machine.answer::<designs::Service>(server);
         machine.answer_windows(server);
         machine
+    }
+
+    /// Answer service `S` on `server` from the runtime.
+    fn answer<S: Service>(&self, server: &Server)
+    where
+        S::Request: Answer<Service = S>,
+    {
+        let answering = self.clone();
+        server.register::<S, _, _>(move |request| {
+            let response = answering.with(|runtime| runtime.answer(request));
+            future::ready(Ok(response))
+        });
     }
 
     /// Runs `f` on the runtime, then emits the changes it made.
@@ -112,7 +88,10 @@ impl Machine {
             let _ = self.designs.emit(&event);
         }
         for change in outbox.sessions {
-            let _ = self.sessions.emit(&change);
+            let _ = self.sessions.emit(&session::Pushed::Change(change));
+        }
+        if let Some(identities) = outbox.identities {
+            let _ = self.sessions.emit(&session::Pushed::Identities(identities));
         }
         for event in outbox.tables {
             let _ = self.tables.emit(&event);

@@ -3,7 +3,7 @@
 
 use crate::view::{
     detail::{adrift, agent_missing},
-    kit::dialog::{Dialog, answers},
+    kit::dialog::Dialog,
     window::{root::Cydonia, section::Section},
 };
 use bezel::{
@@ -12,7 +12,7 @@ use bezel::{
         prelude::*,
     },
     theme::Theme,
-    ui::popover,
+    ui::{popover, popover::DialogActions},
 };
 
 /// The notice for a session asked for with no agent to open it on.
@@ -49,12 +49,9 @@ impl Render for NoAgent {
             wide: false,
             title: popover::dialog_title(&theme, agent_missing(None)).into_any_element(),
             body: vec![popover::dialog_body(&theme, adrift(None, false)).into_any_element()],
-            answers: answers(
-                &theme,
-                "no-agent",
-                Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
-                "Install an agent…",
-                Box::new(cx.listener(|this, _, window, cx| {
+            actions: DialogActions::new("no-agent", "Install an agent…")
+                .cancel(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
+                .on_confirm(cx.listener(|this, _, window, cx| {
                     cx.emit(DismissEvent);
                     let root = this.root.clone();
                     window.defer(cx, move |window, cx| {
@@ -63,14 +60,14 @@ impl Render for NoAgent {
                         })
                         .ok();
                     });
-                })),
-            )
-            .into_any_element(),
+                }))
+                .into_any_element(),
         }
         .show(
             &theme,
             window,
             cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+            cx,
         );
         div().track_focus(&self.focus).child(dialog)
     }

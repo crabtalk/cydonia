@@ -31,6 +31,10 @@ pub enum Error {
     /// response of another.
     #[error("{0} answered another operation")]
     Mismatched(String),
+    /// The connection a request was sent over alone ended before it was
+    /// answered.
+    #[error("the connection the request was sent over has ended")]
+    Detached,
     /// The server was started afresh before it answered; the request may or
     /// may not have run on the one before.
     #[error("the server was restarted")]

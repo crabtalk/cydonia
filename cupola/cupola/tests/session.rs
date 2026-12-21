@@ -209,7 +209,7 @@ async fn missed_heartbeats_reconnect_and_resend() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn no_daemon_starts_a_fresh_one_and_fails_what_waited_on_the_old() {
+async fn no_daemon_starts_a_fresh_one_and_fails_what_was_sent_to_the_old() {
     let (session, mut statuses, _running) = start(Mock::new([
         Plan::Serve(server(never)),
         Plan::NoDaemon,
@@ -225,12 +225,16 @@ async fn no_daemon_starts_a_fresh_one_and_fails_what_waited_on_the_old() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     session.transport().sever();
 
-    assert_eq!(
-        until(&mut statuses, Status::Connected).await,
-        [Status::Reconnecting, Status::Connected]
-    );
+    until(&mut statuses, Status::Reconnecting).await;
+    let unsent = tokio::spawn({
+        let echo = echo.clone();
+        async move { echo.request(&"unsent".to_owned()).await }
+    });
+    until(&mut statuses, Status::Connected).await;
     let waiting = tokio::time::timeout(WAIT, waiting).await.unwrap();
     assert!(matches!(waiting.unwrap(), Err(Error::Restarted)));
+    let unsent = tokio::time::timeout(WAIT, unsent).await.unwrap();
+    assert_eq!(unsent.unwrap().unwrap(), "unsent");
     assert_eq!(echo.request(&"fresh".to_owned()).await.unwrap(), "fresh");
     assert_eq!(
         session.transport().modes(),

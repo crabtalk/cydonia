@@ -1,10 +1,14 @@
 //! What a Cydonia client hands Cupola to reach cydonia-server: its name,
-//! version and commands, the binary for a platform, and ssh's prompts,
-//! answered by whoever holds the [`Prompt`] receiver.
+//! version and commands, the binary for a platform, ssh's prompts, answered
+//! by whoever holds the [`Prompt`] receiver, and the services each machine's
+//! client answers.
 
 use crate::{NAME, VERSION, cmd::Command, release::Release};
 use anyhow::Context as _;
-use cupola::client::{platform::Platform, session::Mode, ssh};
+use cupola::{
+    Client,
+    client::{host::HostId, platform::Platform, session::Mode, ssh},
+};
 use futures::{
     FutureExt as _,
     channel::{
@@ -17,8 +21,12 @@ use std::{ffi::OsString, path::PathBuf, thread};
 
 const CACHE_DIR: &str = "servers";
 
+/// What registers on a machine's new client the services it answers.
+type Serve = Box<dyn Fn(HostId, &Client) + Send + Sync>;
+
 pub struct Delegate {
     prompts: UnboundedSender<Prompt>,
+    serve: Serve,
 }
 
 /// One of ssh's password or 2FA prompts, waiting for its answer. Dropped
@@ -29,10 +37,14 @@ pub struct Prompt {
 }
 
 impl Delegate {
-    /// The delegate, and where its prompts arrive.
-    pub fn new() -> (Self, UnboundedReceiver<Prompt>) {
+    /// The delegate, registering on each machine's new client with `serve`,
+    /// and where its prompts arrive.
+    pub fn new(
+        serve: impl Fn(HostId, &Client) + Send + Sync + 'static,
+    ) -> (Self, UnboundedReceiver<Prompt>) {
         let (prompts, receiver) = mpsc::unbounded();
-        (Self { prompts }, receiver)
+        let serve = Box::new(serve);
+        (Self { prompts, serve }, receiver)
     }
 
     /// For this machine's platform, the `cydonia-server` beside the running
@@ -86,5 +98,9 @@ impl ssh::Delegate for Delegate {
             answered.await.ok().flatten()
         }
         .boxed()
+    }
+
+    fn serve(&self, host: HostId, client: &Client) {
+        (self.serve)(host, client);
     }
 }

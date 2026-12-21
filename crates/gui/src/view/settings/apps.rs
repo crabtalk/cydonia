@@ -5,7 +5,7 @@ use crate::{
     model::settings::Opens,
     view::{
         component::file::external::{self, Application, Applications},
-        settings::{SettingsWindow, group, labelled, lead},
+        settings::{SettingsWindow, group, labelled},
     },
 };
 use bezel::{
@@ -112,7 +112,9 @@ impl SettingsWindow {
                 rows = rows.child(self.opener_list(opens, &theme, cx));
             }
         }
-        group(&theme, "Open with").child(rows).into_any_element()
+        group(&theme, "Open with", false)
+            .child(rows)
+            .into_any_element()
     }
 
     fn opener_head(
@@ -143,14 +145,7 @@ impl SettingsWindow {
             .card_row(first)
             .id(("open-with", opens as usize))
             .cursor_pointer()
-            .child(
-                lead().child(
-                    icons::icon(glyph(opens))
-                        .size(px(16.))
-                        .flex_none()
-                        .text_color(theme.text_muted),
-                ),
-            )
+            .child(theme.row_icon(glyph(opens)))
             .child(labelled(theme, title(opens), blurb(opens), true))
             .child(
                 div()
@@ -179,7 +174,7 @@ impl SettingsWindow {
         let Some(apps) = self.apps.get(opens) else {
             return list
                 .child(
-                    theme.card_row(false).child(lead()).child(
+                    theme.card_row(false).child(theme.row_slot()).child(
                         div()
                             .text_style(TextStyle::Subheadline)
                             .text_color(theme.text_muted)
@@ -286,7 +281,7 @@ impl SettingsWindow {
             .group(group)
             .cursor_pointer()
             .hover(|el| el.bg(theme.element_hover))
-            .child(lead().children(chosen.then(|| {
+            .child(theme.row_slot().children(chosen.then(|| {
                 icons::icon(icons::glyph::Check)
                     .size(px(14.))
                     .text_color(theme.text)

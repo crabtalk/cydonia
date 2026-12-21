@@ -15,7 +15,10 @@
 //! highest one received is dropped on arrival. Both sides outlive any one
 //! connection. Each side is made with the embedder's protocol version; the
 //! two write it as a [`wire::Hello`] when a connection starts, and a side of
-//! another version fails the attachment with [`Error::Version`].
+//! another version fails the attachment with [`Error::Version`]. The hello
+//! also names the side's instance: a side that meets a peer instance other
+//! than the one before resets, failing what the old one was sent and sending
+//! the new one what was never written.
 //!
 //! On Unix, a server runs as a [`daemon::Daemon`], reached through a
 //! [`proxy`] on its stdio, which [`client::ssh::Remote`] starts over the
@@ -24,7 +27,8 @@
 //! [`client::session::Session`] keeps a client attached: it sends
 //! [`ping::Ping`] as a heartbeat and opens the transport again when the
 //! connection ends or falls silent. A [`client::controller::Controller`]
-//! keeps the saved hosts and one session per connected host.
+//! keeps the saved hosts, one session per connected host, and each host's
+//! client from its first session until the host is removed.
 //!
 //! Nothing here spawns onto an executor: [`Server::attach`],
 //! [`Client::attach`], [`client::session::Session::run`],

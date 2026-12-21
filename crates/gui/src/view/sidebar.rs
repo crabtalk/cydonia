@@ -13,7 +13,8 @@ pub(crate) use list::List;
 
 use crate::{
     model::{
-        project::ProjectId,
+        host::Answered as _,
+        project::{Machine, ProjectId},
         session::{ChatSession, Status},
         settings::Features,
         workspace::{Member, Showing, Workspace},
@@ -183,9 +184,12 @@ impl Shape {
         }
     }
 
-    /// The wash's corner radius, the same whatever the row's height.
+    /// The wash's corner radius.
     pub(crate) fn radius(self) -> f32 {
-        Theme::button_radius()
+        match self {
+            Shape::Line => self.pill() / 2.,
+            Shape::Extended { .. } => Theme::button_radius(),
+        }
     }
 }
 
@@ -276,25 +280,41 @@ impl Row {
     /// rather than at the drag keeps a gesture that went nowhere from leaving
     /// a session behind on disk. An agent's heading lands as a new session
     /// started as it, made at the drop for the same reason.
-    pub(crate) fn landed(&self, workspace: &Entity<Workspace>, cx: &mut App) -> Option<Member> {
+    pub(crate) fn landed(
+        &self,
+        workspace: &Entity<Workspace>,
+        cx: &mut App,
+    ) -> Task<Option<Member>> {
         if let Some(member) = self.member(workspace.read(cx), cx) {
-            return Some(member);
+            return Task::ready(Some(member));
         }
-        let id = match self {
-            Row::Entry {
-                showing: Showing::Session(id),
-                ..
-            } => *id,
-            Row::Agent(identity) => workspace.update(cx, |workspace, cx| {
-                workspace
-                    .current_session(identity, cx)
-                    .or_else(|| workspace.new_session_as(identity, None, None, true, cx))
-            })?,
-            _ => return None,
-        };
         workspace.update(cx, |workspace, cx| {
-            workspace.retain_session(id, cx)?;
-            workspace.member_of(workspace.project_of(id)?, Showing::Session(id), cx)
+            let id = match self {
+                Row::Entry {
+                    showing: Showing::Session(id),
+                    ..
+                } => Task::ready(Some(*id)),
+                Row::Agent(identity) => match workspace.current_session(identity, cx) {
+                    Some(id) => Task::ready(Some(id)),
+                    None => {
+                        workspace.new_session_as(Machine::Local, identity, None, None, true, cx)
+                    }
+                },
+                _ => return Task::ready(None),
+            };
+            id.answered_then(workspace, cx, |workspace, id, cx| {
+                let Some(id) = id else {
+                    return Task::ready(None);
+                };
+                workspace.retain_session(id, cx).answered(
+                    workspace,
+                    cx,
+                    move |workspace, record, cx| {
+                        record?;
+                        workspace.member_of_session(id, cx)
+                    },
+                )
+            })
         })
     }
 
@@ -356,19 +376,23 @@ impl Row {
         workspace.program(id, cx).cloned()
     }
 
-    /// Where an entry row is on disk, for a backend that is the disk.
+    /// Where an entry row is on this machine's disk. Nothing for one of a
+    /// project on another machine.
     pub(crate) fn place(&self, workspace: &Workspace, cx: &App) -> Option<PathBuf> {
         let (project, _) = self.located(workspace)?;
         let open = &workspace.projects[project];
+        if workspace.machine_of(open.id) != Machine::Local {
+            return None;
+        }
         let (kind, id) = match self.showing()? {
             Showing::Article(id) => (Kind::Article, id.clone()),
             Showing::Board(id) => (Kind::Board, id.clone()),
             Showing::Canvas(id) => (Kind::Canvas, id.clone()),
             Showing::Design(id) => (Kind::Design, id.clone()),
-            Showing::Session(id) => (Kind::Session, open.session(*id, cx)?.filed()?.to_owned()),
+            Showing::Session(id) => (Kind::Session, open.session(id.id, cx)?.filed()?.to_owned()),
             Showing::Table(_) => return None,
         };
-        open.store.place(kind, &id)
+        open.root().place(kind, &id).filter(|path| path.exists())
     }
 }
 
@@ -518,9 +542,9 @@ fn lands(
         return false;
     };
     match item {
-        Row::Group(_) | Row::Agent(_) => {
+        Row::Group(_) | Row::Agent(..) => {
             place(before).is_some_and(|place| place.kind == own.kind)
-                || matches!(item, Row::Agent(_))
+                || matches!(item, Row::Agent(..))
                     && matches!(before, Some(Row::Group(Group::Team(_))))
                 || match before {
                     Some(Row::Heading(_)) => {
@@ -665,6 +689,9 @@ pub(crate) enum SidebarMenu {
     /// The `+` on the Agents heading: a new agent or a new team.
     NewAgent,
     Launch(String),
+    /// The `+` on the projects' heading: a folder here, or a connection.
+    #[cfg(unix)]
+    Open,
 }
 
 /// The column under the window's band: the search and library rows, the list
@@ -729,6 +756,10 @@ impl Sidebar {
         // that previews it lives.
         if let Some(updater) = crate::model::update::of(cx) {
             subscriptions.push(cx.observe(&updater, |_, _, cx| cx.notify()));
+        }
+        #[cfg(unix)]
+        if let Some(machines) = crate::model::machines::of(cx) {
+            subscriptions.push(cx.observe(&machines, |_, _, cx| cx.notify()));
         }
         let sort = drag::Domain::with_ghost({
             let this = cx.entity().downgrade();
@@ -1292,11 +1323,11 @@ impl Sidebar {
                 let under = rows[..at]
                     .iter()
                     .rev()
-                    .find(|row| matches!(row, Row::Group(_) | Row::Agent(_)));
+                    .find(|row| matches!(row, Row::Group(_) | Row::Agent(..)));
                 match under {
                     // An identity's sessions, listed under it in a search, run
                     // by when they were touched.
-                    Some(Row::Agent(_)) => {}
+                    Some(Row::Agent(..)) => {}
                     // The sidebar's order alone: the space's panes stay put.
                     Some(Row::Group(Group::Space(id))) => {
                         let workspace = self.workspace.read(cx);

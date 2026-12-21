@@ -1,6 +1,9 @@
 use crate::model::{project::Project, settings::Settings, state::State, workspace::Workspace};
-use bezel::{gpui, theme::Theme};
-use gpui::{div, prelude::*};
+use bezel::{
+    gpui,
+    gpui::{div, prelude::*},
+    theme::Theme,
+};
 use markdown::AppExt as _;
 use protocol::agent::Agent;
 use std::{
@@ -35,7 +38,12 @@ impl gpui::Render for LinkedTranscript {
         cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
         let held = &self.held;
-        let chat = self.workspace.read(cx).session_entity(1).unwrap().clone();
+        let chat = self
+            .workspace
+            .read(cx)
+            .session_entity(crate::model::session::SessionId::local(1))
+            .unwrap()
+            .clone();
         let prose = chat.update(cx, |chat, cx| {
             super::prose(
                 chat,
@@ -67,10 +75,9 @@ fn a_clicked_session_link_reaches_the_handler_with_the_session_folder(
         workspace.update(cx, |workspace, cx| {
             let cwd = PathBuf::from("/work/project");
             let mut project = Project::new(
-                workspace.intern(&cwd),
+                workspace.intern(crate::model::project::Machine::Local, &cwd),
+                crate::model::project::Machine::Local,
                 protocol::project::Project::new(cwd.clone()),
-                artifact::project::fs::Project::new(&cwd),
-                cx,
             );
             let record = serde_json::from_value(serde_json::json!({
                 "id": "test", "agent": "test", "title": "", "name": null,

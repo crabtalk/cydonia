@@ -1,10 +1,11 @@
-//! The files handler: what it answers about a directory, a repository and the
-//! agents' skills, and what its watch reports.
+//! The files handler: what it answers about a directory, a repository, the
+//! agents' skills and a file's bytes, what its watch reports, and the hashes
+//! a track reports.
 
 use artifact::testing::Scratch;
 use cydonia_runtime::Runtime;
 use protocol::{
-    file::{Area, Event},
+    file::{Area, Chunk, Event, Hashed},
     files::Handler as _,
 };
 use skills::Harness;
@@ -214,7 +215,7 @@ fn a_watch_reports_changes_outside_cydonia_until_it_is_let_go() {
     runtime.watch(project.path.clone());
     runtime.watch(project.path.clone());
     assert_eq!(
-        protocol::files::Handler::snapshot(&mut runtime),
+        protocol::files::Handler::snapshot(&mut runtime).watched,
         std::slice::from_ref(&project.path)
     );
     // Let the watcher settle before writing.
@@ -228,9 +229,18 @@ fn a_watch_reports_changes_outside_cydonia_until_it_is_let_go() {
             .all(|path| !path.starts_with(project.path.join(".cydonia")))
     );
     runtime.unwatch(project.path.clone());
-    assert_eq!(protocol::files::Handler::snapshot(&mut runtime).len(), 1);
+    assert_eq!(
+        protocol::files::Handler::snapshot(&mut runtime)
+            .watched
+            .len(),
+        1
+    );
     runtime.unwatch(project.path.clone());
-    assert!(protocol::files::Handler::snapshot(&mut runtime).is_empty());
+    assert!(
+        protocol::files::Handler::snapshot(&mut runtime)
+            .watched
+            .is_empty()
+    );
 }
 
 #[test]
@@ -289,4 +299,129 @@ fn a_skill_switched_off_and_on_again_is_listed_so() {
             .iter()
             .any(|skill| skill.name == "mine" && skill.enabled)
     );
+}
+
+/// Poll until the files under `path` are reported, or a few seconds pass.
+fn hashed(runtime: &mut Runtime, path: &Path) -> Option<Vec<Hashed>> {
+    let until = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < until {
+        runtime.settle_files();
+        runtime.poll();
+        let found = runtime
+            .take()
+            .files
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::Hashed { path: at, files } if at == path => Some(files),
+                _ => None,
+            })
+            .next_back();
+        if found.is_some() {
+            return found;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    None
+}
+
+#[test]
+fn a_track_reports_each_files_hash_and_a_change_reports_a_new_one() {
+    let project = Dir::new("track");
+    project.write("assets/a.png", "one");
+    project.write("assets/deep/b.png", "two");
+    let assets = project.path.join("assets");
+    let mut runtime = Runtime::load();
+    runtime.track(assets.clone());
+    let files = hashed(&mut runtime, &assets).expect("tracked");
+    let listed: Vec<(PathBuf, u64, String)> = files
+        .iter()
+        .map(|file| (file.path.clone(), file.size, file.hash.clone()))
+        .collect();
+    assert_eq!(
+        listed,
+        vec![
+            (assets.join("a.png"), 3, artifact::project::version(b"one")),
+            (
+                assets.join("deep/b.png"),
+                3,
+                artifact::project::version(b"two")
+            ),
+        ]
+    );
+    let snapshot = protocol::files::Handler::snapshot(&mut runtime);
+    assert_eq!(snapshot.tracked, vec![(assets.clone(), files)]);
+
+    // Let the watcher settle before writing.
+    std::thread::sleep(Duration::from_millis(200));
+    project.write("assets/a.png", "three!");
+    let changed = until_hash(
+        &mut runtime,
+        &assets,
+        &artifact::project::version(b"three!"),
+    );
+    assert!(changed, "the change was hashed");
+
+    runtime.untrack(assets.clone());
+    assert!(
+        protocol::files::Handler::snapshot(&mut runtime)
+            .tracked
+            .is_empty()
+    );
+}
+
+/// Poll until `path`'s files are reported holding `hash`.
+fn until_hash(runtime: &mut Runtime, path: &Path, hash: &str) -> bool {
+    let until = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < until {
+        if hashed(runtime, path).is_some_and(|files| files.iter().any(|file| file.hash == hash)) {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn a_read_answers_a_files_bytes_from_an_offset_with_its_length() {
+    let project = Dir::new("read");
+    project.write("picture.png", "0123456789");
+    let mut runtime = Runtime::load();
+    runtime.read(project.path.join("picture.png"), 4, 3);
+    let read = answers(&mut runtime)
+        .into_iter()
+        .find_map(|event| match event {
+            Event::Read { ticket: 3, read } => Some(read),
+            _ => None,
+        })
+        .expect("answered");
+    assert_eq!(
+        read,
+        Ok(Chunk {
+            bytes: b"456789".to_vec(),
+            total: 10
+        })
+    );
+}
+
+#[test]
+fn a_write_over_a_file_that_changed_is_refused() {
+    let project = Dir::new("write");
+    let path = project.path.join("notes/a.md");
+    let mut runtime = Runtime::load();
+    let written = |runtime: &mut Runtime, ticket| {
+        answers(runtime)
+            .into_iter()
+            .find_map(|event| match event {
+                Event::Written { ticket: at, result } if at == ticket => Some(result),
+                _ => None,
+            })
+            .expect("answered")
+    };
+    runtime.write(path.clone(), b"first".to_vec(), None, 1);
+    assert_eq!(written(&mut runtime, 1), Ok(()));
+    let first = artifact::project::version_of(&b"first"[..]).unwrap();
+    runtime.write(path.clone(), b"second".to_vec(), Some(first.clone()), 2);
+    assert_eq!(written(&mut runtime, 2), Ok(()));
+    runtime.write(path.clone(), b"third".to_vec(), Some(first), 3);
+    assert!(written(&mut runtime, 3).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"second");
 }

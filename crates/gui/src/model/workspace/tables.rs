@@ -1,5 +1,6 @@
 use crate::model::{
-    host::Host,
+    host::{Answered as _, Host},
+    project::{Machine, ProjectId},
     table::Table,
     workspace::{Entry, ExportFailed, Workspace},
 };
@@ -7,28 +8,33 @@ use artifact::{
     kind::Kind,
     table::{ColType, Column, Home},
 };
-use bezel::gpui::{App, Context, Entity};
+use bezel::gpui::{App, Context, Entity, Task};
 use futures::channel::oneshot;
 use protocol::{
     table::{Answer, Event, Sort, Write},
-    tables::Handler as _,
+    tables,
 };
 use std::path::{Path, PathBuf};
 
 const UNTITLED: &str = "Untitled";
 
 impl Workspace {
-    pub fn new_table(&mut self, cx: &mut Context<Self>) -> Option<usize> {
-        let ix = self.create_table(cx)?;
-        self.open_table(self.active?, ix, cx);
-        Some(ix)
+    pub fn new_table(&mut self, cx: &mut Context<Self>) -> Task<Option<usize>> {
+        self.create_table(cx).answered(self, cx, |this, ix, cx| {
+            let ix = ix?;
+            this.open_table(this.active?, ix, cx);
+            Some(ix)
+        })
     }
 
-    pub fn create_table(&mut self, cx: &mut Context<Self>) -> Option<usize> {
-        if !self.settings.features.tables {
-            return None;
-        }
-        let project = self.projects.get(self.active?)?;
+    pub fn create_table(&mut self, cx: &mut Context<Self>) -> Task<Option<usize>> {
+        let Some(project) = self
+            .active
+            .filter(|_| self.settings.features.tables)
+            .and_then(|ix| self.projects.get(ix))
+        else {
+            return Task::ready(None);
+        };
         let mut name = UNTITLED.to_owned();
         for n in 2.. {
             if !project
@@ -40,22 +46,46 @@ impl Workspace {
             }
             name = format!("{UNTITLED} {n}");
         }
-        let path = project.path.clone();
-        let key = self
-            .run_projects(cx, |runtime| {
-                runtime.create_table(
-                    Home::Project(path),
-                    name,
-                    None,
-                    vec![Column {
-                        name: "Name".into(),
-                        kind: ColType::Text,
-                    }],
-                )
+        let (id, machine, create) = (
+            project.id,
+            project.machine,
+            tables::Request::create_table {
+                home: Home::Project(project.path.clone()),
+                name,
+                key: None,
+                columns: vec![Column {
+                    name: "Name".into(),
+                    kind: ColType::Text,
+                }],
+            },
+        );
+        self.call(machine, create, cx)
+            .answered(self, cx, move |this, made, _| {
+                let tables::Response::create_table(Ok(table)) = made else {
+                    return None;
+                };
+                this.project(id)?.table_ix(&table.key)
             })
-            .ok()?
-            .key;
-        self.projects.get(self.active?)?.table_ix(&key)
+    }
+
+    /// List the tables of the open project `project` again. Answers whether
+    /// the list moved.
+    pub fn reload_tables(&mut self, project: ProjectId, cx: &mut Context<Self>) -> Task<bool> {
+        let Some(open) = self.project(project) else {
+            return Task::ready(false);
+        };
+        let list = tables::Request::list_tables {
+            home: Home::Project(open.path.clone()),
+        };
+        Host::call(cx, open.machine, list).answered(self, cx, move |this, listed, cx| {
+            let tables::Response::list_tables(listed) = listed else {
+                return false;
+            };
+            let Some(ix) = this.project_ix(project) else {
+                return false;
+            };
+            this.projects[ix].take_tables(listed, cx)
+        })
     }
 
     pub fn open_table(&mut self, project: usize, ix: usize, cx: &mut Context<Self>) {
@@ -80,15 +110,20 @@ impl Workspace {
         let Some(held) = open.tables.get(ix).cloned() else {
             return;
         };
-        let (path, key) = (open.path.clone(), held.key.clone());
-        if let Err(error) =
-            self.run_projects(cx, |runtime| runtime.remove_table(Home::Project(path), key))
-        {
-            held.table.update(cx, |table, cx| {
-                table.error = Some(error);
-                cx.notify();
-            });
-        }
+        let remove = tables::Request::remove_table {
+            home: Home::Project(open.path.clone()),
+            table: held.key.clone(),
+        };
+        self.call(open.machine, remove, cx)
+            .answered(self, cx, move |_, removed, cx| {
+                if let tables::Response::remove_table(Err(error)) = removed {
+                    held.table.update(cx, |table, cx| {
+                        table.error = Some(error);
+                        cx.notify();
+                    });
+                }
+            })
+            .detach();
     }
 
     pub fn table_entity(&self, entry: &Entry) -> Option<&Entity<Table>> {
@@ -167,12 +202,16 @@ impl Workspace {
             return;
         };
         let table = source.read(cx);
-        let (home, key) = (
+        let (machine, home, key) = (
+            table.machine,
             Home::Project(table.project.clone()),
             table.record.key.clone(),
         );
-        let answer = Host::ask(cx, move |runtime, ticket| {
-            runtime.write_table(home, key, write, ticket)
+        let answer = Host::ask(cx, machine, move |ticket| tables::Request::write_table {
+            home,
+            table: key,
+            write,
+            ticket,
         });
         cx.spawn(async move |this, cx| {
             let event = answer.await;
@@ -201,7 +240,7 @@ impl Workspace {
                     cx.notify();
                 });
                 if let Some(written) = written {
-                    workspace.apply_table(written, cx);
+                    workspace.apply_table(machine, written, cx);
                 }
                 workspace.wrote(&entry, &result, cx);
                 let _ = reply.send(result);
@@ -247,22 +286,35 @@ impl Workspace {
             return;
         };
         let table = source.read(cx);
+        if table.machine != Machine::Local {
+            cx.emit(ExportFailed {
+                error: "the table is on another machine".to_owned(),
+            });
+            return;
+        }
         let (home, key, sort): (Home, String, Option<Sort>) = (
             Home::Project(table.project.clone()),
             table.record.key.clone(),
             table.sort.clone(),
         );
-        self.run_projects(cx, |runtime| runtime.export_table(home, key, sort, to));
+        let export = tables::Request::export_table {
+            home,
+            table: key,
+            sort,
+            to,
+        };
+        self.call(Machine::Local, export, cx).detach();
     }
 
     /// Apply what a `tables` call made, or what it asked for arriving.
-    pub(super) fn apply_table(&mut self, event: Event, cx: &mut Context<Self>) {
+    pub(super) fn apply_table(&mut self, machine: Machine, event: Event, cx: &mut Context<Self>) {
         match event {
             Event::Written { home, .. } | Event::Removed { home, .. } => {
                 if let Home::Project(project) = home
-                    && let Some(open) = self.open_at(&project)
+                    && let Some(open) = self.open_at(machine, &project)
                 {
-                    self.projects[open].reload_tables(cx);
+                    let project = self.projects[open].id;
+                    self.reload_tables(project, cx).detach();
                     cx.notify();
                 }
             }
@@ -275,9 +327,9 @@ impl Workspace {
         }
     }
 
-    /// Where the project at `path` is listed.
-    fn open_at(&mut self, path: &Path) -> Option<usize> {
-        let id = self.ids.intern(path);
+    /// Where the project at `path` on `machine` is listed.
+    fn open_at(&mut self, machine: Machine, path: &Path) -> Option<usize> {
+        let id = self.ids.intern(machine, path);
         self.project_ix(id)
     }
 }

@@ -8,9 +8,11 @@ mod send;
 
 use crate::{
     model::{
+        host::Answered as _,
         language::Grammars as _,
+        mirror::{Mirror, Tracked},
         project::ProjectId,
-        session::ChatSession,
+        session::{ChatSession, SessionId},
         workspace::{BoardRefused, Entry, Member, Opening, Workspace},
     },
     view::{
@@ -37,8 +39,8 @@ use bezel::{
     agent::orbs::engine::Frame,
     gpui::{
         self, AnyElement, App, ClipboardItem, Context, Div, Entity, EntityId, Focusable as _,
-        FontWeight, KeyBinding, Pixels, ScrollHandle, SharedString, Stateful, WeakEntity, Window,
-        actions, div, prelude::*, px,
+        FontWeight, KeyBinding, Pixels, ScrollHandle, SharedString, Stateful, Task, WeakEntity,
+        Window, actions, div, prelude::*, px,
     },
     theme::{TextStyle, Theme, Typeset},
     ui::{
@@ -228,9 +230,10 @@ fn card_base(
     project: usize,
     board: &str,
     card: &str,
+    cx: &App,
 ) -> Option<std::path::PathBuf> {
     let open = workspace.projects.get(project)?;
-    Some(open.store.card_dir(board, card))
+    Some(open.local_root(cx).card_dir(board, card))
 }
 
 /// Render Markdown at the lane's text scale. Full reading uses the drawer.
@@ -559,7 +562,7 @@ struct CardMark {
     busy: bool,
     /// The linked session's project entry number, for the idle mark.
     number: Option<Number>,
-    session: Option<(u64, String)>,
+    session: Option<(SessionId, String)>,
     orb: orb::Working,
 }
 
@@ -673,7 +676,7 @@ pub(crate) fn ghost(root: &WeakEntity<Cydonia>, item: &BoardItem, cx: &mut App) 
                 match board.view {
                     View::Lanes => Held::Card(
                         text,
-                        card_base(root.workspace.read(cx), project, &board.id, card),
+                        card_base(root.workspace.read(cx), project, &board.id, card, cx),
                     ),
                     View::List => Held::Row(
                         board.card(card).and_then(|card| board.handle_of(card)),
@@ -836,6 +839,9 @@ pub(crate) struct BoardView {
     watch: Watch,
     /// The open card's blocker picker.
     blockers: blockers::Blockers,
+    /// The board's directory as the mirror tracks it, for a board on another
+    /// machine.
+    _tracked: Option<(Entity<Tracked>, gpui::Subscription)>,
     _name: gpui::Subscription,
     _refused: gpui::Subscription,
 }
@@ -853,7 +859,7 @@ fn card_session<'a>(card: &Card, workspace: &'a Workspace, cx: &'a App) -> Optio
 /// [`SessionRow`] rule, and for the same reason: the orb leases the frame
 /// clock, which wants the app mutably.
 fn card_working(card: &Card, chat: Option<&ChatSession>, marks: &Marks) -> Option<CardMark> {
-    let session = chat.map(|chat| (chat.id, chat.label()));
+    let session = chat.map(|chat| (chat.session, chat.label()));
     let number = chat.and_then(|chat| chat.number.clone());
     if !card.busy {
         return chat.map(|chat| CardMark {
@@ -1240,7 +1246,7 @@ impl Cydonia {
         let board = workspace.projects.get(project)?.boards.get(board_at)?;
         board.board.read(cx).card(id)?;
         let board = board.board.clone();
-        let base = card_base(workspace, project, &board.read(cx).id, id);
+        let base = card_base(workspace, project, &board.read(cx).id, id, cx);
         let home = workspace.projects.get(project)?.id;
         let (card, reference) = (id.to_owned(), reference.to_owned());
         let (docs, root) = (self.card_docs.clone(), cx.entity().downgrade());
@@ -1389,6 +1395,14 @@ impl BoardView {
         let refused = cx.subscribe(&workspace, |this, _, refused: &BoardRefused, cx| {
             this.refused(refused, cx);
         });
+        let dir = workspace
+            .read(cx)
+            .project(board.project)
+            .map(|open| open.local_root(cx).board_dir(&board.id));
+        let tracked = dir.and_then(|dir| Mirror::track(cx, &dir)).map(|tracked| {
+            let watch = cx.observe(&tracked, |_, _, cx| cx.notify());
+            (tracked, watch)
+        });
         Self {
             board,
             pane,
@@ -1410,6 +1424,7 @@ impl BoardView {
             shown: PaneState::default(),
             watch: Watch::default(),
             blockers: blockers::Blockers::default(),
+            _tracked: tracked,
             _name: name,
             _refused: refused,
         }
@@ -1534,8 +1549,12 @@ impl BoardView {
             return;
         };
         let text_size = workspace.text_size;
-        let dir = artifact::project::fs::Project::new(workspace.path_of(self.board.project))
-            .page_dir(&self.board.id, &page);
+        let dir = artifact::project::fs::Project::new(Mirror::local(
+            cx,
+            workspace.machine_of(self.board.project),
+            workspace.path_of(self.board.project),
+        ))
+        .page_dir(&self.board.id, &page);
         let document = cx.new(|cx| editor::Document::new(&text, cx));
         let (editor, pictures) = crate::view::kit::document::editor(
             &dir,
@@ -1583,25 +1602,30 @@ impl BoardView {
         );
         let text = editor.read(cx).source();
         let board = self.board.clone();
-        let result = match text == shown {
-            true => Ok(()),
+        let saved = match text == shown {
+            true => Task::ready(Ok(())),
             false => self.workspace.update(cx, |workspace, cx| {
                 workspace.save_page_draft(&board, page, &base, &text, cx)
             }),
         };
-        if let Some(draft) = self.draft_mut(page) {
-            match result {
-                Ok(()) => {
-                    if text != draft.shown {
-                        draft.base = text.clone();
-                        draft.shown = text;
+        let page = page.clone();
+        saved
+            .answered(self, cx, move |this, saved, cx| {
+                if let Some(draft) = this.draft_mut(&page) {
+                    match saved {
+                        Ok(()) => {
+                            if text != draft.shown {
+                                draft.base = text.clone();
+                                draft.shown = text;
+                            }
+                            draft.error = None;
+                        }
+                        Err(error) => draft.error = Some(error),
                     }
-                    draft.error = None;
                 }
-                Err(error) => draft.error = Some(error),
-            }
-        }
-        cx.notify();
+                cx.notify();
+            })
+            .detach();
     }
 
     /// Mark every draft of this board whose text the board, as the refusing
@@ -1859,7 +1883,9 @@ impl BoardView {
             }
             Editing::New(place, column) => {
                 if !text.is_empty() {
-                    workspace.add_card(&id, column, text, matches!(place, Place::Top), cx);
+                    workspace
+                        .add_card(&id, column, text, matches!(place, Place::Top), cx)
+                        .detach();
                 }
             }
             Editing::Card(card) => workspace.rewrite_card(&id, card, text, cx),
@@ -2131,12 +2157,14 @@ impl BoardView {
     fn new_column(&mut self, board: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_edit(cx);
         let board = board.to_owned();
-        let id = self
-            .workspace
-            .update(cx, |workspace, cx| workspace.new_column(&board, cx));
-        if let Some(id) = id {
-            self.start_rename(id, window, cx);
-        }
+        self.workspace
+            .update(cx, |workspace, cx| workspace.new_column(&board, cx))
+            .answered_in(self, window, cx, |this, id, window, cx| {
+                if let Some(id) = id {
+                    this.start_rename(id, window, cx);
+                }
+            })
+            .detach();
     }
 
     /// A lane beside the one the menu is on, opened straight into its name —
@@ -2151,12 +2179,16 @@ impl BoardView {
     ) {
         self.commit_edit(cx);
         let (board, id) = (board.to_owned(), id.to_owned());
-        let minted = self.workspace.update(cx, |workspace, cx| {
-            workspace.new_column_beside(&board, &id, after, cx)
-        });
-        if let Some(minted) = minted {
-            self.start_rename(minted, window, cx);
-        }
+        self.workspace
+            .update(cx, |workspace, cx| {
+                workspace.new_column_beside(&board, &id, after, cx)
+            })
+            .answered_in(self, window, cx, |this, minted, window, cx| {
+                if let Some(minted) = minted {
+                    this.start_rename(minted, window, cx);
+                }
+            })
+            .detach();
     }
 
     /// The card's markdown, as it was written. The source and not what the lane
@@ -3546,7 +3578,7 @@ impl BoardView {
                     .gap(px(6.))
                     .child(div().flex_1().min_w_0().child({
                         let (doc, shortened) = self.docs.preview(&text);
-                        let base = card_base(self.workspace.read(cx), project, &on_board, id);
+                        let base = card_base(self.workspace.read(cx), project, &on_board, id, cx);
                         card_preview(
                             &doc,
                             base.as_deref(),

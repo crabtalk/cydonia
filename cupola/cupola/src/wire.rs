@@ -18,9 +18,13 @@ pub const MAX_FRAME: u32 = 64 << 20;
 const OVERHEAD: usize = 5 * 10 + 5;
 
 /// What each side writes first on a connection: the embedder's protocol
-/// version, a little-endian `u32`.
+/// version, a little-endian `u32`, then the side's instance, a little-endian
+/// `u64` drawn when the side is made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Hello(pub u32);
+pub struct Hello {
+    pub version: u32,
+    pub instance: u64,
+}
 
 /// One message between a client and a server, either way.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,14 +116,34 @@ impl Envelope {
 }
 
 impl Hello {
-    /// The other side's hello, or `None` when the stream ends before it.
-    pub async fn read(reader: &mut (impl AsyncRead + Unpin)) -> Result<Option<Self>, Error> {
-        Ok(read_u32(reader).await?.map(Self))
+    /// The other side's hello, or `None` when the stream ends before it. A
+    /// side of a version other than `ours` fails with [`Error::Version`],
+    /// read no further than its version.
+    pub async fn read(
+        reader: &mut (impl AsyncRead + Unpin),
+        ours: u32,
+    ) -> Result<Option<Self>, Error> {
+        let Some(version) = read_u32(reader).await? else {
+            return Ok(None);
+        };
+        if version != ours {
+            return Err(Error::Version {
+                ours,
+                theirs: version,
+            });
+        }
+        let mut instance = [0; 8];
+        reader.read_exact(&mut instance).await?;
+        Ok(Some(Self {
+            version,
+            instance: u64::from_le_bytes(instance),
+        }))
     }
 
     /// Writes the hello and flushes.
     pub async fn write(self, writer: &mut (impl AsyncWrite + Unpin)) -> Result<(), Error> {
-        writer.write_all(&self.0.to_le_bytes()).await?;
+        writer.write_all(&self.version.to_le_bytes()).await?;
+        writer.write_all(&self.instance.to_le_bytes()).await?;
         writer.flush().await?;
         Ok(())
     }

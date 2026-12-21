@@ -195,9 +195,6 @@ pub struct Entry {
     pub archived: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<String>,
-    /// For an article's own session, the article's number.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub article: Option<u64>,
 }
 
 /// A backend's boards, articles and sessions as entries, in no order.
@@ -211,7 +208,6 @@ pub fn catalog(store: &impl Project) -> Result<Vec<Entry>> {
             id: board.id,
             archived: board.archived,
             labels: board.labels,
-            article: None,
         });
     }
     for article in store.articles() {
@@ -222,7 +218,6 @@ pub fn catalog(store: &impl Project) -> Result<Vec<Entry>> {
             title: article.title,
             archived: article.archived,
             labels: article.labels,
-            article: None,
         });
     }
     for canvas in store.canvases() {
@@ -233,7 +228,6 @@ pub fn catalog(store: &impl Project) -> Result<Vec<Entry>> {
             id: canvas.id.clone(),
             archived: canvas.archived,
             labels: canvas.labels.clone(),
-            article: None,
         });
     }
     for design in store.designs() {
@@ -244,14 +238,9 @@ pub fn catalog(store: &impl Project) -> Result<Vec<Entry>> {
             id: design.id,
             archived: design.archived,
             labels: design.labels,
-            article: None,
         });
     }
     for session in store.sessions() {
-        let article = match &session.article {
-            Some(article) => Some(store.number(Kind::Article, article)?),
-            None => None,
-        };
         // A session named through its agent has no number among the entries.
         let Some(Number { agent: None, n }) =
             store.session_number(&session.id, session.identity.is_some())?
@@ -265,7 +254,6 @@ pub fn catalog(store: &impl Project) -> Result<Vec<Entry>> {
             id: session.id,
             archived: session.closed,
             labels: session.labels,
-            article,
         });
     }
     Ok(entries)
@@ -330,7 +318,6 @@ pub fn list(project: &Path) -> Result<Vec<Entry>> {
                 title,
                 archived,
                 labels: Vec::new(),
-                article: None,
             });
         }
     }

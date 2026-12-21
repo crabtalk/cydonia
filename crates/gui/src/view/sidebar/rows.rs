@@ -7,10 +7,12 @@ use super::{
     ROW_HEIGHT, ROW_PILL, Row, SessionRow, Shape, Sidebar, SidebarMenu, TITLE_LINE, key_of, row,
     row_frame, row_label, tint,
 };
+#[cfg(unix)]
+use crate::model::machines;
 use crate::{
     model::{
-        project::ProjectId,
-        session::Status,
+        project::{Machine, ProjectId},
+        session::{SessionId, Status},
         state,
         workspace::{Opening, Showing},
     },
@@ -47,9 +49,11 @@ use bezel::{
         menu::Item,
         multi_select, popover, surface,
         tooltip::{Tooltip, TooltipExt as _},
-        widgets::{ButtonStyle, Buttons, Content, Layout},
+        widgets::{ButtonStyle, Buttons, Content, ICON_GLYPH, Layout},
     },
 };
+#[cfg(unix)]
+use cupola::client::{host::HostId, session::Status as Connection};
 use runtime::identity::launch::Creation;
 use std::{rc::Rc, time::Duration};
 
@@ -57,6 +61,9 @@ use std::{rc::Rc, time::Duration};
 /// [`crate::view::kit::orb`].
 const BLOB_FPS: f32 = 15.;
 const BLOB_LEASE: Duration = Duration::from_millis(300);
+/// The servers' glyph beside the gear's: Lucide's server fills its box and the
+/// gear does not, and at 13 against 16 the two read one size (design #423).
+const SERVER_GLYPH: f32 = ICON_GLYPH * 13. / 16.;
 
 /// A line of an extended row under its name: small, muted, cut to one line.
 fn detail(text: String, theme: &Theme) -> Div {
@@ -178,7 +185,8 @@ impl Sidebar {
         let theme = Theme::of(cx).clone();
         let trail = self.trail(cx);
         let workspace = self.workspace.read(cx);
-        let (name, folded, marks): (String, bool, (Icon, Icon)) = match &group {
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let (name, folded, mut marks): (String, bool, (Icon, Icon)) = match &group {
             Group::Project(path) => match workspace
                 .project_ix(*path)
                 .and_then(|ix| workspace.projects.get(ix))
@@ -212,13 +220,38 @@ impl Sidebar {
         };
         let folded = folded && self.search.read(cx).query().is_none();
         // A space's mark is its most pressing session's, while one is not
-        // idle.
+        // idle. A remote project's is a server, crossed out while it is not
+        // connected, its connection named where the pointer rests on it.
         let status = match &group {
             Group::Space(id) => {
                 status::Mark::of_most_pressing(self.workspace.read(cx).space_sessions(id, cx))
             }
             Group::Project(_) | Group::Team(_) => None,
         };
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut said: Option<String> = None;
+        #[cfg(unix)]
+        if let Group::Project(project) = &group
+            && let Machine::Saved(id) = self.workspace.read(cx).machine_of(*project)
+            && let Some(server) = machines::of(cx).and_then(|machines| {
+                machines
+                    .read(cx)
+                    .listed()
+                    .into_iter()
+                    .find(|machine| machine.id == id)
+            })
+        {
+            let mark: Icon = match server.status {
+                Connection::Connected => icons::development::Server.into(),
+                _ => icons::development::ServerOff.into(),
+            };
+            marks = (mark.clone(), mark);
+            let place = server.place.as_ref().unwrap_or(&server.name);
+            said = Some(match &server.failure {
+                Some(failure) => format!("{} · {place}: {failure}", server.label()),
+                None => format!("{} · {place}", server.label()),
+            });
+        }
         let key = key_of(&Row::Group(group.clone()));
         let (menu, add) = match &group {
             Group::Project(project) => (
@@ -326,6 +359,9 @@ impl Sidebar {
                         .text_color(theme.text_muted)
                         .group_hover("group-head", |el| el.text_color(theme.text))
                         .into_any_element(),
+                    })
+                    .when_some(said, |el, said| {
+                        el.with_tooltip(move |window, cx| Tooltip::text(said.clone(), window, cx))
                     })
                     .on_click(cx.listener({
                         let group = group.clone();
@@ -446,7 +482,7 @@ impl Sidebar {
         let title = matches!(shape, Shape::Extended { detail: true })
             .then(|| workspace.current_title(id, cx))
             .flatten();
-        let Some(identity) = workspace.identity(id) else {
+        let Some(identity) = workspace.identity_on(Machine::Local, id, cx) else {
             return Empty.into_any_element();
         };
         let sessions = workspace.identity_sessions(id, cx);
@@ -455,7 +491,7 @@ impl Sidebar {
             .filter(|chat| matches!(chat.status(), Status::Working | Status::Asking))
             .map(|chat| chat.elapsed().unwrap_or_default())
             .max();
-        let face = Face::from(identity.avatar.0).motion(match busy {
+        let face = Face::from(identity.avatar).motion(match busy {
             Some(_) => Motion::BUSY,
             None => Motion::ALIVE,
         });
@@ -463,9 +499,12 @@ impl Sidebar {
         let selected = !self.lit.library
             && !workspace.agent_open(id)
             && self.lit.focused.as_ref().is_some_and(|focused| {
-                sessions
-                    .iter()
-                    .any(|chat| workspace.member_of_session(chat.id, cx).as_ref() == Some(focused))
+                sessions.iter().any(|chat| {
+                    workspace
+                        .member_of_session(SessionId::local(chat.id), cx)
+                        .as_ref()
+                        == Some(focused)
+                })
             });
         let name = identity.name.clone();
         let t = match busy {
@@ -532,7 +571,13 @@ impl Sidebar {
                                     menu::row(
                                         Item::action(label),
                                         move |root: &mut Cydonia, window, cx| {
-                                            root.new_session_as(&id, Some(mode), window, cx)
+                                            root.new_session_as(
+                                                Machine::Local,
+                                                &id,
+                                                Some(mode),
+                                                window,
+                                                cx,
+                                            )
                                         },
                                     )
                                 })
@@ -558,7 +603,7 @@ impl Sidebar {
                         cx.stop_propagation();
                         let id = id.clone();
                         this.defer_window(window, cx, move |root, window, cx| {
-                            root.new_session_as(&id, None, window, cx)
+                            root.new_session_as(Machine::Local, &id, None, window, cx)
                         });
                     }
                 }))
@@ -689,7 +734,7 @@ impl Sidebar {
         };
         let (id, group, mark): (ElementId, &'static str, AnyElement) = match showing {
             Showing::Session(id) => {
-                let Some(session) = self.session_of(project, *id, cx) else {
+                let Some(session) = self.session_of(project, id.id, cx) else {
                     return Empty.into_any_element();
                 };
                 // The agent's own mark, in the label's colour rather than any
@@ -1069,6 +1114,26 @@ impl Sidebar {
                 .group_hover(group, |el| el.visible())
         };
         let open = match heading {
+            #[cfg(unix)]
+            Heading::Projects => Some(
+                self.menu_button(
+                    "open-project",
+                    Some(group),
+                    icons::math::Plus,
+                    SidebarMenu::Open,
+                    MenuPlace::Below,
+                    Rc::new(|this, cx| this.open_rows(cx)),
+                    cx,
+                )
+                .with_tooltip(|window, cx| Tooltip::text("Open project", window, cx))
+                .children(self.menu_here(
+                    &SidebarMenu::Open,
+                    "open-project-menu",
+                    window,
+                    cx,
+                )),
+            ),
+            #[cfg(not(unix))]
             Heading::Projects => {
                 let chord = keymap::label(Command::OpenProject, &workspace.settings.shortcuts, cx);
                 Some(
@@ -1151,14 +1216,17 @@ impl Sidebar {
         let Some(ix) = workspace.project_ix(project) else {
             return Vec::new();
         };
-        let home = workspace.projects[ix].path.clone();
-        let mut offered = new::offered(workspace, Some(&home));
+        let (home, machine) = (
+            workspace.projects[ix].path.clone(),
+            workspace.projects[ix].machine,
+        );
+        let mut offered = new::offered(workspace, machine, Some(&home), cx);
         offered.agents.retain(|(id, ..)| {
             workspace
-                .identity(id)
+                .identity_on(machine, id, cx)
                 .is_some_and(|identity| identity.workspace == home)
         });
-        let agentless = offered.sessions && offered.agents.is_empty();
+        let agentless = offered.sessions && offered.agents.is_empty() && machine == Machine::Local;
         offered.sessions &= !agentless;
         // A lone agent is a plain "New session" row, which names none.
         let lone = match offered.agents.as_slice() {
@@ -1170,7 +1238,7 @@ impl Sidebar {
             Box::new(move |this: &mut Cydonia, window, cx| match &kind {
                 New::Session(id) => {
                     if let Some(id) = id.as_ref().or(lone.as_ref()) {
-                        this.new_session_as(id, None, window, cx)
+                        this.new_session_as(machine, id, None, window, cx)
                     }
                 }
                 New::Board => this.ask_new_board(ix, window, cx),
@@ -1298,7 +1366,13 @@ impl Sidebar {
             Item::action("Show archived").with_icon(icons::files::Archive),
             move |this, window, cx| this.open_library(Shelf::archived_in(project), window, cx),
         ));
-        rows.extend(menu::on_disk(workspace.path_of(project).to_path_buf()));
+        if workspace.machine_of(project) == Machine::Local {
+            rows.extend(menu::on_disk(workspace.path_of(project).to_path_buf()));
+        }
+        #[cfg(unix)]
+        if let Machine::Saved(id) = workspace.machine_of(project) {
+            rows.extend(Self::connection_rows(id, cx));
+        }
         rows.push(menu::row::<Cydonia>(
             Item::action("Remove project").with_icon(icons::files::FolderMinus),
             move |this, _, cx| this.close_project(ix, cx),
@@ -1443,6 +1517,61 @@ impl Sidebar {
             },
         )];
         menu::sections([vec![sessions], held, remove])
+    }
+
+    /// What a remote project's menu does to its server: disconnect from it,
+    /// or connect to it again once it is gone.
+    #[cfg(unix)]
+    fn connection_rows(id: HostId, cx: &App) -> Vec<(Item, Act)> {
+        let Some(machines) = machines::of(cx) else {
+            return Vec::new();
+        };
+        let gone = machines
+            .read(cx)
+            .listed()
+            .iter()
+            .find(|machine| machine.id == id)
+            .is_none_or(|machine| machine.status == Connection::Disconnected);
+        vec![match gone {
+            true => menu::row::<Cydonia>(
+                Item::action("Reconnect").with_icon(icons::development::Plug),
+                move |root, window, cx| {
+                    let connected = machines.update(cx, |machines, cx| machines.connect(id, cx));
+                    if let Err(error) = connected {
+                        root.show_error("Cannot connect".into(), format!("{error:#}"), window, cx);
+                    }
+                },
+            ),
+            false => menu::row::<Cydonia>(
+                Item::action("Disconnect").with_icon(icons::development::Unplug),
+                move |_, _, cx| machines.update(cx, |machines, cx| machines.disconnect(id, cx)),
+            ),
+        }]
+    }
+
+    /// What the projects' `+` holds: a folder on this machine, or a
+    /// connection to another.
+    #[cfg(unix)]
+    fn open_rows(&self, cx: &App) -> Vec<(Item, Act)> {
+        let chord = keymap::label(
+            Command::OpenProject,
+            &self.workspace.read(cx).settings.shortcuts,
+            cx,
+        );
+        let open = Item::action("Open").with_icon(icons::files::Folder);
+        vec![
+            menu::row::<Cydonia>(
+                match chord {
+                    Some(chord) => open.with_keystroke(chord),
+                    None => open,
+                },
+                |root, window, cx| root.open_project_action(&OpenProject, window, cx),
+            ),
+            menu::row::<Cydonia>(
+                Item::action("Connect").with_icon(icons::development::Plug),
+                |root, window, cx| root.ask_connect(window, cx),
+            ),
+        ]
     }
 
     /// The heading's menu, while it is up: at the pointer from a right press,
@@ -1603,8 +1732,8 @@ impl Sidebar {
         .into_any_element()
     }
 
-    /// The line at the foot of the column: the gear that opens the settings
-    /// window.
+    /// The line at the foot of the column: the servers, then the gear that
+    /// opens the settings window.
     pub(super) fn settings_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = Theme::of(cx).clone();
         let chord = keymap::label(
@@ -1624,6 +1753,26 @@ impl Sidebar {
             .flex_row()
             .items_center()
             .justify_end()
+            .gap(px(2.))
+            .children(cfg!(unix).then(|| {
+                theme
+                    .icon_button_at(
+                        icons::development::Server,
+                        SERVER_GLYPH,
+                        ButtonStyle::Ghost,
+                        Some(Fade::new(Painter::of(cx), "servers")),
+                    )
+                    .id("servers")
+                    .with_tooltip(|window, cx| Tooltip::text("Servers", window, cx))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.defer_window(window, cx, |root, window, cx| {
+                            #[cfg(unix)]
+                            root.ask_servers(window, cx);
+                            #[cfg(not(unix))]
+                            let _ = (root, window, cx);
+                        });
+                    }))
+            }))
             .child(
                 theme
                     .icon_button(

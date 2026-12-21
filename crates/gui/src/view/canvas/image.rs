@@ -1,5 +1,8 @@
 use crate::{
-    model::workspace::references,
+    model::{
+        mirror::{Mirror, Tracked},
+        workspace::references,
+    },
     view::component::file::pictures::{Assets, Pictures},
 };
 use bezel::gpui::{
@@ -41,6 +44,8 @@ struct Image {
     path: PathBuf,
     pictures: Entity<Pictures>,
     _watch: Subscription,
+    /// The picture as the mirror tracks it, for one on another machine.
+    _tracked: Option<(Entity<Tracked>, Subscription)>,
 }
 
 impl Images {
@@ -71,6 +76,10 @@ impl Images {
                 )
             });
             let image = cx.new(|cx| Image {
+                _tracked: Mirror::track(cx, &path).map(|tracked| {
+                    let watch = cx.observe(&tracked, |_, _, cx| cx.notify());
+                    (tracked, watch)
+                }),
                 path,
                 _watch: cx.observe(&pictures, |_, _, cx| cx.notify()),
                 pictures,

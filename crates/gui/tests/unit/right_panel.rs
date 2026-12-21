@@ -24,7 +24,8 @@ fn agent_browser_reveals_a_closed_panel_and_activates_its_tab(cx: &mut gpui::Tes
             root.set_changes_open(false, cx);
             root.sync_changes(window, cx);
             assert!(root.changes.is_none());
-            let panel = root.right_panel(path.clone(), window, cx);
+            let place = (Machine::Local, path.clone());
+            let panel = root.right_panel(place.clone(), window, cx);
             panel.update(cx, |panel, cx| {
                 let first = panel.open_browser("about:blank".into(), cx).unwrap();
                 panel.open_browser("about:blank".into(), cx).unwrap();
@@ -40,8 +41,8 @@ fn agent_browser_reveals_a_closed_panel_and_activates_its_tab(cx: &mut gpui::Tes
             root.sync_changes(window, cx);
             assert!(root.changes_open);
             assert_eq!(root.changes.as_ref(), Some(&panel));
-            assert_eq!(root.changes_shown.get(&path), Some(&true));
-            assert!(persistence::saved_panel(&path).unwrap().open);
+            assert_eq!(root.changes_shown.get(&place), Some(&true));
+            assert!(persistence::saved_panel(&place).unwrap().open);
         })
         .unwrap();
 }
@@ -59,8 +60,8 @@ fn an_article_and_a_board_in_one_project_share_its_panel(cx: &mut gpui::TestAppC
         .update(cx, |root, window, cx| {
             root.workspace.update(cx, |workspace, cx| {
                 workspace.open_project(path.clone(), cx);
-                workspace.new_article(cx);
-                workspace.new_board(0, "First".into(), "ONE", cx).ok();
+                workspace.new_article(cx).detach();
+                workspace.new_board(0, "First".into(), "ONE", cx).detach();
             });
             root.open_article(0, 0, Opening::Preview, window, cx);
             assert_eq!(root.showing(cx), Some(Kind::Article));
@@ -70,8 +71,8 @@ fn an_article_and_a_board_in_one_project_share_its_panel(cx: &mut gpui::TestAppC
             assert!(root.changes_open, "the panel is up beside the article");
             let on_article = root.changes.clone().expect("a panel");
             assert_eq!(
-                root.changes_for.as_deref(),
-                Some(path.as_path()),
+                root.changes_for.as_ref(),
+                Some(&(Machine::Local, path.clone())),
                 "named by the directory, not by the entry"
             );
 
@@ -107,7 +108,7 @@ fn a_second_project_gets_a_panel_of_its_own(cx: &mut gpui::TestAppContext) {
         .update(cx, |root, window, cx| {
             root.workspace.update(cx, |workspace, cx| {
                 workspace.open_project(one.clone(), cx);
-                workspace.new_article(cx);
+                workspace.new_article(cx).detach();
             });
             root.open_article(0, 0, Opening::Preview, window, cx);
             root.show_changes(window, cx);
@@ -115,7 +116,7 @@ fn a_second_project_gets_a_panel_of_its_own(cx: &mut gpui::TestAppContext) {
 
             root.workspace.update(cx, |workspace, cx| {
                 workspace.open_project(two.clone(), cx);
-                workspace.new_article(cx);
+                workspace.new_article(cx).detach();
             });
             let project = root
                 .workspace

@@ -1,6 +1,7 @@
 use crate::{
     model::{
         canvas::Canvas,
+        host::Answered as _,
         workspace::{Entry, Member, Opening, Workspace},
     },
     view::{
@@ -130,13 +131,13 @@ impl Cydonia {
     ) {
         self.commit(cx);
         self.select_project(project, cx);
-        let made = self
-            .workspace
-            .update(cx, |workspace, cx| workspace.create_canvas(project, cx));
-        match made {
-            Ok(member) => self.land_member(member, window, cx),
-            Err(message) => self.show_error("Cannot create canvas".into(), message, window, cx),
-        }
+        self.workspace
+            .update(cx, |workspace, cx| workspace.create_canvas(project, cx))
+            .answered_in(self, window, cx, |this, made, window, cx| match made {
+                Ok(member) => this.land_member(member, window, cx),
+                Err(message) => this.show_error("Cannot create canvas".into(), message, window, cx),
+            })
+            .detach();
     }
 
     pub(crate) fn open_canvas(

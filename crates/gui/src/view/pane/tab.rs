@@ -81,7 +81,7 @@ pub(crate) struct Tab {
     pub(crate) edge: Edge,
     pub(crate) composer: Entity<Composer>,
     pub(crate) queued_galleries: std::collections::HashMap<
-        (u64, usize, String),
+        (crate::model::session::SessionId, usize, String),
         Entity<crate::view::component::transcript::gallery::Gallery>,
     >,
     /// What the pane's drawer holds, while it is up — see
@@ -201,16 +201,12 @@ impl Tab {
         self.workspace.read(cx).showing_of(&self.entry, cx)
     }
 
-    /// Observe the sessions the pane draws: the one it shows, and the
-    /// thread under the article it shows.
+    /// Observe the session the pane shows.
     fn watch_sessions(&mut self, cx: &mut Context<Self>) {
         let workspace = self.workspace.read(cx);
-        let thread = self
-            .thread_article(cx)
-            .and_then(|path| workspace.article_thread(&path, cx));
-        let sessions: Vec<_> = [self.shown_session(cx), thread]
+        let sessions: Vec<_> = self
+            .shown_session(cx)
             .into_iter()
-            .flatten()
             .filter_map(|id| workspace.session_entity(id).cloned())
             .collect();
         let mut watch = std::mem::take(&mut self.sessions_watch);
@@ -362,11 +358,7 @@ impl Render for Tab {
             Some((_, Showing::Session(id))) => Some(*id),
             _ => None,
         };
-        let footer = match (&showing, session) {
-            (_, Some(id)) => Some(self.session_footer(Some(id), cx)),
-            (Some((_, Showing::Article(_))), None) => self.thread_footer(cx),
-            _ => None,
-        };
+        let footer = session.map(|id| self.session_footer(Some(id), cx));
         let selection = match session.is_some() && self.focused {
             true => self.selection_bar(cx),
             false => None,

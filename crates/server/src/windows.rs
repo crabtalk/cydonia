@@ -1,9 +1,6 @@
 use crate::machine::Machine;
-use cupola::{Attachment, Handle, Server, Service};
-use futures::{
-    FutureExt as _,
-    future::{self, Either},
-};
+use cupola::{Attachment, Error, Handle, Server, Service};
+use futures::{FutureExt as _, future};
 use protocol::{artboards, browser, editors, focus, terminals, window::Served, windows};
 use runtime::windows::{Controller, Windows};
 
@@ -59,8 +56,9 @@ impl Machine {
     }
 }
 
-/// Serve `S` for `controller` by asking `client`, refused once `attachment`
-/// has ended.
+/// Serve `S` for `controller` by asking `client` over `attachment` alone: a
+/// call is refused once that connection has ended, and never reaches a window
+/// over a later one.
 fn forward<S: Service>(
     windows: &Windows,
     controller: Controller,
@@ -70,14 +68,12 @@ fn forward<S: Service>(
     let client = client.clone();
     let attachment = attachment.clone();
     windows.serve::<S>(controller, move |request| {
-        let answer = client.send(&request);
-        let ended = attachment.ended();
-        async move {
-            match future::select(answer.boxed(), ended.boxed()).await {
-                Either::Left((answer, _)) => answer.map_err(|error| error.to_string()),
-                Either::Right(((), _)) => Err(format!("the window serving {} is gone", S::NAME)),
-            }
-        }
-        .boxed()
+        client
+            .send_over(&request, &attachment)
+            .map(|answer| match answer {
+                Err(Error::Detached) => Err(format!("the window serving {} is gone", S::NAME)),
+                answer => answer.map_err(|error| error.to_string()),
+            })
+            .boxed()
     });
 }

@@ -23,7 +23,6 @@ pub struct Summary {
     pub updated: u64,
     pub closed: bool,
     pub labels: Vec<String>,
-    pub article: Option<String>,
     pub sent_at: BTreeMap<usize, u64>,
     /// [`chat::preview`] of the transcript.
     pub preview: String,
@@ -51,7 +50,6 @@ impl From<&Record> for Summary {
             updated: record.updated,
             closed: record.closed,
             labels: record.labels.clone(),
-            article: record.article.clone(),
             sent_at: record.sent_at.clone(),
             preview: chat::preview(&record.items),
         }
@@ -76,7 +74,6 @@ impl From<Summary> for Record {
             closed: summary.closed,
             labels: summary.labels,
             fork: None,
-            article: summary.article,
             replay: None,
             draft: String::new(),
             items: Vec::new(),

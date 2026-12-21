@@ -3,7 +3,8 @@
 //! it makes.
 
 use crate::model::{
-    project::HeldDesign,
+    host::Answered as _,
+    project::{HeldDesign, Machine},
     workspace::{Entry, Member, Workspace},
 };
 use artifact::{
@@ -11,28 +12,38 @@ use artifact::{
     kind::Kind,
     web::Viewport,
 };
-use bezel::gpui::{Context, Entity};
-use protocol::{design::Event, designs::Handler as _};
-use runtime::designs::Designs;
+use bezel::gpui::{Context, Entity, Task};
+use protocol::{design::Event, designs};
 use std::{collections::HashMap, path::PathBuf};
 
+/// Why a call on a design that is not open answers nothing.
+const GONE: &str = "This design no longer exists";
+
 impl Workspace {
-    pub fn new_design(&mut self, project: usize, cx: &mut Context<Self>) -> Result<Member, String> {
+    pub fn new_design(
+        &mut self,
+        project: usize,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Member, String>> {
         if !self.settings.features.designs {
-            return Err("Designs are switched off.".into());
+            return Task::ready(Err("Designs are switched off.".into()));
         }
-        let path = self
-            .projects
-            .get(project)
-            .map(|open| open.path.clone())
-            .ok_or("project is no longer open")?;
-        let made =
-            self.run_projects(cx, |runtime| runtime.designs().create(path, String::new()))?;
-        Ok(Member::new(
-            self.projects[project].id,
-            Kind::Design,
-            made.id,
-        ))
+        let Some(open) = self.projects.get(project) else {
+            return Task::ready(Err("project is no longer open".into()));
+        };
+        let (id, machine, create) = (
+            open.id,
+            open.machine,
+            designs::Request::create {
+                project: open.path.clone(),
+                title: String::new(),
+            },
+        );
+        self.call(machine, create, cx)
+            .answered(self, cx, move |_, made, _| match made {
+                designs::Response::create(made) => Ok(Member::new(id, Kind::Design, made?.id)),
+                _ => Err("the design was not made".into()),
+            })
     }
 
     pub fn design_entities(&self) -> Vec<Entity<Design>> {
@@ -63,14 +74,14 @@ impl Workspace {
     }
 
     /// Apply a `designs` event to the project it is about.
-    pub(super) fn apply_design(&mut self, event: Event, cx: &mut Context<Self>) {
+    pub(super) fn apply_design(&mut self, machine: Machine, event: Event, cx: &mut Context<Self>) {
         let path = match &event {
             Event::Listed(shelf) => &shelf.project,
             Event::Changed { project, .. }
             | Event::Read { project, .. }
             | Event::Removed { project, .. } => project,
         };
-        let id = self.ids.intern(path);
+        let id = self.ids.intern(machine, path);
         let Some(ix) = self.project_ix(id) else {
             return;
         };
@@ -149,17 +160,18 @@ impl Workspace {
         }
     }
 
-    /// Make a `designs` call on the runtime about the design `entry` names,
-    /// then apply the events it made. `None` where its project is not open.
-    fn run_designs<T>(
+    /// Make `designs` call `request` on the machine, made of the path of the
+    /// project of the design `entry` names and its id, then apply the events
+    /// it made. `None` where its project is not open.
+    fn call_designs(
         &mut self,
         entry: &Entry,
         cx: &mut Context<Self>,
-        f: impl FnOnce(&mut Designs, PathBuf, String) -> T,
-    ) -> Option<T> {
-        let path = self.project(entry.project)?.path.clone();
-        let id = entry.id.clone();
-        Some(self.run_projects(cx, |runtime| f(&mut runtime.designs(), path, id)))
+        request: impl FnOnce(PathBuf, String) -> designs::Request,
+    ) -> Option<Task<designs::Response>> {
+        let open = self.project(entry.project)?;
+        let (machine, path) = (open.machine, open.path.clone());
+        Some(self.call(machine, request(path, entry.id.clone()), cx))
     }
 
     /// Read the revisions of the design's artboards, where they are not yet.
@@ -170,15 +182,23 @@ impl Workspace {
         if held.read(cx).revisions_loaded {
             return;
         }
-        self.run_designs(entry, cx, |designs, path, id| {
-            designs.load_revisions(path, id)
-        });
+        if let Some(loaded) = self.call_designs(entry, cx, |project, design| {
+            designs::Request::load_revisions { project, design }
+        }) {
+            loaded.detach();
+        }
     }
 
     pub fn rename_design(&mut self, entry: &Entry, title: String, cx: &mut Context<Self>) {
-        self.run_designs(entry, cx, |designs, path, id| {
-            designs.rename(path, id, title)
-        });
+        if let Some(renamed) =
+            self.call_designs(entry, cx, |project, design| designs::Request::rename {
+                project,
+                design,
+                title,
+            })
+        {
+            renamed.detach();
+        }
     }
 
     pub fn archive_design(
@@ -186,11 +206,19 @@ impl Workspace {
         entry: &Entry,
         archived: bool,
         cx: &mut Context<Self>,
-    ) -> bool {
-        self.run_designs(entry, cx, |designs, path, id| {
-            designs.archive(path, id, archived)
+    ) -> Task<bool> {
+        let Some(archive) =
+            self.call_designs(entry, cx, |project, design| designs::Request::archive {
+                project,
+                design,
+                archived,
+            })
+        else {
+            return Task::ready(false);
+        };
+        archive.answered(self, cx, |_, archived, _| {
+            matches!(archived, designs::Response::archive(true))
         })
-        .unwrap_or(false)
     }
 
     pub fn set_design_viewport(
@@ -199,9 +227,15 @@ impl Workspace {
         viewport: Viewport,
         cx: &mut Context<Self>,
     ) {
-        self.run_designs(entry, cx, |designs, path, id| {
-            designs.set_viewport(path, id, viewport)
-        });
+        if let Some(set) = self.call_designs(entry, cx, |project, design| {
+            designs::Request::set_viewport {
+                project,
+                design,
+                viewport,
+            }
+        }) {
+            set.detach();
+        }
     }
 
     /// Put each artboard named at its cell, in order.
@@ -211,9 +245,15 @@ impl Workspace {
         cells: Vec<(String, Cell)>,
         cx: &mut Context<Self>,
     ) {
-        self.run_designs(entry, cx, |designs, path, id| {
-            designs.place(path, id, cells)
-        });
+        if let Some(placed) =
+            self.call_designs(entry, cx, |project, design| designs::Request::place {
+                project,
+                design,
+                cells,
+            })
+        {
+            placed.detach();
+        }
     }
 
     pub fn add_design_artboard(
@@ -221,12 +261,22 @@ impl Workspace {
         entry: &Entry,
         title: &str,
         cx: &mut Context<Self>,
-    ) -> Result<Artboard, String> {
+    ) -> Task<Result<Artboard, String>> {
         let title = title.to_owned();
-        self.run_designs(entry, cx, |designs, path, id| {
-            designs.add_artboard(path, id, title, None)
+        let Some(added) = self.call_designs(entry, cx, |project, design| {
+            designs::Request::add_artboard {
+                project,
+                design,
+                title,
+                cell: None,
+            }
+        }) else {
+            return Task::ready(Err(GONE.into()));
+        };
+        added.answered(self, cx, |_, added, _| match added {
+            designs::Response::add_artboard(added) => added,
+            _ => Err(GONE.into()),
         })
-        .unwrap_or_else(|| Err("This design no longer exists".into()))
     }
 
     pub fn rename_artboard(
@@ -235,12 +285,22 @@ impl Workspace {
         artboard: &str,
         title: &str,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
+    ) -> Task<Result<(), String>> {
         let (artboard, title) = (artboard.to_owned(), title.to_owned());
-        self.run_designs(entry, cx, |designs, path, id| {
-            designs.rename_artboard(path, id, artboard, title)
+        let Some(renamed) = self.call_designs(entry, cx, |project, design| {
+            designs::Request::rename_artboard {
+                project,
+                design,
+                artboard,
+                title,
+            }
+        }) else {
+            return Task::ready(Err(GONE.into()));
+        };
+        renamed.answered(self, cx, |_, renamed, _| match renamed {
+            designs::Response::rename_artboard(renamed) => renamed,
+            _ => Err(GONE.into()),
         })
-        .unwrap_or_else(|| Err("This design no longer exists".into()))
     }
 
     pub fn remove_design_artboard(
@@ -248,22 +308,37 @@ impl Workspace {
         entry: &Entry,
         artboard: &str,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
+    ) -> Task<Result<(), String>> {
         let artboard = artboard.to_owned();
-        self.run_designs(entry, cx, |designs, path, id| {
-            designs.remove_artboard(path, id, artboard)
+        let Some(removed) = self.call_designs(entry, cx, |project, design| {
+            designs::Request::remove_artboard {
+                project,
+                design,
+                artboard,
+            }
+        }) else {
+            return Task::ready(Err(GONE.into()));
+        };
+        removed.answered(self, cx, |_, removed, _| match removed {
+            designs::Response::remove_artboard(removed) => removed,
+            _ => Err(GONE.into()),
         })
-        .unwrap_or_else(|| Err("This design no longer exists".into()))
     }
 
     pub fn delete_design(&mut self, project: usize, ix: usize, cx: &mut Context<Self>) {
-        let Some((path, id)) = self
-            .projects
-            .get(project)
-            .and_then(|open| Some((open.path.clone(), open.designs.get(ix)?.id.clone())))
-        else {
+        let Some((machine, path, id)) = self.projects.get(project).and_then(|open| {
+            Some((
+                open.machine,
+                open.path.clone(),
+                open.designs.get(ix)?.id.clone(),
+            ))
+        }) else {
             return;
         };
-        self.run_projects(cx, |runtime| runtime.designs().remove(path, id));
+        let remove = designs::Request::remove {
+            project: path,
+            design: id,
+        };
+        self.call(machine, remove, cx).detach();
     }
 }

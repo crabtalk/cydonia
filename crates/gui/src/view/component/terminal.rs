@@ -3,6 +3,7 @@
 use crate::{
     model::{
         fonts,
+        project::Machine,
         terminal::{self as runtime, Buffer},
         typography,
         workspace::Workspace,
@@ -237,8 +238,8 @@ pub struct Terminal {
 }
 
 impl Terminal {
-    pub fn new(cwd: &Path, cx: &mut Context<Self>) -> Self {
-        let buffer = cx.new(|cx| Buffer::shell(cwd, cx));
+    pub fn new(machine: Machine, cwd: &Path, cx: &mut Context<Self>) -> Self {
+        let buffer = cx.new(|cx| Buffer::shell(machine, cwd, cx));
         Self::for_buffer(buffer, cx)
     }
 
@@ -819,12 +820,13 @@ struct Tab {
     _directory: Subscription,
 }
 
-/// Where a shell should start, asked of the window as the tab is made.
-type Cwd = Box<dyn Fn(&App) -> Option<std::path::PathBuf>>;
+/// The machine a shell should start on and where, asked of the window as the
+/// tab is made.
+type Cwd = Box<dyn Fn(&App) -> Option<(Machine, std::path::PathBuf)>>;
 
 pub struct TerminalPanel {
     workspace: WeakEntity<Workspace>,
-    cwd: std::path::PathBuf,
+    cwd: (Machine, std::path::PathBuf),
     /// Where the next tab opens, asked as the tab is made. The panel stays
     /// open across everything the window moves to, so the directory it was
     /// first opened at is not where a shell started now belongs.
@@ -847,8 +849,8 @@ impl TerminalPanel {
     /// still mid-update, and cannot read itself back.
     pub fn new(
         workspace: WeakEntity<Workspace>,
-        cwd: &Path,
-        next_cwd: impl Fn(&App) -> Option<std::path::PathBuf> + 'static,
+        (machine, cwd): (Machine, &Path),
+        next_cwd: impl Fn(&App) -> Option<(Machine, std::path::PathBuf)> + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -856,7 +858,7 @@ impl TerminalPanel {
         let focus_watch = FocusWatch::new(&focus, window, cx);
         let mut panel = Self {
             workspace,
-            cwd: cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf()),
+            cwd: (machine, machine.settle(cwd)),
             next_cwd: Box::new(next_cwd),
             tabs: Vec::new(),
             strip: tabs::Strip::new(),
@@ -872,13 +874,13 @@ impl TerminalPanel {
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.next_id;
         self.next_id += 1;
-        let cwd = match self.tabs.is_empty() {
+        let (machine, cwd) = match self.tabs.is_empty() {
             true => self.cwd.clone(),
             false => (self.next_cwd)(cx)
-                .map(|cwd| cwd.canonicalize().unwrap_or(cwd))
+                .map(|(machine, cwd)| (machine, machine.settle(&cwd)))
                 .unwrap_or_else(|| self.cwd.clone()),
         };
-        let terminal = cx.new(|cx| Terminal::new(&cwd, cx));
+        let terminal = cx.new(|cx| Terminal::new(machine, &cwd, cx));
         let exit = cx.subscribe_in(&terminal, window, move |this, _, _: &Exited, window, cx| {
             this.close(id, window, cx);
         });
@@ -1001,9 +1003,12 @@ impl Render for TerminalPanel {
                                                 cx.stop_propagation();
                                                 this.close(id, window, cx);
                                             }));
-                                    let label = tabs::Label::new(directory)
-                                        .with_icon(icons::development::Terminal)
-                                        .with_close(close);
+                                    let label = layout::tab_label(
+                                        tabs::Label::new(directory)
+                                            .with_icon(icons::development::Terminal)
+                                            .with_close(close),
+                                        floating,
+                                    );
                                     let tab = tabs::tab(&theme, key, label, state).on_click(
                                         cx.listener(move |this, _, window, cx| {
                                             this.strip.activate(&id);

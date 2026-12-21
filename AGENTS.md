@@ -134,32 +134,36 @@ Three layers, from general to specific:
   and dialog cards, text styles). A missing generic widget is a card on the
   bezel DEV board, not a local copy.
 - **`crates/gui/src/view/kit/`**: Cydonia pieces used by more than one screen:
-  `add` (the "+ Add …" row a list ends with), `dialog` (a dialog over the window
-  and its answer buttons), `document` (the editor over an article's or a card's
-  directory, with its pictures), `form` (labelled fields), `icon` (entry-kind
-  marks), `labels` (the label picker: each view that hangs one holds a `Labels`
-  and implements `LabelHost`), `layout` (the window layout picker, flat or
-  floating, and the track every row of tabs sits on in each), `entry_picker`
-  (the popover that finds an entry and answers its link), `link` (links to
-  entries, and the `@` list in `link::mention`),
+  `add` (the "+ Add …" row a list ends with), `dialog` (bezel's dialog over the
+  window, on its `ModalLayer`), `document` (the editor over an article's or a
+  card's directory, with its pictures), `form` (labelled fields, and a grouped
+  form's sections), `icon` (entry-kind marks), `labels` (the label picker: each
+  view that hangs one holds a `Labels` and implements `LabelHost`), `layout`
+  (the window layout picker, flat or floating, and the track every row of tabs
+  sits on in each), `entry_picker` (the popover that finds an entry and answers
+  its link), `link` (links to entries, and the `@` list in `link::mention`),
   `menu` (the rows and triggers every view's `ContextMenu` is built from,
   `MenuHost` over the menu a view holds, and the window's own menu: the launch
   screen's), `new` (the "New …" choices), `orb` (the orb a turn in flight
-  wears), `pager` (the dots under a run of pages or images), `rename` (the
-  inline name field, and what it renames), `stamp` and `text` (formatters, and
-  `CardTitle`), `status` (the mark a session's status stands in an icon slot
-  as), `switch` (what an agent can be switched between: its mode and config
-  options), `title` (the title row over a pane or the library: mark and name,
-  then the view's tools), `watch` (the entities and focus handles a view draws
-  from, observed).
+  wears), `pager` (the dots under a run of pages or images), `picker` (the frame
+  a picker draws over the window in: the palette's, and the folders `connect`
+  opens in), `rename` (the inline name field, and what it renames), `stamp` and
+  `text` (formatters, and `CardTitle`), `status` (the mark a session's status
+  stands in an icon slot as), `switch` (what an agent can be switched between:
+  its mode and config options), `title` (the title row over a pane or the
+  library: mark and name, then the view's tools), `watch` (the entities and
+  focus handles a view draws from, observed).
 - **`crates/gui/src/view/modals/`**: what goes over the window on its
   `ModalLayer`, raised from more than one screen: `agent` (an agent identity,
-  new or kept), `confirm` (the delete question), `new_board`, `install_app`
-  (the reference an app is installed from), `palette` (search and commands),
-  `no_agent` (a session asked for with no agent installed), `team` (a
-  team's icon, name and description, new or kept), `whats_new` (the
-  latest release's notes, raised once per notes version; `release.rs` holds
-  them and the version they are for).
+  new or kept), `confirm` (the delete question), `connect` (a remote project:
+  the ssh target, ssh's password and 2FA prompts, then the folder it opens in),
+  `disconnected` (a connected server the window lost, and its Reconnect),
+  `new_board`, `install_app` (the reference an app is installed from),
+  `palette` (search and commands), `servers` (the saved servers: connected
+  to, disconnected from, added or removed), `no_agent` (a session asked for
+  with no agent installed), `team` (a team's icon, name and description, new
+  or kept), `whats_new` (the latest release's notes, raised once per notes
+  version; `release.rs` holds them and the version they are for).
 - **`crates/gui/src/view/component/`**: feature pieces a screen hangs in itself
   (terminal, composer, transcript, browser, panels). Shared helpers do not go
   here.
@@ -176,9 +180,9 @@ Three layers, from general to specific:
   the space in front's panes. The library stands in the launch view's place,
   under a title row as a pane does; the launch view under the window's band
   (`pane/header.rs`). A helper stays private to a screen only while that screen
-  is its one user. Pieces shared by one screen's sections
-  live in that screen's module root, as `view/settings/mod.rs` holds `Switch`,
-  `labelled`, `group` and `lead`.
+  is its one user. Pieces shared by one screen's sections live in that screen's
+  module root, as `view/settings/mod.rs` holds `Switch`, `labelled` and
+  `group`.
 
 Rules:
 
@@ -217,9 +221,9 @@ Rules:
   sidebar and the library list: an entry made, deleted, renamed, archived or
   labelled.
 - A session is the runtime's (`crates/runtime`, no GPUI): its state, its agent
-  process and every change to it. A change is a call on the runtime's
-  `protocol::sessions::Handler` through `model::host::Host::run`, which hands
-  the events it made to the session's `ChatSession`. A `ChatSession` changes
+  process and every change to it. A change is a `protocol::sessions` call
+  through `model::host::Host::call`, which hands the events it made to the
+  session's `ChatSession`. A `ChatSession` changes
   only by applying those events with `protocol::session::State::apply`; what
   it holds beyond the state is for drawing. The runtime writes its files on
   its own thread, and `Host` polls it when its `waker` is notified. A
@@ -227,19 +231,32 @@ Rules:
   both. So are the project's defaults for an agent, which `set_mode` and
   `set_config` keep when the window asks; a choice an agent identity owns is
   the window's to write to the identity.
-- `Host::run` updates the `ChatSession` of every session its call changed. It
+- Every call the window makes on the runtime is a request of one of its
+  services, made with `Host::call` (`Workspace::call` where the workspace
+  applies the events it made) or, for one answered later with a ticket,
+  `Host::ask`. Its answer arrives on a task; the caller carries on from it
+  with `host::Answered`, never from a value returned in place. A call made
+  while drawing is `Host::call_soon`. `Host::local` runs what no service
+  carries on this machine's runtime: its settings, the agents' offers, apps,
+  the tools and the session state a window shows.
+- `Host::call` updates the `ChatSession` of every session its call changed. It
   is never called while one of those is being updated.
 - Which projects are open, their stores, the numbers their entries are given
   and the labels they carry are the runtime's, behind
   `protocol::projects::Handler`. The `Workspace` makes those calls through
-  `Workspace::run_projects` and builds, drops and labels its `Project`s from
-  the events they make, and from those a poll leaves (`Host::on_projects`). A
-  `Project`'s `store` is the runtime's. Opening a project holds its filed
+  `Workspace::call` and builds, drops and labels its `Project`s from
+  the events they make, and from those a poll leaves (`Host::on_projects`).
+  Opening a project holds its filed
   sessions, idle, on the desktop and on `cydonia-server` alike. Each of
   those, and a session the runtime opens for the MCP tools on the agent it
   picks, is announced as `project::Event::SessionHeld`, and the window shows
   it in its project; a terminal run's start answers once a window has run
   it.
+- The window names a project by its machine and path (`project::ProjectIds`,
+  `project::Machine`) and a session by its machine and id
+  (`session::SessionId`). Where an entry is under its project's directory is
+  `artifact::project::Root`'s, on the project's machine. `state.toml` and the
+  spaces keep nothing of a project on another machine.
 - The runtime watches each open project's `.cydonia/` (`runtime::watch`), on
   the desktop and on `cydonia-server` alike, and reads the articles, boards,
   canvases and designs a change there names again on its writer. Each run of
@@ -282,15 +299,15 @@ Rules:
   widths a queued write puts in the table are drawn from when it is queued
   until a page asked after its answer lands, and are dropped once it fails. Renaming and
   archiving a table are such writes too. The `Workspace` applies the tables' other events
-  with the projects' (`Workspace::run_projects`). The MCP table tools ask the
+  with the projects' (`Workspace::take_events`). The MCP table tools ask the
   runtime through the rail, and their reads run on the tables thread.
   An app's calls on its tables are answered on the window's thread by
-  `model::apps::tables::TableCalls` on the runtime, through `Host::run`.
+  `model::apps::tables::TableCalls` on the runtime, through `Host::local`.
 - Boards and their cards are the runtime's, behind
   `protocol::boards::Handler`, answered by `runtime::boards::Boards`
   (`Runtime::boards`) over a `runtime::shelves::Shelves`. Every write to a
   board or a card, its labels included, is such a call, which the `Workspace`
-  makes through `Workspace::run_projects`; a `HeldBoard` changes only on the
+  makes through `Workspace::call`; a `HeldBoard` changes only on the
   `protocol::board::Event`s they make, and on those a poll leaves. The runtime
   saves boards on its writer, and a save over another writer's makes its edit
   again on the board as disk holds it, arriving as an event. An edit that does
@@ -322,11 +339,15 @@ Rules:
   change's patch (`runtime::git`), a file tree, the skills the agents read and
   their switches, which it writes on its writer. Each read runs on the
   runtime's files thread and answers with the `protocol::file::Event`
-  carrying its ticket; the window asks with `Host::ask` and awaits the answer.
-  A watch on a directory (`watch`, `unwatch`) reports what changes under it,
+  carrying its ticket; the window asks the project's machine with `Host::ask`
+  and awaits the answer. A watch on a directory (`watch`, `unwatch`) reports what changes under it,
   outside `.cydonia/`, as `Changed`; `Host` hands it to that directory's
-  `model::watch::directory::Directory`, which the right panel observes. The
-  diff's highlighting, a file the window opens and its watch are the window's.
+  `model::watch::directory::Directory`, which the right panel observes. A
+  file of another machine's project is read with `read` and saved with
+  `write` (`model::file::File`, the panel's `FileView`); a canvas web frame
+  of one is loaded on `cydonia-file://`, each request a `read`. The diff's
+  highlighting, and a file of this machine's project the window opens and its
+  watch, are the window's.
 - Canvases and designs are the runtime's, behind `protocol::canvases::Handler`
   and `protocol::designs::Handler`, answered by `runtime::canvases::Canvases`
   and `runtime::designs::Designs` (`Runtime::canvases`, `Runtime::designs`)
@@ -344,11 +365,16 @@ Rules:
   a rendered artboard through the window's `artboards` service.
 - What only a window can do is a window service in `cydonia-protocol`
   (`browser`, `artboards`, `terminals`, `focus`, `editors`) the window
-  answers and the
-  runtime calls through `runtime::windows::Windows`: the call goes to the
-  attached controller serving it that was active most recently, and is
-  refused where none does. The window serves one with `Host::serve` and
-  answers on its own thread.
+  answers and the runtime calls through `runtime::windows::Windows`: the call
+  goes to the attached controller serving it that was active most recently,
+  and is refused where none does. The window serves one with `Host::serve`,
+  to this machine's runtime and to each connected machine's
+  (`model::machines::SERVES`), and answers on its own thread with the machine
+  that called.
+- A terminal's process runs where `model::terminal::Place` says for its
+  machine: in a PTY on this computer, holding the program itself or, for a
+  machine over ssh, an `ssh` through that machine's ControlMaster
+  (`cupola::client::ssh::Control`).
 - The MCP tools reach the runtime through the one `mcp::rail` hand
   `Runtime::serve_tools` installs, on the desktop and on `cydonia-server`
   alike; the article, board, canvas and design tools work the runtime's

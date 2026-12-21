@@ -2,6 +2,7 @@
 //!
 use crate::{
     model::{
+        host::Answered as _,
         table::Table,
         workspace::{Entry, Member, Opening, Workspace},
     },
@@ -236,6 +237,75 @@ struct Frame {
     width: Pixels,
 }
 
+impl Frame {
+    /// The selection's marks over the sheet's row at `row`. Cells clip what
+    /// they hold to their padding, so the marks are the line's.
+    fn selection_marks(&self, row: i64, theme: &Theme) -> Vec<AnyElement> {
+        let Some((rows, columns)) = self.limits.as_ref().filter(|(rows, _)| rows.contains(&row))
+        else {
+            return Vec::new();
+        };
+        let edges: Vec<Pixels> = std::iter::once(px(0.))
+            .chain(self.declared.iter().scan(px(0.), |edge, column| {
+                let table::Width::Fixed(width) = column.width else {
+                    unreachable!("table columns have measured widths");
+                };
+                *edge += width;
+                Some(*edge)
+            }))
+            .collect();
+        let over = |first: usize, last: usize| {
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(edges[first])
+                .w(edges[last + 1] - edges[first])
+        };
+        let wash = theme.accent.opacity(0.12);
+        let band = |mark: Div| {
+            mark.bg(wash)
+                .border_color(theme.accent)
+                .border_l_1()
+                .border_r_1()
+                .when(row == *rows.start(), |mark| mark.border_t_1())
+                .when(row == *rows.end(), |mark| mark.border_b_1())
+                .into_any_element()
+        };
+        let (first, last) = (*columns.start(), *columns.end());
+        match self.span {
+            grid::Span::Rows => vec![band(div().absolute().inset_0())],
+            grid::Span::Columns => vec![band(over(first, last))],
+            grid::Span::Cells => {
+                let active = self
+                    .active
+                    .as_ref()
+                    .filter(|active| active.row == row)
+                    .and_then(|active| {
+                        self.order
+                            .iter()
+                            .position(|&ix| self.columns[ix].name == active.column)
+                    })
+                    .filter(|ix| columns.contains(ix));
+                let Some(active) = active else {
+                    return vec![over(first, last).bg(wash).into_any_element()];
+                };
+                [(first, active.checked_sub(1)), (active + 1, Some(last))]
+                    .into_iter()
+                    .filter_map(|(from, to)| to.filter(|&to| from <= to).map(|to| (from, to)))
+                    .map(|(from, to)| over(from, to).bg(wash).into_any_element())
+                    .chain(std::iter::once(
+                        over(active, active)
+                            .border_2()
+                            .border_color(theme.accent)
+                            .into_any_element(),
+                    ))
+                    .collect()
+            }
+        }
+    }
+}
+
 /// A cell's text as drawn, and the link it opens.
 #[derive(Clone)]
 struct Shown {
@@ -370,14 +440,16 @@ impl Cydonia {
     ) {
         self.commit(cx);
         self.select_project(project, cx);
-        let ix = self
-            .workspace
-            .update(cx, |workspace, cx| workspace.new_table(cx));
-        if let Some(ix) = ix
-            && let Some(member) = self.workspace.read(cx).table_member(project, ix)
-        {
-            self.land_member(member, window, cx);
-        }
+        self.workspace
+            .update(cx, |workspace, cx| workspace.new_table(cx))
+            .answered_in(self, window, cx, move |this, ix, window, cx| {
+                if let Some(ix) = ix
+                    && let Some(member) = this.workspace.read(cx).table_member(project, ix)
+                {
+                    this.land_member(member, window, cx);
+                }
+            })
+            .detach();
     }
 
     pub(crate) fn open_table(
@@ -1633,7 +1705,6 @@ impl TableView {
         address: grid::Address,
         column: &Column,
         held: Option<&Value>,
-        paint: grid::Paint,
         reveal: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1694,29 +1765,6 @@ impl TableView {
             .text_style(TextStyle::Body)
             .line_height(px(LINE))
             .text_color(theme.text)
-            // Over the whole cell, past the padding its frame keeps around
-            // this: a ring on the active cell, a wash on the rest of a range.
-            .when(!matches!(paint, grid::Paint::Plain), |cell| {
-                cell.child(
-                    div()
-                        .absolute()
-                        .top(px(-table::CELL_Y))
-                        .bottom(px(-table::CELL_Y))
-                        .left(px(-table::CELL_X))
-                        .right(px(-table::CELL_X))
-                        .map(|mark| match paint {
-                            grid::Paint::Active => mark.border_2().border_color(theme.accent),
-                            grid::Paint::Band { top, bottom } => mark
-                                .bg(theme.accent.opacity(0.12))
-                                .border_color(theme.accent)
-                                .border_l_1()
-                                .border_r_1()
-                                .when(top, |mark| mark.border_t_1())
-                                .when(bottom, |mark| mark.border_b_1()),
-                            _ => mark.bg(theme.accent.opacity(0.12)),
-                        }),
-                )
-            })
             .when(reveal, |cell| cell.child(self.reveal_cell(cx)))
             .flex()
             .items_center()
@@ -1934,29 +1982,15 @@ impl TableView {
                 .into_any_element();
         };
         let mut cells: Vec<AnyElement> = Vec::with_capacity(frame.declared.len());
-        for (display_ix, &column_ix) in frame.order.iter().enumerate() {
+        for &column_ix in &frame.order {
             let column = &frame.columns[column_ix];
             let address = grid::Address {
                 rowid: *rowid,
                 row,
                 column: column.name.clone(),
             };
-            let within = frame
-                .limits
-                .as_ref()
-                .filter(|(rows, columns)| rows.contains(&row) && columns.contains(&display_ix));
-            let paint = match (within, frame.span) {
-                (Some(_), grid::Span::Rows) => grid::Paint::Plain,
-                (Some((rows, _)), grid::Span::Columns) => grid::Paint::Band {
-                    top: row == *rows.start(),
-                    bottom: row == *rows.end(),
-                },
-                _ if frame.active.as_ref() == Some(&address) => grid::Paint::Active,
-                (Some(_), grid::Span::Cells) => grid::Paint::Selected,
-                (None, _) => grid::Paint::Plain,
-            };
             let reveal = frame.reveal.as_ref() == Some(&address);
-            cells.push(self.value(address, column, held.get(column_ix), paint, reveal, cx));
+            cells.push(self.value(address, column, held.get(column_ix), reveal, cx));
         }
         cells.extend((0..blanks).map(|_| blank()));
         let (rowid, manual) = (*rowid, frame.manual);
@@ -1985,27 +2019,10 @@ impl TableView {
             _ => number.into_any_element(),
         };
         let wraps = wrapping(&self.source.read(cx).record.column_layout, &frame.columns);
-        // A whole row selected is one band across the sheet.
-        let band = frame
-            .limits
-            .as_ref()
-            .filter(|(rows, _)| frame.span == grid::Span::Rows && rows.contains(&row))
-            .map(|(rows, _)| (row == *rows.start(), row == *rows.end()));
         let line = table::sheet_row(&theme, &frame.declared, ix == 0, cells, &wraps)
             .relative()
             .children(self.column_lines(&frame.declared, &theme))
-            .when_some(band, |line, (top, bottom)| {
-                line.bg(theme.accent.opacity(0.12)).child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .border_color(theme.accent)
-                        .border_l_1()
-                        .border_r_1()
-                        .when(top, |band| band.border_t_1())
-                        .when(bottom, |band| band.border_b_1()),
-                )
-            });
+            .children(frame.selection_marks(row, &theme));
         self.sheet_row(ix, number, line, &frame)
             .when(frame.revision.is_some(), |line| {
                 line.on_mouse_down(

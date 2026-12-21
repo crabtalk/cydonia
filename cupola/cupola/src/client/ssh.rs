@@ -28,6 +28,8 @@ use crate::{
     Client,
     client::{
         askpass::Askpass,
+        controller::{Progress, Step},
+        host::HostId,
         platform::Platform,
         session::{Link, Mode, Transport},
     },
@@ -88,10 +90,10 @@ pub trait Delegate: Send + Sync + 'static {
         std::env::current_exe()
     }
 
-    /// Registers on `client` the services it answers the server with. Called
-    /// on every new client before it is first attached.
-    fn serve(&self, client: &Client) {
-        let _ = client;
+    /// Registers on `client`, host `host`'s, the services it answers the
+    /// server with. Called on every new client before it is first attached.
+    fn serve(&self, host: HostId, client: &Client) {
+        let _ = (host, client);
     }
 }
 
@@ -121,6 +123,7 @@ pub struct Remote<D> {
     master: Mutex<Option<async_process::Child>>,
     /// Set once the server binary is installed.
     platform: Mutex<Option<Platform>>,
+    progress: Progress,
 }
 
 /// Whether a command gets a terminal on the remote.
@@ -203,8 +206,8 @@ impl<D: Delegate> Delegate for Arc<D> {
         (**self).askpass_program()
     }
 
-    fn serve(&self, client: &Client) {
-        (**self).serve(client)
+    fn serve(&self, host: HostId, client: &Client) {
+        (**self).serve(host, client)
     }
 }
 
@@ -271,20 +274,18 @@ impl Control {
     pub fn build_command(&self, command: &exec::Command) -> Command {
         let mut script = Self::at(command.cwd.as_deref());
         script.raw("&& exec env");
-        for (key, value) in &command.env {
-            let mut pair = key.clone();
-            pair.push("=");
-            pair.push(value);
-            script.word(pair);
-        }
+        Self::env(&mut script, &command.env);
         script.word(&command.program).words(&command.args);
         self.ssh(Tty::Yes, &script)
     }
 
-    /// The remote user's login shell with a terminal, at `dir`.
-    pub fn login_shell(&self, dir: &Path) -> Command {
+    /// The remote user's login shell with a terminal, at `dir`, with `env`
+    /// set over its environment.
+    pub fn login_shell(&self, dir: &Path, env: &[(OsString, OsString)]) -> Command {
         let mut script = Self::at(Some(dir));
-        script.raw("&& exec \"$SHELL\" -l");
+        script.raw("&& exec env");
+        Self::env(&mut script, env);
+        script.raw("\"$SHELL\" -l");
         self.ssh(Tty::Yes, &script)
     }
 
@@ -356,6 +357,16 @@ impl Control {
         option
     }
 
+    /// `env` as `env`'s `KEY=VALUE` words.
+    fn env(script: &mut Script, env: &[(OsString, OsString)]) {
+        for (key, value) in env {
+            let mut pair = key.clone();
+            pair.push("=");
+            pair.push(value);
+            script.word(pair);
+        }
+    }
+
     /// A script that changes to the remote home, then to `dir`.
     fn at(dir: Option<&Path>) -> Script {
         let mut script = Script::new();
@@ -378,7 +389,14 @@ impl<D: Delegate> Remote<D> {
             _dir: dir,
             master: Mutex::new(None),
             platform: Mutex::new(None),
+            progress: Progress::none(),
         })
+    }
+
+    /// Reporting to `progress` the step it is on while it opens a link.
+    pub fn with_progress(mut self, progress: Progress) -> Self {
+        self.progress = progress;
+        self
     }
 
     /// The commands through this host's master, which reach the remote only
@@ -404,6 +422,7 @@ impl<D: Delegate> Remote<D> {
             }
             *master = None;
         }
+        self.progress.report(Step::Connecting);
         let askpass = Askpass::bind(self.control.socket.with_file_name(ASKPASS_SOCKET))?;
         let program = self.delegate.askpass_program()?;
         let mut child = async_process::Command::from(self.control.master())
@@ -464,6 +483,7 @@ impl<D: Delegate> Remote<D> {
     /// Detects the remote platform and installs the server binary unless the
     /// one at its path prints [`Delegate::version`].
     async fn install(&self) -> anyhow::Result<Platform> {
+        self.progress.report(Step::Checking);
         let mut uname = Script::new();
         uname.raw("uname -sm");
         let platform = Platform::from_uname(&self.output(&uname).await?)?;
@@ -478,9 +498,11 @@ impl<D: Delegate> Remote<D> {
             return Ok(platform);
         }
 
+        self.progress.report(Step::Fetching);
         let binary = self.delegate.binary(platform).await?;
         let binary =
             std::path::absolute(&binary).with_context(|| format!("locate {}", binary.display()))?;
+        self.progress.report(Step::Uploading);
         let upload = self.server.upload();
         let mut mkdir = Script::new();
         mkdir.raw("mkdir -p").word(SERVER_DIR);
@@ -582,6 +604,7 @@ impl<D: Delegate> Remote<D> {
             let platform = self.install().await?;
             *self.platform.lock().unwrap() = Some(platform);
         }
+        self.progress.report(Step::Starting);
         let args = self.delegate.proxy_args(mode);
         Link::proxy(self.control.proxy(&self.server, &args).into())
     }

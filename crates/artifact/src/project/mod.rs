@@ -17,11 +17,13 @@ use crate::{
     kind::Kind,
     session::{number::Number, record::Record, summary::Summary},
 };
+pub use root::Root;
 use sha2::{Digest as _, Sha256};
 use std::path::PathBuf;
 
 pub mod fs;
 pub mod layout;
+mod root;
 
 /// What a [`Project`] answers a write or a lookup with.
 pub type Result<T> = std::result::Result<T, crate::error::Error>;
@@ -193,10 +195,19 @@ pub trait Project {
 }
 
 /// What a file held, as the version a save is checked against: a hash of the
-/// bytes, so every build of cydonia reading one file agrees on it.
-pub(crate) fn version(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+/// bytes, so every build of cydonia reading one file agrees on it. It is also
+/// the content hash a file is fetched from another machine by.
+pub fn version(bytes: &[u8]) -> String {
+    hex(Sha256::digest(bytes).as_slice())
+}
+
+/// [`version`] of what `reader` reads to its end.
+pub fn version_of(mut reader: impl std::io::Read) -> std::io::Result<String> {
+    let mut hasher = Sha256::new();
+    std::io::copy(&mut reader, &mut hasher)?;
+    Ok(hex(hasher.finalize().as_slice()))
+}
+
+fn hex(digest: &[u8]) -> String {
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }

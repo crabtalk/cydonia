@@ -9,7 +9,6 @@ Each kind of entry but articles has a switch, in **Settings › Features** or in
 ```toml
 [features]
 sessions = true          # agent conversations
-article_threads = true   # a session under each article
 boards = true            # cards in columns
 canvases = true          # spatial layouts
 designs = true           # live HTML artboards
@@ -19,7 +18,6 @@ tables = false           # structured records
 | Feature | Default | What it gates |
 | --- | --- | --- |
 | `sessions` | on | Agent conversations, every agent this machine would run, and the MCP server |
-| `article_threads` | on | A session under each article, asked about its passages; nothing of it shows while `sessions` is off |
 | `boards` | on | [Boards](../working/boards.md): cards in columns or as a list |
 | `canvases` | on | [Canvases](../working/canvases.md) in the sidebar and library, and canvas creation and import |
 | `designs` | on | [Designs](../working/designs.md) and their artboards |

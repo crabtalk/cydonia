@@ -36,6 +36,7 @@ use windows::Windows;
 use worker::{Answers, Worker};
 
 pub mod agent;
+pub mod answer;
 pub mod articles;
 pub mod attachment;
 pub mod boards;
@@ -68,6 +69,8 @@ mod worker;
 #[derive(Default)]
 pub struct Outbox {
     pub sessions: Vec<Change>,
+    /// The agent identities kept, where they changed.
+    pub identities: Option<Vec<protocol::agent::Identity>>,
     pub projects: Vec<project::Event>,
     pub tables: Vec<table::Event>,
     pub articles: Vec<article::Event>,
@@ -190,16 +193,6 @@ impl Runtime {
     /// The changes made since the last take, in the order they were made.
     pub fn take(&mut self) -> Outbox {
         let articles = self.articles().take_events();
-        for event in &articles {
-            if let article::Event::Moved {
-                to,
-                landed: Ok(landed),
-                ..
-            } = event
-            {
-                self.restore_article_sessions(to, landed);
-            }
-        }
         self.outbox.articles.extend(articles);
         let boards = self.boards().take_events();
         self.outbox.boards.extend(boards);

@@ -308,9 +308,6 @@ fn comments_properties_and_a_move_are_calls_on_the_service() {
                 None,
             )
             .unwrap();
-        articles
-            .reply(project.clone(), id.clone(), comment, "because".into(), None)
-            .unwrap();
         assert!(articles.rename(project.clone(), id.clone(), "Renamed".into()));
         assert!(articles.label(project.clone(), id.clone(), vec!["Q3".into()]));
         assert!(articles.archive(project.clone(), id.clone(), true));
@@ -322,7 +319,6 @@ fn comments_properties_and_a_move_are_calls_on_the_service() {
     assert_eq!(comments.comments.len(), 1);
     assert_eq!(comments.comments[0].id, comment);
     assert_eq!(comments.comments[0].quote, "quoted");
-    assert_eq!(comments.comments[0].replies.len(), 1);
     let properties = store.properties(&id);
     assert_eq!(properties.title, "Renamed");
     assert_eq!(properties.labels, vec!["q3".to_owned()]);

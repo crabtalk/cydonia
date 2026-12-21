@@ -4,7 +4,10 @@
 
 use super::{Tab, find::Searchable as _};
 use crate::{
-    model::workspace::{Entry, Member},
+    model::{
+        session::SessionId,
+        workspace::{Entry, Member},
+    },
     view::{
         app::AppView,
         article::ArticleView,
@@ -36,7 +39,7 @@ impl Tab {
     }
 
     /// The session the pane shows.
-    pub(crate) fn shown_session(&self, cx: &App) -> Option<u64> {
+    pub(crate) fn shown_session(&self, cx: &App) -> Option<SessionId> {
         self.workspace.read(cx).session_id_of(Some(&self.entry), cx)
     }
 
@@ -64,11 +67,11 @@ impl Tab {
             if let Some(source) = workspace.design_entity(&design).cloned()
                 && let Some(project) = workspace.project(design.project)
             {
-                let store = project.store.clone();
+                let folder = project.local_root(cx).design_dir(&design.id).ok();
                 let root = self.root.clone();
                 let workspace = self.workspace.clone();
                 let source_view =
-                    cx.new(|cx| DesignView::new(design, source, store, root, workspace, cx));
+                    cx.new(|cx| DesignView::new(design, source, folder, root, workspace, cx));
                 self.designs.push(source_view);
             }
         }
@@ -164,7 +167,11 @@ impl Tab {
         }
         let workspace = self.workspace.read(cx);
         let source = workspace.canvas_entity(&canvas)?.clone();
-        let path = workspace.project(canvas.project)?.path.clone();
+        let path = workspace
+            .project(canvas.project)?
+            .local_root(cx)
+            .path()
+            .to_path_buf();
         let (root, workspace) = (self.root.clone(), self.workspace.clone());
         let view = cx.new(|cx| CanvasView::new(canvas, source, root, workspace, path, cx));
         self.canvases.push(view.clone());
@@ -245,7 +252,11 @@ impl Tab {
     }
 
     /// The pane's view of session `id`, made the first time it shows it.
-    pub(crate) fn session_view(&mut self, id: u64, cx: &mut Context<Self>) -> Entity<SessionView> {
+    pub(crate) fn session_view(
+        &mut self,
+        id: SessionId,
+        cx: &mut Context<Self>,
+    ) -> Entity<SessionView> {
         if let Some(view) = self
             .sessions
             .iter()

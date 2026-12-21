@@ -265,7 +265,7 @@ impl BoardView {
                     if on {
                         wanted.push(blocker.clone());
                     }
-                    let _ = workspace.set_card_blockers(&board, &card, &wanted, cx);
+                    workspace.set_card_blockers(&board, &card, &wanted, cx);
                 });
             }
             MultiSelectEvent::Searched(query) => {

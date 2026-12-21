@@ -20,6 +20,7 @@
 - [Designs](./working/designs.md)
 - [Apps](./working/apps.md)
 - [Panes, tabs and spaces](./working/spaces.md)
+- [Remote projects](./working/remote.md)
 
 # Agents
 

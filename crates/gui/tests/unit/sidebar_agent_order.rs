@@ -1,5 +1,8 @@
 use crate::{
-    model::{project::ProjectIds, workspace::Showing},
+    model::{
+        project::{Machine, ProjectIds},
+        workspace::Showing,
+    },
     view::sidebar::{self, Group, Heading, Place, Row},
 };
 use std::{collections::HashMap, path::Path};
@@ -9,8 +12,8 @@ fn an_agent_can_land_last_when_the_last_session_also_appears_in_a_space() {
     let moving = Row::Agent("moving".into());
     let other = Row::Agent("other".into());
     let last_session = Row::Entry {
-        project: ProjectIds::default().intern(Path::new("workspace")),
-        showing: Showing::Session(1),
+        project: ProjectIds::default().intern(Machine::Local, Path::new("workspace")),
+        showing: Showing::Session(crate::model::session::SessionId::local(1)),
     };
     let boundary = Row::Heading(Heading::Spaces);
     let space = Row::Group(Group::Space("space".into()));

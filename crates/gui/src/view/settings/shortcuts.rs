@@ -18,7 +18,7 @@ use crate::{
             self, Chord, Command, Menu,
             hotkey::{self, Hotkey as _},
         },
-        settings::{self, SettingsWindow, Switch, group, labelled},
+        settings::{SettingsWindow, Switch, group, labelled},
     },
 };
 use bezel::{
@@ -27,7 +27,10 @@ use bezel::{
         Window, div, prelude::*, px,
     },
     theme::{TextStyle, Theme, Typeset},
-    ui::widgets::{Buttons, Scaffolding},
+    ui::{
+        widgets,
+        widgets::{Buttons, Scaffolding},
+    },
 };
 
 /// What a row shows in place of a chord when it has none.
@@ -71,13 +74,13 @@ impl SettingsWindow {
         div()
             .flex()
             .flex_col()
-            .gap(px(settings::GROUP_GAP))
+            .gap(px(widgets::SECTION_GAP))
             .child(
-                group(&theme, "System")
+                group(&theme, "System", true)
                     .child(theme.group_box().child(self.activate_row(cx))),
             )
             .child(
-                group(&theme, "Text editing")
+                group(&theme, "Text editing", false)
                     .child(theme.group_box().child(self.switch_row(
                         Switch::new(
                             "emacs-shortcuts",
@@ -95,7 +98,7 @@ impl SettingsWindow {
                     ))),
             )
             .children(Menu::ALL.into_iter().map(|menu| {
-                group(&theme, menu.title())
+                group(&theme, menu.title(), false)
                     .child(
                         theme.group_box().children(
                             Command::ALL

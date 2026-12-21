@@ -1,25 +1,16 @@
-//! A question asked over the whole window, and the row of buttons that answers
-//! a dialog or a panel.
+//! A question asked over the whole window.
 
 use bezel::{
-    gpui::{
-        AnyElement, App, ClickEvent, Div, MouseDownEvent, SharedString, Window, div, prelude::*, px,
-    },
+    gpui::{AnyElement, App, MouseDownEvent, SharedString, Window, div, prelude::*, px},
     theme::Theme,
-    ui::{
-        popover,
-        widgets::{ButtonStyle, Buttons},
-    },
+    ui::{popover, widgets},
 };
 
 /// How wide a wide dialog's card is.
 const WIDE: f32 = 480.;
 
-/// What a button does when pressed.
-pub(crate) type Press = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
-
 /// A dialog over the whole window, on bezel's three-part dialog card: in a
-/// window shorter than it, `title` and `answers` stay put and `body` scrolls.
+/// window shorter than it, `title` and `actions` stay put and `body` scrolls.
 pub(crate) struct Dialog {
     pub(crate) id: &'static str,
     /// [`WIDE`] across, rather than the card's own width.
@@ -27,8 +18,8 @@ pub(crate) struct Dialog {
     pub(crate) title: AnyElement,
     /// Stacked with a gap between each.
     pub(crate) body: Vec<AnyElement>,
-    /// The buttons — see [`answers`].
-    pub(crate) answers: AnyElement,
+    /// The buttons: a [`popover::DialogActions`].
+    pub(crate) actions: AnyElement,
 }
 
 impl Dialog {
@@ -36,12 +27,17 @@ impl Dialog {
     pub(crate) fn show(
         self,
         theme: &Theme,
-        window: &Window,
+        window: &mut Window,
         dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+        cx: &mut App,
     ) -> AnyElement {
-        let body = div().flex().flex_col().gap(px(10.)).children(self.body);
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(widgets::SECTION_GAP))
+            .children(self.body);
         let scroll = SharedString::from(format!("{}-body", self.id));
-        let card = popover::dialog(theme, scroll, self.title, body, self.answers)
+        let card = popover::dialog(theme, scroll, self.title, body, self.actions, window, cx)
             .when(self.wide, |card| card.w(px(WIDE)));
         popover::modal(
             self.id,
@@ -50,32 +46,4 @@ impl Dialog {
             dismiss,
         )
     }
-}
-
-/// Cancel, where there is one, then the prominent `answer`. Ids are `(id, 0)`
-/// and `(id, 1)`.
-pub(crate) fn answers(
-    theme: &Theme,
-    id: &'static str,
-    cancel: Option<Press>,
-    answer: &'static str,
-    on_answer: Press,
-) -> Div {
-    div()
-        .flex()
-        .flex_row()
-        .justify_end()
-        .gap(px(8.))
-        .children(cancel.map(|cancel| {
-            theme
-                .button("Cancel", ButtonStyle::Ghost, None)
-                .id((id, 0usize))
-                .on_click(cancel)
-        }))
-        .child(
-            theme
-                .button(answer, ButtonStyle::Prominent, None)
-                .id((id, 1usize))
-                .on_click(on_answer),
-        )
 }

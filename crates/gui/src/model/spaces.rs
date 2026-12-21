@@ -42,8 +42,8 @@ pub trait Store {
     /// Ready to take a new space; `false` where nothing can be written.
     fn prepare() -> bool;
 
-    /// Mint one, named clear of those already here.
-    fn create(over: Member) -> Option<Space> {
+    /// Mint one, named clear of those already here, and not yet written.
+    fn mint<P: Clone + PartialEq>(over: Member<P>) -> Option<Space<P>> {
         if !Self::prepare() {
             return None;
         }
@@ -54,9 +54,7 @@ pub trait Store {
         let id = (stamp::now()..)
             .map(|stamp| stamp.to_string())
             .find(|id| !Self::holds(id))?;
-        let mut space = Space::new(id, &name, over);
-        Self::save(&mut space);
-        Some(space)
+        Some(Space::new(id, &name, over))
     }
 }
 

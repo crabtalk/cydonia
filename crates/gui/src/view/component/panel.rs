@@ -3,7 +3,9 @@
 #[cfg(not(target_os = "linux"))]
 use crate::view::component::browser::Browser;
 use crate::{
-    model::{settings::PanelTabs, watch::directory::Directory, workspace::Workspace},
+    model::{
+        project::Machine, settings::PanelTabs, watch::directory::Directory, workspace::Workspace,
+    },
     view::{
         component::{
             changes::Changes,
@@ -112,6 +114,8 @@ struct Tab {
 }
 
 pub struct Panel {
+    /// The machine `cwd` is on.
+    pub(crate) machine: Machine,
     cwd: PathBuf,
     project_root: PathBuf,
     /// The watch on `project_root`, from when the files tree or the review is
@@ -153,6 +157,7 @@ impl Panel {
         let focus = cx.focus_handle();
         let focus_watch = FocusWatch::new(&focus, window, cx);
         Self {
+            machine: Machine::Local,
             project_root: cwd.clone(),
             directory: None,
             files: None,
@@ -218,9 +223,10 @@ impl Panel {
 
     /// Point the panel at `cwd`: where a terminal opened from now on starts.
     /// Tabs already open keep the directory they were opened in.
-    fn retarget(&mut self, cwd: PathBuf, cx: &mut Context<Self>) {
-        if self.cwd != cwd {
-            self.project_root = cwd.canonicalize().unwrap_or(cwd.clone());
+    fn retarget(&mut self, (machine, cwd): (Machine, PathBuf), cx: &mut Context<Self>) {
+        if self.machine != machine || self.cwd != cwd {
+            self.machine = machine;
+            self.project_root = machine.settle(&cwd);
             self.cwd = cwd;
             if self.directory.is_some() {
                 self.watch_root(cx);
@@ -231,14 +237,18 @@ impl Panel {
     /// Read again what the panel shows whenever something under
     /// `project_root` changes.
     fn watch_root(&mut self, cx: &mut Context<Self>) {
-        if self
-            .directory
-            .as_ref()
-            .is_some_and(|(directory, _)| directory.read(cx).root == self.project_root)
-        {
+        if self.directory.as_ref().is_some_and(|(directory, _)| {
+            let directory = directory.read(cx);
+            directory.machine == self.machine && directory.root == self.project_root
+        }) {
             return;
         }
-        let directory = Directory::open(self.project_root.clone(), self.workspace.clone(), cx);
+        let directory = Directory::open(
+            self.machine,
+            self.project_root.clone(),
+            self.workspace.clone(),
+            cx,
+        );
         let changed = cx.observe(&directory, |this, _, cx| this.refresh_shown(cx));
         self.directory = Some((directory, changed));
     }
@@ -343,7 +353,7 @@ impl Panel {
             return;
         }
         self.watch_root(cx);
-        let review = cx.new(|cx| Changes::new(self.cwd.clone(), cx));
+        let review = cx.new(|cx| Changes::new(self.machine, self.cwd.clone(), cx));
         let open = cx.subscribe(&review, |this, _, event: &super::changes::OpenFile, cx| {
             this.open_file(event.0.clone(), cx);
         });
@@ -352,7 +362,7 @@ impl Panel {
     }
 
     fn terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let terminal = cx.new(|cx| Terminal::new(&self.cwd, cx));
+        let terminal = cx.new(|cx| Terminal::new(self.machine, &self.cwd, cx));
         let id = self.next_id;
         let exit = cx.subscribe_in(&terminal, window, move |this, _, _: &Exited, window, cx| {
             let focused = this.contents.get(&id).is_some_and(|tab| {
@@ -386,7 +396,7 @@ impl Panel {
         }
         self.watch_root(cx);
         if self.files.is_none() {
-            let files = cx.new(|cx| Files::new(self.project_root.clone(), cx));
+            let files = cx.new(|cx| Files::new(self.machine, self.project_root.clone(), cx));
             self.files_subscription = Some(cx.subscribe(
                 &files,
                 |this, _, event: &super::files::Open, cx| {
@@ -416,10 +426,11 @@ impl Panel {
 
     fn open_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.focus_pending = true;
-        let path = path.canonicalize().unwrap_or(path);
+        let path = self.machine.settle(&path);
+        let machine = self.machine;
         let open = self
             .ordered()
-            .find(|(_, tab)| matches!(&tab.content, Content::File(file) if file.read(cx).path == path))
+            .find(|(_, tab)| matches!(&tab.content, Content::File(file) if file.read(cx).machine == machine && file.read(cx).path == path))
             .map(|(id, _)| id);
         if let Some(id) = open {
             self.strip.activate(&id);
@@ -427,7 +438,7 @@ impl Panel {
             return;
         }
         let file = cx.new(|cx| {
-            let mut file = FileView::new(path, self.workspace.clone(), cx);
+            let mut file = FileView::new(machine, path, self.workspace.clone(), cx);
             file.root = self.project_root.clone();
             file
         });
@@ -848,7 +859,7 @@ impl Render for Panel {
                             chrome::Corners {
                                 left: false,
                                 right: true,
-                                tabs: false,
+                                tall: false,
                             }
                             .trail(0., window, cx)
                                 - root::card_gap(floating)
@@ -935,19 +946,21 @@ impl Render for Panel {
                                                         this.close(id, window, cx);
                                                     },
                                                 ));
-                                        let tab =
-                                            tabs::tab(&theme, key, label.with_close(close), state)
-                                                .with_tooltip(move |window, cx| {
-                                                    Tooltip::text(path.clone(), window, cx)
-                                                })
-                                                .on_click(cx.listener(
-                                                    move |this, _, window, cx| {
-                                                        this.strip.activate(&id);
-                                                        this.refresh_shown(cx);
-                                                        this.focus(window, cx);
-                                                        cx.notify();
-                                                    },
-                                                ));
+                                        let tab = tabs::tab(
+                                            &theme,
+                                            key,
+                                            layout::tab_label(label.with_close(close), floating),
+                                            state,
+                                        )
+                                        .with_tooltip(move |window, cx| {
+                                            Tooltip::text(path.clone(), window, cx)
+                                        })
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.strip.activate(&id);
+                                            this.refresh_shown(cx);
+                                            this.focus(window, cx);
+                                            cx.notify();
+                                        }));
                                         (id, tab)
                                     }),
                                 )
@@ -1020,14 +1033,27 @@ impl Render for Panel {
                                                                 _ => None,
                                                             },
                                                         );
-                                                        if file.is_some_and(|file| {
-                                                            file.update(cx, |file, cx| {
-                                                                file.save(false, cx)
-                                                            })
-                                                        }) {
-                                                            this.remove(id, cx);
-                                                            this.focus(window, cx);
-                                                        }
+                                                        let Some(file) = file else {
+                                                            return;
+                                                        };
+                                                        let saved = file.update(cx, |file, cx| {
+                                                            file.save(false, cx)
+                                                        });
+                                                        cx.spawn_in(
+                                                            window,
+                                                            async move |this, cx| {
+                                                                if saved.await {
+                                                                    let _ = this.update_in(
+                                                                        cx,
+                                                                        |this, window, cx| {
+                                                                            this.remove(id, cx);
+                                                                            this.focus(window, cx);
+                                                                        },
+                                                                    );
+                                                                }
+                                                            },
+                                                        )
+                                                        .detach();
                                                     },
                                                 )),
                                         )
@@ -1113,7 +1139,10 @@ impl Render for Panel {
 impl Cydonia {
     #[cfg(not(target_os = "linux"))]
     pub(crate) fn reveal_browser_panel(&mut self, panel: &Entity<Panel>, cx: &mut Context<Self>) {
-        let cwd = panel.read(cx).cwd.clone();
+        let cwd = {
+            let panel = panel.read(cx);
+            (panel.machine, panel.cwd.clone())
+        };
         self.changes_shown.insert(cwd.clone(), true);
         if self.shell_cwd(cx).as_ref() == Some(&cwd) {
             self.changes_for = Some(cwd);
@@ -1271,12 +1300,12 @@ impl Cydonia {
                     |(_, tab)| matches!(&tab.content, Content::File(file) if file.read(cx).dirty(cx)),
                 )
         });
-        self.changes = here
-            .filter(|_| self.changes_open)
-            .map(|cwd| match self.library_shown(cx) {
-                true => self.library_panel(cwd, window, cx),
-                false => self.right_panel(cwd, window, cx),
-            });
+        self.changes =
+            here.filter(|_| self.changes_open)
+                .map(|place| match self.library_shown(cx) {
+                    true => self.library_panel(place, window, cx),
+                    false => self.right_panel(place, window, cx),
+                });
         let tabs = self.workspace.read(cx).settings.features.panel;
         if let Some(panel) = &self.changes {
             panel.update(cx, |panel, cx| panel.set_tabs(tabs, cx));
@@ -1309,19 +1338,20 @@ impl Cydonia {
         opened
     }
 
-    /// The right panel for `cwd`, made the first time it is asked for.
+    /// The right panel for directory `place`, made the first time it is
+    /// asked for.
     pub(crate) fn right_panel(
         &mut self,
-        cwd: PathBuf,
+        place: (Machine, PathBuf),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<Panel> {
-        if let Some(panel) = self.right_panels.get(&cwd) {
+        if let Some(panel) = self.right_panels.get(&place) {
             return panel.clone();
         }
-        let restore = persistence::saved_panel(&cwd);
-        let panel = self.new_panel(cwd.clone(), restore, PanelTabs::default(), window, cx);
-        self.right_panels.insert(cwd, panel.clone());
+        let restore = persistence::saved_panel(&place);
+        let panel = self.new_panel(place.clone(), restore, PanelTabs::default(), window, cx);
+        self.right_panels.insert(place, panel.clone());
         panel
     }
 
@@ -1332,7 +1362,7 @@ impl Cydonia {
     /// Not saved across launches.
     fn library_panel(
         &mut self,
-        cwd: PathBuf,
+        place: (Machine, PathBuf),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<Panel> {
@@ -1344,18 +1374,18 @@ impl Cydonia {
                     files: false,
                     browser: true,
                 };
-                let panel = self.new_panel(cwd.clone(), None, offers, window, cx);
+                let panel = self.new_panel(place.clone(), None, offers, window, cx);
                 self.library_panel = Some(panel.clone());
                 panel
             }
         };
-        panel.update(cx, |panel, cx| panel.retarget(cwd, cx));
+        panel.update(cx, |panel, cx| panel.retarget(place, cx));
         panel
     }
 
     fn new_panel(
         &mut self,
-        cwd: PathBuf,
+        (machine, cwd): (Machine, PathBuf),
         restore: Option<persistence::SavedPanel>,
         offers: PanelTabs,
         window: &mut Window,
@@ -1363,8 +1393,9 @@ impl Cydonia {
     ) -> Entity<Panel> {
         let panel = cx.new(|cx| {
             let mut panel = Panel::new(cwd.clone(), window, cx);
+            panel.machine = machine;
             panel.restore_pending = restore;
-            panel.project_root = cwd.canonicalize().unwrap_or(cwd.clone());
+            panel.project_root = machine.settle(&cwd);
             panel.workspace = self.workspace.downgrade();
             panel.offers = offers;
             panel
@@ -1388,14 +1419,20 @@ impl Cydonia {
     /// A session's own directory is in here because it is not always its
     /// project's — a session on a worktree has its diff, its tree and its
     /// shells in the worktree.
-    fn panel_directories(&self, cx: &gpui::App) -> std::collections::HashSet<std::path::PathBuf> {
+    fn panel_directories(
+        &self,
+        cx: &gpui::App,
+    ) -> std::collections::HashSet<(Machine, std::path::PathBuf)> {
         let workspace = self.workspace.read(cx);
         workspace
             .projects
             .iter()
             .flat_map(|project| {
-                std::iter::once(project.path.clone())
-                    .chain(project.chats(cx).map(|chat| chat.cwd.clone()))
+                std::iter::once((project.machine, project.path.clone())).chain(
+                    project
+                        .chats(cx)
+                        .map(|chat| (chat.session.machine, chat.cwd.clone())),
+                )
             })
             .collect()
     }

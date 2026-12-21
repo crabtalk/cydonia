@@ -2,9 +2,9 @@
 //! scanned them. Held by the workspace, scanned when asked for rather than
 //! watched.
 
-use crate::model::host::Host;
+use crate::model::{host::Host, project::Machine};
 use bezel::gpui::{Context, SharedString};
-use protocol::{file::Event, files::Handler as _};
+use protocol::{file::Event, files};
 use skills::{Harness, Skill};
 use std::path::PathBuf;
 
@@ -25,8 +25,10 @@ impl Skills {
         projects: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        let scanned = Host::ask(cx, move |runtime, ticket| {
-            runtime.skills(harnesses, projects, ticket)
+        let scanned = Host::ask(cx, Machine::Local, move |ticket| files::Request::skills {
+            harnesses,
+            projects,
+            ticket,
         });
         cx.spawn(async move |this, cx| {
             let Ok(Event::Skills { skills, .. }) = scanned.await else {
@@ -44,8 +46,12 @@ impl Skills {
     /// that is written.
     pub fn set_enabled(&mut self, skill: Skill, on: bool, cx: &mut Context<Self>) {
         let switching = skill.clone();
-        let written = Host::ask(cx, move |runtime, ticket| {
-            runtime.switch_skill(switching, on, ticket)
+        let written = Host::ask(cx, Machine::Local, move |ticket| {
+            files::Request::switch_skill {
+                skill: switching,
+                on,
+                ticket,
+            }
         });
         cx.spawn(async move |this, cx| {
             let Ok(Event::Switched { result, .. }) = written.await else {

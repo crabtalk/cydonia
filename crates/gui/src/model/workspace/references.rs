@@ -3,7 +3,7 @@
 
 use crate::model::{
     article::Disk,
-    project::{Facts, Project, ProjectId},
+    project::{Facts, Machine, Project, ProjectId},
     workspace::{Showing, Workspace},
 };
 use artifact::{
@@ -388,13 +388,13 @@ pub struct Held<'a> {
 
 impl Shelf for Held<'_> {
     fn project(&self, from: &Path, name: Option<&str>) -> Option<PathBuf> {
-        let from = self.workspace.ids.find(from)?;
+        let from = self.workspace.ids.find(Machine::Local, from)?;
         let project = self.workspace.named_project(name, Some(from))?;
         Some(project.path.clone())
     }
 
     fn card(&self, project: &Path, key: &str, handle: u64) -> Option<Found> {
-        let project = self.workspace.ids.find(project)?;
+        let project = self.workspace.ids.find(Machine::Local, project)?;
         let board = self
             .workspace
             .project(project)?

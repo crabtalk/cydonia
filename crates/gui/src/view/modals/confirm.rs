@@ -1,11 +1,17 @@
 //! The question asked before a delete. Raised from the pane header's `···` and
 //! from a card's, so it lives beside neither.
 
+#[cfg(unix)]
+use crate::model::machines;
 use crate::{
-    model::workspace::{Entry, Showing},
+    model::{
+        host::Answered as _,
+        session::SessionId,
+        workspace::{Entry, Showing},
+    },
     view::{
         kit::{
-            dialog::{Dialog, answers},
+            dialog::Dialog,
             text::{self, ShownPath as _},
         },
         sidebar::{Group, Row},
@@ -19,8 +25,10 @@ use bezel::{
         prelude::*, px,
     },
     theme::{TextStyle, Theme, Typeset},
-    ui::popover,
+    ui::popover::{self, DialogActions},
 };
+#[cfg(unix)]
+use cupola::client::host::HostId;
 
 /// What a pending delete is aimed at.
 #[derive(Clone)]
@@ -35,13 +43,16 @@ pub(crate) enum Doomed {
     /// One column, by the board it is on and its own id.
     Column(String, String),
     /// A session's last turn, by the session and the item its message is.
-    Turn(u64, usize),
+    Turn(SessionId, usize),
     /// Several at once — what the library's selection deletes.
     Many(Vec<Doomed>),
     /// A label, off every entry in every open project carrying it.
     Label(String),
     /// An agent identity, by its id.
     Identity(String),
+    /// A saved server, by its id.
+    #[cfg(unix)]
+    Server(HostId),
 }
 
 /// A delete that has been asked for and not yet agreed to, as a modal.
@@ -96,25 +107,22 @@ impl Render for Confirm {
                 .into_iter()
                 .chain([popover::dialog_body(&theme, self.note.clone()).into_any_element()])
                 .collect(),
-            answers: answers(
-                &theme,
-                "delete",
-                Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
-                "Delete",
-                Box::new(cx.listener(|this, _, window, cx| {
+            actions: DialogActions::new("delete", "Delete")
+                .cancel(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
+                .on_confirm(cx.listener(|this, _, window, cx| {
                     let doomed = this.doomed.clone();
                     let _ = this
                         .root
                         .update(cx, |root, cx| root.delete_doomed(&doomed, window, cx));
                     cx.emit(DismissEvent);
-                })),
-            )
-            .into_any_element(),
+                }))
+                .into_any_element(),
         }
         .show(
             &theme,
             window,
             cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+            cx,
         );
         div().track_focus(&self.focus).child(dialog)
     }
@@ -177,17 +185,16 @@ impl Cydonia {
             Doomed::Entry(entry) => self.delete_entry(entry, window, cx),
             Doomed::Card(board, card) => self.delete_card(board, card, cx),
             Doomed::Artboard(design, artboard) => {
-                let removed = self.workspace.update(cx, |workspace, cx| {
-                    workspace.remove_design_artboard(design, artboard, cx)
-                });
-                if let Err(error) = removed {
-                    self.show_error(
-                        "Cannot delete artboard".into(),
-                        error.to_string(),
-                        window,
-                        cx,
-                    );
-                }
+                self.workspace
+                    .update(cx, |workspace, cx| {
+                        workspace.remove_design_artboard(design, artboard, cx)
+                    })
+                    .answered_in(self, window, cx, |this, removed, window, cx| {
+                        if let Err(error) = removed {
+                            this.show_error("Cannot delete artboard".into(), error, window, cx);
+                        }
+                    })
+                    .detach();
             }
             Doomed::Column(board, column) => self.drop_column(board, column, cx),
             Doomed::Turn(id, at) => self.rewind(*id, *at, window, cx),
@@ -198,8 +205,8 @@ impl Cydonia {
                     .iter()
                     .filter_map(|chat| {
                         Some(Row::Entry {
-                            project: workspace.projects[workspace.project_of(chat.id)?].id,
-                            showing: Showing::Session(chat.id),
+                            project: workspace.projects[workspace.project_of(chat.session)?].id,
+                            showing: Showing::Session(chat.session),
                         })
                     })
                     .collect();
@@ -224,7 +231,54 @@ impl Cydonia {
                     self.delete_doomed(doomed, window, cx);
                 }
             }
+            #[cfg(unix)]
+            Doomed::Server(id) => {
+                let Some(machines) = machines::of(cx) else {
+                    return;
+                };
+                let removed = machines.update(cx, |machines, cx| machines.remove(*id, cx));
+                if let Err(error) = removed {
+                    self.show_error(
+                        "Cannot remove server".into(),
+                        format!("{error:#}"),
+                        window,
+                        cx,
+                    );
+                }
+            }
         }
+    }
+
+    /// The same for a saved server, by its id and its ssh target, with `open`
+    /// of its projects open.
+    #[cfg(unix)]
+    pub(crate) fn ask_delete_server(
+        &mut self,
+        id: HostId,
+        place: String,
+        open: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let note = match open {
+            0 => "It is disconnected and forgotten. Its folders stay on it.".to_owned(),
+            n => format!(
+                "It is disconnected and forgotten, and its {} close. Its folders stay on it.",
+                text::count(n, "open project", "open projects")
+            ),
+        };
+        self.ask(
+            Confirm {
+                label: format!("the server \u{201c}{place}\u{201d}"),
+                doomed: Doomed::Server(id),
+                goes: None,
+                note,
+                root: cx.entity().downgrade(),
+                focus: cx.focus_handle(),
+            },
+            window,
+            cx,
+        );
     }
 
     /// The same for an agent identity, by its id and its name.
@@ -378,7 +432,7 @@ impl Cydonia {
     /// a reply goes with it.
     pub(crate) fn ask_rewind(
         &mut self,
-        id: u64,
+        id: SessionId,
         at: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -403,13 +457,26 @@ impl Cydonia {
         }, window, cx);
     }
 
-    fn rewind(&mut self, id: u64, at: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(text) = self
-            .workspace
+    fn rewind(&mut self, id: SessionId, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.workspace
             .update(cx, |workspace, cx| workspace.rewind_session(id, at, cx))
-        else {
-            return;
-        };
+            .answered_in(self, window, cx, move |this, text, window, cx| {
+                if let Some(text) = text {
+                    this.restore_rewound(id, text, window, cx);
+                }
+            })
+            .detach();
+    }
+
+    /// Put `text`, the message a rewind of session `id` took back, in the
+    /// composers on it, or in its draft where none is.
+    fn restore_rewound(
+        &mut self,
+        id: SessionId,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let composers: Vec<_> = self
             .leaves
             .iter()
@@ -455,7 +522,7 @@ impl Cydonia {
                 showing: Showing::Session(id),
                 ..
             } => open
-                .and_then(|open| open.session(*id, cx))
+                .and_then(|open| open.session(id.id, cx))
                 .and_then(|chat| chat.filed())
                 .map(|record| at(Some(format!(".cydonia/sessions/{record}.json"))))
                 // A session is filed from its first turn — `flush` leaves
@@ -513,7 +580,7 @@ impl Cydonia {
                     "Its builds and its own tables go with it; a loaded crate's folder stays. {UNDONE}"
                 ),
             ),
-            Row::Group(Group::Project(_) | Group::Team(_)) | Row::Agent(_) | Row::Heading(_) => {
+            Row::Group(Group::Project(_) | Group::Team(_)) | Row::Agent(..) | Row::Heading(_) => {
                 (None, UNDONE.to_owned())
             }
         }

@@ -1,5 +1,6 @@
 use super::*;
 use artifact::testing::Scratch;
+use bezel::gpui;
 
 fn saved(active: usize) -> SavedPanel {
     SavedPanel {
@@ -98,7 +99,7 @@ fn clearing_removes_browsers_from_background_projects_and_disk(cx: &mut gpui::Te
     window
         .update(cx, |root, _, _| {
             root.right_panels
-                .insert(scratch.join("background"), panel.clone());
+                .insert((Machine::Local, scratch.join("background")), panel.clone());
         })
         .unwrap();
     let stored = SavedPanels {

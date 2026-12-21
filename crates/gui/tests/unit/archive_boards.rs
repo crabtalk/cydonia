@@ -1,8 +1,10 @@
 use super::*;
+use crate::model::workspace::Workspace;
 use artifact::{
     project::{Project as _, fs},
     testing::Scratch,
 };
+use bezel::gpui;
 
 #[gpui::test]
 fn archived_article_releases_its_editor_and_reopens_from_disk(cx: &mut gpui::TestAppContext) {
@@ -19,7 +21,7 @@ fn archived_article_releases_its_editor_and_reopens_from_disk(cx: &mut gpui::Tes
         let ix = workspace.projects[0].article_ix(&made.id).unwrap();
         workspace.open_article(0, ix, cx);
         cx.global::<Host>().runtime.settle_writes();
-        workspace.run_projects(cx, |_| ());
+        workspace.take_events(cx);
         let content = workspace.projects[0].articles[ix].path.clone();
         assert!(workspace.projects[0].articles[ix].document.is_some());
         workspace.archive_article(&content, true, cx);
@@ -31,7 +33,7 @@ fn archived_article_releases_its_editor_and_reopens_from_disk(cx: &mut gpui::Tes
         assert!(article.field.is_none());
         workspace.open_article(0, ix, cx);
         cx.global::<Host>().runtime.settle_writes();
-        workspace.run_projects(cx, |_| ());
+        workspace.take_events(cx);
         assert!(
             workspace.projects[0].articles[ix]
                 .document

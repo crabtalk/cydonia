@@ -8,7 +8,7 @@
 use super::*;
 use crate::model::{settings::Settings, state, workspace::Showing};
 use artifact::testing::Scratch;
-use gpui::AppContext as _;
+use bezel::{gpui, gpui::AppContext as _};
 
 /// What names the board listed at `ix` in the first project.
 fn board(workspace: &Workspace, ix: usize) -> Showing {
@@ -24,9 +24,9 @@ fn three_boards(
     let workspace = cx.new(|cx| Workspace::new(Settings::default(), state::State::default(), cx));
     workspace.update(cx, |workspace, cx| {
         workspace.open_project(scratch.project("one"), cx);
-        workspace.new_board(0, "First".into(), "ONE", cx).ok();
-        workspace.new_board(0, "Second".into(), "TWO", cx).ok();
-        workspace.new_board(0, "Third".into(), "THR", cx).ok();
+        workspace.new_board(0, "First".into(), "ONE", cx).detach();
+        workspace.new_board(0, "Second".into(), "TWO", cx).detach();
+        workspace.new_board(0, "Third".into(), "THR", cx).detach();
     });
     workspace
 }
@@ -71,7 +71,7 @@ fn a_new_entry_has_no_rank(cx: &mut gpui::TestAppContext) {
             })
             .collect();
         workspace.set_order(0, held, cx);
-        workspace.new_board(0, "Fourth".into(), "FOU", cx).ok();
+        workspace.new_board(0, "Fourth".into(), "FOU", cx).detach();
 
         let fresh = (0..4)
             .find(|ix| workspace.rank_of(0, board(workspace, *ix), cx).is_none())

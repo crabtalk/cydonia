@@ -13,7 +13,6 @@ use crate::{
     agent::{acp, serve},
     articles::{Articles, Written},
     identity::{Shelf, Store as _},
-    preferences,
     settings::{self, File, Listed, Mcp},
     windows::{Answer, Windows},
 };
@@ -324,6 +323,7 @@ impl Runtime {
     /// `settings.toml` lists.
     pub fn reload_agents(&mut self) {
         let identities = Shelf::all();
+        self.outbox.identities = Some(identities.iter().map(Into::into).collect());
         self.listed = settings::agents(Listed::read().agents);
         let agents = identities
             .iter()
@@ -393,7 +393,7 @@ impl Runtime {
                 }
                 Request::Send(delivery) => {
                     let sent = match self.by_record(&delivery.session) {
-                        Some(id) => self.deliver(id, delivery.message),
+                        Some(id) => sessions::Handler::deliver(self, id, delivery.message),
                         None => Err("the session is not open in Cydonia".to_owned()),
                     };
                     let _ = delivery.reply.send(sent);
@@ -533,10 +533,9 @@ impl Runtime {
                 entry,
                 cwd: identity.workspace,
                 mode: identity.creation.resolve(None),
-                preferences: identity.choices,
+                preferences: Some(identity.choices),
                 seed: Some(seed),
                 identity: Some(identity.id),
-                article: None,
             };
             return Ok((cwd, opening));
         }
@@ -544,42 +543,13 @@ impl Runtime {
             .cloned()
             .ok_or_else(|| format!("no agent named {agent}"))?;
         let opening = Opening {
-            preferences: preferences::load(&cwd, &entry, None),
+            preferences: None,
             entry,
             cwd: cwd.clone(),
             mode: Mode::Gui,
             seed: Some(seed),
             identity: None,
-            article: None,
         };
         Ok((cwd, opening))
-    }
-
-    /// Send `content` to session `id` as a person typing into it would: its
-    /// transcript read back, an archived session brought back into use, and
-    /// an idle one pointed at its agent again. Refused where the session is
-    /// not held, or where it has no agent and `[features] sessions` is off;
-    /// the latter is said in the session too.
-    pub fn deliver(&mut self, id: u64, content: String) -> Result<(), String> {
-        if !self.load_history(id) {
-            return Err("the session is not open in Cydonia".to_owned());
-        }
-        let (sessions, _) = self.gates;
-        if !sessions && !self.session(id).is_some_and(|state| state.live()) {
-            let off = "sessions are off — turn them on in Settings › Features".to_owned();
-            self.notice(id, true, off.clone());
-            return Err(off);
-        }
-        if self.session(id).is_some_and(|state| state.closed) {
-            self.unarchive(id);
-        }
-        if self
-            .session(id)
-            .is_some_and(|state| state.idle() && state.resumable())
-        {
-            self.resume(id);
-        }
-        self.send(id, content);
-        Ok(())
     }
 }

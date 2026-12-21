@@ -13,9 +13,9 @@ use crate::{
     model::{
         article::Article,
         fonts,
-        host::Host,
-        project::{Project, ProjectId, ProjectIds},
-        session::ChatSession,
+        host::{Answered as _, Host},
+        project::{Machine, Project, ProjectId, ProjectIds},
+        session::{ChatSession, SessionId},
         settings::{self, Feature, Settings},
         skills::Skills,
         state::{self, State},
@@ -25,7 +25,7 @@ use crate::{
 };
 use artifact::board::Board;
 use bezel::{
-    gpui::{App, AppContext as _, Context, Entity, EntityId, EventEmitter},
+    gpui::{App, AppContext as _, Context, Entity, EntityId, EventEmitter, Task},
     theme::{AppExt as _, Brand, Tint, Vibrancy, appearance::AppearanceMode},
     ui::{AppExt as _, icons::Icon},
 };
@@ -34,7 +34,7 @@ use cydonia_acp::proto::SessionConfigOptionValue;
 use editor::AppExt as _;
 use futures::StreamExt as _;
 use markdown::AppExt as _;
-use protocol::{agent::Agent, projects::Handler as _, sessions::Handler as _};
+use protocol::agent::Agent;
 use runtime::{
     Runtime,
     identity::{self, Identity},
@@ -43,7 +43,7 @@ use runtime::{
 };
 use skills::Harness;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -153,6 +153,10 @@ pub struct Workspace {
     /// Bumped by every [`Self::load_agent_icons`]; a retry loop holding an
     /// older value stops.
     icon_pass: u64,
+    /// The registry's mark for each agent another machine's identities run
+    /// on, by registry id, and the ids asked for.
+    registry_icons: HashMap<String, Icon>,
+    registry_asked: HashSet<String>,
     /// What each project was last showing — where a launch puts you back.
     last: BTreeMap<ProjectId, state::Entry>,
     /// The hand-arranged order of each project's entries. Empty for a project
@@ -201,6 +205,9 @@ pub struct Workspace {
     /// Where each canvas and design was last looked at — [`State::cameras`].
     /// Written with the rest of the state, not as it moves.
     cameras: BTreeMap<ProjectId, Vec<state::Camera>>,
+    /// Terminal runs a machine asked for before the window held their
+    /// session, each started once it does.
+    parked_terminals: HashMap<SessionId, Option<protocol::agent::Interactive>>,
     /// Every app on this machine, by id — see [`apps`].
     pub apps: Vec<crate::model::apps::HeldApp>,
     /// The watch on the apps' records and loaded folders.
@@ -217,9 +224,12 @@ impl Workspace {
         // project is listed under.
         let mut ids = ProjectIds::default();
         for path in &state.projects {
-            ids.intern(path);
+            ids.intern(Machine::Local, path);
         }
-        let welcome = state.welcome.as_deref().map(|path| ids.intern(path));
+        let welcome = state
+            .welcome
+            .as_deref()
+            .map(|path| ids.intern(Machine::Local, path));
         let last = ids.intern_keys(state.last);
         let order = ids.intern_keys(state.order);
         let pinned = ids.intern_keys(state.pinned);
@@ -228,7 +238,7 @@ impl Workspace {
         let spaces = Self::in_order(
             <crate::model::spaces::Shelf as crate::model::spaces::Store>::all()
                 .into_iter()
-                .map(|space| space.map(&mut |path| ids.intern(&path)))
+                .map(|space| space.map(&mut |path| ids.intern(Machine::Local, &path)))
                 .collect(),
             &state.spaces,
         );
@@ -238,17 +248,19 @@ impl Workspace {
             .map(|(space, members)| {
                 let members = members
                     .into_iter()
-                    .map(|member| member.map(|path| ids.intern(&path)))
+                    .map(|member| member.map(|path| ids.intern(Machine::Local, &path)))
                     .collect();
                 (space, members)
             })
             .collect();
         let tabs: Option<Vec<Slot>> = state.tabs.map(|tabs| {
             tabs.into_iter()
-                .map(|slot| slot.map(|path| ids.intern(&path)))
+                .map(|slot| slot.map(|path| ids.intern(Machine::Local, &path)))
                 .collect()
         });
-        let front = state.front.map(|slot| slot.map(|path| ids.intern(&path)));
+        let front = state
+            .front
+            .map(|slot| slot.map(|path| ids.intern(Machine::Local, &path)));
         let look = settings.appearance.clone();
         cx.set_scrollbar_visibility(look.scrollbars.into());
         cx.set_editor_text_size(editor::TextSize {
@@ -278,6 +290,8 @@ impl Workspace {
             ids,
             agent_icons: HashMap::new(),
             icon_pass: 0,
+            registry_icons: HashMap::new(),
+            registry_asked: HashSet::new(),
             last,
             order,
             pinned,
@@ -299,20 +313,14 @@ impl Workspace {
             sent_commands: state.sent_commands,
             release: state.release,
             cameras,
+            parked_terminals: HashMap::new(),
             apps: Vec::new(),
             apps_watch: None,
             skills: cx.new(|_| Skills::default()),
             welcome,
         };
         this.app_recorded(cx);
-        this.run_projects(cx, |runtime| {
-            if let Some(path) = state.welcome {
-                runtime.open_welcome(path);
-            }
-            for path in state.projects {
-                runtime.open_project(path);
-            }
-        });
+        this.reopen(state.welcome, state.projects, cx);
         for project in &mut this.projects {
             project.expanded = !state.collapsed.contains(&project.path);
         }
@@ -328,13 +336,17 @@ impl Workspace {
         // so a turn can be verified without a composer. Here rather than on
         // connect, which a resume would fire again.
         if let Ok(prompt) = std::env::var("CYDONIA_TEST_PROMPT") {
-            let id = this.active_id().or_else(|| {
-                let entry = this.settings.agents.first().cloned()?;
-                this.new_session(entry, None, cx)
-            });
-            if let Some(id) = id {
-                this.send(id, prompt, cx);
-            }
+            let id = match (this.active_id(), this.settings.agents.first().cloned()) {
+                (Some(id), _) => Task::ready(Some(id)),
+                (None, Some(entry)) => this.new_session(entry, None, cx),
+                (None, None) => Task::ready(None),
+            };
+            id.answered(&mut this, cx, |this, id, cx| {
+                if let Some(id) = id {
+                    this.send(id, prompt, cx);
+                }
+            })
+            .detach();
         }
         this
     }
@@ -342,12 +354,20 @@ impl Workspace {
     pub(crate) fn save(&self) {
         state::save(&State {
             projects: self.paths(),
-            active: self.active.unwrap_or_default(),
+            active: self
+                .active
+                .map(|ix| {
+                    self.projects[..ix]
+                        .iter()
+                        .filter(|open| self.ids.kept(open.id).is_some())
+                        .count()
+                })
+                .unwrap_or_default(),
             collapsed: self
                 .projects
                 .iter()
                 .filter(|project| !project.expanded)
-                .map(|project| project.path.clone())
+                .filter_map(|project| Some(self.ids.kept(project.id)?.to_path_buf()))
                 .collect(),
             last: self.ids.path_keys(&self.last),
             order: self.ids.path_keys(&self.order),
@@ -382,6 +402,7 @@ impl Workspace {
                 .map(|(id, order)| {
                     let order = order
                         .iter()
+                        .filter(|member| self.keeps(member))
                         .map(|member| member.clone().map(|id| self.path_of(id).to_path_buf()))
                         .collect();
                     (id.clone(), order)
@@ -399,11 +420,13 @@ impl Workspace {
             tabs: Some(
                 self.strip
                     .iter()
+                    .filter(|slot| slot.entry().is_none_or(|member| self.keeps(member)))
                     .map(|slot| slot.clone().map(|id| self.path_of(id).to_path_buf()))
                     .collect(),
             ),
             front: self
                 .front_slot()
+                .filter(|slot| slot.entry().is_none_or(|member| self.keeps(member)))
                 .map(|slot| slot.clone().map(|id| self.path_of(id).to_path_buf())),
             cameras: self.ids.path_keys(&self.cameras),
             welcome: None,
@@ -523,6 +546,7 @@ impl Workspace {
             sidebar_scrollbars: self.settings.appearance.sidebar_scrollbars,
             wrap_code: self.wrap_code,
             highlight: self.settings.appearance.highlight,
+            accent: self.settings.appearance.accent,
             selection: self.settings.appearance.selection,
             search: self.settings.appearance.search,
             comment_color: self.settings.appearance.comment_color,
@@ -541,7 +565,10 @@ impl Workspace {
     /// blocking fetch on a cold cache — and a failure just leaves the map
     /// empty.
     fn load_agent_icons(&mut self, cx: &mut Context<Self>) {
-        let Some(&agent::IconLoader(load)) = cx.try_global::<agent::IconLoader>() else {
+        let Some(&agent::IconLoader {
+            configured: load, ..
+        }) = cx.try_global::<agent::IconLoader>()
+        else {
             return;
         };
         let configured = self.settings.agents.clone();
@@ -583,6 +610,39 @@ impl Workspace {
             }
         })
         .detach();
+    }
+
+    /// Load the registry's mark for each agent the connected machines'
+    /// identities run on not asked for yet, off the UI thread.
+    pub(crate) fn load_registry_icons(&mut self, cx: &mut Context<Self>) {
+        let Some(&agent::IconLoader { registry: load, .. }) = cx.try_global::<agent::IconLoader>()
+        else {
+            return;
+        };
+        let ids: Vec<String> = Host::machine_agents(cx)
+            .into_iter()
+            .filter(|id| self.registry_asked.insert(id.clone()))
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let icons = cx
+                .background_executor()
+                .spawn(async move { load(&ids) })
+                .await;
+            let _ = this.update(cx, |workspace, cx| {
+                workspace.registry_icons.extend(icons);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The registry's mark for the agent another machine's identity names
+    /// as `acp`, once loaded.
+    pub fn registry_icon(&self, acp: &str) -> Option<Icon> {
+        self.registry_icons.get(acp).cloned()
     }
 
     /// The registry's mark for whatever this session runs on.
@@ -637,6 +697,22 @@ impl Workspace {
         Agent::named(&self.settings.agents, held.id.as_deref(), &held.name)
     }
 
+    /// Under a test: `agents` written to `settings.toml`, where the runtime
+    /// reads them, and held as the file's.
+    #[cfg(test)]
+    pub(crate) fn install_agents(&mut self, agents: Vec<Agent>, cx: &mut Context<Self>) {
+        #[derive(serde::Serialize)]
+        struct Listed<'a> {
+            agents: &'a [Agent],
+        }
+        let path = runtime::settings::path().unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let listed = toml::to_string(&Listed { agents: &agents }).unwrap();
+        std::fs::write(path, listed).unwrap();
+        self.settings.agents = agents;
+        Host::local(cx, Runtime::reload_agents);
+    }
+
     /// Re-read `settings.toml`. Installing an agent writes that file, and
     /// reading it back is what keeps this list identical to it — cheaper than
     /// a second copy of the rule for which entry an install replaces.
@@ -644,7 +720,7 @@ impl Workspace {
         if let Ok(settings) = settings::load() {
             self.settings = settings;
             cx.set_global(self.settings.browser.clone());
-            Host::run(cx, Runtime::reload_agents);
+            Host::local(cx, Runtime::reload_agents);
             self.readopt_agents(cx);
             self.load_agent_icons(cx);
         }
@@ -655,12 +731,23 @@ impl Workspace {
     /// [`readopt`], which is the rule for one of them.
     fn readopt_agents(&self, cx: &mut App) {
         let agents = &self.settings.agents;
-        for project in &self.projects {
+        for project in self
+            .projects
+            .iter()
+            .filter(|project| project.machine == Machine::Local)
+        {
             for held in &project.sessions {
                 let mut entry = held.chat.read(cx).entry.clone();
                 readopt(agents, &mut entry);
-                let id = held.id;
-                crate::model::host::Host::run(cx, |runtime| runtime.set_entry(id, entry));
+                Host::call(
+                    cx,
+                    Machine::Local,
+                    protocol::sessions::Request::set_entry {
+                        session: held.id.id,
+                        entry,
+                    },
+                )
+                .detach();
             }
         }
     }
@@ -747,7 +834,7 @@ impl Workspace {
             return;
         }
         feature.set(&mut self.settings.features, on);
-        Host::run(cx, Runtime::reload_mcp);
+        Host::local(cx, Runtime::reload_mcp);
         cx.notify();
     }
 
@@ -784,7 +871,7 @@ impl Workspace {
     /// `settings.toml` and serves the tools under them. A failed write
     /// changes nothing.
     fn set_mcp(&mut self, change: impl FnOnce(&mut Mcp), cx: &mut Context<Self>) {
-        let set = Host::run(cx, |runtime| {
+        let set = Host::local(cx, |runtime| {
             let mut mcp = runtime.mcp();
             change(&mut mcp);
             runtime.set_mcp(mcp)
@@ -923,7 +1010,7 @@ impl Workspace {
             return;
         }
         self.settings.watch_bounce = ms;
-        Host::run(cx, |runtime| runtime.set_watch_bounce(ms));
+        Host::local(cx, |runtime| runtime.set_watch_bounce(ms));
         cx.notify();
     }
 
@@ -1129,6 +1216,13 @@ impl Workspace {
         cx.notify();
     }
 
+    pub fn set_accent(&mut self, accent: settings::Paint, cx: &mut Context<Self>) {
+        self.settings.appearance.accent = accent;
+        apply_accent(accent, cx);
+        self.save_appearance();
+        cx.notify();
+    }
+
     pub fn set_tint(&mut self, tint: Tint, cx: &mut Context<Self>) {
         self.tint = tint;
         apply_tint(tint, cx);
@@ -1185,6 +1279,14 @@ pub fn readopt(agents: &[Agent], entry: &mut Agent) {
 /// before there is a workspace to ask.
 pub fn apply_tint(tint: Tint, cx: &mut App) {
     cx.set_brand(Brand { tint, ..cx.brand() });
+}
+
+/// Point bezel's accent at the preference.
+pub fn apply_accent(accent: settings::Paint, cx: &mut App) {
+    cx.set_brand(Brand {
+        accent: accent.into(),
+        ..cx.brand()
+    });
 }
 
 /// How a fence breaks its lines, handed to the renderer that paints one.

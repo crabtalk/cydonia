@@ -6,11 +6,16 @@
 //! to the article.
 
 use crate::model::{
-    cover, file_url, host::Host, language, language::Grammars as _, workspace::Workspace,
+    cover, file_url,
+    host::{Answered as _, Host},
+    language,
+    language::Grammars as _,
+    project::Machine,
+    workspace::Workspace,
 };
 use artifact::article::{
     self as layout,
-    comments::{Author, Comment, Comments},
+    comments::{Comment, Comments},
     properties::{CommentDisplay, Properties},
 };
 use bezel::{
@@ -21,7 +26,7 @@ use editor::{Anchor, AnchorId, Document, DocumentEvent, Mode, SourceAnchor, Sour
 use markdown::AppExt as _;
 use protocol::{
     article::{Change, Cover, Edit, Held},
-    articles::Handler as _,
+    articles,
 };
 use std::{
     cell::{Cell, OnceCell},
@@ -53,6 +58,8 @@ pub struct Article {
     pub id: String,
     /// Where its document is. What the app tells articles apart by.
     pub path: PathBuf,
+    /// The machine of the project it is in.
+    machine: Machine,
     /// The directory of the project it is in, as the runtime names it.
     project: PathBuf,
     /// The picture above the document, if it has been given one.
@@ -61,6 +68,9 @@ pub struct Article {
     pub title: String,
     /// The title's field, once the article has been opened.
     pub field: Option<Entity<TextField>>,
+    /// The renames sent and not yet answered. While there are any, a title
+    /// the runtime reads back is one of them, older than the field's.
+    renaming: Rc<Cell<usize>>,
     /// The document every pane's editor on this article shares, once it has
     /// been opened.
     pub document: Option<Entity<Document>>,
@@ -115,8 +125,8 @@ pub struct Article {
 }
 
 impl Article {
-    /// Article `held` of the project at `project`.
-    pub fn new(project: &Path, held: Held) -> Self {
+    /// Article `held` of the project at `project` on `machine`.
+    pub fn new(machine: Machine, project: &Path, held: Held) -> Self {
         let Properties {
             title,
             archived,
@@ -127,6 +137,7 @@ impl Article {
         Self {
             number: held.number,
             path: layout::content(&layout::dir(project).join(&held.id)),
+            machine,
             project: project.to_path_buf(),
             cover: held.cover.as_ref().and_then(file_url::to_path),
             title,
@@ -139,6 +150,7 @@ impl Article {
             preview: OnceCell::new(),
             id: held.id,
             field: None,
+            renaming: Rc::default(),
             document: None,
             mode: Mode::default(),
             sent: String::new(),
@@ -177,7 +189,7 @@ impl Article {
         self.full_width = full_width;
         self.comment_display = comments;
         self.labels = labels;
-        if self.title != title {
+        if self.title != title && self.renaming.get() == 0 {
             self.title = title.clone();
             if let Some(field) = &self.field
                 && *field.read(cx).content() != title
@@ -201,7 +213,15 @@ impl Article {
         }
         self.fetched = Some(std::mem::take(&mut self.sent));
         let (project, id) = (self.project.clone(), self.id.clone());
-        Host::run(cx, |runtime| runtime.articles().close(project, id));
+        Host::call(
+            cx,
+            self.machine,
+            articles::Request::close {
+                project,
+                article: id,
+            },
+        )
+        .detach();
     }
 
     /// How wide this page is actually drawn, against the app's own default.
@@ -264,18 +284,21 @@ impl Article {
             self.field = Some(field);
         }
         self.opening = true;
-        self.fetch(cx);
+        let fetch = self.fetch(cx);
+        Host::call(cx, self.machine, fetch).detach();
     }
 
-    /// Ask the runtime for the markdown, once the writes asked for before
-    /// have landed.
-    fn fetch(&self, cx: &App) {
-        let host = cx.global::<Host>();
-        let ticket = host.ticket();
+    /// The call asking for the markdown, answered once the writes asked for
+    /// before have landed, under a new ticket.
+    fn fetch(&self, cx: &App) -> articles::Request {
+        let ticket = cx.global::<Host>().ticket();
         self.ticket.set(ticket);
         self.due.set(false);
-        let (project, id) = (self.project.clone(), self.id.clone());
-        host.runtime.articles().fetch(project, id, ticket);
+        articles::Request::fetch {
+            project: self.project.clone(),
+            article: self.id.clone(),
+            ticket,
+        }
     }
 
     /// Take the markdown a fetch answered: the document is made of it where
@@ -324,12 +347,19 @@ impl Article {
         self.sent = source.clone();
         self.fetched = None;
         self.document = Some(document);
-        let (project, id) = (self.project.clone(), self.id.clone());
-        Host::run(cx, |runtime| {
-            runtime
-                .articles()
-                .open(project, id, revision, source, Some(markdown))
-        });
+        let (project, article) = (self.project.clone(), self.id.clone());
+        Host::call(
+            cx,
+            self.machine,
+            articles::Request::open {
+                project,
+                article,
+                revision,
+                markdown: source,
+                fetched: Some(markdown),
+            },
+        )
+        .detach();
     }
 
     /// Send the runtime the edits `event` made to the document.
@@ -348,21 +378,38 @@ impl Article {
                 text: edit.text.clone(),
             })
             .collect();
-        let (project, id, revision) = (self.project.clone(), self.id.clone(), event.revision);
-        let kept = Host::run(cx, |runtime| {
-            runtime.articles().edit(project, id, revision, edits)
-        });
-        let (revision, source) = {
-            let document = document.read(cx);
-            (document.revision(), document.source())
-        };
-        if !kept {
-            let (project, id, source) = (self.project.clone(), self.id.clone(), source.clone());
-            Host::run(cx, |runtime| {
-                runtime.articles().open(project, id, revision, source, None)
-            });
-        }
-        self.sent = source;
+        let (project, article, revision) = (self.project.clone(), self.id.clone(), event.revision);
+        let edited = Host::call(
+            cx,
+            self.machine,
+            articles::Request::edit {
+                project: project.clone(),
+                article: article.clone(),
+                revision,
+                edits,
+            },
+        );
+        let (held, machine) = (document.clone(), self.machine);
+        edited
+            .answered_in_app(cx, move |kept, cx| {
+                if matches!(kept, articles::Response::edit(true)) {
+                    return;
+                }
+                let (revision, markdown) = {
+                    let document = held.read(cx);
+                    (document.revision(), document.source())
+                };
+                let open = articles::Request::open {
+                    project,
+                    article,
+                    revision,
+                    markdown,
+                    fetched: None,
+                };
+                Host::call(cx, machine, open).detach();
+            })
+            .detach();
+        self.sent = document.read(cx).source();
         self.forget_disk();
         self.touched = artifact::stamp::now();
         self.stale = None;
@@ -436,30 +483,33 @@ impl Article {
             }
             self.comments.stamp(&placed);
         }
-        let (project, id, comments) =
+        let (project, article, comments) =
             (self.project.clone(), self.id.clone(), self.comments.clone());
-        Host::run(cx, |runtime| {
-            runtime.articles().save_comments(project, id, comments)
-        });
+        Host::call(
+            cx,
+            self.machine,
+            articles::Request::save_comments {
+                project,
+                article,
+                comments,
+            },
+        )
+        .detach();
     }
 
-    /// The newest open comment an agent has just filed in `fresh`: a note it
-    /// added, or an answer on one. What the margin opens on when it lands.
+    /// The newest open note an agent has just filed in `fresh`. What the
+    /// margin opens on when it lands.
     fn filed_by_agent(&self, fresh: &Comments) -> Option<u64> {
         fresh
             .comments
             .iter()
-            .filter(|comment| !comment.resolved)
+            .filter(|comment| !comment.resolved && comment.id > self.known_comment)
             .filter(|comment| {
-                match self
+                !self
                     .comments
                     .comments
                     .iter()
-                    .find(|held| held.id == comment.id)
-                {
-                    None => comment.id > self.known_comment,
-                    Some(held) => comment.agent_replies() > held.agent_replies(),
-                }
+                    .any(|held| held.id == comment.id)
             })
             .map(|comment| comment.id)
             .max()
@@ -559,16 +609,6 @@ impl Article {
         self.restate_comments(cx);
     }
 
-    /// Add the reader's follow-up `question` to comment `id`'s thread.
-    pub fn ask_on_comment(&mut self, id: u64, question: String, cx: &mut App) {
-        let Some(comment) = self.comments.get_mut(id) else {
-            return;
-        };
-        comment.reply(Author::Reader, question, None);
-        self.save_comments(cx);
-        self.restate_comments(cx);
-    }
-
     pub fn delete_comment(&mut self, id: u64, cx: &mut App) {
         self.comments.comments.retain(|comment| comment.id != id);
         if self.active_comment == Some(id) {
@@ -589,8 +629,20 @@ impl Article {
             return false;
         }
         self.title = title.clone();
-        let (project, id) = (self.project.clone(), self.id.clone());
-        Host::run(cx, |runtime| runtime.articles().rename(project, id, title));
+        let (project, article) = (self.project.clone(), self.id.clone());
+        let renaming = self.renaming.clone();
+        renaming.set(renaming.get() + 1);
+        Host::call(
+            cx,
+            self.machine,
+            articles::Request::rename {
+                project,
+                article,
+                title,
+            },
+        )
+        .answered_in_app(cx, move |_, _| renaming.set(renaming.get() - 1))
+        .detach();
         true
     }
 
@@ -605,10 +657,19 @@ impl Article {
             let document = document.read(cx);
             (document.revision(), document.source())
         };
-        let (project, id) = (self.project.clone(), self.id.clone());
-        Host::run(cx, |runtime| {
-            runtime.articles().open(project, id, revision, source, None)
-        });
+        let (project, article) = (self.project.clone(), self.id.clone());
+        Host::call(
+            cx,
+            self.machine,
+            articles::Request::open {
+                project,
+                article,
+                revision,
+                markdown: source,
+                fetched: None,
+            },
+        )
+        .detach();
     }
 
     /// Take what another writer left on disk over the document — what the
@@ -647,7 +708,7 @@ impl Article {
             return &self.sent;
         }
         if self.due.get() {
-            self.fetch(cx);
+            Host::call_soon(cx, self.machine, self.fetch(cx));
         }
         self.fetched.as_deref().unwrap_or_default()
     }

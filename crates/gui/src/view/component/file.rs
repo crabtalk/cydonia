@@ -3,7 +3,9 @@
 use crate::model::{
     disk::{self, Files},
     file::File,
+    host::Host,
     language::{Grammars as _, Installable as _},
+    project::Machine,
     typography,
     workspace::Workspace,
 };
@@ -18,7 +20,9 @@ use bezel::{
         widgets::{ButtonStyle, Buttons as _, Controls as _},
     },
 };
+use futures::channel::oneshot;
 use markdown::AppExt as _;
+use protocol::{file, files};
 use std::{
     cell::Cell,
     ops::Range,
@@ -47,15 +51,8 @@ pub(crate) fn write_text(
     overwrite: bool,
 ) -> anyhow::Result<()> {
     if !overwrite {
-        anyhow::ensure!(
-            files.read_text(path)? == saved,
-            "File changed on disk. Reload or overwrite to continue."
-        );
+        anyhow::ensure!(files.read_text(path)? == saved, file::CHANGED);
     }
-    anyhow::ensure!(
-        source.len() as u64 <= disk::TEXT_LIMIT,
-        "Files larger than 256 KiB must be edited externally"
-    );
     Ok(files.replace(
         path,
         source.as_bytes(),
@@ -63,9 +60,7 @@ pub(crate) fn write_text(
             true => Ok(()),
             false => match files.read_text(path) {
                 Ok(text) if text == saved => Ok(()),
-                Ok(_) => Err(std::io::Error::other(
-                    "File changed on disk. Reload or overwrite to continue.",
-                )),
+                Ok(_) => Err(std::io::Error::other(file::CHANGED)),
                 Err(err) => Err(std::io::Error::other(format!("{err:#}"))),
             },
         }),
@@ -89,6 +84,8 @@ fn line_endings(source: &str, saved: &str) -> String {
 pub struct FileView {
     pub root: PathBuf,
     focus: gpui::FocusHandle,
+    /// The machine the file is on, and its path there.
+    pub machine: Machine,
     pub path: PathBuf,
     pub field: Entity<TextField>,
     saved: String,
@@ -134,7 +131,12 @@ impl FileView {
             )
     }
 
-    pub fn new(path: PathBuf, workspace: WeakEntity<Workspace>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        machine: Machine,
+        path: PathBuf,
+        workspace: WeakEntity<Workspace>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let field = cx.new(|cx| {
             TextField::new(cx)
                 .with_frame(false)
@@ -159,7 +161,7 @@ impl FileView {
             }
             cx.notify();
         });
-        let source = File::open(path.clone(), workspace.clone(), cx);
+        let source = File::open(machine, path.clone(), workspace.clone(), cx);
         let source_watch = cx.observe(&source, |this, source, cx| {
             let result = source.read(cx).result.clone();
             if let Some(result) = result {
@@ -205,6 +207,7 @@ impl FileView {
             root,
             focus: cx.focus_handle(),
             language: crate::model::language::Here::of(&path),
+            machine,
             path,
             field,
             saved: String::new(),
@@ -325,37 +328,78 @@ impl FileView {
         self.ready && self.field.read(cx).content().as_ref() != normalized(&self.saved)
     }
 
-    pub fn save(&mut self, overwrite: bool, cx: &mut Context<Self>) -> bool {
+    /// Write the field's text to the file, over what was read only where
+    /// the file still holds it unless `overwrite`. Answers whether it was
+    /// written; the field keeps its text either way.
+    pub fn save(&mut self, overwrite: bool, cx: &mut Context<Self>) -> Task<bool> {
         if !self.ready {
-            return false;
+            return Task::ready(false);
         }
         let source = if self.dirty(cx) {
             line_endings(self.field.read(cx).content(), &self.saved)
         } else {
             self.saved.clone()
         };
-        match write_text(
-            &*<dyn Files>::global(cx),
-            &self.path,
-            &self.saved,
-            &source,
-            overwrite,
-        ) {
+        if source.len() as u64 > disk::TEXT_LIMIT {
+            let refused = Err("Files larger than 256 KiB must be edited externally".into());
+            return Task::ready(self.saved_as(refused, source, cx));
+        }
+        match self.machine {
+            Machine::Local => {
+                let written = write_text(
+                    &*<dyn Files>::global(cx),
+                    &self.path,
+                    &self.saved,
+                    &source,
+                    overwrite,
+                )
+                .map_err(|error| error.to_string());
+                Task::ready(self.saved_as(written, source, cx))
+            }
+            Machine::Saved(_) => {
+                let (path, bytes) = (self.path.clone(), source.clone().into_bytes());
+                let over = (!overwrite)
+                    .then(|| artifact::project::version_of(self.saved.as_bytes()).ok())
+                    .flatten();
+                let answer: oneshot::Receiver<file::Event> =
+                    Host::ask(cx, self.machine, move |ticket| files::Request::write {
+                        path,
+                        bytes,
+                        over,
+                        ticket,
+                    });
+                cx.spawn(async move |this, cx| {
+                    let written = match answer.await {
+                        Ok(file::Event::Written { result, .. }) => result,
+                        _ => Err("The machine did not answer; the file was not saved.".into()),
+                    };
+                    this.update(cx, |this, cx| this.saved_as(written, source, cx))
+                        .unwrap_or(false)
+                })
+            }
+        }
+    }
+
+    /// Take `source` as the file's text where it was written.
+    fn saved_as(
+        &mut self,
+        written: Result<(), String>,
+        source: String,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let saved = written.is_ok();
+        match written {
             Ok(()) => {
                 self.source
                     .update(cx, |file, cx| file.publish(Ok(source.clone()), cx));
                 self.saved = source;
                 self.changed = false;
                 self.error = None;
-                cx.notify();
-                true
             }
-            Err(error) => {
-                self.error = Some(error.to_string());
-                cx.notify();
-                false
-            }
+            Err(error) => self.error = Some(error),
         }
+        cx.notify();
+        saved
     }
 
     /// The language name where this build names the file and cannot paint it.
@@ -573,11 +617,14 @@ impl FileView {
                         .cursor_pointer()
                         .child("Save •")
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.save(false, cx);
+                            this.save(false, cx).detach();
                         })),
                 )
             });
-        let bar = bar.child(self.external_button(cx));
+        // A machine's files are not handed to this computer's apps.
+        let bar = bar.when(self.machine == Machine::Local, |bar| {
+            bar.child(self.external_button(cx))
+        });
         bar.into_any_element()
     }
 
@@ -586,13 +633,24 @@ impl FileView {
             target,
             external::Target::Application(_) | external::Target::Default
         );
-        if self.opening_external || (opens_file && self.dirty(cx) && !self.save(false, cx)) {
+        if self.opening_external {
             return;
         }
+        let saved = match opens_file && self.dirty(cx) {
+            true => self.save(false, cx),
+            false => Task::ready(true),
+        };
         self.opening_external = true;
         self.external_error = None;
         let path = self.path.clone();
         cx.spawn(async move |this, cx| {
+            if !saved.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.opening_external = false;
+                    cx.notify();
+                });
+                return;
+            }
             let result = cx
                 .background_executor()
                 .spawn(async move { external::open(&path, &target) })
@@ -609,21 +667,29 @@ impl FileView {
         cx.notify();
     }
 
+    /// Read the file again, over the field's edits.
     fn reload(&mut self, cx: &mut Context<Self>) {
-        match <dyn Files>::global(cx).read_text(&self.path) {
-            Ok(source) => {
-                self.field
-                    .update(cx, |field, cx| field.set_content(source.clone(), cx));
-                self.source
-                    .update(cx, |file, cx| file.publish(Ok(source.clone()), cx));
-                self.saved = source;
-                self.ready = true;
-                self.changed = false;
-                self.error = None;
-            }
-            Err(error) => self.error = Some(error.to_string()),
-        }
-        cx.notify();
+        let read = File::read(self.machine, self.path.clone(), cx);
+        cx.spawn(async move |this, cx| {
+            let read = read.await;
+            let _ = this.update(cx, |this, cx| {
+                match read {
+                    Ok(source) => {
+                        this.field
+                            .update(cx, |field, cx| field.set_content(source.clone(), cx));
+                        this.source
+                            .update(cx, |file, cx| file.publish(Ok(source.clone()), cx));
+                        this.saved = source;
+                        this.ready = true;
+                        this.changed = false;
+                        this.error = None;
+                    }
+                    Err(error) => this.error = Some(error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }
 
@@ -860,7 +926,7 @@ impl Render for FileView {
                     }))
             })
             .on_action(cx.listener(|this, _: &Save, _, cx| {
-                this.save(false, cx);
+                this.save(false, cx).detach();
             }))
             .children(external_notice)
             .when_some(notice, |panel, notice| {
@@ -888,7 +954,7 @@ impl Render for FileView {
                                             .cursor_pointer()
                                             .child("Overwrite")
                                             .on_click(cx.listener(|this, _, _, cx| {
-                                                this.save(true, cx);
+                                                this.save(true, cx).detach();
                                             })),
                                     )
                                 }),

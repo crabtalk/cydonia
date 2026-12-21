@@ -2,7 +2,7 @@
 //! the state and events they carry. Builds without the runtime, a store or an
 //! async runtime, so any client of a machine can link it.
 
-use agent::{Agent, Interactive};
+use agent::{Agent, Identity, Interactive};
 use article::Cover;
 use artifact::{
     article::{comments::Comments, properties::CommentDisplay},
@@ -10,7 +10,7 @@ use artifact::{
     canvas::Document,
     design::{Artboard as Sheet, Cell},
     kind::Kind,
-    session::{record::Record, summary::Summary},
+    session::{mode::Mode as SessionMode, record::Record, summary::Summary},
     table::{
         ColType, Column, ColumnFormat, Home, Table,
         rows::{self, Edit, Revision, Rows},
@@ -32,7 +32,7 @@ use window::{Act, Artboard, Page, Served, Shown};
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 23;
+pub const VERSION: u32 = 28;
 
 pub mod agent;
 pub mod article;
@@ -50,12 +50,17 @@ cupola::service! {
     /// The sessions a machine runs and the agents they talk to.
     pub service sessions {
         const NAME = "sessions";
-        type Event = session::Change;
+        type Event = session::Pushed;
         type Snapshot = Vec<State>;
         /// Open a session; answers its id. One shown in the transcript is
         /// filed and gets an agent at once; a terminal run is started through
         /// [`terminals`], refused where no window serves it.
         fn open(opening: Opening) -> u64;
+        /// Open a session as the agent identity `identity` keeps, in its
+        /// project, the machine's program for it and its choices on, `seed`
+        /// its first prompt; `mode` in place of the identity's own. Refused,
+        /// in words, where the identity or its program is gone.
+        fn open_as(identity: String, seed: Option<String>, mode: Option<SessionMode>) -> Result<u64, String>;
         /// Hold a filed session, idle. Its transcript is read when the record
         /// is given, and left on disk otherwise. `identity` is the identity it
         /// is filed as, with the choices it takes from it; without them it
@@ -100,12 +105,20 @@ cupola::service! {
         fn unarchive(session: u64);
         /// Send now, or queue for whenever there is an agent to send it to.
         fn send(session: u64, content: String);
+        /// Send as a person typing into the session would: its transcript
+        /// read back, an archived session brought back into use, and an idle
+        /// one pointed at its agent again. Refused where the session is not
+        /// held, or where it has no agent and `[features] sessions` is off;
+        /// the latter is said in the session too.
+        fn deliver(session: u64, content: String) -> Result<(), String>;
         /// The turn the session ended on, once nothing is in flight or queued.
         fn settled(session: u64) -> Option<Settled>;
         /// Cancel the turn in flight.
         fn cancel(session: u64);
         /// What the agent offers the session, and what it is on.
         fn offered(session: u64) -> Offers;
+        /// What `agent` last offered in the project at `cwd`.
+        fn offers(cwd: PathBuf, agent: Agent) -> Offers;
         /// Switch the agent's mode; answers whether the agent offers it.
         /// `default` keeps an offered mode as the project's default for the
         /// session's agent too.
@@ -136,6 +149,8 @@ cupola::service! {
         fn set_entry(session: u64, entry: Agent);
         /// Whether a terminal run's process failed.
         fn terminal(session: u64, failed: bool);
+        /// The agent identities the machine keeps, in no order.
+        fn identities() -> Vec<Identity>;
     }
 }
 
@@ -450,16 +465,17 @@ cupola::service! {
 }
 
 cupola::service! {
-    /// What the directories of a machine's projects hold beyond `.cydonia/`:
-    /// their repositories' changes and patches, their file trees and the
-    /// changes made under them, and the skills the agents read. Each read runs
-    /// off the caller's thread and answers later with the [`file::Event`]
-    /// carrying its `ticket`, in the order the reads were asked for. Its
-    /// snapshot is the directories watched.
+    /// What the directories of a machine's projects hold: their
+    /// repositories' changes and patches, their file trees and the changes
+    /// made under them, the files under a tracked path and their bytes, the
+    /// skills the agents read, and the directories a project can be opened
+    /// in. Each read runs off the caller's thread and answers later with the
+    /// [`file::Event`] carrying its `ticket`, in the order the reads were
+    /// asked for.
     pub service files {
         const NAME = "files";
         type Event = file::Event;
-        type Snapshot = Vec<PathBuf>;
+        type Snapshot = file::Snapshot;
         /// The repository holding `cwd`, and its changes.
         fn status(cwd: PathBuf, ticket: u64);
         /// The patch of `change` in the repository at `root`, and with
@@ -469,11 +485,28 @@ cupola::service! {
         /// `expanded`, or with a `query` every row whose name holds it,
         /// ignoring case.
         fn tree(root: PathBuf, expanded: Vec<PathBuf>, query: String, ticket: u64);
+        /// The directories in `path`, or in the machine's home directory
+        /// where `None`.
+        fn directories(path: Option<PathBuf>, ticket: u64);
         /// Report what changes under `root`, outside its `.cydonia/`, as
         /// [`file::Event::Changed`] until as many `unwatch` calls as `watch`
         /// calls are made.
         fn watch(root: PathBuf);
         fn unwatch(root: PathBuf);
+        /// Report every file under `path`, a directory or a file, with its
+        /// content hash as [`file::Event::Hashed`], now and after anything
+        /// under it changes, until as many `untrack` calls as `track` calls
+        /// are made. Under a project's `.cydonia/`, changes are seen while
+        /// the project is open.
+        fn track(path: PathBuf);
+        fn untrack(path: PathBuf);
+        /// The bytes of the file at `path` from `offset`, at most 1 MiB.
+        fn read(path: PathBuf, offset: u64, ticket: u64);
+        /// Put `bytes` in the file at `path` whole, on the runtime's writer,
+        /// making its directory where it is missing. With `over`, the file
+        /// is replaced only while its content hashes to `over`, as
+        /// `artifact::project::version_of` hashes it.
+        fn write(path: PathBuf, bytes: Vec<u8>, over: Option<String>, ticket: u64);
         /// The skills each of `harnesses` reads, over `projects`.
         fn skills(harnesses: Vec<Harness>, projects: Vec<PathBuf>, ticket: u64);
         /// Switch `skill` on or off in its agent's own settings, on the
@@ -614,7 +647,7 @@ cupola::service! {
         fn close(project: PathBuf, article: String);
         /// Write the article's comments, their ranges into the markdown the
         /// window holding it open last sent. Comments filed since by another
-        /// writer, and answers given on them, are kept.
+        /// writer are kept.
         fn save_comments(project: PathBuf, article: String, comments: Comments) -> bool;
         /// File `note` against the one occurrence of `quote`; answers the
         /// comment's id. `turn` links back to the turn that filed it.
@@ -625,14 +658,6 @@ cupola::service! {
             note: String,
             turn: Option<String>
         ) -> Result<u64, String>;
-        /// Answer on comment `comment`'s thread, as an agent.
-        fn reply(
-            project: PathBuf,
-            article: String,
-            comment: u64,
-            answer: String,
-            turn: Option<String>
-        ) -> Result<(), String>;
         fn rename(project: PathBuf, article: String, title: String) -> bool;
         /// Give the article exactly `labels`, normalised.
         fn label(project: PathBuf, article: String, labels: Vec<String>) -> bool;

@@ -106,8 +106,7 @@ board's cards reads.
 `article_search` finds text in the titles and Markdown of a project's articles,
 archived ones included. `article_highlights` lists an article's `==highlighted==`
 passages with their line numbers. `article_comment` files a note in an
-article's margin without changing the article, and `article_comment_reply`
-answers a follow-up asked on one.
+article's margin without changing the article.
 
 `table_query` takes read-only SQL over a project's tables and answers at most
 1000 rows; `table_read` answers a page of one sheet's rows with their row ids,

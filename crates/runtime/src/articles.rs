@@ -11,7 +11,7 @@ use crate::shelves::{Kept, Note, Shelves, disk::Disk};
 use artifact::{
     article::{
         self as layout,
-        comments::{Author, Comment, Comments},
+        comments::{Comment, Comments},
         properties::{self, CommentDisplay},
     },
     error::Error,
@@ -220,7 +220,7 @@ impl Kept for Held {
     }
 
     fn read_all(store: &fs::Project) -> Vec<Self> {
-        migrate(store.root());
+        migrate(store.path());
         store
             .articles()
             .into_iter()
@@ -393,7 +393,7 @@ impl Articles {
                 .unwrap_or_else(PoisonError::into_inner)
                 .push(Covered {
                     number,
-                    root: store.root().to_path_buf(),
+                    root: store.path().to_path_buf(),
                     id,
                     cover,
                 });
@@ -996,12 +996,10 @@ impl Articles {
     }
 }
 
-/// Make `saved`, comments a window saved, what `held` holds: the replies
-/// `held` has on them, and the comments in it newer than `known` the window
-/// had not been given, are kept.
+/// Make `saved`, comments a window saved, what `held` holds: the comments in
+/// it newer than `known` the window had not been given are kept.
 fn keep(held: &mut Comments, saved: Comments, known: u64) {
     let mut kept = saved;
-    kept.take_replies(held);
     let arrived: Vec<Comment> = held
         .comments
         .iter()
@@ -1357,23 +1355,6 @@ impl Handler for Articles {
                 turn,
             ));
             Ok(id)
-        })
-    }
-
-    fn reply(
-        &mut self,
-        project: PathBuf,
-        article: String,
-        comment: u64,
-        answer: String,
-        turn: Option<String>,
-    ) -> Result<(), String> {
-        self.change_comments(&project, &article, |comments, _| {
-            let held = comments
-                .get_mut(comment)
-                .ok_or_else(|| format!("no note {comment}"))?;
-            held.reply(Author::Agent, answer, turn);
-            Ok(())
         })
     }
 

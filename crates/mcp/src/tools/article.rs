@@ -12,13 +12,12 @@
 use crate::{
     rail::{self, Write},
     tool::{Answer, Arg, Args, Outcome, Tool, Trouble},
-    tools::{HITS, PROJECT, QUERY, comment, fields, many, on_the_rail, root, session},
+    tools::{HITS, PROJECT, QUERY, fields, many, on_the_rail, root, session},
 };
 use artifact::{
     article::{self, anchor},
     error::{Act, Error},
     kind::Kind,
-    project::{Project as _, fs},
     reference::{Span, Within},
     search::{Block, Query},
 };
@@ -108,7 +107,7 @@ const NOTE: Arg = Arg {
     about: "The note, in Cydonia Markdown. Shown in the margin beside the quote, a few lines of it until it is opened.",
 };
 
-pub static TOOLS: [Tool; 14] = [
+pub static TOOLS: [Tool; 13] = [
     Tool {
         name: "article_list",
         description: "List the project's articles, most recently written first.",
@@ -119,7 +118,7 @@ pub static TOOLS: [Tool; 14] = [
     },
     Tool {
         name: "article_read",
-        description: "Read one article's markdown, or part of it: #12:5-7 reads lines 5 to 7, and #12#setup the section under the heading whose anchor is setup (GitHub's: lowercased, punctuation dropped, spaces as -). A part answers its line numbers. sessions are the references of the sessions opened under the article, newest first; read one with session_read. The result includes two directories, relative to the project directory: assets_path, this article's own media directory, which holds its body images and its cover; and article_path, the article's folder. Filesystem access is needed to place a file in either.",
+        description: "Read one article's markdown, or part of it: #12:5-7 reads lines 5 to 7, and #12#setup the section under the heading whose anchor is setup (GitHub's: lowercased, punctuation dropped, spaces as -). A part answers its line numbers. The result includes two directories, relative to the project directory: assets_path, this article's own media directory, which holds its body images and its cover; and article_path, the article's folder. Filesystem access is needed to place a file in either.",
         schema: |bound| fields(bound, &[PROJECT, ARTICLE]),
         writes: false,
         deletes: false,
@@ -181,14 +180,6 @@ pub static TOOLS: [Tool; 14] = [
         writes: true,
         deletes: false,
         call: comment,
-    },
-    Tool {
-        name: "article_comment_reply",
-        description: "Answer a follow-up asked on a note in an article's margin. The answer joins the note's thread; the article itself is not changed.",
-        schema: |bound| comment::reply_schema(bound, ARTICLE),
-        writes: true,
-        deletes: false,
-        call: comment_reply,
     },
     Tool {
         name: "article_set_cover",
@@ -351,21 +342,10 @@ fn read(args: Args<'_>) -> Outcome {
             (text[range].to_owned(), Some(lines))
         }
     };
-    let mut opened: Vec<_> = fs::Project::new(project)
-        .sessions()
-        .into_iter()
-        .filter(|record| record.article.as_deref() == Some(found.id.as_str()))
-        .collect();
-    opened.sort_by_key(|record| std::cmp::Reverse(record.updated));
-    let sessions: Vec<_> = opened
-        .iter()
-        .filter_map(|record| record.number.as_ref().map(ToString::to_string))
-        .collect();
     Ok(Answer::said(text).with(json!({
         "id": found.id,
         "number": found.number,
         "title": found.title,
-        "sessions": sessions,
         "lines": lines.map(|lines| json!({ "from": lines.from, "to": lines.to })),
         "assets_path": within(project, &article::assets(&found.content)),
         "article_path": within(project, found.content.parent().unwrap_or(project)),
@@ -612,28 +592,6 @@ fn comment(args: Args<'_>) -> Outcome {
     })?)?;
     Ok(Answer::said(format!("{} has a new comment", found.label()))
         .with(json!({ "id": found.id, "comment": id })))
-}
-
-fn comment_reply(args: Args<'_>) -> Outcome {
-    let answer = args.text(comment::ANSWER)?;
-    let id = comment::id(&args)?;
-    let project = root(&args)?;
-    let found = locate(project, args.text(ARTICLE)?)?;
-    let turn = session::turn_link(&args);
-    rail::articles(|articles| {
-        articles.reply(
-            project.to_path_buf(),
-            found.id.clone(),
-            id,
-            answer.to_owned(),
-            turn,
-        )
-    })?
-    .map_err(|_| Trouble::Refused(format!("{} has no note {id}", found.label())))?;
-    Ok(
-        Answer::said(format!("{} has an answer on note {id}", found.label()))
-            .with(json!({ "id": found.id, "comment": id })),
-    )
 }
 
 fn rename(args: Args<'_>) -> Outcome {

@@ -1,4 +1,5 @@
 use super::*;
+use bezel::gpui;
 
 #[test]
 fn wrapped_unicode_token_keeps_highlights_on_both_continuations() {

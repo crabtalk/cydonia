@@ -3,10 +3,10 @@
 //! written until Save.
 
 use crate::{
-    model::{host::Host, workspace::Workspace},
+    model::{host::Host, project::Machine, session::SessionId, workspace::Workspace},
     view::{
         kit::{
-            dialog::{Dialog, answers},
+            dialog::Dialog,
             form,
             switch::{Switch, SwitchId},
         },
@@ -27,6 +27,7 @@ use bezel::{
         combobox::{Combobox, ComboboxEvent},
         input::{FieldEvent, TextField},
         popover,
+        popover::DialogActions,
         tooltip::{Tooltip, TooltipExt as _},
         widgets::{ButtonStyle, Buttons, Layout},
     },
@@ -132,11 +133,12 @@ impl AgentModal {
         let mut workspaces: Vec<PathBuf> = workspace
             .projects
             .iter()
+            .filter(|project| project.machine == Machine::Local)
             .map(|project| project.path.clone())
             .collect();
         let seed = from
             .filter(|_| !kept)
-            .and_then(|session| workspace.session(session, cx))
+            .and_then(|session| workspace.session(SessionId::local(session), cx))
             .map(|chat| {
                 let choices =
                     session_preferences::load(&chat.cwd, &chat.entry, chat.record.as_deref());
@@ -302,11 +304,7 @@ impl AgentModal {
             cx.notify();
             return;
         };
-        let offers = cx
-            .global::<Host>()
-            .runtime
-            .offers
-            .get(&self.draft.workspace, agent)
+        let offers = Host::offers(cx, Machine::Local, &self.draft.workspace, agent)
             .with(&self.draft.choices);
         let mut events = Vec::new();
         self.switches = Switch::of(&offers)
@@ -444,7 +442,7 @@ impl AgentModal {
                     return false;
                 };
                 if let Some(session) = from {
-                    workspace.give_session(session, &made, cx);
+                    workspace.give_session(SessionId::local(session), &made, cx);
                 }
                 if let Some(team) = team {
                     workspace.place_agent(&made, Some(&team), usize::MAX, cx);
@@ -595,21 +593,12 @@ impl Render for AgentModal {
                 .id("agent-remove")
                 .on_click(cx.listener(|this, _, window, cx| this.remove(window, cx)))
         });
-        let answers = div()
-            .flex()
-            .flex_row()
-            .items_end()
-            .children(remove)
-            .child(div().flex_1())
-            .child(answers(
-                &theme,
-                "agent",
-                Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
-                "Save",
-                Box::new(cx.listener(|this, _, window, cx| this.save(&SaveAgent, window, cx))),
-            ));
+        let buttons = DialogActions::new("agent", "Save")
+            .when_some(remove, |actions, remove| actions.leading(remove))
+            .cancel(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
+            .on_confirm(cx.listener(|this, _, window, cx| this.save(&SaveAgent, window, cx)));
         // Over the buttons, so it shows however far the body is scrolled.
-        let answers = div()
+        let actions = div()
             .flex()
             .flex_col()
             .gap(px(10.))
@@ -618,7 +607,7 @@ impl Render for AgentModal {
                     .clone()
                     .map(|why| form::error(&theme, why).into_any_element()),
             )
-            .child(answers);
+            .child(buttons);
         let dialog = Dialog {
             id: "agent-dialog",
             wide: true,
@@ -633,12 +622,13 @@ impl Render for AgentModal {
                 )
                 .chain(switches)
                 .collect(),
-            answers: answers.into_any_element(),
+            actions: actions.into_any_element(),
         }
         .show(
             &theme,
             window,
             cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+            cx,
         );
         div().on_action(cx.listener(Self::save)).child(dialog)
     }

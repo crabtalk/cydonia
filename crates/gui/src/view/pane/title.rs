@@ -7,14 +7,17 @@
 //! see [`crate::view::pane::Edge`].
 
 use super::{Tab, TabMenu, header::Naming};
-use crate::view::{
-    kit::{
-        icon,
-        menu::{self, MenuHost as _},
-        rename::Renaming,
-        title::Title,
+use crate::{
+    model::host,
+    view::{
+        kit::{
+            icon,
+            menu::{self, MenuHost as _},
+            rename::Renaming,
+            title::Title,
+        },
+        window::{chrome, entry::Host, reach::InWindow as _},
     },
-    window::{chrome, entry::Host, reach::InWindow as _},
 };
 use bezel::{
     gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px},
@@ -131,6 +134,24 @@ impl Tab {
                     .text_color(theme.text_muted)
                     .child(number.to_string())
             }));
+        // An entry on a machine the window is not connected to: what is
+        // written in it goes once the machine is back.
+        let unreached = self
+            .entry
+            .project()
+            .and_then(|project| self.workspace.read(cx).project(*project))
+            .is_some_and(|project| !host::Host::connected(cx, project.machine));
+        let label = label.when(unreached, |label| {
+            label.child(
+                div()
+                    .flex_none()
+                    .ml(px(6.))
+                    .text_style(TextStyle::Caption)
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(theme.text_muted)
+                    .child("Not connected"),
+            )
+        });
         let name = heading
             .slot()
             .relative()

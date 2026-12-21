@@ -1,5 +1,6 @@
 use cupola::{Client, Server, memory::Wire};
 use cydonia_server::machine::Machine;
+use futures::{FutureExt as _, StreamExt as _};
 use protocol::{browser, focus, window::Served, windows};
 use runtime::windows::Windows;
 use std::time::Duration;
@@ -54,4 +55,47 @@ async fn a_controller_serves_what_it_attached_with_until_its_connection_ends() {
     tokio::time::timeout(Duration::from_secs(5), detached)
         .await
         .unwrap_or_else(|_| panic!("controller {controller} still attached"));
+}
+
+#[tokio::test]
+async fn a_call_refused_when_its_connection_ended_is_not_carried_out_after_the_reconnect() {
+    let (server, runner) = Server::new(protocol::VERSION);
+    tokio::spawn(runner);
+    let machine = Machine::load(&server);
+    let windows = machine.with(|runtime| runtime.windows.clone());
+
+    let (client, runner) = Client::new(protocol::VERSION);
+    tokio::spawn(runner);
+    let (asked, mut asks) = futures::channel::mpsc::unbounded();
+    client.register::<focus::Service, _, _>(move |request| {
+        let _ = asked.unbounded_send(request);
+        async { Ok(focus::Response::shown(Vec::new())) }
+    });
+    let attach = |near, far| {
+        let attached = client.clone();
+        let server = server.clone();
+        (
+            tokio::spawn(async move { attached.attach(near).await }),
+            tokio::spawn(async move { server.attach(far).await }),
+        )
+    };
+    let controllers = windows::Client::from(client.service::<windows::Service>());
+
+    let (wire, near, far) = Wire::pair();
+    let (client_side, server_side) = attach(near, far);
+    controllers.attach(vec![Served::Focus]).await.unwrap();
+    wire.sever();
+    let refused = windows
+        .call::<focus::Service>(focus::Request::shown {})
+        .unwrap();
+    client_side.await.unwrap().unwrap();
+    server_side.await.unwrap().unwrap();
+    assert!(refused.await.is_err());
+
+    let (_wire, near, far) = Wire::pair();
+    let _sides = attach(near, far);
+    controllers.attach(vec![Served::Focus]).await.unwrap();
+    assert_eq!(reached(&windows).await, Ok(0));
+    assert!(matches!(asks.next().await, Some(focus::Request::shown {})));
+    assert!(asks.next().now_or_never().is_none());
 }

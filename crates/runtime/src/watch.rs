@@ -131,6 +131,9 @@ impl Runtime {
                 self.watches.watch(path.clone(), &store);
             }
             self.reread(&path, &paths);
+            let own = artifact::project::Root::new(path.clone()).cydonia();
+            let changed: Vec<PathBuf> = paths.iter().map(|changed| own.join(changed)).collect();
+            self.rehash(&changed);
             self.emit_project(Event::Changed {
                 project: path,
                 paths,

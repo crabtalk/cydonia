@@ -85,13 +85,6 @@ impl<'a> List<'a> {
             .into_iter()
             .filter(|kind| *kind != Kind::App)
             .flat_map(|kind| open.every(kind, cx))
-            // An article's thread is reached from its article.
-            .filter(|facts| match facts.showing {
-                crate::model::workspace::Showing::Session(id) => open
-                    .session(id, cx)
-                    .is_none_or(|chat| chat.article.is_none()),
-                _ => true,
-            })
             .map(|facts| Ranked {
                 archived: facts.archived,
                 touched: facts.touched,
@@ -162,7 +155,7 @@ impl<'a> List<'a> {
                 open.every(Kind::Session, cx)
                     .filter(|facts| match facts.showing {
                         Showing::Session(session) => open
-                            .session(session, cx)
+                            .session(session.id, cx)
                             .is_some_and(|chat| chat.identity.as_deref() == Some(id)),
                         _ => false,
                     })
@@ -327,7 +320,7 @@ impl<'a> List<'a> {
 
     /// Whether a filter hides rows from the order this row would be dragged in.
     pub(super) fn narrowed(&self, row: &Row) -> bool {
-        if matches!(row, Row::Agent(_)) {
+        if matches!(row, Row::Agent(..)) {
             return self.search.query().is_some();
         }
         let Row::Entry { project, .. } = row else {
@@ -372,10 +365,68 @@ impl<'a> List<'a> {
             // several — so its row starts at the column's edge, where the
             // project headings are.
             Row::Group(Group::Space(_) | Group::Team(_))
-            | Row::Agent(_)
+            | Row::Agent(..)
             | Row::Heading(_)
             | Row::App(_) => 0,
             _ => u8::from(self.workspace.indent_project_rows),
+        }
+    }
+
+    /// Each head with its members the search that `matches` holds finds, left
+    /// out where it has none. An agent's sessions the search finds are listed
+    /// under it.
+    fn matched(&self, heads: Vec<Row>, matches: &[Row], rows: &mut Vec<Row>) {
+        let workspace = self.workspace;
+        for head in heads {
+            let members = match &head {
+                Row::Group(Group::Project(path)) => self.ungrouped(
+                    workspace
+                        .project_ix(*path)
+                        .map(|ix| self.ranked(ix))
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|e| !e.archived)
+                        .map(|e| e.row)
+                        .collect(),
+                ),
+                Row::Group(group) => self.members(group),
+                Row::Agent(id) => self.agent_rows(id),
+                _ => Vec::new(),
+            };
+            let agent = matches!(head, Row::Agent(..));
+            let members: Vec<_> = members
+                .into_iter()
+                .filter(|row| {
+                    matches.contains(row)
+                        && !self.filtered_out(row)
+                        && (agent || !self.claimed(row))
+                })
+                .collect();
+            if !members.is_empty() {
+                rows.push(head);
+                rows.extend(members);
+            }
+        }
+    }
+
+    /// Each head, its members after it while it is open.
+    fn unfolded(&self, heads: Vec<Row>, rows: &mut Vec<Row>) {
+        for head in heads {
+            let Row::Group(group) = &head else {
+                let sessions = match &head {
+                    Row::Agent(id) => self.open_sessions(id),
+                    _ => Vec::new(),
+                };
+                rows.push(head);
+                rows.extend(sessions);
+                continue;
+            };
+            if self.emptied(group) {
+                continue;
+            }
+            let members = (!self.folded(group)).then(|| self.members(group));
+            rows.push(head);
+            rows.extend(members.into_iter().flatten());
         }
     }
 
@@ -409,37 +460,7 @@ impl<'a> List<'a> {
             for (heading, heads) in sections {
                 let start = rows.len();
                 rows.push(Row::Heading(heading));
-                for head in heads {
-                    // An agent's sessions the search finds are listed under it.
-                    let members = match &head {
-                        Row::Group(Group::Project(path)) => self.ungrouped(
-                            workspace
-                                .project_ix(*path)
-                                .map(|ix| self.ranked(ix))
-                                .unwrap_or_default()
-                                .into_iter()
-                                .filter(|e| !e.archived)
-                                .map(|e| e.row)
-                                .collect(),
-                        ),
-                        Row::Group(group) => self.members(group),
-                        Row::Agent(id) => self.agent_rows(id),
-                        _ => Vec::new(),
-                    };
-                    let agent = matches!(head, Row::Agent(_));
-                    let members: Vec<_> = members
-                        .into_iter()
-                        .filter(|row| {
-                            matches.contains(row)
-                                && !self.filtered_out(row)
-                                && (agent || !self.claimed(row))
-                        })
-                        .collect();
-                    if !members.is_empty() {
-                        rows.push(head);
-                        rows.extend(members);
-                    }
-                }
+                self.matched(heads, &matches, &mut rows);
                 if rows.len() == start + 1 {
                     rows.pop();
                 }
@@ -459,23 +480,7 @@ impl<'a> List<'a> {
             if workspace.section_folded(heading.key()) {
                 continue;
             }
-            for head in heads {
-                let Row::Group(group) = &head else {
-                    let sessions = match &head {
-                        Row::Agent(id) => self.open_sessions(id),
-                        _ => Vec::new(),
-                    };
-                    rows.push(head);
-                    rows.extend(sessions);
-                    continue;
-                };
-                if self.emptied(group) {
-                    continue;
-                }
-                let members = (!self.folded(group)).then(|| self.members(group));
-                rows.push(head);
-                rows.extend(members.into_iter().flatten());
-            }
+            self.unfolded(heads, &mut rows);
         }
         if !apps.is_empty() {
             rows.push(Row::Heading(Heading::Apps));
@@ -530,7 +535,7 @@ impl<'a> List<'a> {
                         .into(),
                     },
                 };
-                if matches!(row, Row::Group(_) | Row::Agent(_)) {
+                if matches!(row, Row::Group(_) | Row::Agent(..)) {
                     under = Some(row);
                 }
                 (

@@ -60,6 +60,40 @@ jobs:
             target/bundle/*.exe
           if-no-files-found: error
 
+  # The cydonia-server a client installs on a machine it connects to, fetched
+  # by its exact name from the tag of the client's version:
+  # `cydonia-server-<version>-<platform>`, with its sha256 as the first word of
+  # `<asset>.sha256`. `platform` is cupola's `Platform`: `<os>-<arch>`.
+  server:
+    name: server (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux-x86_64, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { platform: linux-aarch64, os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+          - { platform: macos-aarch64, os: macos-14, target: aarch64-apple-darwin }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo build --release --locked -p cydonia-server --target ${{ matrix.target }}
+      - name: name the binary and its sum
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/ s/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          asset="cydonia-server-$version-${{ matrix.platform }}"
+          mkdir -p target/bundle
+          cp "target/${{ matrix.target }}/release/cydonia-server" "target/bundle/$asset"
+          cd target/bundle
+          shasum -a 256 "$asset" > "$asset.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-${{ matrix.platform }}
+          path: target/bundle/cydonia-server-*
+          if-no-files-found: error
+
   # Signed and notarized through `make release`. The secrets are described in
   # the cydonia article "macOS signing secrets for the nightly build".
   # TODO: off until the signing secrets are in the repository (PLAT-7). Turn
@@ -114,7 +148,7 @@ jobs:
         run: security delete-keychain "$KEYCHAIN" || true
 
   publish:
-    needs: build
+    needs: [build, server]
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}

@@ -29,7 +29,7 @@ fn failed_table_edits_reopen_the_draft_and_failed_archives_keep_the_tab(
         cx.add_window(|window, cx| Cydonia::new(settings, state::State::default(), window, cx));
     let home = Home::Project(path.clone());
     let key = cx.update(|cx| {
-        Host::run(cx, |runtime| {
+        Host::local(cx, |runtime| {
             let key = runtime
                 .create_table(
                     home.clone(),
@@ -47,7 +47,7 @@ fn failed_table_edits_reopen_the_draft_and_failed_archives_keep_the_tab(
         })
     });
     let first = |cx: &mut gpui::App| {
-        Host::run(cx, |runtime| {
+        Host::local(cx, |runtime| {
             runtime.page(home.clone(), key.clone(), None, 0, 1)
         })
         .unwrap()

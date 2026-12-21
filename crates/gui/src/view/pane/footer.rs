@@ -5,7 +5,11 @@
 
 use super::Tab;
 use crate::{
-    model::{host::Host, workspace::Workspace},
+    model::{
+        host::{Answered as _, Host},
+        session::SessionId,
+        workspace::Workspace,
+    },
     view::{
         component::{composer, ribbon, transcript},
         detail::{adrift, agent_missing, footer},
@@ -17,7 +21,7 @@ use artifact::session::{chat::PlanStatus, mode::Mode};
 use bezel::{
     gpui::{
         self, AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
-        IntoElement, Pixels, SharedString, Window, div, prelude::*, px,
+        IntoElement, Pixels, SharedString, Task, Window, div, prelude::*, px,
     },
     motion::{Fade, Painter},
     theme::{TextStyle, Theme, Typeset},
@@ -28,7 +32,7 @@ use bezel::{
     },
 };
 use cydonia_acp::proto::PermissionOptionKind;
-use protocol::sessions::Handler as _;
+use protocol::sessions;
 use std::{cell::Cell, rc::Rc};
 
 /// What a press on the band does.
@@ -38,11 +42,11 @@ pub(crate) type Press = Rc<dyn Fn(&mut Window, &mut App)>;
 /// permission it is asking for, and a composer.
 pub(crate) struct Band {
     workspace: Entity<Workspace>,
-    session: Option<u64>,
+    session: Option<SessionId>,
 }
 
 impl Band {
-    pub(crate) fn new(workspace: Entity<Workspace>, session: Option<u64>) -> Self {
+    pub(crate) fn new(workspace: Entity<Workspace>, session: Option<SessionId>) -> Self {
         Self { workspace, session }
     }
 
@@ -121,9 +125,11 @@ impl Band {
         let prompt = chat.permission.as_ref()?;
         let (title, options, always_allowed) =
             (prompt.title.clone(), prompt.options.clone(), chat.always);
-        let id = chat.id;
+        let session = chat.session;
+        let id = session.id;
         let painter = Painter::of(cx);
         let workspace = self.workspace.clone();
+        let responding = self.workspace.clone();
         Some(surface::of(
             ("agent-permission", id),
             composer::SURFACE,
@@ -133,12 +139,15 @@ impl Band {
                 // so the session is in it too.
                 let answer = |key: &str, option_id: String, label: &str, style| {
                     let fade = Fade::new(painter, format!("permission-{id}-{key}"));
+                    let responding = responding.clone();
                     theme
                         .button(label.to_owned(), style, Some(fade))
                         .id(SharedString::from(key.to_owned()))
                         .on_click(move |_, _, cx| {
-                            let option_id = option_id.clone();
-                            Host::run(cx, |runtime| runtime.respond_permission(id, option_id));
+                            let option = option_id.clone();
+                            responding.update(cx, |workspace, cx| {
+                                workspace.respond_permission(session, option, cx)
+                            });
                         })
                 };
                 let always = workspace.clone();
@@ -169,7 +178,7 @@ impl Band {
                                 )
                                 .on_click(move |_, _, cx| {
                                     always.update(cx, |workspace, cx| {
-                                        workspace.with_session(id, cx, |chat| {
+                                        workspace.with_session(session, cx, |chat| {
                                             chat.toggle_permission_always()
                                         });
                                     });
@@ -272,7 +281,11 @@ impl Tab {
 
     /// The band under session `session`'s transcript, over the pane's own
     /// composer.
-    pub(crate) fn session_footer(&self, session: Option<u64>, cx: &Context<Self>) -> AnyElement {
+    pub(crate) fn session_footer(
+        &self,
+        session: Option<SessionId>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         if session
             .and_then(|id| self.workspace.read(cx).session(id, cx))
             .is_some_and(|chat| chat.mode == Mode::Terminal)
@@ -290,81 +303,9 @@ impl Tab {
         )
     }
 
-    /// The composer under the article the pane shows, pointed at the article's
-    /// session. Nothing while article threads are off, or with nowhere to send.
-    pub(crate) fn thread_footer(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let path = self.thread_article(cx)?;
-        let workspace = self.workspace.read(cx);
-        // The article's own measure, not the session's: the article's page and
-        // outline keep clear of it.
-        let height = self
-            .article_shown(cx)
-            .map(|view| view.read(cx).composer.clone());
-        if !workspace.thread_reachable(&path, cx) {
-            return workspace
-                .article_wants_agent(&path, cx)
-                .then(|| self.agent_wanted(&path, height, cx));
-        }
-        let session = workspace.article_thread(&path, cx);
-        Some(Band::new(self.workspace.clone(), session).render(
-            self.composer.clone(),
-            self.press(),
-            height,
-            cx,
-        ))
-    }
-
-    /// In the composer's place under an article whose project no agent works
-    /// in: that it has none, and the way to make one — see
-    /// [`Workspace::article_wants_agent`].
-    fn agent_wanted(
-        &self,
-        path: &std::path::Path,
-        height: Option<Rc<Cell<Pixels>>>,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let theme = Theme::of(cx).clone();
-        let cwd = self.workspace.read(cx).article_cwd(path);
-        let project = cwd.as_ref().map(|cwd| cwd.shown()).unwrap_or_default();
-        let card = popover::popover_card(&theme)
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(12.))
-            .px(px(14.))
-            .py(px(10.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_style(TextStyle::Body)
-                    .text_color(theme.text_muted)
-                    .child(format!("No agent works in {project}")),
-            )
-            .child(
-                theme
-                    .button(
-                        "New agent…",
-                        ButtonStyle::Prominent,
-                        Some(Fade::new(Painter::of(cx), "article-new-agent")),
-                    )
-                    .id("article-new-agent")
-                    .on_click(move |_, window, cx| {
-                        let new = crate::view::window::root::EditAgent {
-                            id: None,
-                            from: None,
-                            workspace: cwd.clone(),
-                            team: None,
-                        };
-                        window.dispatch_action(Box::new(new), cx);
-                    }),
-            );
-        footer(card, height).into_any_element()
-    }
-
     /// Session `id`'s transcript, or what stands in for it where there is
     /// nothing to show yet or nowhere to send.
-    pub(crate) fn conversation(&self, id: Option<u64>, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn conversation(&self, id: Option<SessionId>, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::of(cx).clone();
         let workspace = self.workspace.read(cx);
         let Some(chat) = id.and_then(|id| workspace.session(id, cx)) else {
@@ -476,12 +417,10 @@ impl Tab {
                         let view = view.read(cx);
                         Some((view.session, view.selected_turn(cx)? + 1))
                     });
-                    let link = turn.and_then(|(id, turn)| {
-                        this.workspace
-                            .update(cx, |workspace, cx| workspace.turn_link(id, turn, turn, cx))
-                    });
-                    if let Some(link) = link {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(link));
+                    if let Some((id, turn)) = turn {
+                        this.workspace.update(cx, |workspace, cx| {
+                            workspace.copy_turn_link(id, turn, turn, cx)
+                        });
                     }
                     this.clear_transcript_selection(cx);
                 },
@@ -534,30 +473,30 @@ impl Tab {
 
     fn take_queued(
         &mut self,
-        id: u64,
+        id: SessionId,
         ix: usize,
         expected: &str,
         cx: &mut Context<Self>,
-    ) -> Option<String> {
-        let mut text = None;
-        self.workspace.update(cx, |workspace, cx| {
-            if workspace.active_id() != Some(id) {
-                return;
-            }
-            let queued = workspace
+    ) -> Task<Option<String>> {
+        let workspace = self.workspace.read(cx);
+        let queued = workspace.active_id() == Some(id)
+            && workspace
                 .session(id, cx)
                 .is_some_and(|chat| chat.queue.get(ix).is_some_and(|queued| queued == expected));
-            if queued {
-                text = Host::run(cx, |runtime| runtime.unqueue(id, ix));
-            }
-        });
-        text
+        if !queued {
+            return Task::ready(None);
+        }
+        let unqueue = sessions::Request::unqueue { session: id.id, ix };
+        Host::call(cx, id.machine, unqueue).answered(self, cx, |_, answer, _| match answer {
+            sessions::Response::unqueue(text) => text,
+            _ => None,
+        })
     }
 
     /// Prompts waiting for the current turn, with edit and cancel actions.
     pub(crate) fn queue(
         &mut self,
-        id: u64,
+        id: SessionId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
@@ -630,16 +569,26 @@ impl Tab {
                                         Tooltip::text("Edit queued message", window, cx)
                                     })
                                     .on_click(cx.listener(move |this, _, window, cx| {
-                                        let Some(text) = this.take_queued(id, ix, &edit_text, cx)
-                                        else {
-                                            return;
-                                        };
-                                        // Back into the composer it was typed
-                                        // in, which is the one under this pane.
-                                        this.composer.update(cx, |composer, cx| {
-                                            composer.restore(text, cx);
-                                            window.focus(&composer.focus_handle(cx), cx);
-                                        });
+                                        this.take_queued(id, ix, &edit_text, cx)
+                                            .answered_in(
+                                                this,
+                                                window,
+                                                cx,
+                                                |this, text, window, cx| {
+                                                    let Some(text) = text else {
+                                                        return;
+                                                    };
+                                                    this.composer.update(cx, |composer, cx| {
+                                                        composer.restore(text, cx)
+                                                    });
+                                                    // Back into the composer it
+                                                    // was typed in, which is the
+                                                    // one under this pane.
+                                                    let focus = this.composer.focus_handle(cx);
+                                                    window.focus(&focus, cx);
+                                                },
+                                            )
+                                            .detach();
                                     })),
                             )
                             .child(
@@ -658,7 +607,7 @@ impl Tab {
                                         Tooltip::text("Cancel queued message", window, cx)
                                     })
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.take_queued(id, ix, &cancel_text, cx);
+                                        this.take_queued(id, ix, &cancel_text, cx).detach();
                                     })),
                             ),
                     ),

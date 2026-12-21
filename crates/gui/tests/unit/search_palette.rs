@@ -1,8 +1,11 @@
 //! Palette commands and applied workspace search.
 
-use crate::view::{
-    modals::palette::{ApplySearch, Back, Filter, Palette, Pick, ToggleSearch},
-    window::{menubar, root::Cydonia},
+use crate::{
+    model::project::Machine,
+    view::{
+        modals::palette::{ApplySearch, Back, Filter, Palette, Pick, ToggleSearch},
+        window::{menubar, root::Cydonia},
+    },
 };
 use artifact::kind::Kind;
 use bezel::{
@@ -227,7 +230,7 @@ fn slash_entry_kinds_follow_features_and_keep_their_picker_filter(cx: &mut gpui:
                 assert_eq!(labels.iter().any(|label| label == "Canvas"), enabled);
                 assert_eq!(labels.iter().any(|label| label == "Design"), enabled);
                 assert_eq!(
-                    new::offered(root.workspace.read(cx), None)
+                    new::offered(root.workspace.read(cx), Machine::Local, None, cx)
                         .kinds
                         .iter()
                         .any(|kind| matches!(kind, New::Design)),

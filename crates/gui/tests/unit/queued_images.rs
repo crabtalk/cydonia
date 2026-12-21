@@ -1,10 +1,10 @@
 use super::*;
 use crate::model::{project::Project, settings::Settings, state};
 use bezel::gpui::{self, Entity, Render};
-use protocol::agent::Agent;
+use protocol::{agent::Agent, sessions::Handler as _};
 
 /// The queue of one session, drawn the way a pane on it draws it.
-struct QueueView(Entity<Cydonia>, u64);
+struct QueueView(Entity<Cydonia>, crate::model::session::SessionId);
 
 impl Render for QueueView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -27,10 +27,9 @@ fn pending_image_only_message_has_a_gallery_and_retains_preview(cx: &mut gpui::T
                 workspace.settings.features.sessions = true;
                 let cwd = std::path::PathBuf::from("/nonexistent/cydonia-queue-test");
                 let mut project = Project::new(
-                    workspace.intern(&cwd),
+                    workspace.intern(crate::model::project::Machine::Local, &cwd),
+                    crate::model::project::Machine::Local,
                     protocol::project::Project::new(cwd.clone()),
-                    artifact::project::fs::Project::new(&cwd),
-                    cx,
                 );
                 let record = serde_json::from_value(serde_json::json!({
                     "id":"test", "agent":"test", "title":"", "name":null, "updated":1, "items":[]
@@ -50,8 +49,8 @@ fn pending_image_only_message_has_a_gallery_and_retains_preview(cx: &mut gpui::T
                     cx,
                 )
                 .expect("held");
-                let held = chat.id;
-                crate::model::host::Host::run(cx, |runtime| {
+                let held = chat.id.id;
+                crate::model::host::Host::local(cx, |runtime| {
                     runtime.send(held, "![](</tmp/queued.png>)".into())
                 });
                 project.sessions.push(chat);
@@ -59,9 +58,14 @@ fn pending_image_only_message_has_a_gallery_and_retains_preview(cx: &mut gpui::T
                 workspace.projects.push(project);
                 workspace.active = Some(0);
             });
-            root.select_session(1, crate::model::workspace::Opening::Preview, window, cx);
+            root.select_session(
+                crate::model::session::SessionId::local(1),
+                crate::model::workspace::Opening::Preview,
+                window,
+                cx,
+            );
         });
-        QueueView(root, 1)
+        QueueView(root, crate::model::session::SessionId::local(1))
     });
     let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
     visual.run_until_parked();
@@ -95,10 +99,9 @@ fn a_queue_is_drawn_only_under_the_session_it_is_waiting_in(cx: &mut gpui::TestA
                 workspace.settings.features.sessions = true;
                 let cwd = std::path::PathBuf::from("/nonexistent/cydonia-queue-test");
                 let mut project = Project::new(
-                    workspace.intern(&cwd),
+                    workspace.intern(crate::model::project::Machine::Local, &cwd),
+                    crate::model::project::Machine::Local,
                     protocol::project::Project::new(cwd.clone()),
-                    artifact::project::fs::Project::new(&cwd),
-                    cx,
                 );
                 for id in [1, 2] {
                     let record = serde_json::from_value(serde_json::json!({
@@ -122,8 +125,8 @@ fn a_queue_is_drawn_only_under_the_session_it_is_waiting_in(cx: &mut gpui::TestA
                     .expect("held");
                     // Only the first is waiting on anything.
                     if id == 1 {
-                        let held = chat.id;
-                        crate::model::host::Host::run(cx, |runtime| {
+                        let held = chat.id.id;
+                        crate::model::host::Host::local(cx, |runtime| {
                             runtime.send(held, "hold this".into())
                         });
                     }
@@ -134,20 +137,27 @@ fn a_queue_is_drawn_only_under_the_session_it_is_waiting_in(cx: &mut gpui::TestA
                 workspace.projects.push(project);
                 workspace.active = Some(0);
             });
-            root.select_session(1, crate::model::workspace::Opening::Preview, window, cx);
+            root.select_session(
+                crate::model::session::SessionId::local(1),
+                crate::model::workspace::Opening::Preview,
+                window,
+                cx,
+            );
         });
-        QueueView(root, 1)
+        QueueView(root, crate::model::session::SessionId::local(1))
     });
     window
         .update(cx, |view, window, cx| {
             let root = view.0.clone();
             root.update(cx, |root, cx| {
                 assert!(
-                    root.queue(1, None, window, cx).is_some(),
+                    root.queue(crate::model::session::SessionId::local(1), None, window, cx)
+                        .is_some(),
                     "the session holding it draws it"
                 );
                 assert!(
-                    root.queue(2, None, window, cx).is_none(),
+                    root.queue(crate::model::session::SessionId::local(2), None, window, cx)
+                        .is_none(),
                     "and the session beside it draws nothing"
                 );
             });
@@ -165,7 +175,7 @@ fn pending_cross_session_markdown_stays_within_its_bubble(cx: &mut gpui::TestApp
             root.workspace.update(cx, |workspace, cx| {
                 workspace.settings.features.sessions = true;
                 let cwd = std::path::PathBuf::from("/nonexistent/cydonia-queue-test");
-                let mut project = Project::new(workspace.intern(&cwd), protocol::project::Project::new(cwd.clone()), artifact::project::fs::Project::new(&cwd), cx);
+                let mut project = Project::new(workspace.intern(crate::model::project::Machine::Local, &cwd), crate::model::project::Machine::Local, protocol::project::Project::new(cwd.clone()));
                 let record = serde_json::from_value(serde_json::json!({
                     "id":"test", "agent":"test", "title":"", "name":null, "updated":1, "items":[]
                 }))
@@ -177,8 +187,8 @@ fn pending_cross_session_markdown_stays_within_its_bubble(cx: &mut gpui::TestApp
                         args: vec![],
                         env: Default::default(),
                     }, Ok(record), None, cx).expect("held");
-                let held = chat.id;
- crate::model::host::Host::run(cx, |runtime| runtime.send(held, format!(
+                let held = chat.id.id;
+ crate::model::host::Host::local(cx, |runtime| runtime.send(held, format!(
                     "from [cydonia://test#2:1](cydonia://test#2:1 \"chip\")\n\n{}\n\n- {}\n- Remove the `../../blueprint/src/lib/StepNode.svelte` import.",
                     "Please fix the remaining workflow references before continuing. ".repeat(4),
                     "Rewrite the docs for checkpoints and real graph nodes. ".repeat(3),
@@ -190,9 +200,9 @@ fn pending_cross_session_markdown_stays_within_its_bubble(cx: &mut gpui::TestApp
                 workspace.projects.push(project);
                 workspace.active = Some(0);
             });
-            root.select_session(1, crate::model::workspace::Opening::Preview, window, cx);
+            root.select_session(crate::model::session::SessionId::local(1), crate::model::workspace::Opening::Preview, window, cx);
         });
-        QueueView(root, 1)
+        QueueView(root, crate::model::session::SessionId::local(1))
     });
     let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
     visual.run_until_parked();

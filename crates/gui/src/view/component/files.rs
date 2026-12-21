@@ -1,6 +1,6 @@
 //! Project-root file navigation, read by the runtime.
 
-use crate::model::host::Host;
+use crate::model::{host::Host, project::Machine};
 use bezel::{
     gpui::{
         self, Context, Entity, EventEmitter, Focusable, Render, Subscription, Task,
@@ -14,7 +14,7 @@ use bezel::{
 };
 use protocol::{
     file::{Entry, Event},
-    files::Handler as _,
+    files,
 };
 use std::{collections::HashSet, path::PathBuf};
 
@@ -23,6 +23,8 @@ gpui::actions!(file_tree, [ToggleFilter]);
 pub struct Open(pub PathBuf);
 
 pub struct Files {
+    /// The machine `root` is on, whose `files` service reads the tree.
+    machine: Machine,
     root: PathBuf,
     focus: gpui::FocusHandle,
     filter_open: bool,
@@ -40,7 +42,7 @@ pub struct Files {
 impl EventEmitter<Open> for Files {}
 
 impl Files {
-    pub fn new(root: PathBuf, cx: &mut Context<Self>) -> Self {
+    pub fn new(machine: Machine, root: PathBuf, cx: &mut Context<Self>) -> Self {
         let filter = cx.new(|cx| TextField::new(cx).with_placeholder("Filter files…"));
         let watch = cx.subscribe(&filter, |this, _, event: &FieldEvent, cx| {
             if matches!(event, FieldEvent::Changed(_)) {
@@ -48,6 +50,7 @@ impl Files {
             }
         });
         let mut this = Self {
+            machine,
             root,
             focus: cx.focus_handle(),
             filter_open: false,
@@ -84,8 +87,11 @@ impl Files {
         let expanded = self.expanded.iter().cloned().collect();
         let query = self.filter.read(cx).content().to_string();
         self.loading = true;
-        let tree = Host::ask(cx, move |runtime, ticket| {
-            runtime.tree(root, expanded, query, ticket)
+        let tree = Host::ask(cx, self.machine, move |ticket| files::Request::tree {
+            root,
+            expanded,
+            query,
+            ticket,
         });
         self.load = Some(cx.spawn(async move |this, cx| {
             let Ok(Event::Tree { tree, .. }) = tree.await else {

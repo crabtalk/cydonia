@@ -50,18 +50,6 @@ impl Thread {
         ids.max().map_or(now, |top| now.max(top.saturating_add(1)))
     }
 
-    pub fn reply(&mut self, from: Author, text: String, turn: Option<String>) {
-        self.replies.push(Reply { from, text, turn });
-    }
-
-    /// How many replies an agent has written on the note.
-    pub fn agent_replies(&self) -> usize {
-        self.replies
-            .iter()
-            .filter(|reply| reply.from == Author::Agent)
-            .count()
-    }
-
     /// The note's first line with any text on it.
     pub fn headline(&self) -> &str {
         self.note
