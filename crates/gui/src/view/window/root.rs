@@ -21,7 +21,7 @@ use crate::{
         kit::{menu::Menu, new, watch::Watch},
         pane::{Pane, Tab},
         settings,
-        sidebar::{Row, Sidebar},
+        sidebar::{Group, Row, Sidebar},
         window::{
             chrome,
             lights::{self, Lights},
@@ -947,6 +947,26 @@ impl Cydonia {
             Slot::Library {} => self.show_library(window, cx),
         }
         cx.notify();
+    }
+
+    /// Close a tab of the strip: an entry's or the library's comes off it, and
+    /// a space is deleted with its file. Closing the tab in front brings up
+    /// the one the front is handed to.
+    pub(crate) fn close_slot(&mut self, slot: &Slot, window: &mut Window, cx: &mut Context<Self>) {
+        match slot {
+            Slot::Space { space } => {
+                self.delete_entry(&Row::Group(Group::Space(space.clone())), window, cx)
+            }
+            Slot::Library {} => self.close_library(window, cx),
+            Slot::Entry(member) if self.workspace.read(cx).front_slot() == Some(slot) => {
+                self.close_pane(member, window, cx)
+            }
+            Slot::Entry(member) => {
+                self.workspace
+                    .update(cx, |workspace, cx| workspace.close_tab(member, cx));
+                cx.notify();
+            }
+        }
     }
 
     /// Bring the leaves up to the arrangement and move the focus to the pane

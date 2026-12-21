@@ -126,7 +126,7 @@ impl Cydonia {
     }
 
     /// The library's title row: its mark and name, and the `×` that closes
-    /// it.
+    /// it where the window draws no strip of tabs.
     pub(crate) fn library_title(
         &self,
         heading: Title,
@@ -143,23 +143,26 @@ impl Cydonia {
             .edge
             .top
             .then(|| chrome::grip("library-grip", &self.drag, window));
-        let close = menu::button(
-            "library-close",
-            icons::notifications::X,
-            heading.reveal(),
-            false,
-            cx,
-        )
-        .with_tooltip(|window, cx| Tooltip::text("Close", window, cx))
-        .on_click(cx.listener(|this, _, window, cx| {
-            cx.stop_propagation();
-            this.close_library(window, cx);
-        }));
+        let stripless = !self.workspace.read(cx).settings.appearance.global_tabs();
+        let close = stripless.then(|| {
+            menu::button(
+                "library-close",
+                icons::notifications::X,
+                heading.reveal(),
+                false,
+                cx,
+            )
+            .with_tooltip(|window, cx| Tooltip::text("Close", window, cx))
+            .on_click(cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                this.close_library(window, cx);
+            }))
+        });
         heading
             .row(window, cx)
             .child(heading.slot().child(label))
             .children(grip)
-            .child(close)
+            .children(close)
             .into_any_element()
     }
 }

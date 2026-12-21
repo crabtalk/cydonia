@@ -139,10 +139,11 @@ Three layers, from general to specific:
   card's directory, with its pictures), `form` (labelled fields, and a grouped
   form's sections), `icon` (entry-kind marks), `labels` (the label picker: each
   view that hangs one holds a `Labels` and implements `LabelHost`), `layout`
-  (the window layout picker, flat or floating, and the track every row of tabs
-  sits on in each), `entry_picker` (the popover that finds an entry and answers
-  its link), `link` (links to entries, and the `@` list in `link::mention`),
-  `menu` (the rows and triggers every view's `ContextMenu` is built from,
+  (the window layout picker, flat or floating, the track every row of tabs sits
+  on in each, and every tab's label with its `×`), `entry_picker` (the popover
+  that finds an entry and answers its link), `link` (links to entries, and the
+  `@` list in `link::mention`), `menu` (the rows and triggers every view's
+  `ContextMenu` is built from,
   `MenuHost` over the menu a view holds, and the window's own menu: the launch
   screen's), `new` (the "New …" choices), `orb` (the orb a turn in flight
   wears), `pager` (the dots under a run of pages or images), `picker` (the frame

@@ -938,29 +938,25 @@ impl Render for Panel {
                                             false => tabs::State::Resting,
                                         };
                                         let key = gpui::SharedString::from(format!("panel-{id}"));
-                                        let close =
-                                            tabs::close(&theme, key.clone(), tabs::Close::OnHover)
-                                                .on_click(cx.listener(
-                                                    move |this, _, window, cx| {
-                                                        cx.stop_propagation();
-                                                        this.close(id, window, cx);
-                                                    },
-                                                ));
-                                        let tab = tabs::tab(
+                                        let label = layout::tab_label(
                                             &theme,
-                                            key,
-                                            layout::tab_label(label.with_close(close), floating),
-                                            state,
-                                        )
-                                        .with_tooltip(move |window, cx| {
-                                            Tooltip::text(path.clone(), window, cx)
-                                        })
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.strip.activate(&id);
-                                            this.refresh_shown(cx);
-                                            this.focus(window, cx);
-                                            cx.notify();
-                                        }));
+                                            &key,
+                                            label,
+                                            floating,
+                                            cx.listener(move |this, _, window, cx| {
+                                                this.close(id, window, cx)
+                                            }),
+                                        );
+                                        let tab = tabs::tab(&theme, key, label, state)
+                                            .with_tooltip(move |window, cx| {
+                                                Tooltip::text(path.clone(), window, cx)
+                                            })
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.strip.activate(&id);
+                                                this.refresh_shown(cx);
+                                                this.focus(window, cx);
+                                                cx.notify();
+                                            }));
                                         (id, tab)
                                     }),
                                 )
