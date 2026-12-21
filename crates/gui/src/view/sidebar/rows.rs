@@ -464,7 +464,7 @@ impl Sidebar {
     }
 
     /// An agent: its blob, its name, its `+` and its `···`. A press shows its
-    /// current session, or starts one. Lit while one of its sessions is the
+    /// latest session, or starts one. Lit while one of its sessions is the
     /// focused tab. The blob is busy while one of its sessions has a turn in
     /// flight or a prompt open.
     fn agent_row(
@@ -480,7 +480,7 @@ impl Sidebar {
         let trail = self.trail(cx);
         let workspace = self.workspace.read(cx);
         let title = matches!(shape, Shape::Extended { detail: true })
-            .then(|| workspace.current_title(id, cx))
+            .then(|| workspace.latest_title(id, cx))
             .flatten();
         let Some(identity) = workspace.identity_on(Machine::Local, id, cx) else {
             return Empty.into_any_element();
@@ -631,7 +631,7 @@ impl Sidebar {
         let frame = match shape {
             Shape::Line => frame.child(mark).child(label).child(more).child(add),
             // Laid out as an extended entry row is, its second line the
-            // current session's title.
+            // latest session's title.
             Shape::Extended { detail: has_detail } => frame
                 .h(px(shape.pill()))
                 .rounded(px(shape.radius()))

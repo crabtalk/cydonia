@@ -145,7 +145,7 @@ pub(crate) enum Row {
     },
     /// An app, by its id.
     App(String),
-    /// An agent identity, by its id: a press shows its current session.
+    /// An agent identity, by its id: a press shows its latest session.
     Agent(String),
 }
 
@@ -294,7 +294,7 @@ impl Row {
                     showing: Showing::Session(id),
                     ..
                 } => Task::ready(Some(*id)),
-                Row::Agent(identity) => match workspace.current_session(identity, cx) {
+                Row::Agent(identity) => match workspace.latest_session(identity, cx) {
                     Some(id) => Task::ready(Some(id)),
                     None => {
                         workspace.new_session_as(Machine::Local, identity, None, None, true, cx)
@@ -888,10 +888,10 @@ impl Sidebar {
             return Shape::Line;
         }
         let workspace = self.workspace.read(cx);
-        // An agent's second line is its current session's title.
+        // An agent's second line is its latest session's title.
         if let Row::Agent(id) = row {
             return Shape::Extended {
-                detail: workspace.current_title(id, cx).is_some(),
+                detail: workspace.latest_title(id, cx).is_some(),
             };
         }
         let Row::Entry { showing, .. } = row else {

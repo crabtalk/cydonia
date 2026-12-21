@@ -162,9 +162,11 @@ Three layers, from general to specific:
   `new_board`, `install_app` (the reference an app is installed from),
   `palette` (search and commands), `servers` (the saved servers: connected
   to, disconnected from, added or removed), `no_agent` (a session asked for
-  with no agent installed), `team` (a team's icon, name and description, new
-  or kept), `whats_new` (the latest release's notes, raised once per notes
-  version; `release.rs` holds them and the version they are for).
+  with no agent installed), `session_mode` (GUI or Terminal, for a new session
+  of an agent set to choose on creation), `team` (a team's icon, name and
+  description, new or kept), `whats_new` (the latest release's notes, raised
+  once per notes version; `release.rs` holds them and the version they are
+  for).
 - **`crates/gui/src/view/component/`**: feature pieces a screen hangs in itself
   (terminal, composer, transcript, browser, panels). Shared helpers do not go
   here.

@@ -267,20 +267,21 @@ impl Workspace {
         self.session(id, cx)?.identity.clone()
     }
 
-    /// The identity's current session — see [`State::current`].
-    pub fn current_session(&self, id: &str, cx: &App) -> Option<SessionId> {
+    /// The identity's latest session, the one its row stands for — see
+    /// [`State::latest`].
+    pub fn latest_session(&self, id: &str, cx: &App) -> Option<SessionId> {
         let sessions = self.identity_sessions(id, cx);
-        let current = State::current(sessions.iter().map(|chat| &***chat), id)?;
+        let latest = State::latest(sessions.iter().map(|chat| &***chat), id)?;
         sessions
             .into_iter()
-            .find(|chat| std::ptr::eq(&***chat, current))
+            .find(|chat| std::ptr::eq(&***chat, latest))
             .map(|chat| chat.session)
     }
 
-    /// The title of the identity's current session, where it has one with a
+    /// The title of the identity's latest session, where it has one with a
     /// title.
-    pub fn current_title(&self, id: &str, cx: &App) -> Option<String> {
-        let session = self.current_session(id, cx)?;
+    pub fn latest_title(&self, id: &str, cx: &App) -> Option<String> {
+        let session = self.latest_session(id, cx)?;
         let title = self.session(session, cx)?.label();
         (!title.trim().is_empty()).then_some(title)
     }

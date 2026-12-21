@@ -460,20 +460,29 @@ impl State {
             .as_millis()
     }
 
-    /// The current session of the agent identity `identity` among `held`:
-    /// its unarchived session with the latest submission. Terminal runs are
-    /// never current.
-    pub fn current<'a>(
+    /// The latest session of the agent identity `identity` among `held`: its
+    /// unarchived session with the latest submission, terminal runs included.
+    pub fn latest<'a>(
         held: impl IntoIterator<Item = &'a Self>,
         identity: &str,
     ) -> Option<&'a Self> {
         held.into_iter()
-            .filter(|state| {
-                state.identity.as_deref() == Some(identity)
-                    && !state.closed
-                    && state.mode != Mode::Terminal
-            })
+            .filter(|state| state.identity.as_deref() == Some(identity) && !state.closed)
             .max_by_key(|state| state.touched())
+    }
+
+    /// The current session of the agent identity `identity` among `held`, the
+    /// one a message to it lands in: its [`Self::latest`] that is not a
+    /// terminal run.
+    pub fn current<'a>(
+        held: impl IntoIterator<Item = &'a Self>,
+        identity: &str,
+    ) -> Option<&'a Self> {
+        Self::latest(
+            held.into_iter()
+                .filter(|state| state.mode != Mode::Terminal),
+            identity,
+        )
     }
 
     pub fn navigation_key(&self) -> Option<Cow<'_, str>> {

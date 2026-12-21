@@ -1296,7 +1296,7 @@ impl Cydonia {
         self.new_session_as(Machine::Local, &action.identity, None, window, cx);
     }
 
-    /// Show the current session of the identity with this id, as its own row
+    /// Show the latest session of the identity with this id, as its own row
     /// would: in the space holding it, else as a tab. Start one where it has
     /// none.
     pub(crate) fn open_agent(
@@ -1305,14 +1305,15 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match self.workspace.read(cx).current_session(identity, cx) {
+        match self.workspace.read(cx).latest_session(identity, cx) {
             Some(id) => self.select_session(id, Opening::Preview, window, cx),
             None => self.new_session_as(Machine::Local, identity, None, window, cx),
         }
     }
 
-    /// Start a session as the identity with this id on `machine`, and show
-    /// it once it is made.
+    /// Start a session as the identity with this id on `machine`, in
+    /// `mode` or, with none, the one [`Self::with_session_mode`] answers, and
+    /// show it once it is made.
     pub(crate) fn new_session_as(
         &mut self,
         machine: Machine,
@@ -1321,16 +1322,23 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.workspace
-            .update(cx, |workspace, cx| {
-                workspace.new_session_as(machine, identity, None, mode, true, cx)
-            })
-            .answered_in(self, window, cx, |this, id, window, cx| {
-                if let Some(id) = id {
-                    this.land_session(id, window, cx);
-                }
-            })
-            .detach();
+        let asked = identity.to_owned();
+        let start = move |this: &mut Self, mode, window: &mut Window, cx: &mut Context<Self>| {
+            this.workspace
+                .update(cx, |workspace, cx| {
+                    workspace.new_session_as(machine, &asked, None, mode, true, cx)
+                })
+                .answered_in(this, window, cx, |this, id, window, cx| {
+                    if let Some(id) = id {
+                        this.land_session(id, window, cx);
+                    }
+                })
+                .detach();
+        };
+        match mode {
+            Some(mode) => start(self, Some(mode), window, cx),
+            None => self.with_session_mode(identity, start, window, cx),
+        }
     }
 
     /// In a session run as an agent, a new session of that agent in its
