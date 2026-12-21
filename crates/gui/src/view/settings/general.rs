@@ -13,7 +13,10 @@ use bezel::{
     gpui::{AnyElement, Context, Entity, SharedString, div, img, prelude::*, px},
     motion::{Fade, Painter},
     theme::{TextStyle, Theme, Typeset},
-    ui::widgets::{ButtonStyle, Buttons, Content, Scaffolding},
+    ui::{
+        widgets,
+        widgets::{ButtonStyle, Buttons, Content, Scaffolding},
+    },
 };
 
 /// What this build is, read at compile time from `Cargo.toml` — the same
@@ -51,7 +54,7 @@ impl SettingsWindow {
         div()
             .flex()
             .flex_col()
-            .gap(px(super::GROUP_GAP))
+            .gap(px(widgets::SECTION_GAP))
             .children(assets::mark().map(|path| {
                 div()
                     .flex()
@@ -127,7 +130,7 @@ impl SettingsWindow {
         let on = workspace.settings.notify_turns;
         let theme = Theme::of(cx).clone();
         Some(
-            group(&theme, "Notifications")
+            group(&theme, "Notifications", false)
                 .child(
                     theme.group_box().child(
                         self.switch_row(
@@ -149,7 +152,7 @@ impl SettingsWindow {
     fn developer(&self, cx: &Context<Self>) -> AnyElement {
         let on = self.workspace.read(cx).settings.developer_mode;
         let theme = Theme::of(cx).clone();
-        group(&theme, "Developer")
+        group(&theme, "Developer", false)
             .child(theme.group_box().child(self.switch_row(
                 Switch::new("developer-mode", "Developer mode", DEVELOPER_BLURB, on).first(true),
                 cx,
@@ -183,7 +186,7 @@ impl SettingsWindow {
             "Look for a release. This copy is picked up from the site."
         };
         Some(
-            group(&theme, "Updates")
+            group(&theme, "Updates", false)
                 .child(
                     theme
                         .group_box()

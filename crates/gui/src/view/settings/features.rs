@@ -16,7 +16,7 @@ use crate::{
 use bezel::{
     gpui::{AnyElement, Context, div, prelude::*, px},
     theme::Theme,
-    ui::{icons, widgets::Scaffolding},
+    ui::{icons, widgets, widgets::Scaffolding},
 };
 
 /// What a row says for itself: its mark, its name, what turning it on means,
@@ -93,7 +93,7 @@ impl SettingsWindow {
         div()
             .flex()
             .flex_col()
-            .gap(px(super::GROUP_GAP))
+            .gap(px(widgets::SECTION_GAP))
             .child(
                 theme.group_box().children(
                     Feature::ALL
@@ -102,9 +102,11 @@ impl SettingsWindow {
                         .map(|(ix, feature)| self.feature_row(ix, 0, feature, cx)),
                 ),
             )
-            .child(group(&theme, "Spaces").child(theme.group_box().child(self.spaces_row(cx))))
             .child(
-                group(&theme, "Right panel").child(
+                group(&theme, "Spaces", false).child(theme.group_box().child(self.spaces_row(cx))),
+            )
+            .child(
+                group(&theme, "Right panel", false).child(
                     theme.group_box().children(
                         Feature::PANEL
                             .into_iter()

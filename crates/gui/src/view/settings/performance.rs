@@ -8,12 +8,15 @@
 
 use crate::{
     model::workspace::Resident,
-    view::settings::{self, SettingsWindow, Switch, group, labelled},
+    view::settings::{SettingsWindow, Switch, group, labelled},
 };
 use bezel::{
     gpui::{AnyElement, Context, div, prelude::*, px},
     theme::{TextStyle, Theme, Typeset},
-    ui::widgets::{Controls, Scaffolding},
+    ui::{
+        widgets,
+        widgets::{Controls, Scaffolding},
+    },
 };
 use runtime::watch;
 
@@ -32,7 +35,7 @@ impl SettingsWindow {
         div()
             .flex()
             .flex_col()
-            .gap(px(settings::GROUP_GAP))
+            .gap(px(widgets::SECTION_GAP))
             .child(
                 theme
                     .group_box()
@@ -115,7 +118,7 @@ impl SettingsWindow {
             sessions,
             items,
         } = self.workspace.read(cx).resident(cx);
-        group(&theme, "Resident")
+        group(&theme, "Resident", false)
             .child(
                 theme
                     .group_box()

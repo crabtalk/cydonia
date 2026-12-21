@@ -49,7 +49,7 @@ fn arranged_session_measures_its_own_composer(cx: &mut gpui::TestAppContext) {
             root.panes.push(pane);
             let composer = tab.read(cx).composer.clone();
             composer.update(cx, |composer, cx| {
-                composer.set_session(Some(crate::model::session::SessionId::local(2)), "line\nline\nline\nline\nline\nline", cx);
+                composer.set_session(Some(crate::model::session::SessionId::local(2)), "line\nline\nline\nline\nline\nline", &[], cx);
             });
             member
         });

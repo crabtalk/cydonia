@@ -55,7 +55,7 @@ impl SettingsWindow {
         div()
             .flex()
             .flex_col()
-            .gap(px(settings::GROUP_GAP))
+            .gap(px(widgets::SECTION_GAP))
             .child(
                 theme
                     .group_box()
@@ -184,14 +184,17 @@ impl SettingsWindow {
                 .into_iter()
                 .any(|appearance| workspace.theme(appearance).is_none())
         };
-        group(&theme, "Colors")
+        group(&theme, "Colors", false)
             .child(
                 theme
                     .group_box()
                     .children(self.vibrancy_row(cx))
                     .children(self.blur_row(cx))
                     .when(tinted, |group| {
-                        group.child(self.hue_row(cx)).child(self.intensity_row(cx))
+                        group
+                            .child(self.accent_row(cx))
+                            .child(self.hue_row(cx))
+                            .child(self.intensity_row(cx))
                     }),
             )
             .into_any_element()
@@ -199,7 +202,7 @@ impl SettingsWindow {
 
     fn scrollbars_group(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::of(cx).clone();
-        group(&theme, "Scrollbars")
+        group(&theme, "Scrollbars", false)
             .child(
                 theme
                     .group_box()
@@ -257,7 +260,7 @@ impl SettingsWindow {
     fn window_group(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::of(cx).clone();
         let picker = kit::layout::picker("window-layout", &theme, &self.workspace, cx);
-        group(&theme, "Window")
+        group(&theme, "Window", false)
             .child(
                 theme
                     .group_box()
@@ -308,7 +311,7 @@ impl SettingsWindow {
         let fits = workspace.settings.appearance.settings_sidebar_fits;
         let extended = workspace.settings.appearance.extended_sidebar;
         let lights = workspace.settings.appearance.traffic_lights;
-        group(&theme, "Sidebar")
+        group(&theme, "Sidebar", false)
             .child(
                 theme
                     .group_box()
@@ -391,7 +394,7 @@ impl SettingsWindow {
         }
         let on = workspace.board_view == View::List;
         Some(
-            group(&theme, "Boards")
+            group(&theme, "Boards", false)
                 .child(
                     theme.group_box().child(
                         self.switch_row(
@@ -424,12 +427,12 @@ impl SettingsWindow {
     pub(super) fn documents_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::of(cx).clone();
         let boxed = |label: &'static str, rows: Vec<AnyElement>| {
-            group(&theme, label).child(theme.group_box().children(rows))
+            group(&theme, label, label == "Cursor").child(theme.group_box().children(rows))
         };
         div()
             .flex()
             .flex_col()
-            .gap(px(settings::GROUP_GAP))
+            .gap(px(widgets::SECTION_GAP))
             .child(boxed("Cursor", {
                 let block = self.workspace.read(cx).settings.appearance.caret_shape
                     == crate::model::settings::CaretShape::Block;
@@ -475,7 +478,7 @@ impl SettingsWindow {
         let on = settings.drawer_composer;
         let theme = Theme::of(cx).clone();
         Some(
-            group(&theme, "Links")
+            group(&theme, "Links", false)
                 .child(
                     theme.group_box().child(
                         self.switch_row(
@@ -605,6 +608,27 @@ impl SettingsWindow {
                 this.workspace.update(cx, |workspace, cx| {
                     workspace.set_download_web_images(!on, cx)
                 });
+            },
+        )
+    }
+
+    /// The accent, from macOS's accent colours or picked.
+    fn accent_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let current = self.workspace.read(cx).settings.appearance.accent;
+        let paints = SystemColor::ACCENTS.into_iter().map(Paint::Named).collect();
+        // First in its group where the frost rows are not shown.
+        self.color_row(
+            !Theme::of(cx).vibrancy,
+            "accent-color",
+            "Accent colour",
+            Some(current),
+            paints,
+            None,
+            cx,
+            |workspace, value, cx| {
+                if let Some(value) = value {
+                    workspace.set_accent(value, cx);
+                }
             },
         )
     }
@@ -1000,9 +1024,8 @@ impl SettingsWindow {
     /// when the intensity comes back up.
     pub(super) fn hue_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let tint = self.workspace.read(cx).tint;
-        // First in its group where the frost rows are not shown.
         self.tint_row(
-            !Theme::of(cx).vibrancy,
+            false,
             "hue",
             "Hue",
             "Which hue the greys are mixed from.",

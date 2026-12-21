@@ -5,7 +5,7 @@ use crate::{
     agent::{self, Listing},
     model::settings,
     view::{
-        kit::dialog::answers,
+        kit::form,
         settings::{SettingsWindow, note},
         window::menubar,
     },
@@ -16,24 +16,14 @@ use bezel::{
     theme::{TextStyle, Theme, Typeset},
     ui::{
         icons, loaders, popover,
+        popover::DialogActions,
         tooltip::{Tooltip, TooltipExt as _},
+        widgets,
         widgets::{ButtonStyle, Buttons, Content, Scaffolding, Status},
     },
 };
 use cydonia_acp::agents::{Distribution, registry};
 use tokio::sync::mpsc;
-
-/// Where the version goes when it is pressed: the page the agent is published
-/// on, at the version the row is about.
-///
-/// A package is its registry page pinned to that release; an agent that ships
-/// no package — a binary, which is every proprietary one — is the page its
-/// publisher documents it on, because that is the whole of what it publishes.
-/// Nothing at all for one that names neither, and the version is then a tag
-/// rather than a link.
-/// How wide the dialog's label column is: enough for the longest of the three
-/// at Subheadline, so the values start on one line down the table.
-const LABEL_WIDTH: f32 = 72.;
 
 /// How wide the dialog stands.
 const DIALOG_WIDTH: f32 = 400.;
@@ -279,7 +269,7 @@ impl SettingsWindow {
     /// clients, it does not vet them, and cydonia has read none of their code.
     pub(super) fn trust_dialog(
         &self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let ix = self.trusting?;
@@ -321,7 +311,7 @@ impl SettingsWindow {
                 .child(
                     div()
                         .flex_none()
-                        .w(px(LABEL_WIDTH))
+                        .w(px(form::WIDE_LABEL))
                         .text_style(TextStyle::Subheadline)
                         .text_color(theme.text_faint)
                         .child(label),
@@ -421,18 +411,11 @@ impl SettingsWindow {
             "trust-dialog-body",
             title,
             body,
-            answers(
-                &theme,
-                "trust",
-                None,
-                Some(Box::new(
-                    cx.listener(move |this, _, _, cx| dismiss(this, cx)),
-                )),
-                "Install",
-                Some(Box::new(
-                    cx.listener(move |this, _, _, cx| this.agreed(ix, cx)),
-                )),
-            ),
+            DialogActions::new("trust", "Install")
+                .cancel(cx.listener(move |this, _, _, cx| dismiss(this, cx)))
+                .on_confirm(cx.listener(move |this, _, _, cx| this.agreed(ix, cx))),
+            window,
+            cx,
         )
         .w(px(DIALOG_WIDTH));
         Some(popover::modal(
@@ -652,7 +635,7 @@ impl SettingsWindow {
             .min_h_0()
             .flex()
             .flex_col()
-            .gap(px(super::GROUP_GAP))
+            .gap(px(widgets::SECTION_GAP))
             .children(
                 self.error
                     .clone()
@@ -733,28 +716,29 @@ impl SettingsWindow {
             .into_iter()
             .filter(|&ix| !listings[ix].on_machine())
             .collect();
+        let first = installed.is_empty();
         div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            .gap(px(super::GROUP_GAP))
+            .gap(px(widgets::SECTION_GAP))
             // What is on this machine is a handful and stands in flow. The
             // catalogue below it is what scrolls.
-            .children((!installed.is_empty()).then(|| {
+            .children((!first).then(|| {
                 theme
                     .group_box()
                     .flex_none()
                     .children(self.agent_rows(installed, true, cx))
             }))
-            .child(self.supported(supported, cx))
+            .child(self.supported(supported, first, cx))
             .into_any_element()
     }
 
     /// What can still be put on this machine, headed by the query that narrows
     /// it: what is searched and what the search leaves are one box, because
     /// the second is the answer to the first.
-    fn supported(&self, rows: Vec<usize>, cx: &mut Context<Self>) -> AnyElement {
+    fn supported(&self, rows: Vec<usize>, first: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::of(cx).clone();
         let empty = rows.is_empty();
         let listings = self.listings.as_deref().unwrap_or_default();
@@ -782,14 +766,13 @@ impl SettingsWindow {
             .min_h_0()
             .flex()
             .flex_col()
-            .gap(px(super::LABEL_GAP))
             .child(
-                div()
+                theme
+                    .section_header("Supported", first)
                     .flex_none()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(theme.field_label("Supported"))
                     .child(how_agents_run("agents-how-agents-run", &theme)),
             )
             .child(

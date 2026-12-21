@@ -859,7 +859,7 @@ impl Render for Panel {
                             chrome::Corners {
                                 left: false,
                                 right: true,
-                                tabs: false,
+                                tall: false,
                             }
                             .trail(0., window, cx)
                                 - root::card_gap(floating)
@@ -946,19 +946,21 @@ impl Render for Panel {
                                                         this.close(id, window, cx);
                                                     },
                                                 ));
-                                        let tab =
-                                            tabs::tab(&theme, key, label.with_close(close), state)
-                                                .with_tooltip(move |window, cx| {
-                                                    Tooltip::text(path.clone(), window, cx)
-                                                })
-                                                .on_click(cx.listener(
-                                                    move |this, _, window, cx| {
-                                                        this.strip.activate(&id);
-                                                        this.refresh_shown(cx);
-                                                        this.focus(window, cx);
-                                                        cx.notify();
-                                                    },
-                                                ));
+                                        let tab = tabs::tab(
+                                            &theme,
+                                            key,
+                                            layout::tab_label(label.with_close(close), floating),
+                                            state,
+                                        )
+                                        .with_tooltip(move |window, cx| {
+                                            Tooltip::text(path.clone(), window, cx)
+                                        })
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.strip.activate(&id);
+                                            this.refresh_shown(cx);
+                                            this.focus(window, cx);
+                                            cx.notify();
+                                        }));
                                         (id, tab)
                                     }),
                                 )

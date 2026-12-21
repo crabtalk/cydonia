@@ -667,7 +667,7 @@ impl Cydonia {
             .flex()
             .flex_col()
             .child(
-                chrome::top_band(self.workspace.read(cx).settings.appearance.global_tabs())
+                chrome::top_band(self.workspace.read(cx).settings.appearance.tall_band())
                     .child(chrome::grip("sidebar-grip", &self.drag, window)),
             )
             .child(
@@ -1611,7 +1611,7 @@ impl Cydonia {
 impl Render for Cydonia {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.track_history(cx);
-        let band = chrome::top_height(self.workspace.read(cx).settings.appearance.global_tabs());
+        let band = chrome::top_height(self.workspace.read(cx).settings.appearance.tall_band());
         if self.lights_band != band {
             lights::fit(window, band, cx);
             self.lights_band = band;

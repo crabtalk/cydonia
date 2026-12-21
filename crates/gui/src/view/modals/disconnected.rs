@@ -9,7 +9,7 @@ use bezel::{
         App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, Window, div, prelude::*,
     },
     theme::Theme,
-    ui::popover,
+    ui::{popover, popover::DialogActions},
 };
 use cupola::client::host::HostId;
 
@@ -87,20 +87,16 @@ impl Render for Disconnected {
                 wide: false,
                 title: popover::dialog_title(&theme, "Disconnected").into_any_element(),
                 body: vec![popover::dialog_body(&theme, message).into_any_element()],
-                answers: dialog::answers(
-                    &theme,
-                    "disconnected",
-                    None,
-                    Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
-                    "Reconnect",
-                    Some(Box::new(cx.listener(|this, _, _, cx| this.reconnect(cx)))),
-                )
-                .into_any_element(),
+                actions: DialogActions::new("disconnected", "Reconnect")
+                    .cancel(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
+                    .on_confirm(cx.listener(|this, _, _, cx| this.reconnect(cx)))
+                    .into_any_element(),
             }
             .show(
                 &theme,
                 window,
                 cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+                cx,
             ),
         )
     }

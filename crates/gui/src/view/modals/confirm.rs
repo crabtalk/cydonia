@@ -1,17 +1,16 @@
 //! The question asked before a delete. Raised from the pane header's `···` and
 //! from a card's, so it lives beside neither.
 
-#[cfg(unix)]
-use crate::model::machines;
 use crate::{
     model::{
         host::Answered as _,
+        machines,
         session::SessionId,
         workspace::{Entry, Showing},
     },
     view::{
         kit::{
-            dialog::{Dialog, answers},
+            dialog::Dialog,
             text::{self, ShownPath as _},
         },
         sidebar::{Group, Row},
@@ -19,6 +18,8 @@ use crate::{
     },
 };
 use artifact::project::fs;
+#[cfg(unix)]
+use bezel::ui::popover::DialogActions;
 use bezel::{
     gpui::{
         App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, WeakEntity, Window, div,
@@ -107,26 +108,22 @@ impl Render for Confirm {
                 .into_iter()
                 .chain([popover::dialog_body(&theme, self.note.clone()).into_any_element()])
                 .collect(),
-            answers: answers(
-                &theme,
-                "delete",
-                None,
-                Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
-                "Delete",
-                Some(Box::new(cx.listener(|this, _, window, cx| {
+            actions: DialogActions::new("delete", "Delete")
+                .cancel(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
+                .on_confirm(cx.listener(|this, _, window, cx| {
                     let doomed = this.doomed.clone();
                     let _ = this
                         .root
                         .update(cx, |root, cx| root.delete_doomed(&doomed, window, cx));
                     cx.emit(DismissEvent);
-                }))),
-            )
-            .into_any_element(),
+                }))
+                .into_any_element(),
         }
         .show(
             &theme,
             window,
             cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+            cx,
         );
         div().track_focus(&self.focus).child(dialog)
     }

@@ -4,6 +4,7 @@ use crate::{
     model::{
         host::Host,
         machines,
+        media::Attachment,
         project::Machine,
         session::{ChatSession, SessionId},
         workspace::{Member, Showing, Workspace},
@@ -318,6 +319,14 @@ impl Cydonia {
                     workspace.set_draft(*id, draft.clone(), cx)
                 });
             }
+            ComposerEvent::Attachments(id, attachments) => {
+                if let Some(chat) = self.workspace.read(cx).session_entity(*id).cloned() {
+                    chat.update(cx, |chat, cx| {
+                        chat.attachments = attachments.clone();
+                        cx.notify();
+                    });
+                }
+            }
             ComposerEvent::Terminal => self.show_terminal(window, cx),
             ComposerEvent::Changes => self.show_changes(window, cx),
             ComposerEvent::Files => self.show_files(window, cx),
@@ -487,7 +496,7 @@ impl Cydonia {
         // where the title rows are it — see [`Cydonia::sync_edges`].
         let on_top = self.titles_on_top(cx);
         let global = self.workspace.read(cx).settings.appearance.global_tabs();
-        let height = chrome::top_height(global);
+        let height = chrome::top_height(self.workspace.read(cx).settings.appearance.tall_band());
         let strip = panes.is_some() || (library.is_some() && global);
         let top = (!on_top).then(|| {
             div()
@@ -504,6 +513,18 @@ impl Cydonia {
                         .cached(gpui::StyleRefinement::default().w_full().h(px(height)))
                         .into_any_element(),
                     false => self.window_band(window, cx),
+                })
+                // Flat, a rule parts the band from the panes.
+                .when(!floating, |top| {
+                    top.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom_0()
+                            .h(px(1.))
+                            .bg(theme.border),
+                    )
                 })
         });
         let main = match (library, panes) {
@@ -713,6 +734,7 @@ pub(crate) fn composer_agents(workspace: &Workspace) -> Vec<composer::Agent> {
 pub(crate) struct Pointing {
     session: Option<SessionId>,
     draft: String,
+    attachments: Vec<Attachment>,
     placeholder: String,
     commands: Vec<Command>,
     /// The `/` commands last sent to the session's agent.
@@ -739,6 +761,9 @@ impl Pointing {
         Self {
             session: chat.map(|chat| chat.session),
             draft: chat.map(|chat| chat.draft.clone()).unwrap_or_default(),
+            attachments: chat
+                .map(|chat| chat.attachments.clone())
+                .unwrap_or_default(),
             placeholder: chat.map_or_else(
                 || "message the agent…".to_owned(),
                 |chat| format!("message {}…", chat.entry.name),
@@ -783,7 +808,7 @@ impl Pointing {
         composer: &mut composer::Composer,
         cx: &mut Context<composer::Composer>,
     ) {
-        composer.set_session(self.session, &self.draft, cx);
+        composer.set_session(self.session, &self.draft, &self.attachments, cx);
         composer.set_placeholder(&self.placeholder, cx);
         composer.set_commands(&self.commands, &self.sent, cx);
         composer.set_streaming(self.streaming, cx);

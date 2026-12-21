@@ -9,7 +9,7 @@ use crate::{
     },
     view::{
         kit::{
-            dialog::{self, Dialog},
+            dialog::Dialog,
             form,
             menu::{self, MenuHost},
         },
@@ -27,7 +27,9 @@ use bezel::{
         context_menu::{ContextMenu, Place},
         icons, loaders,
         menu::Item,
-        popover, scroll,
+        popover,
+        popover::DialogActions,
+        scroll,
         widgets::{ButtonStyle, Buttons, Controls, Scaffolding as _},
     },
 };
@@ -235,20 +237,16 @@ impl Render for Servers {
                         .map(|why| form::error(&theme, why).into_any_element()),
                 )
                 .collect(),
-            answers: dialog::answers(
-                &theme,
-                "servers",
-                Some(add),
-                None,
-                "Done",
-                Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
-            )
-            .into_any_element(),
+            actions: DialogActions::new("servers", "Done")
+                .leading(add)
+                .on_confirm(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
+                .into_any_element(),
         }
         .show(
             &theme,
             window,
             cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+            cx,
         );
         div().track_focus(&self.focus).child(dialog)
     }

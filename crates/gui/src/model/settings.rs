@@ -4,7 +4,7 @@
 use anyhow::{Context, Result};
 use artifact::kind::Kind;
 use bezel::{
-    theme::{TextStyle, appearance::AppearanceMode},
+    theme::{TextStyle, Tint, appearance::AppearanceMode},
     ui::color::SystemColor,
 };
 use cydonia_acp::agents;
@@ -235,6 +235,10 @@ pub struct Appearance {
     /// the default.
     #[serde(deserialize_with = "highlight_or_default")]
     pub highlight: Paint,
+    /// The accent bezel's own palette is painted with: a switch that is on, a
+    /// link, the caret. A value that is not a colour reads as the default.
+    #[serde(deserialize_with = "accent_or_default")]
+    pub accent: Paint,
     /// The colour behind selected text. Unset, or not a colour, keeps the
     /// palette's.
     #[serde(deserialize_with = "paint_or_unset")]
@@ -318,6 +322,19 @@ fn highlight_or_default<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Paint, D::Error> {
     Ok(paint_or_unset(deserializer)?.unwrap_or(Paint::Named(SystemColor::Yellow)))
+}
+
+fn accent_or_default<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Paint, D::Error> {
+    Ok(paint_or_unset(deserializer)?.unwrap_or(Paint::Named(SystemColor::Blue)))
+}
+
+impl From<Paint> for Tint {
+    fn from(paint: Paint) -> Self {
+        match paint {
+            Paint::Named(named) => named.accent(),
+            Paint::Custom { rgb } => bezel::gpui::Hsla::from(bezel::gpui::rgb(rgb)).into(),
+        }
+    }
 }
 
 impl Serialize for Paint {
@@ -495,6 +512,7 @@ impl Default for Appearance {
             // edge — that is the cost, and the switch is the way back.
             wrap_code: false,
             highlight: Paint::Named(SystemColor::Yellow),
+            accent: Paint::Named(SystemColor::Blue),
             selection: None,
             search: None,
             comment_color: None,
@@ -512,6 +530,12 @@ impl Appearance {
     /// listing the spaces in the sidebar.
     pub fn global_tabs(&self) -> bool {
         !self.spaces_in_sidebar
+    }
+
+    /// Whether the window's top band stands taller than a header, around the
+    /// strip's track: floating, with a strip of tabs.
+    pub fn tall_band(&self) -> bool {
+        self.floating && self.global_tabs()
     }
 
     /// Hand-edited sizes must remain finite and usable before layout sees them.
@@ -1165,6 +1189,7 @@ fn write_appearance(doc: &mut toml_edit::DocumentMut, appearance: &Appearance) -
     held["sidebar_scrollbars"] = toml_edit::value(appearance.sidebar_scrollbars.key());
     held["wrap_code"] = toml_edit::value(appearance.wrap_code);
     held["highlight"] = toml_edit::value(appearance.highlight.key());
+    held["accent"] = toml_edit::value(appearance.accent.key());
     for (key, color) in [
         ("selection", appearance.selection),
         ("search", appearance.search),

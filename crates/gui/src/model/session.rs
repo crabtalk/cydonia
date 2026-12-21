@@ -1,7 +1,7 @@
 //! A session as the window shows it: the runtime's [`State`], kept by applying
 //! the runtime's events, and what only drawing needs.
 
-use crate::model::{host::Host, notify, project::Machine, terminal::Buffer};
+use crate::model::{host::Host, media::Attachment, notify, project::Machine, terminal::Buffer};
 use artifact::session::{chat::ChatItem, mode::Mode};
 use bezel::{
     agent::orbs::engine::Frame,
@@ -74,6 +74,9 @@ pub struct ChatSession {
     pub terminal: Option<Entity<Buffer>>,
     /// The draft's write, waiting for typing to pause.
     pub(crate) draft_save: Option<Task<()>>,
+    /// The pictures picked to go with the next message. The window's alone:
+    /// the runtime keeps the draft's text, not these.
+    pub attachments: Vec<Attachment>,
     /// A turn ended since the session was last drawn in front of a pane.
     pub review: bool,
     /// Whether the open permission prompt is answered for good rather than
@@ -117,6 +120,7 @@ impl ChatSession {
             reached: true,
             terminal: None,
             draft_save: None,
+            attachments: Vec::new(),
             review: false,
             always: false,
             last_activity: Instant::now(),

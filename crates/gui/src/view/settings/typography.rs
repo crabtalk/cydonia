@@ -175,7 +175,7 @@ impl SettingsWindow {
             workspace.article_font_size(),
             workspace.mono_font_size,
         ];
-        group(&theme, "Typography")
+        group(&theme, "Typography", false)
             .child(
                 theme.group_box().children(
                     [Face::Interface, Face::Article, Face::Mono]
@@ -224,7 +224,7 @@ impl SettingsWindow {
     /// a family silently falling back to the one it replaced.
     pub(super) fn families_group(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::of(cx).clone();
-        group(&theme, "Font families")
+        group(&theme, "Font families", false)
             .child(
                 theme.group_box().children(
                     [&self.interface_font, &self.article_font, &self.mono_font]

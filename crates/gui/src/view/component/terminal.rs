@@ -1003,9 +1003,12 @@ impl Render for TerminalPanel {
                                                 cx.stop_propagation();
                                                 this.close(id, window, cx);
                                             }));
-                                    let label = tabs::Label::new(directory)
-                                        .with_icon(icons::development::Terminal)
-                                        .with_close(close);
+                                    let label = layout::tab_label(
+                                        tabs::Label::new(directory)
+                                            .with_icon(icons::development::Terminal)
+                                            .with_close(close),
+                                        floating,
+                                    );
                                     let tab = tabs::tab(&theme, key, label, state).on_click(
                                         cx.listener(move |this, _, window, cx| {
                                             this.strip.activate(&id);

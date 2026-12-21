@@ -111,9 +111,9 @@ impl Cydonia {
         let corners = chrome::Corners {
             left: !self.sidebar_open,
             right: true,
-            tabs: self.workspace.read(cx).settings.appearance.global_tabs(),
+            tall: self.workspace.read(cx).settings.appearance.tall_band(),
         };
-        chrome::top_band(corners.tabs)
+        chrome::top_band(corners.tall)
             .absolute()
             .top_0()
             .left_0()

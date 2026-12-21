@@ -12,10 +12,7 @@ use crate::{
         workspace::{Opening, Workspace},
     },
     view::{
-        kit::{
-            dialog::{Dialog, answers},
-            form,
-        },
+        kit::{dialog::Dialog, form},
         window::root::Cydonia,
     },
 };
@@ -29,6 +26,7 @@ use bezel::{
     ui::{
         input::{FieldEvent, TextField},
         popover,
+        popover::DialogActions,
     },
 };
 
@@ -188,22 +186,16 @@ impl Render for NewBoard {
                     .map(|why| form::error(&theme, why).into_any_element()),
             )
             .collect(),
-            answers: answers(
-                &theme,
-                "new-board",
-                None,
-                Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
-                "Create",
-                Some(Box::new(cx.listener(|this, _, window, cx| {
-                    this.make(&CommitBoard, window, cx)
-                }))),
-            )
-            .into_any_element(),
+            actions: DialogActions::new("new-board", "Create")
+                .cancel(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
+                .on_confirm(cx.listener(|this, _, window, cx| this.make(&CommitBoard, window, cx)))
+                .into_any_element(),
         }
         .show(
             &theme,
             window,
             cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+            cx,
         );
         div().on_action(cx.listener(Self::make)).child(dialog)
     }

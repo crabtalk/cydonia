@@ -17,10 +17,7 @@ use crate::{
         workspace::Workspace,
     },
     view::{
-        kit::{
-            dialog::{self, Dialog},
-            form, picker,
-        },
+        kit::{dialog::Dialog, form, picker},
         window::root::Cydonia,
     },
 };
@@ -34,7 +31,9 @@ use bezel::{
     ui::{
         icons::{self, Icon},
         input::{FieldEvent, TextField},
-        loaders, popover, scroll,
+        loaders, popover,
+        popover::DialogActions,
+        scroll,
         widgets::Scaffolding as _,
     },
 };
@@ -690,7 +689,7 @@ impl Render for Connect {
                     Painter::of(cx),
                     cx,
                 ))
-                .child(dialog::note(&theme, doing))
+                .child(popover::dialog_note(&theme, doing))
                 .into_any_element()
         });
         let dialog = Dialog {
@@ -705,22 +704,21 @@ impl Render for Connect {
                         .map(|why| form::error(&theme, why).into_any_element()),
                 )
                 .collect(),
-            answers: dialog::answers(
-                &theme,
-                "connect",
-                lead,
-                Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
-                answer,
-                (self.prompt.is_some() || !connecting).then(|| -> dialog::Answer {
-                    Box::new(cx.listener(|this, _, window, cx| this.submit(&Submit, window, cx)))
-                }),
-            )
-            .into_any_element(),
+            actions: DialogActions::new("connect", answer)
+                .when_some(lead, |actions, lead| actions.leading(lead))
+                .cancel(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
+                .when(self.prompt.is_some() || !connecting, |actions| {
+                    actions.on_confirm(
+                        cx.listener(|this, _, window, cx| this.submit(&Submit, window, cx)),
+                    )
+                })
+                .into_any_element(),
         }
         .show(
             &theme,
             window,
             cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+            cx,
         );
         div()
             .track_focus(&self.focus)

@@ -4,7 +4,7 @@ use bezel::{
         App, Context, DismissEvent, EventEmitter, FocusHandle, Focusable, Window, div, prelude::*,
     },
     theme::Theme,
-    ui::popover,
+    ui::{popover, popover::DialogActions},
 };
 
 pub(crate) struct ErrorModal {
@@ -44,20 +44,15 @@ impl Render for ErrorModal {
                 wide: false,
                 title: popover::dialog_title(&theme, self.title.clone()).into_any_element(),
                 body: vec![popover::dialog_body(&theme, self.message.clone()).into_any_element()],
-                answers: dialog::answers(
-                    &theme,
-                    "error",
-                    None,
-                    None,
-                    "OK",
-                    Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
-                )
-                .into_any_element(),
+                actions: DialogActions::new("error", "OK")
+                    .on_confirm(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
+                    .into_any_element(),
             }
             .show(
                 &theme,
                 window,
                 cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+                cx,
             ),
         )
     }

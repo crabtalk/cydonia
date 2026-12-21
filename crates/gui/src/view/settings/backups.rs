@@ -7,7 +7,7 @@
 use crate::view::{
     component::file::external,
     kit::text,
-    settings::{self, SettingsWindow, labelled},
+    settings::{SettingsWindow, labelled},
 };
 use artifact::backup::Backup;
 use bezel::{
@@ -16,6 +16,7 @@ use bezel::{
     ui::{
         icons,
         tooltip::{Tooltip, TooltipExt as _},
+        widgets,
         widgets::{ButtonStyle, Buttons, Scaffolding},
     },
 };
@@ -43,7 +44,7 @@ impl SettingsWindow {
         div()
             .flex()
             .flex_col()
-            .gap(px(settings::GROUP_GAP))
+            .gap(px(widgets::SECTION_GAP))
             .child(group)
             .children(self.rollback_line(cx))
             .into_any_element()

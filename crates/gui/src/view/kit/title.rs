@@ -57,7 +57,7 @@ impl Title {
         let corners = chrome::Corners {
             left: self.edge.lights,
             right: self.edge.toggle,
-            tabs: false,
+            tall: false,
         };
         let chip_inset = match self.chip() {
             Some(_) => tabs::TAB_PAD + 1.,

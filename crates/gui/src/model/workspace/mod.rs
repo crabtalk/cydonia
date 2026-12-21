@@ -546,6 +546,7 @@ impl Workspace {
             sidebar_scrollbars: self.settings.appearance.sidebar_scrollbars,
             wrap_code: self.wrap_code,
             highlight: self.settings.appearance.highlight,
+            accent: self.settings.appearance.accent,
             selection: self.settings.appearance.selection,
             search: self.settings.appearance.search,
             comment_color: self.settings.appearance.comment_color,
@@ -1215,6 +1216,13 @@ impl Workspace {
         cx.notify();
     }
 
+    pub fn set_accent(&mut self, accent: settings::Paint, cx: &mut Context<Self>) {
+        self.settings.appearance.accent = accent;
+        apply_accent(accent, cx);
+        self.save_appearance();
+        cx.notify();
+    }
+
     pub fn set_tint(&mut self, tint: Tint, cx: &mut Context<Self>) {
         self.tint = tint;
         apply_tint(tint, cx);
@@ -1271,6 +1279,14 @@ pub fn readopt(agents: &[Agent], entry: &mut Agent) {
 /// before there is a workspace to ask.
 pub fn apply_tint(tint: Tint, cx: &mut App) {
     cx.set_brand(Brand { tint, ..cx.brand() });
+}
+
+/// Point bezel's accent at the preference.
+pub fn apply_accent(accent: settings::Paint, cx: &mut App) {
+    cx.set_brand(Brand {
+        accent: accent.into(),
+        ..cx.brand()
+    });
 }
 
 /// How a fence breaks its lines, handed to the renderer that paints one.

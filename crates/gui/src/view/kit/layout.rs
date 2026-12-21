@@ -17,6 +17,14 @@ const LAYOUT_INSET: f32 = 3.;
 /// The window layouts the picker offers, in its order: flat, then floating.
 const LAYOUTS: [(bool, &str); 2] = [(false, "Flat"), (true, "Floating")];
 
+/// A tab's label with its `×` where the layout puts it: trailing, flat.
+pub(crate) fn tab_label(label: tabs::Label, floating: bool) -> tabs::Label {
+    match floating {
+        true => label,
+        false => label.close_trailing(),
+    }
+}
+
 /// The track a row of tabs sits on in the layout: a wash floating, none flat.
 pub(crate) fn tab_track(floating: bool) -> tabs::Track {
     match floating {

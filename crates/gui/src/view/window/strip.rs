@@ -203,9 +203,12 @@ impl Strip {
                     }));
                 (
                     key,
-                    tabs::Label::new(name)
-                        .with_icon(icons::layout::LayoutDashboard)
-                        .with_close(close),
+                    layout::tab_label(
+                        tabs::Label::new(name)
+                            .with_icon(icons::layout::LayoutDashboard)
+                            .with_close(close),
+                        workspace.settings.appearance.floating,
+                    ),
                     true,
                     status::Mark::of_most_pressing(workspace.space_sessions(space, cx)),
                 )
@@ -314,19 +317,21 @@ impl Render for Strip {
         let front = workspace.front_slot().cloned();
         let floating = workspace.settings.appearance.floating;
         let global = workspace.settings.appearance.global_tabs();
+        let tall = workspace.settings.appearance.tall_band();
         let tracked = global && !strip.is_empty();
         // The window's top left is the sidebar's while it is open.
         let corners = chrome::Corners {
             left: !self.sidebar_open,
             right: true,
-            tabs: global,
+            tall,
         };
         // The row runs edge to edge; its tabs start where the cards below do.
         let lead = corners.lead(
             match (floating, self.sidebar_open) {
                 (true, true) => 0.,
                 (true, false) => root::card_gap(floating),
-                (false, _) => root::HEADER_INSET,
+                // Flat, as far in as the band leaves above and below.
+                (false, _) => (chrome::top_height(tall) - tabs::TRACK_HEIGHT) / 2.,
             },
             window,
             cx,
@@ -349,7 +354,7 @@ impl Render for Strip {
         if let Some(front) = &front {
             model.activate(front);
         }
-        chrome::top_band(global)
+        chrome::top_band(tall)
             .id("window-strip")
             .relative()
             .w_full()

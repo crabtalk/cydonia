@@ -36,7 +36,7 @@ use bezel::{
 use commands::Commands;
 use editor::{Mention, MentionInsertion};
 use protocol::session::{Command, Usage};
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 /// Claimed on top of `TextField`/`TextArea`, so `enter` sends here and stays a
 /// newline in every other multi-line field.
@@ -132,6 +132,8 @@ type Emit = fn() -> ComposerEvent;
 #[derive(Clone)]
 pub enum ComposerEvent {
     Draft(SessionId, String),
+    /// The pictures going with the next message, after each change to them.
+    Attachments(SessionId, Vec<Attachment>),
     /// The message, and the pictures going with it.
     Submit(String, Vec<Attachment>),
     Cancel,
@@ -255,7 +257,7 @@ pub struct Composer {
     field: Entity<TextField>,
     session: Option<SessionId>,
     local_draft: String,
-    saved_attachments: HashMap<Option<SessionId>, Vec<Attachment>>,
+    local_attachments: Vec<Attachment>,
     /// Pictures pasted or dropped, sent with the next message.
     attachments: Vec<Attachment>,
     /// Which of them is open in the lightbox.
@@ -347,7 +349,7 @@ impl Composer {
             field,
             session: None,
             local_draft: String::new(),
-            saved_attachments: HashMap::new(),
+            local_attachments: Vec::new(),
             attachments: Vec::new(),
             preview: None,
             completing: None,
@@ -375,18 +377,26 @@ impl Composer {
         self.session
     }
 
-    pub fn set_session(&mut self, id: Option<SessionId>, draft: &str, cx: &mut Context<Self>) {
+    pub fn set_session(
+        &mut self,
+        id: Option<SessionId>,
+        draft: &str,
+        attachments: &[Attachment],
+        cx: &mut Context<Self>,
+    ) {
         if self.session == id {
             return;
         }
         if self.session.is_none() {
             self.local_draft = self.field.read(cx).content().to_string();
+            self.local_attachments = std::mem::take(&mut self.attachments);
         }
-        self.saved_attachments
-            .insert(self.session, std::mem::take(&mut self.attachments));
         self.session = id;
         self.activity_open = false;
-        self.attachments = self.saved_attachments.remove(&id).unwrap_or_default();
+        self.attachments = match id {
+            None => std::mem::take(&mut self.local_attachments),
+            Some(_) => attachments.to_vec(),
+        };
         self.preview = None;
         let draft = if id.is_none() {
             self.local_draft.clone()
@@ -404,6 +414,7 @@ impl Composer {
         let (text, attachments) = runtime::attachment::detach(&text);
         self.attachments
             .splice(0..0, attachments.into_iter().map(Attachment::File));
+        self.attachments_changed(cx);
         self.preview = None;
         let draft = self.field.read(cx).content().to_string();
         let content = if text.is_empty() {
@@ -526,6 +537,7 @@ impl Composer {
             }
         }
         if self.attachments.len() > before {
+            self.attachments_changed(cx);
             cx.stop_propagation();
             cx.notify();
         }
@@ -536,7 +548,16 @@ impl Composer {
     /// aim a drag at.
     pub fn drop_paths(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
         self.attach(paths);
+        self.attachments_changed(cx);
         cx.notify();
+    }
+
+    /// Hand the pictures to the session they go with, which keeps them past
+    /// this composer.
+    fn attachments_changed(&self, cx: &mut Context<Self>) {
+        if let Some(id) = self.session {
+            cx.emit(ComposerEvent::Attachments(id, self.attachments.clone()));
+        }
     }
 
     fn attach(&mut self, paths: &ExternalPaths) {
@@ -626,6 +647,7 @@ impl Composer {
                         .on_click(cx.listener(move |composer, _, _, cx| {
                             if ix < composer.attachments.len() {
                                 composer.attachments.remove(ix);
+                                composer.attachments_changed(cx);
                             }
                             composer.preview = None;
                             cx.notify();
@@ -797,6 +819,7 @@ impl Composer {
             content.to_string(),
             std::mem::take(&mut self.attachments),
         ));
+        self.attachments_changed(cx);
         cx.notify();
     }
 

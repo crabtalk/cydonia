@@ -5,7 +5,7 @@ use crate::{
     model::workspace::Workspace,
     view::{
         kit::{
-            dialog::{Dialog, answers},
+            dialog::Dialog,
             form,
             icon::{self, TeamMark as _},
         },
@@ -24,7 +24,7 @@ use bezel::{
         icon_picker::{IconPicker, IconPickerEvent},
         icons,
         input::{Shape, TextField},
-        popover::{self, Popup},
+        popover::{self, DialogActions, Popup},
         tooltip::{Tooltip, TooltipExt as _},
     },
 };
@@ -214,22 +214,16 @@ impl Render for TeamModal {
                     self.description.clone(),
                 ),
             ],
-            answers: answers(
-                &theme,
-                "team",
-                None,
-                Some(Box::new(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))),
-                answer,
-                Some(Box::new(cx.listener(|this, _, window, cx| {
-                    this.save(&SaveTeam, window, cx)
-                }))),
-            )
-            .into_any_element(),
+            actions: DialogActions::new("team", answer)
+                .cancel(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
+                .on_confirm(cx.listener(|this, _, window, cx| this.save(&SaveTeam, window, cx)))
+                .into_any_element(),
         }
         .show(
             &theme,
             window,
             cx.listener(|_, _, _, cx| cx.emit(DismissEvent)),
+            cx,
         );
         div().on_action(cx.listener(Self::save)).child(dialog)
     }

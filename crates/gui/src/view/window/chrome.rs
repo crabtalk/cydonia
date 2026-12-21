@@ -40,31 +40,30 @@ const TOGGLE_WIDTH: f32 = Theme::BUTTON_HEIGHT;
 /// Between a corner's controls and the row's own content.
 const CORNER_GAP: f32 = 8.;
 
-/// How tall the window's top band stands: taller while the window keeps a
-/// strip of tabs — see [`crate::model::settings::Appearance::global_tabs`].
-pub fn top_height(tabs: bool) -> f32 {
-    match tabs {
+/// How tall the window's top band stands: taller where `tall` — see
+/// [`crate::model::settings::Appearance::tall_band`].
+pub fn top_height(tall: bool) -> f32 {
+    match tall {
         true => tabs::TRACK_HEIGHT + 2. * TRACK_GAP,
         false => root::HEADER_HEIGHT,
     }
 }
 
-/// The window's top band, `tabs` saying whether the window keeps a strip of
-/// tabs, its contents centred down it.
-pub fn top_band(tabs: bool) -> Div {
-    root::band().h(px(top_height(tabs)))
+/// The window's top band, `tall` as [`top_height`] takes it, its contents
+/// centred down it.
+pub fn top_band(tall: bool) -> Div {
+    root::band().h(px(top_height(tall)))
 }
 
 /// Which of the window's top corners a row along its top edge reaches: the
 /// left one under the lights, the left caption buttons and the sidebar's fold,
 /// the right one under the panel's toggle and the right caption buttons.
-/// `tabs` is whether the window keeps a strip of tabs, which sets the band the
-/// lights are centred down — see [`top_height`].
+/// `tall` sets the band the lights are centred down — see [`top_height`].
 #[derive(Clone, Copy)]
 pub struct Corners {
     pub left: bool,
     pub right: bool,
-    pub tabs: bool,
+    pub tall: bool,
 }
 
 impl Corners {
@@ -73,7 +72,7 @@ impl Corners {
     pub fn lead(self, inside: f32, window: &Window, cx: &App) -> f32 {
         match self.left {
             false => inside,
-            true => left_inset(window, top_height(self.tabs), cx) + FOLD_WIDTH + CORNER_GAP,
+            true => left_inset(window, top_height(self.tall), cx) + FOLD_WIDTH + CORNER_GAP,
         }
     }
 
@@ -125,7 +124,7 @@ impl Cydonia {
     /// the lights, and the panel's toggle and the right caption buttons at
     /// the right.
     pub(crate) fn corner_controls(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let band = top_height(self.workspace.read(cx).settings.appearance.global_tabs());
+        let band = top_height(self.workspace.read(cx).settings.appearance.tall_band());
         let toggle = (self.changes.is_some() || self.shell_cwd(cx).is_some())
             .then(|| changes_toggle(self.changes.is_some(), cx));
         let corner = || {

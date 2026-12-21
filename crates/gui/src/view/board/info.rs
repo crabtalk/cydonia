@@ -3,11 +3,7 @@
 
 use crate::{
     model::host::Answered as _,
-    view::{
-        kit::{dialog::answers, form},
-        pane::Tab,
-        window::reach::InWindow as _,
-    },
+    view::{kit::form, pane::Tab, window::reach::InWindow as _},
 };
 use bezel::{
     gpui::{
@@ -15,7 +11,7 @@ use bezel::{
         prelude::*, px,
     },
     theme::Theme,
-    ui::{context_menu::ContextMenu, input::TextField, popover},
+    ui::{context_menu::ContextMenu, input::TextField, popover, popover::DialogActions},
 };
 
 /// Claimed on the panel's fields, so `enter` files it.
@@ -128,37 +124,35 @@ impl Tab {
     pub(crate) fn info_panel(&self, board: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
         let info = self.info.as_ref().filter(|info| info.board == board)?;
         let theme = Theme::of(cx).clone();
-        let card = popover::popover_card(&theme)
-            .w(px(280.))
-            .p(px(12.))
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(form::row(&theme, "Name", info.name.clone()))
-            .child(form::row(&theme, "Key", info.key.clone()))
-            // Only on an error: a standing hint would caption two labelled
-            // fields, and any example would name another board.
-            .children(info.error.clone().map(|why| form::error(&theme, why)))
-            .child(answers(
-                &theme,
-                "info",
-                None,
-                Some(Box::new(cx.listener(|this, _, window, cx| {
-                    this.dismiss_info(&DismissInfo, window, cx)
-                }))),
-                "Save",
-                Some(Box::new(cx.listener(|this, _, window, cx| {
-                    this.commit_info(&CommitInfo, window, cx)
-                }))),
-            ))
-            // Pressing away discards: nothing is filed until Save. The press is
-            // spent on the dismissal and reaches nothing behind the panel — the
-            // rule [`popover::dismiss_on_out`] states.
-            .on_mouse_down_out(cx.listener(|this, _, window, cx| {
-                this.dismiss_info(&DismissInfo, window, cx);
-                cx.stop_propagation();
-            }))
-            .into_any_element();
+        let card =
+            popover::popover_card(&theme)
+                .w(px(280.))
+                .p(px(12.))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(form::row(&theme, "Name", info.name.clone()))
+                .child(form::row(&theme, "Key", info.key.clone()))
+                // Only on an error: a standing hint would caption two labelled
+                // fields, and any example would name another board.
+                .children(info.error.clone().map(|why| form::error(&theme, why)))
+                .child(
+                    DialogActions::new("info", "Save")
+                        .cancel(cx.listener(|this, _, window, cx| {
+                            this.dismiss_info(&DismissInfo, window, cx)
+                        }))
+                        .on_confirm(cx.listener(|this, _, window, cx| {
+                            this.commit_info(&CommitInfo, window, cx)
+                        })),
+                )
+                // Pressing away discards: nothing is filed until Save. The press is
+                // spent on the dismissal and reaches nothing behind the panel — the
+                // rule [`popover::dismiss_on_out`] states.
+                .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                    this.dismiss_info(&DismissInfo, window, cx);
+                    cx.stop_propagation();
+                }))
+                .into_any_element();
         Some(popover::anchored_menu_below(
             SharedString::from("board-info"),
             card,
