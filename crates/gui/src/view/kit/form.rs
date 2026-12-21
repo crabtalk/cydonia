@@ -1,19 +1,22 @@
 //! Labelled fields, as the board dialogs ask for a name and a key and the
 //! agent modal for an identity's.
 
+#[cfg(unix)]
 use bezel::{
-    gpui::{
-        AnyElement, App, AppContext as _, Div, Entity, MouseButton, SharedString, div, prelude::*,
-        px,
-    },
-    theme::{ControlSize, TextStyle, Theme, Typeset},
+    gpui::MouseButton,
     ui::{
         icons::glyph,
-        input::{TextField, Trailing},
+        input::Trailing,
         tooltip::{Tooltip, TooltipExt as _},
         widgets::{ButtonStyle, Buttons, Scaffolding as _},
     },
 };
+use bezel::{
+    gpui::{AnyElement, App, AppContext as _, Div, Entity, SharedString, div, prelude::*, px},
+    theme::{ControlSize, TextStyle, Theme, Typeset},
+    ui::input::TextField,
+};
+#[cfg(unix)]
 use std::rc::Rc;
 
 /// How wide a field's label runs, so the fields in one form start on one edge.
@@ -43,6 +46,7 @@ pub(crate) fn field(
 
 /// An empty field claiming `context`, drawn without a box: a row of a
 /// [`section`].
+#[cfg(unix)]
 pub(crate) fn row_field(
     context: &'static str,
     placeholder: &'static str,
@@ -58,6 +62,7 @@ pub(crate) fn row_field(
 
 /// A [`row_field`] whose content is drawn hidden, a password or a one-time
 /// code, with a button at its trailing edge that shows and hides it.
+#[cfg(unix)]
 pub(crate) fn secret(context: &'static str, cx: &mut App) -> Entity<TextField> {
     let field = cx.new(|cx| {
         TextField::new(cx)
@@ -138,6 +143,7 @@ pub(crate) fn preview(mark: impl IntoElement, caption: Option<impl IntoElement>)
 /// A grouped form's section: `header` over a card of `rows`, each a
 /// `bezel` card row (`Scaffolding::card_row`). `first` for the section that
 /// opens the form. Sections are stacked 10pt apart.
+#[cfg(unix)]
 pub(crate) fn section(
     theme: &Theme,
     header: Option<SharedString>,

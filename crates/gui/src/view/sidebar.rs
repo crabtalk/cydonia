@@ -690,6 +690,7 @@ pub(crate) enum SidebarMenu {
     NewAgent,
     Launch(String),
     /// The `+` on the projects' heading: a folder here, or a connection.
+    #[cfg(unix)]
     Open,
 }
 
