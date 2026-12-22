@@ -4,6 +4,7 @@
 use crate::shelves::{Kept, Note, Shelves, disk::Disk};
 use artifact::{
     design::{self, Artboard, Cell, Design},
+    document,
     error::Error,
     label,
     project::{Project as _, fs},
@@ -247,6 +248,47 @@ impl Handler for Designs {
             }
         });
         Ok(artboard)
+    }
+
+    fn copy_artboard(
+        &mut self,
+        from: PathBuf,
+        from_design: String,
+        artboard: String,
+        project: PathBuf,
+        design: String,
+        cell: Option<Cell>,
+    ) -> Result<Artboard, String> {
+        let title = self
+            .held(&from, &from_design)?
+            .artboards
+            .into_iter()
+            .find(|at| at.id == artboard)
+            .ok_or_else(|| {
+                Error::NotFound {
+                    what: "artboard",
+                    named: artboard.clone(),
+                }
+                .to_string()
+            })?
+            .title;
+        let source = self
+            .0
+            .store(&from)?
+            .design_dir(&from_design)
+            .map_err(|error| error.to_string())?
+            .join(&artboard);
+        let copy = self.add_artboard(project.clone(), design.clone(), title, cell)?;
+        let target = self
+            .0
+            .store(&project)?
+            .design_dir(&design)
+            .map_err(|error| error.to_string())?
+            .join(&copy.id);
+        self.0.after(move || {
+            let _ = document::copy_dir(&source, &target);
+        });
+        Ok(copy)
     }
 
     fn rename_artboard(

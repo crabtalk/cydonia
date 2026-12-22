@@ -330,6 +330,7 @@ impl DesignView {
         let folder = self.folder.as_ref().map(|folder| folder.join(&id));
         let pictured = self.preview_of(&id, cx).is_some();
         let (expanded, browsed, renamed, copied) = (id.clone(), id.clone(), id.clone(), id.clone());
+        let (clipped, duplicated) = (id.clone(), id.clone());
         let mut rows: Vec<(Item, Act<Self>)> = vec![
             menu::row(
                 Item::action("Expand").with_icon(icons::arrows::Maximize2),
@@ -356,6 +357,28 @@ impl DesignView {
                 Item::action("Rename").with_icon(icons::text::SquarePen),
                 move |this: &mut Self, window, cx| {
                     this.rename_artboard(renamed.clone(), window, cx)
+                },
+            ),
+            menu::row(
+                Item::action("Copy").with_shortcut_in(&keys::Copy, CANVAS, window, cx),
+                move |this: &mut Self, _, cx| {
+                    this.surface.update(cx, |surface, cx| {
+                        surface.update_editor(cx, |editor| {
+                            editor.set_selection(vec![clipped.clone()])
+                        });
+                        surface.copy(cx);
+                    })
+                },
+            ),
+            menu::row(
+                Item::action("Duplicate").with_shortcut_in(&keys::Duplicate, CANVAS, window, cx),
+                move |this: &mut Self, _, cx| {
+                    this.surface.update(cx, |surface, cx| {
+                        surface.update_editor(cx, |editor| {
+                            editor.set_selection(vec![duplicated.clone()]);
+                            editor.duplicate();
+                        })
+                    })
                 },
             ),
             menu::row(
@@ -395,6 +418,10 @@ impl DesignView {
             menu::row(
                 Item::action("New artboard").with_icon(icons::math::Plus),
                 |this: &mut Self, window, cx| this.new_artboard(window, cx),
+            ),
+            menu::row(
+                Item::action("Paste").with_shortcut_in(&keys::Paste, CANVAS, window, cx),
+                |this: &mut Self, _, cx| this.surface.update(cx, Surface::paste),
             ),
             menu::row(Item::Separator, |_: &mut Self, _, _| {}),
             menu::row(

@@ -5,11 +5,12 @@
 use crate::model::{
     host::Answered as _,
     project::{HeldDesign, Machine},
-    workspace::{Entry, Member, Workspace},
+    workspace::{Entry, Member, Showing, Workspace, references::Resolved},
 };
 use artifact::{
     design::{Artboard, Cell, Design},
     kind::Kind,
+    reference::{self, Reference, Target, Within},
     web::Viewport,
 };
 use bezel::gpui::{Context, Entity, Task};
@@ -275,6 +276,67 @@ impl Workspace {
         };
         added.answered(self, cx, |_, added, _| match added {
             designs::Response::add_artboard(added) => added,
+            _ => Err(GONE.into()),
+        })
+    }
+
+    /// Copy the artboard `link` names into the design `entry` names, at
+    /// `cell`. The two designs are on one machine.
+    pub fn copy_artboard(
+        &mut self,
+        entry: &Entry,
+        link: &str,
+        cell: Option<Cell>,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Artboard, String>> {
+        let Some(Reference {
+            project: name,
+            target:
+                Target::Entry {
+                    number,
+                    within:
+                        Some(Within::Sheet {
+                            id: Some(artboard),
+                            range: None,
+                        }),
+                },
+        }) = reference::parse(link)
+        else {
+            return Task::ready(Err(format!("{link} names no artboard")));
+        };
+        let named = Reference::entry(name, number, None).to_string();
+        let (from, from_design) = match self.resolve_entry(&named, cx) {
+            Ok(Resolved {
+                project,
+                showing: Showing::Design(id),
+                ..
+            }) => (project, id),
+            Ok(_) => return Task::ready(Err(format!("{named} is not a design"))),
+            Err(error) => return Task::ready(Err(error)),
+        };
+        let (Some(source), Some(target)) = (self.project(from), self.project(entry.project)) else {
+            return Task::ready(Err(GONE.into()));
+        };
+        if source.machine != target.machine {
+            return Task::ready(Err(
+                "An artboard is copied only between designs on the same machine".into(),
+            ));
+        }
+        let from = source.path.clone();
+        let Some(copied) = self.call_designs(entry, cx, |project, design| {
+            designs::Request::copy_artboard {
+                from,
+                from_design,
+                artboard: artboard.to_string(),
+                project,
+                design,
+                cell,
+            }
+        }) else {
+            return Task::ready(Err(GONE.into()));
+        };
+        copied.answered(self, cx, |_, copied, _| match copied {
+            designs::Response::copy_artboard(copied) => copied,
             _ => Err(GONE.into()),
         })
     }

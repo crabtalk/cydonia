@@ -117,6 +117,74 @@ fn an_artboard_is_added_with_its_directory_and_removed_with_it() {
     assert!(gone.is_err());
 }
 
+/// A copy of an artboard lands in the other design under its title, at the
+/// cell asked for, with the source's files in its own directory.
+#[test]
+fn an_artboard_is_copied_into_another_design_with_its_files() {
+    let scratch = Scratch::new("designs");
+    let mut runtime = Runtime::load();
+    runtime.open_project(scratch.path().to_path_buf());
+    let path = scratch.path().to_path_buf();
+    let from = runtime
+        .designs()
+        .create(path.clone(), "Settings".into())
+        .unwrap();
+    let into = runtime
+        .designs()
+        .create(path.clone(), "Onboarding".into())
+        .unwrap();
+    let artboard = runtime
+        .designs()
+        .add_artboard(path.clone(), from.id.clone(), "Account".into(), None)
+        .unwrap();
+    let source = scratch
+        .store()
+        .design_dir(&from.id)
+        .unwrap()
+        .join(&artboard.id);
+    let page = artboard.path().file_name().unwrap().to_owned();
+    std::fs::write(source.join(&page), "<h1>Account</h1>").unwrap();
+    std::fs::write(source.join("cover.png"), b"png").unwrap();
+    runtime.take();
+
+    let cell = Cell { row: 2, column: 1 };
+    let copy = runtime
+        .designs()
+        .copy_artboard(
+            path.clone(),
+            from.id.clone(),
+            artboard.id.clone(),
+            path.clone(),
+            into.id.clone(),
+            Some(cell),
+        )
+        .unwrap();
+    assert_ne!(copy.id, artboard.id);
+    let held = held(&mut runtime, &scratch, &into.id);
+    assert_eq!(held.artboards[0].id, copy.id);
+    assert_eq!(held.artboards[0].title, "Account");
+    assert_eq!(held.cells(), [cell]);
+
+    runtime.settle_writes();
+    let target = scratch.store().design_dir(&into.id).unwrap().join(&copy.id);
+    assert_eq!(
+        std::fs::read_to_string(target.join(&page)).unwrap(),
+        "<h1>Account</h1>"
+    );
+    assert_eq!(std::fs::read(target.join("cover.png")).unwrap(), b"png");
+    assert!(source.join(&page).is_file());
+
+    let missing = runtime.designs().copy_artboard(
+        path.clone(),
+        from.id.clone(),
+        "0".into(),
+        path,
+        into.id,
+        None,
+    );
+    assert!(missing.is_err());
+}
+
 #[test]
 fn a_write_over_another_writers_save_lands_on_top_of_it() {
     let scratch = Scratch::new("designs");
