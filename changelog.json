@@ -28,7 +28,10 @@
       "A new session of an agent set to choose on creation asks GUI or Terminal rather than opening a GUI session",
       "Pressing an agent opens its latest session, a terminal run included",
       "Every tab, an entry's alone included, closes from its ×",
-      "A board's key is upper case as you type it"
+      "A board's key is upper case as you type it",
+      "An ordered list in an article keeps each number on its item's line from item 10 on",
+      "An entry dropped on a pane showing a design opens there",
+      "A design's pictures stay on its artboards as you zoom"
     ]
   },
   {

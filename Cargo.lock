@@ -724,9 +724,9 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bezel"
-version = "0.3.3"
+version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "194ef7555922b08b34207d278d5e9086872febbfad0ebab6bb1aea4441bffbea"
+checksum = "d5ee2873e184cbc8a89be6ede8285c28ab7f1d0008896850f1a8aa87286f3843"
 dependencies = [
  "bezel-agent",
  "bezel-gpui",
@@ -739,9 +739,9 @@ dependencies = [
 
 [[package]]
 name = "bezel-agent"
-version = "0.3.3"
+version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9b8ed3d226031be47e3631c09657db15c4b2173b13ad74b8aa48350070f78a26"
+checksum = "5d78353f9a7502152e99b4d9a80e27d5080a89666867f9e9a3efa584baa25b80"
 dependencies = [
  "bezel-gpui",
  "bezel-motion",
@@ -751,9 +751,9 @@ dependencies = [
 
 [[package]]
 name = "bezel-browser"
-version = "0.3.3"
+version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd4f8cc2165f8bf728c9603b2bd90e1e5bc46cddfd87ab9d168697d511112d72"
+checksum = "eec3b63355b8c310873332243e0280ab3bad4312c3cd05042a3315ae963d5993"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -783,9 +783,9 @@ dependencies = [
 
 [[package]]
 name = "bezel-canvas"
-version = "0.3.3"
+version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "94fd45e0f11d7859be94fb3a22e52ffab069a1df71a2bd9fbcdc47c76a60d3df"
+checksum = "dd7f104c08278120baa43055e3fc03bdf987322b759b76cf2ef92a93d92308e1"
 dependencies = [
  "bezel-editor",
  "bezel-gpui",
@@ -802,9 +802,9 @@ dependencies = [
 
 [[package]]
 name = "bezel-editor"
-version = "0.3.3"
+version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d29a05455e6fcbb632003888bcde220dcf4ef54ef8503257956b5f6cdb67cdeb"
+checksum = "167d26226cb052c1179e5d1716bb7539b0983f99147f5dcdd8e9b09d25ad6d9b"
 dependencies = [
  "bezel-gpui",
  "bezel-icons",
@@ -1271,18 +1271,18 @@ dependencies = [
 
 [[package]]
 name = "bezel-icons"
-version = "0.3.3"
+version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "034fab1e8bdbe415063bda1333ed08e6e982521716c6a32d281a523b06a26791"
+checksum = "0fc4d1fa4036263daae68912b504f05c5ffcde77acf75a8fd264040eba4b8a55"
 dependencies = [
  "bezel-gpui",
 ]
 
 [[package]]
 name = "bezel-markdown"
-version = "0.3.3"
+version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b60f3bcffd8b19ddd8c31702ac60d9cd4c89b5c6134ec5f05e0b6713d6d885c7"
+checksum = "4d2bfa4b97093b6f92ee5e327e5556fc3e845080488f45a10a143b0a911aa4a4"
 dependencies = [
  "bezel-gpui",
  "bezel-gpui-shared-string",
@@ -1299,9 +1299,9 @@ dependencies = [
 
 [[package]]
 name = "bezel-mermaid"
-version = "0.3.3"
+version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a63f6f2e85bbbbab88643cc0ad2bcfbc75f9ecae99e9d4a759636d41764b880e"
+checksum = "1d11aa9503b68874768df2558521505f5c4cf3c5cd7b969a8f8e95f2d3533646"
 dependencies = [
  "chrono",
  "indexmap 2.14.2",
@@ -1314,9 +1314,9 @@ dependencies = [
 
 [[package]]
 name = "bezel-motion"
-version = "0.3.3"
+version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "24853aed78ea1ee2941822d8a1b9726e83769a6060c85d36f5d57ca3b4e20c2f"
+checksum = "f0a48adbbee3bf4cf54f1e3ff2aec060efa2d72917166051d914d54759649b7e"
 dependencies = [
  "bezel-gpui",
  "web-time",
@@ -1324,9 +1324,9 @@ dependencies = [
 
 [[package]]
 name = "bezel-syntax"
-version = "0.3.3"
+version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fd0ef38f58f05822e2bededc905827c5facb74c3d23c9dd0ea77feeaf47d2e67"
+checksum = "02135a80b0c08463ae67e31f9fc82a18093b33e1fec1c1eebfa9bc173e89aea4"
 dependencies = [
  "bezel-theme",
  "tree-sitter",
@@ -1337,9 +1337,9 @@ dependencies = [
 
 [[package]]
 name = "bezel-terminal"
-version = "0.3.3"
+version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9c29dfc3875a13c3f9af33400a99ce122097fb42013f6ef91b5855343266e04b"
+checksum = "7ee28b712fdb20f8acd06be2c5896332f400efa7a37a411593d8732200b0d668"
 dependencies = [
  "alacritty_terminal",
  "bezel-gpui",
@@ -1352,9 +1352,9 @@ dependencies = [
 
 [[package]]
 name = "bezel-theme"
-version = "0.3.3"
+version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a67420e483c93f6d2dbc591f6a1ecf58892fb8a05fb9056ea72339bffb932b7d"
+checksum = "299128a2a3d43186c04c73b0c0e22fbdd214376392bf71e466a86d48691e9627"
 dependencies = [
  "bezel-gpui",
  "serde",
@@ -1365,9 +1365,9 @@ dependencies = [
 
 [[package]]
 name = "bezel-ui"
-version = "0.3.3"
+version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "580062570bb3fcadfdd07f5d6568473f03aa21920215969b6e709338a09f5a53"
+checksum = "9f1f177f6c544494ba5f3f9ed9fa7552f65076cbeb6f7f8fb22af05ed64c3a80"
 dependencies = [
  "bezel-gpui",
  "bezel-icons",
