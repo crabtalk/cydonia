@@ -1,5 +1,5 @@
 use crate::machine::Machine;
-use cupola::{Server, daemon::Daemon};
+use cupola::{Server, server::daemon::Daemon};
 use futures::future::{self, Either};
 use std::pin::pin;
 

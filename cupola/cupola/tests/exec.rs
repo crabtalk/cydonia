@@ -3,7 +3,7 @@
 use crate::fixture::{attach, builtin_server};
 use cupola::{
     Client, Error,
-    exec::{Command, Exec, Output, Process},
+    services::exec::{Command, Exec, Output, Process},
 };
 use futures::StreamExt as _;
 

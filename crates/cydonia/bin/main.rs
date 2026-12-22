@@ -9,7 +9,7 @@ use bezel::{
     gpui_platform,
 };
 #[cfg(unix)]
-use cupola::client::askpass::Helper;
+use cupola::client::ssh::askpass::Helper;
 #[cfg(unix)]
 use gui::model::machines;
 use gui::{
@@ -29,7 +29,7 @@ const BUNDLE_ID: &str = "sh.cydonia";
 
 fn main() -> Result<ExitCode> {
     // ssh running this binary to ask for a password or a code, which a
-    // window answers — see `cupola::client::askpass`. Nothing else starts.
+    // window answers — see `cupola::client::ssh::askpass`. Nothing else starts.
     #[cfg(unix)]
     if let Some(helper) = Helper::from_env() {
         return Ok(helper.main());

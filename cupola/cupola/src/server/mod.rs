@@ -1,12 +1,21 @@
+//! The server side: [`Server`], the [`daemon::Daemon`] that runs one on Unix
+//! and the [`proxy`] ssh reaches it through.
+
 use std::{future::Future, sync::Arc};
 
 use crate::{
     Attachment, Connection, Emitter, Error, Handle, Runner, Service, Spawner, endpoint::Endpoint,
-    ping::Ping,
+    services::ping::Ping,
 };
 
+#[cfg(unix)]
+pub mod daemon;
+pub mod lanes;
+#[cfg(unix)]
+pub mod proxy;
+
 /// The side a [`Client`](crate::Client) connects to; on Unix, a
-/// [`Daemon`](crate::daemon::Daemon) runs it.
+/// [`Daemon`](crate::server::daemon::Daemon) runs it.
 #[derive(Clone)]
 pub struct Server {
     endpoint: Arc<Endpoint>,

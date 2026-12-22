@@ -1,8 +1,10 @@
 use crate::cmd::Command;
 use cupola::{
     client::session::Mode,
-    daemon::Daemon,
-    proxy::{Error, Launch},
+    server::{
+        daemon::Daemon,
+        proxy::{Error, Launch},
+    },
 };
 use std::io;
 

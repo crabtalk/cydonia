@@ -5,7 +5,7 @@ use crate::model::{project::Machine, terminal::process::Process};
 use anyhow::Context as _;
 use bezel::gpui::{App, Context, EventEmitter, Task};
 #[cfg(unix)]
-use cupola::{client::ssh::Control, exec};
+use cupola::{client::ssh::Control, services::exec};
 use futures::{StreamExt, channel::mpsc};
 use portable_pty::{CommandBuilder, PtySize};
 use protocol::agent::Interactive;

@@ -21,7 +21,7 @@ pub fn attach(client: &Client, server: &Server) -> (Wire, JoinHandle<()>, JoinHa
 pub fn builtin_server() -> Server {
     let (server, runner) = Server::new(1);
     tokio::spawn(runner);
-    cupola::fs::Fs::register(&server);
-    cupola::exec::Exec::register(&server);
+    cupola::services::fs::Fs::register(&server);
+    cupola::services::exec::Exec::register(&server);
     server
 }

@@ -20,7 +20,7 @@ use futures::{
     future::{BoxFuture, Either, select},
 };
 
-use crate::{Client, Connection, Error, ping::Ping};
+use crate::{Client, Connection, Error, services::ping::Ping};
 
 /// Opens tried in a row, after a connection is lost, before the session
 /// gives up. A connection that answers a heartbeat starts the count again.

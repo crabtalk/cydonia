@@ -5,8 +5,6 @@
 //! [`controller::Controller`] holds one session per saved host.
 
 #[cfg(unix)]
-pub mod askpass;
-#[cfg(unix)]
 pub mod controller;
 pub mod host;
 #[cfg(unix)]

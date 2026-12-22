@@ -5,7 +5,7 @@
 
 use std::{io, path::Path, thread};
 
-use cupola::client::askpass::{Askpass, Helper, SOCKET_VAR};
+use cupola::client::ssh::askpass::{Askpass, Helper, SOCKET_VAR};
 use futures::{FutureExt as _, StreamExt as _, channel::mpsc};
 
 /// Runs `helper` on a thread with `prompt`, answering with its output.

@@ -1,4 +1,6 @@
-use cupola::shell::Script;
+#![cfg(unix)]
+
+use cupola::client::ssh::shell::Script;
 
 #[test]
 fn plain_words_stay_bare_and_the_rest_are_single_quoted() {

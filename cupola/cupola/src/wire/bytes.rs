@@ -80,7 +80,7 @@ pub mod path {
 
     use serde::{Deserialize as _, Deserializer, Serialize as _, Serializer};
 
-    use crate::bytes::{Name, Names as _, Platform};
+    use crate::wire::bytes::{Name, Names as _, Platform};
 
     pub fn serialize<S: Serializer>(path: &Path, serializer: S) -> Result<S::Ok, S::Error> {
         Name(path.as_os_str()).serialize(serializer)
@@ -96,7 +96,7 @@ pub mod optional_path {
 
     use serde::{Deserialize as _, Deserializer, Serialize as _, Serializer};
 
-    use crate::bytes::{Name, Names as _, Platform};
+    use crate::wire::bytes::{Name, Names as _, Platform};
 
     pub fn serialize<S: Serializer>(
         path: &Option<PathBuf>,
@@ -119,7 +119,7 @@ pub mod os_string {
 
     use serde::{Deserialize as _, Deserializer, Serialize as _, Serializer};
 
-    use crate::bytes::{Name, Names as _, Platform};
+    use crate::wire::bytes::{Name, Names as _, Platform};
 
     pub fn serialize<S: Serializer>(name: &OsStr, serializer: S) -> Result<S::Ok, S::Error> {
         Name(name).serialize(serializer)
@@ -135,7 +135,7 @@ pub mod os_strings {
 
     use serde::{Deserialize as _, Deserializer, Serializer};
 
-    use crate::bytes::{Name, Names as _, Platform};
+    use crate::wire::bytes::{Name, Names as _, Platform};
 
     pub fn serialize<S: Serializer>(names: &[OsString], serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_seq(names.iter().map(|name| Name(name)))
@@ -154,7 +154,7 @@ pub mod os_pairs {
 
     use serde::{Deserialize as _, Deserializer, Serializer};
 
-    use crate::bytes::{Name, Names as _, Platform};
+    use crate::wire::bytes::{Name, Names as _, Platform};
 
     pub fn serialize<S: Serializer>(
         pairs: &[(OsString, OsString)],

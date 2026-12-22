@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use crate::fixture::{attach, builtin_server};
 use cupola::{
     Client, Error, Handle,
-    fs::{Entry, Expect, Fs, Hash, Kind, Request, Response},
+    services::fs::{Entry, Expect, Fs, Hash, Kind, Request, Response},
 };
 
 async fn write(fs: &Handle<Fs>, path: &Path, bytes: &[u8], expect: Expect) -> Response {

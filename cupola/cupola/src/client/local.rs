@@ -1,6 +1,6 @@
 //! A [`Transport`] to a server on this machine: every open starts the server
-//! binary as a [`proxy`](crate::proxy) in a child process, whose stdin and
-//! stdout are the connection.
+//! binary as a [`proxy`](crate::server::proxy) in a child process, whose stdin
+//! and stdout are the connection.
 
 use std::{path::PathBuf, sync::Mutex};
 
