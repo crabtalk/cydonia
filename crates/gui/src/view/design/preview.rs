@@ -18,6 +18,15 @@ const PREVIEW_HEIGHT: u32 = 8192;
 const DETAIL_STEP: u32 = 256;
 const EVAL: Duration = Duration::from_secs(2);
 const STEP: Duration = Duration::from_millis(50);
+/// Resolves once the page's loaded pictures are decoded and its fonts are
+/// ready. WebKit decodes a large picture after the load finishes, so a
+/// snapshot taken at the load can miss it. A snapshot waits for WebKit's next
+/// screen update, which draws what is decoded by then.
+const PAINTED: &str = "Promise.all([...document.images]
+    .filter(image => image.complete && image.naturalWidth > 0)
+    .map(image => image.decode().catch(() => null)))
+  .then(() => document.fonts.ready)
+  .then(() => true)";
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct Revision {
@@ -120,7 +129,7 @@ impl LiveArtboard {
                 Ok(self.navigation.ready(browser))
             })?;
             if ready {
-                return Ok(());
+                break;
             }
             if waited >= WAIT {
                 return Err("Artboard preview timed out".into());
@@ -128,6 +137,14 @@ impl LiveArtboard {
             cx.background_executor().timer(STEP).await;
             waited += STEP;
         }
+        // A page whose pictures never decode is captured as it is drawn.
+        let _ = self
+            .browser
+            .read_with(cx, |browser, cx| {
+                browser.eval_async::<bool>(PAINTED, EVAL, cx)
+            })
+            .await;
+        Ok(())
     }
 
     pub(super) async fn preview(
