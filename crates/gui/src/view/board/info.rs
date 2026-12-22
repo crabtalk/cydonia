@@ -11,7 +11,12 @@ use bezel::{
         prelude::*, px,
     },
     theme::Theme,
-    ui::{context_menu::ContextMenu, input::TextField, popover, popover::DialogActions},
+    ui::{
+        context_menu::ContextMenu,
+        input::{Case, TextField},
+        popover,
+        popover::DialogActions,
+    },
 };
 
 /// Claimed on the panel's fields, so `enter` files it.
@@ -79,6 +84,7 @@ impl Tab {
         };
         let name = form::field(INFO_CONTEXT, name, "name this board…", cx);
         let key = form::field(INFO_CONTEXT, key, "KEY", cx);
+        key.update(cx, |field, _| field.set_case(Case::Upper));
         window.focus(&name.read(cx).focus_handle(cx), cx);
         self.info = Some(BoardInfo {
             board: board.to_owned(),
