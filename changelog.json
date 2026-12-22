@@ -8,7 +8,10 @@
       "When a server's connection gives up, a window says so and offers Reconnect, and Servers lists the saved servers to connect to, disconnect from, add or remove",
       "cydonia-server is published for Linux and Apple silicon with each release",
       "Pick the accent colour in Settings, from macOS's accent colours; it starts at the system blue",
-      "Drag a screenshot from its thumbnail into a session, as a picture"
+      "Drag a screenshot from its thumbnail into a session, as a picture",
+      "Copy an artboard with ⌘C and paste it into another design of a project on the same machine with ⌘V: it lands under its title with its pages and pictures",
+      "An artboard's menu has Copy and Duplicate, and a design's has Paste",
+      "A canvas's menu has Cut and Copy for the selection, and Paste"
     ],
     "changed": [
       "Dialogs are laid out as macOS alerts, their buttons by the part each plays, with a line under the title and over the buttons only while the text scrolls under them",
@@ -21,7 +24,11 @@
       "A picture waiting in the composer stays there when you switch spaces",
       "Agents' marks on the left are drawn in the text colour rather than the accent",
       "A press on a canvas's controls no longer reaches the canvas under them",
-      "A title keeps its new name while its rename is saved"
+      "A title keeps its new name while its rename is saved",
+      "A new session of an agent set to choose on creation asks GUI or Terminal rather than opening a GUI session",
+      "Pressing an agent opens its latest session, a terminal run included",
+      "Every tab, an entry's alone included, closes from its ×",
+      "A board's key is upper case as you type it"
     ]
   },
   {
