@@ -428,8 +428,9 @@ impl Session {
     /// Pictures the message points at go along as image blocks when the agent
     /// takes them, read and encoded off the UI thread. An agent that does not
     /// still has their paths in the text.
-    /// `number` is what the session is called by, named in the app's context.
-    pub fn prompt(&self, content: &str, number: Option<Number>) {
+    /// `number` is what the session is called by, named in the app's context,
+    /// and `team` what that says of its agent's team.
+    pub fn prompt(&self, content: &str, number: Option<Number>, team: Option<String>) {
         let capabilities = &self.init.agent_capabilities.prompt_capabilities;
         let pictures = match capabilities.image {
             true => attachment::attached(content),
@@ -450,7 +451,14 @@ impl Session {
             // The context asks a window what it shows, which may answer on
             // the thread this was called from.
             let mut blocks = tokio::task::spawn_blocking(move || {
-                context::prompt(&cwd, number.as_ref(), built_in_mcp, embedded, vec![message])
+                context::prompt(
+                    &cwd,
+                    number.as_ref(),
+                    team.as_deref(),
+                    built_in_mcp,
+                    embedded,
+                    vec![message],
+                )
             })
             .await
             .unwrap_or_default();

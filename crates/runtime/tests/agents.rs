@@ -6,6 +6,7 @@ use protocol::{
     choices::{Choices, Offers},
     session::Opening,
     sessions::Handler as _,
+    team::Team,
 };
 use serde_json::json;
 use std::path::Path;
@@ -104,4 +105,41 @@ fn a_picked_mode_is_kept_by_whoever_the_session_runs_as() {
     let kept = Runtime::load().roster();
     let kept = kept.identity(&identity.id).unwrap();
     assert_eq!(kept.choices.mode.as_deref(), Some("plan"));
+}
+
+#[test]
+fn an_identity_is_in_one_team_and_leaves_it_when_removed() {
+    let scratch = Scratch::config_home("agents-teams");
+    let mut runtime = Runtime::load();
+    let alice = runtime.create(alice(&scratch)).unwrap().id;
+    let first = runtime.create_team(Team::new(" ")).unwrap();
+    let second = runtime.create_team(Team::new("Reviewers")).unwrap();
+    assert!(!first.name.trim().is_empty());
+
+    assert!(runtime.place(alice.clone(), Some(first.id.clone()), 0));
+    assert!(runtime.place(alice.clone(), Some(second.id.clone()), usize::MAX));
+    assert!(!runtime.place(alice.clone(), Some("gone".into()), 0));
+    assert!(!runtime.place("gone".into(), Some(first.id.clone()), 0));
+    let held = |runtime: &Runtime, team: &Team| runtime.roster().team(&team.id).unwrap().clone();
+    assert!(held(&runtime, &first).agents.is_empty());
+    assert_eq!(held(&runtime, &second).agents, std::slice::from_ref(&alice));
+
+    let mut edited = second.clone();
+    edited.name = String::new();
+    edited.description = "Review every change.".into();
+    runtime.update_team(edited).unwrap();
+    assert!(runtime.move_team(second.id.clone(), 0));
+    let kept = Runtime::load().roster();
+    assert_eq!(kept.teams, runtime.roster().teams);
+    assert_eq!(kept.teams[0].id, second.id);
+    assert_eq!(kept.teams[0].name, "Reviewers");
+    assert_eq!(kept.teams[0].description, "Review every change.");
+    assert_eq!(kept.teams[0].agents, std::slice::from_ref(&alice));
+
+    assert!(agents::Handler::remove(&mut runtime, alice));
+    assert!(runtime.delete_team(first.id.clone()));
+    assert!(!runtime.delete_team(first.id));
+    let kept = Runtime::load().roster().teams;
+    assert_eq!(kept.len(), 1);
+    assert!(kept[0].agents.is_empty());
 }

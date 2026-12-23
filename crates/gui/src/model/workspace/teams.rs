@@ -1,28 +1,26 @@
-//! The teams of agent identities: which identities are listed together, and
-//! in what order. The teams are the runtime's ([`runtime::team::Teams`]);
-//! which are folded is the sidebar's.
+//! The teams of agent identities this machine keeps, as the workspace shows
+//! them. Which are folded, and the order of the identities in none, are the
+//! sidebar's.
 //!
 //! A continuation of [`Workspace`]'s one `impl`, the way [`super::spaces`] is.
-//! A team names identities by id; an identity is in one team at a time, and
-//! one in none is listed ahead of the teams.
+//! An identity in no team is listed ahead of the teams.
 
 use super::*;
-use protocol::agent::Identity;
-use runtime::team::Team;
+use protocol::{agent::Identity, agents, team::Team};
 
 impl Workspace {
     /// The teams, in the sidebar's order.
     pub fn teams(&self) -> &[Team] {
-        &self.teams.teams
+        &self.roster(Machine::Local).teams
     }
 
     pub fn team(&self, id: &str) -> Option<&Team> {
-        self.teams.teams.iter().find(|team| team.id == id)
+        self.roster(Machine::Local).team(id)
     }
 
     /// The team the identity `agent` is in.
     pub fn team_of(&self, agent: &str) -> Option<&Team> {
-        self.teams.of(agent)
+        self.roster(Machine::Local).team_of(agent)
     }
 
     /// The identities in no team, in [`Self::listed_identities`]'s order.
@@ -33,85 +31,63 @@ impl Workspace {
             .collect()
     }
 
-    /// The identities a team holds, in its order, less any since removed.
+    /// The identities a team holds, in its order.
     pub fn team_identities(&self, id: &str) -> Vec<&Identity> {
-        self.team(id)
-            .map(|team| {
-                team.agents
-                    .iter()
-                    .filter_map(|agent| self.identity(agent))
-                    .collect()
+        self.roster(Machine::Local).team_identities(id)
+    }
+
+    /// Keep `team` after the last one. Answers its id, or why it could not be
+    /// kept.
+    pub fn create_team(
+        &mut self,
+        team: Team,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<String, String>> {
+        self.call(Machine::Local, agents::Request::create_team { team }, cx)
+            .answered(self, cx, |_, made, _| match made {
+                agents::Response::create_team(made) => made.map(|team| team.id),
+                _ => unreachable!("another operation"),
             })
-            .unwrap_or_default()
     }
 
-    /// The first of `Team 1`, `Team 2`, … no team is called.
-    pub fn free_team_name(&self) -> String {
-        (1..)
-            .map(|n| format!("Team {n}"))
-            .find(|name| self.teams().iter().all(|team| team.name != *name))
-            .unwrap_or_default()
+    /// Give the team with `team`'s id its name, description and icon. Answers
+    /// why it could not.
+    pub fn update_team(&mut self, team: Team, cx: &mut Context<Self>) -> Task<Result<(), String>> {
+        self.call(Machine::Local, agents::Request::update_team { team }, cx)
+            .answered(self, cx, |_, updated, _| match updated {
+                agents::Response::update_team(updated) => updated,
+                _ => unreachable!("another operation"),
+            })
     }
 
-    /// Keep `team` after the last one, called [`Self::free_team_name`] where
-    /// its name is blank. Answers its id.
-    pub fn new_team(&mut self, mut team: Team, cx: &mut Context<Self>) -> String {
-        if team.name.trim().is_empty() {
-            team.name = self.free_team_name();
-        }
-        let id = team.id.clone();
-        self.teams.teams.push(team);
-        self.teams.save();
-        cx.notify();
-        id
-    }
-
-    /// Give the team `team` names its name, description and icon. A blank
-    /// name leaves its name as it was.
-    pub fn update_team(&mut self, team: Team, cx: &mut Context<Self>) {
-        let Some(held) = self.teams.teams.iter_mut().find(|held| held.id == team.id) else {
-            return;
-        };
-        if !team.name.trim().is_empty() {
-            held.name = team.name.trim().to_owned();
-        }
-        held.description = team.description.trim().to_owned();
-        held.icon = team.icon;
-        self.teams.save();
-        cx.notify();
-    }
-
-    /// Drop the team. Its identities join the ones in no team, after them.
+    /// Delete the team. Its identities join the ones in no team, after them.
     pub fn delete_team(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(at) = self.teams.teams.iter().position(|team| team.id == id) else {
+        let Some(team) = self.team(id) else {
             return;
         };
-        let team = self.teams.teams.remove(at);
-        self.folded_teams.remove(id);
-        let mut order: Vec<String> = self
-            .teamless_identities()
-            .iter()
-            .map(|identity| identity.id.clone())
-            .collect();
-        order.retain(|agent| !team.agents.contains(agent));
-        order.extend(team.agents);
-        self.agent_order = order;
-        self.teams.save();
-        self.save();
-        cx.notify();
+        let (id, freed) = (team.id.clone(), team.agents.clone());
+        let delete = agents::Request::delete_team { team: id.clone() };
+        self.call(Machine::Local, delete, cx)
+            .answered(self, cx, move |this, deleted, cx| {
+                if !matches!(deleted, agents::Response::delete_team(true)) {
+                    return;
+                }
+                this.folded_teams.remove(&id);
+                let mut order = this.teamless_order();
+                order.retain(|agent| !freed.contains(agent));
+                order.extend(freed);
+                this.agent_order = order;
+                this.save();
+                cx.notify();
+            })
+            .detach();
     }
 
     /// Move the team to place `to` among the teams.
     pub fn move_team(&mut self, id: &str, to: usize, cx: &mut Context<Self>) {
-        let Some(from) = self.teams.teams.iter().position(|team| team.id == id) else {
-            return;
-        };
-        let team = self.teams.teams.remove(from);
-        self.teams
-            .teams
-            .insert(to.min(self.teams.teams.len()), team);
-        self.teams.save();
-        cx.notify();
+        let team = id.to_owned();
+        self.call(Machine::Local, agents::Request::move_team { team, to }, cx)
+            .detach();
     }
 
     /// Put the identity `agent` at place `to` in the team `team`, or among
@@ -124,40 +100,35 @@ impl Workspace {
         to: usize,
         cx: &mut Context<Self>,
     ) {
-        if self.identity(agent).is_none() {
-            return;
-        }
-        let mut teamless: Vec<String> = self
-            .teamless_identities()
-            .iter()
-            .map(|identity| identity.id.clone())
-            .filter(|id| id != agent)
-            .collect();
-        for held in &mut self.teams.teams {
-            held.agents.retain(|id| id != agent);
-        }
-        match team.and_then(|id| self.teams.teams.iter_mut().find(|held| held.id == id)) {
-            Some(held) => {
-                let at = to.min(held.agents.len());
-                held.agents.insert(at, agent.to_owned());
-            }
-            None => teamless.insert(to.min(teamless.len()), agent.to_owned()),
-        }
-        self.agent_order = teamless;
-        self.teams.save();
-        self.save();
-        cx.notify();
+        let (agent, teamless) = (agent.to_owned(), team.is_none());
+        let place = agents::Request::place {
+            identity: agent.clone(),
+            team: team.map(str::to_owned),
+            to,
+        };
+        self.call(Machine::Local, place, cx)
+            .answered(self, cx, move |this, placed, cx| {
+                if !matches!(placed, agents::Response::place(true)) {
+                    return;
+                }
+                let mut order = this.teamless_order();
+                order.retain(|id| *id != agent);
+                if teamless {
+                    order.insert(to.min(order.len()), agent);
+                }
+                this.agent_order = order;
+                this.save();
+                cx.notify();
+            })
+            .detach();
     }
 
-    /// Take a removed identity out of its team and every list of the
-    /// sidebar's.
-    pub(super) fn forget_agent(&mut self, agent: &str) {
-        for team in &mut self.teams.teams {
-            team.agents.retain(|id| id != agent);
-        }
-        self.teams.save();
-        self.agent_order.retain(|id| id != agent);
-        self.open_agents.remove(agent);
+    /// The ids of [`Self::teamless_identities`].
+    fn teamless_order(&self) -> Vec<String> {
+        self.teamless_identities()
+            .into_iter()
+            .map(|identity| identity.id.clone())
+            .collect()
     }
 
     /// Whether a team's identities are hidden in the sidebar.

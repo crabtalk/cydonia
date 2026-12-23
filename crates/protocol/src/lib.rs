@@ -27,6 +27,7 @@ use session::{Opening, Settled, Standing, State};
 use skills::{Harness, Skill};
 use std::path::PathBuf;
 use table::{Listing, Sort};
+use team::Team;
 use window::{Act, Artboard, Page, Served, Shown};
 
 /// The protocol version a client and a machine exchange when one attaches.
@@ -44,6 +45,7 @@ pub mod file;
 pub mod project;
 pub mod session;
 pub mod table;
+pub mod team;
 pub mod window;
 
 cupola::service! {
@@ -151,8 +153,9 @@ cupola::service! {
 }
 
 cupola::service! {
-    /// The agent identities a machine keeps. A change to one renumbers its
-    /// sessions by its handle, and gives those on its program its choices.
+    /// The agent identities a machine keeps, and their teams. A change to an
+    /// identity renumbers its sessions by its handle, and gives those on its
+    /// program its choices.
     pub service agents {
         const NAME = "agents";
         type Event = Roster;
@@ -170,9 +173,30 @@ cupola::service! {
         /// Give the identity this display name. Its handle stays. `false`
         /// where it is gone or would not write.
         fn rename(identity: String, name: String) -> bool;
-        /// Remove the identity, its directory with it. Its sessions stay in
-        /// their projects, orphaned. `false` where it is already gone.
+        /// Remove the identity, its directory with it, and take it out of its
+        /// team. Its sessions stay in their projects, orphaned. `false` where
+        /// it is already gone.
         fn remove(identity: String) -> bool;
+        /// Keep a new team after the last one, holding nothing, called
+        /// [`Roster::free_team_name`] where its name is blank; answers it as
+        /// kept. Refused, in words, where it would not write.
+        fn create_team(team: Team) -> Result<Team, String>;
+        /// Give the team with `team`'s id its name, description and icon; a
+        /// blank name leaves its name as it was, and its identities stay.
+        /// Refused, in words and changing nothing, where the team is gone or
+        /// it would not write.
+        fn update_team(team: Team) -> Result<(), String>;
+        /// Delete the team. Its identities are then in none. `false`,
+        /// changing nothing, where it is gone or would not write.
+        fn delete_team(team: String) -> bool;
+        /// Move the team to place `to` among the teams, the last where it is
+        /// past them. `false` as [`Self::delete_team`] answers it.
+        fn move_team(team: String, to: usize) -> bool;
+        /// Put the identity at place `to` in `team`, the last where it is
+        /// past its identities, taking it out of the team it was in; in no
+        /// team for `None`. `false`, changing nothing, where either is gone
+        /// or it would not write.
+        fn place(identity: String, team: Option<String>, to: usize) -> bool;
     }
 }
 

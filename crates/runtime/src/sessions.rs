@@ -186,7 +186,7 @@ impl Runtime {
     /// transcript stays on disk.
     pub(crate) fn restore_filed(&mut self, project: PathBuf, mut filed: Vec<Summary>) {
         let store = self.store(&project);
-        let identities = self.identities.clone();
+        let identities = self.roster.identities.clone();
         let mut outgrown: Vec<_> = filed
             .iter_mut()
             .filter_map(|summary| {
@@ -211,15 +211,19 @@ impl Runtime {
                     &identities,
                 );
             }
-            let entry = Agent::named(&self.listed, summary.agent_id.as_deref(), &summary.agent)
-                .cloned()
-                .unwrap_or_else(|| Agent {
-                    name: summary.agent.clone(),
-                    id: summary.agent_id.clone(),
-                    command: String::new(),
-                    args: Vec::new(),
-                    env: Default::default(),
-                });
+            let entry = Agent::named(
+                &self.roster.programs,
+                summary.agent_id.as_deref(),
+                &summary.agent,
+            )
+            .cloned()
+            .unwrap_or_else(|| Agent {
+                name: summary.agent.clone(),
+                id: summary.agent_id.clone(),
+                command: String::new(),
+                args: Vec::new(),
+                env: Default::default(),
+            });
             let identity = summary
                 .identity
                 .as_deref()
@@ -253,7 +257,7 @@ impl Runtime {
             .sessions
             .iter()
             .filter_map(|(session, held)| {
-                let identity = self.identity(held.state.identity.as_deref()?)?;
+                let identity = self.roster.identity(held.state.identity.as_deref()?)?;
                 let n = held
                     .state
                     .number
@@ -525,7 +529,12 @@ impl Runtime {
             self.emit(id, Event::Requeued(content));
             return;
         };
-        live.prompt(&content, held.state.number.clone());
+        let team = held
+            .state
+            .identity
+            .as_deref()
+            .and_then(|identity| self.team_context(identity));
+        live.prompt(&content, held.state.number.clone(), team);
         let flight = Flight {
             at: SystemTime::now(),
             used: held.state.usage.map_or(0, |usage| usage.used),
@@ -745,10 +754,11 @@ impl Handler for Runtime {
         mode: Option<Mode>,
     ) -> Result<u64, String> {
         let identity = self
+            .roster
             .identity(&identity)
             .cloned()
             .ok_or_else(|| "the agent is gone".to_owned())?;
-        let entry = Agent::named(&self.listed, Some(&identity.acp), &identity.acp)
+        let entry = Agent::named(&self.roster.programs, Some(&identity.acp), &identity.acp)
             .cloned()
             .ok_or_else(|| format!("no agent named {}", identity.acp))?;
         let opening = Opening {
@@ -846,7 +856,7 @@ impl Handler for Runtime {
         let Some(state) = self.session(session) else {
             return;
         };
-        let preferences = match self.identity(&identity) {
+        let preferences = match self.roster.identity(&identity) {
             Some(held) if held.runs(&state.entry) => held.choices.clone(),
             _ => state.preferences.clone(),
         };
@@ -932,7 +942,7 @@ impl Handler for Runtime {
                     &self.store(&held.state.cwd),
                     record,
                     held.state.identity.as_deref(),
-                    &self.identities,
+                    &self.roster.identities,
                 )
             })
         {

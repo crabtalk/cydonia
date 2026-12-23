@@ -1,7 +1,7 @@
 //! The agents of a machine: the identities it keeps, and the programs they
 //! run on, `command args...` spawned over stdio.
 
-use crate::choices::Choices;
+use crate::{choices::Choices, team::Team};
 use artifact::session::{mode::Mode, number::Number};
 use cydonia_acp_agents::{self as agents, program::Program};
 use serde::{Deserialize, Serialize};
@@ -164,13 +164,15 @@ impl std::fmt::Display for Creation {
 }
 
 /// The agent identities a machine keeps and the programs they can run on, in
-/// no order: what the `agents` service holds, pushed whole when any of it
-/// changes.
+/// no order, and the teams the identities are in: what the `agents` service
+/// holds, pushed whole when any of it changes.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Roster {
     pub identities: Vec<Identity>,
     /// What its `settings.toml` lists, and what its `PATH` holds besides.
     pub programs: Vec<Agent>,
+    /// In the order they are listed. One may name an identity since removed.
+    pub teams: Vec<Team>,
 }
 
 impl Roster {
@@ -182,6 +184,35 @@ impl Roster {
     /// The program an identity names as `acp` — see [`Agent::reference`].
     pub fn program(&self, acp: &str) -> Option<&Agent> {
         Agent::named(&self.programs, Some(acp), acp)
+    }
+
+    /// The team with this id.
+    pub fn team(&self, id: &str) -> Option<&Team> {
+        self.teams.iter().find(|team| team.id == id)
+    }
+
+    /// The team the identity with this id is in.
+    pub fn team_of(&self, identity: &str) -> Option<&Team> {
+        self.teams
+            .iter()
+            .find(|team| team.agents.iter().any(|id| id == identity))
+    }
+
+    /// The identities the team with this id holds, in its order.
+    pub fn team_identities(&self, id: &str) -> Vec<&Identity> {
+        self.team(id)
+            .into_iter()
+            .flat_map(|team| &team.agents)
+            .filter_map(|identity| self.identity(identity))
+            .collect()
+    }
+
+    /// The first of `Team 1`, `Team 2`, … no team is called.
+    pub fn free_team_name(&self) -> String {
+        (1..)
+            .map(|n| format!("Team {n}"))
+            .find(|name| self.teams.iter().all(|team| team.name != *name))
+            .unwrap_or_default()
     }
 }
 

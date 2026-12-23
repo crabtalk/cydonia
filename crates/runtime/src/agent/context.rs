@@ -1,6 +1,5 @@
 //! App context sent alongside each user prompt, including resumed sessions.
 
-use crate::team::Teams;
 use artifact::session::number::Number;
 use cydonia_acp::proto::{
     ContentBlock, EmbeddedResource, EmbeddedResourceResource, TextResourceContents,
@@ -8,10 +7,11 @@ use cydonia_acp::proto::{
 use std::path::Path;
 
 /// `blocks` with the context after them. `number` is what the session is
-/// called by; its agent's team, where it is in one, is in the context.
+/// called by, and `team` what it is told of its agent's team.
 pub fn prompt(
     cwd: &Path,
     number: Option<&Number>,
+    team: Option<&str>,
     mcp_available: bool,
     embedded_context: bool,
     mut blocks: Vec<ContentBlock>,
@@ -23,12 +23,9 @@ pub fn prompt(
         mcp_available,
         &super::serve::hidden_resources(),
     );
-    if let Some(team) = number
-        .and_then(|number| number.agent.as_deref())
-        .and_then(Teams::context)
-    {
+    if let Some(team) = team {
         context.push_str("\n\n");
-        context.push_str(&team);
+        context.push_str(team);
     }
     let context = if embedded_context {
         ContentBlock::Resource(EmbeddedResource {

@@ -17,6 +17,7 @@ use protocol::{
     choices::Choices,
     session::{Connection, Event, Opening, Standing, State},
     sessions::Handler as _,
+    team::Team,
     terminals,
 };
 use std::{
@@ -518,4 +519,55 @@ async fn a_terminal_run_its_window_never_answered_for_is_unreachable() {
     })
     .await;
     assert!(!runtime.session(id).unwrap().closed);
+}
+
+#[test]
+fn a_prompt_tells_an_agent_the_team_it_is_in() {
+    use protocol::agents::Handler as _;
+    const AGENT: &str = r#"
+import json, sys
+for line in sys.stdin:
+    req = json.loads(line)
+    if 'id' not in req:
+        continue
+    if req['method'] == 'initialize':
+        result = {'protocolVersion': 1, 'agentCapabilities': {}, 'authMethods': []}
+    elif req['method'] == 'session/new':
+        result = {'sessionId': 'test'}
+    elif req['method'] == 'session/prompt':
+        open(sys.argv[1], 'w').write(json.dumps(req['params']['prompt']))
+        result = {'stopReason': 'end_turn'}
+    else:
+        result = {}
+    print(json.dumps({'jsonrpc': '2.0', 'id': req['id'], 'result': result}), flush=True)
+"#;
+    let scratch = Scratch::config_home("session-team");
+    let cwd = scratch.path().to_path_buf();
+    let told = cwd.join("told");
+    let mut runtime = Runtime::load();
+    let [alice, bob] = ["Alice", "Bob"].map(|name| {
+        let identity = Identity::new(name, cwd.clone(), "test", Choices::default());
+        runtime.create(identity).unwrap()
+    });
+    let team = runtime.create_team(Team::new("Reviewers")).unwrap();
+    for identity in [&alice, &bob] {
+        assert!(runtime.place(identity.id.clone(), Some(team.id.clone()), usize::MAX));
+    }
+    let entry = agent(
+        "/usr/bin/python3",
+        &["-u", "-c", AGENT, &told.display().to_string()],
+    );
+    let id = runtime.restore(cwd, entry, Ok(record()), Some((alice.id, None)));
+    runtime.resume(id);
+    acp::runtime().block_on(async {
+        poll_until(&mut runtime, |runtime| runtime.session(id).unwrap().live()).await;
+        runtime.send(id, "hello".into());
+        poll_until(&mut runtime, |runtime| {
+            !runtime.session(id).unwrap().streaming
+        })
+        .await;
+    });
+    let told = std::fs::read_to_string(told).unwrap();
+    assert!(told.contains("Reviewers"));
+    assert!(told.contains("@bob"));
 }

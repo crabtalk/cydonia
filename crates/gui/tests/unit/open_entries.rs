@@ -742,3 +742,35 @@ fn a_project_is_agentless_until_an_agent_works_in_it(cx: &mut gpui::TestAppConte
         })
         .unwrap();
 }
+
+#[gpui::test]
+fn a_deleted_teams_agents_follow_the_ones_in_no_team(cx: &mut gpui::TestAppContext) {
+    let scratch = Scratch::config_home("team-order");
+    cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
+    let window = cx.add_window(|window, cx| {
+        Cydonia::new(Settings::default(), state::State::default(), window, cx)
+    });
+    window
+        .update(cx, |root, _, cx| {
+            root.workspace.update(cx, |workspace, cx| {
+                let [alice, bob, carol] = ["Alice", "Bob", "Carol"].map(|name| {
+                    let identity =
+                        Identity::new(name, scratch.project("one"), "test-acp", Default::default());
+                    kept(workspace.create_identity(Machine::Local, identity, cx))
+                });
+                let team = protocol::team::Team::new("Reviewers");
+                let team = kept(workspace.create_team(team, cx));
+                workspace.place_agent(&alice, Some(&team), 0, cx);
+                workspace.place_agent(&carol, None, 0, cx);
+                let teamless = |workspace: &Workspace| -> Vec<String> {
+                    let identities = workspace.teamless_identities();
+                    identities.iter().map(|held| held.id.clone()).collect()
+                };
+                assert_eq!(teamless(workspace), [carol.clone(), bob.clone()]);
+                workspace.delete_team(&team, cx);
+                assert!(workspace.teams().is_empty());
+                assert_eq!(teamless(workspace), [carol, bob, alice]);
+            })
+        })
+        .unwrap();
+}

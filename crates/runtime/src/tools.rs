@@ -15,6 +15,7 @@ use crate::{
     identity::{Shelf, Store as _},
     sessions::Held,
     settings::{self, File, Listed, Mcp},
+    team,
     windows::{Answer, Windows},
 };
 use artifact::session::mode::Mode;
@@ -320,11 +321,13 @@ impl Runtime {
         self.reload_mcp();
     }
 
-    /// Read the agent identities and the agents `settings.toml` lists again,
+    /// Read the agent identities, their teams and the agents `settings.toml`
+    /// lists again,
     /// off disk.
     pub fn reload_agents(&mut self) {
-        self.identities = Shelf::all();
-        self.listed = settings::agents(Listed::read().agents);
+        self.roster.identities = Shelf::all();
+        self.roster.teams = team::File::read().teams;
+        self.roster.programs = settings::agents(Listed::read().agents);
         self.announce_agents();
     }
 
@@ -334,10 +337,11 @@ impl Runtime {
         self.renumber();
         self.outbox.agents = Some(self.roster());
         let agents = self
+            .roster
             .identities
             .iter()
             .map(rail::Agent::from)
-            .chain(self.listed.iter().map(|agent| rail::Agent {
+            .chain(self.roster.programs.iter().map(|agent| rail::Agent {
                 name: agent.name.clone(),
                 id: agent.id.clone(),
                 workspace: None,
@@ -505,7 +509,7 @@ impl Runtime {
     /// that identity works in the open project at `project` — see
     /// [`State::current`].
     fn current_of(&self, project: &Path, agent: &str) -> Option<u64> {
-        let identity = self.identity(agent)?;
+        let identity = self.roster.identity(agent)?;
         let ix = self.open_ix(project)?;
         if self.open_ix(&identity.workspace) != Some(ix) {
             return None;
@@ -531,11 +535,11 @@ impl Runtime {
             return Err("sessions are off — turn them on in Settings › Features".to_owned());
         }
         let cwd = self.projects[ix].project.path.clone();
-        if let Some(identity) = self.identity(agent).cloned() {
+        if let Some(identity) = self.roster.identity(agent).cloned() {
             if self.open_ix(&identity.workspace) != Some(ix) {
                 return Err("the agent belongs to a different project".to_owned());
             }
-            let entry = Agent::named(&self.listed, Some(&identity.acp), &identity.acp)
+            let entry = Agent::named(&self.roster.programs, Some(&identity.acp), &identity.acp)
                 .cloned()
                 .ok_or_else(|| format!("no agent named {}", identity.acp))?;
             let opening = Opening {
@@ -548,7 +552,7 @@ impl Runtime {
             };
             return Ok((cwd, opening));
         }
-        let entry = Agent::named(&self.listed, Some(agent), agent)
+        let entry = Agent::named(&self.roster.programs, Some(agent), agent)
             .cloned()
             .ok_or_else(|| format!("no agent named {agent}"))?;
         let opening = Opening {

@@ -15,6 +15,7 @@ impl Workspace {
         static NONE: Roster = Roster {
             identities: Vec::new(),
             programs: Vec::new(),
+            teams: Vec::new(),
         };
         self.rosters.get(&machine).unwrap_or(&NONE)
     }
@@ -244,7 +245,8 @@ impl Workspace {
         self.call(machine, remove, cx)
             .answered(self, cx, move |this, removed, cx| {
                 if machine == Machine::Local && matches!(removed, agents::Response::remove(true)) {
-                    this.forget_agent(&id);
+                    this.agent_order.retain(|agent| *agent != id);
+                    this.open_agents.remove(&id);
                     this.save();
                     cx.notify();
                 }

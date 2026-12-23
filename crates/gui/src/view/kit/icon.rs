@@ -6,7 +6,7 @@ use bezel::{
     gpui::App,
     ui::icons::{self, Icon, Icons, glyph},
 };
-use runtime::team::Team;
+use protocol::team::Team;
 
 /// What a team's icon is picked from, in sections: the glyphs a team is likely
 /// to be named after. Only these are linked into the binary.

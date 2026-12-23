@@ -16,10 +16,7 @@ use mcp::rail;
 use preferences::OfferCache;
 use projects::Open;
 use protocol::{
-    agent::{Agent, Identity, Roster},
-    article, board, canvas, design, file, project,
-    session::Change,
-    table,
+    agent::Roster, article, board, canvas, design, file, project, session::Change, table,
 };
 use sessions::{Held, Input};
 use settings::Mcp;
@@ -58,7 +55,7 @@ pub mod sessions;
 pub mod settings;
 mod shelves;
 mod tables;
-pub mod team;
+mod team;
 mod terminals;
 #[cfg(feature = "test-support")]
 pub mod testing;
@@ -74,7 +71,7 @@ mod worker;
 #[derive(Default)]
 pub struct Outbox {
     pub sessions: Vec<Change>,
-    /// The agents kept and their programs, where either changed.
+    /// The agents kept, their programs and their teams, where any changed.
     pub agents: Option<Roster>,
     pub projects: Vec<project::Event>,
     pub tables: Vec<table::Event>,
@@ -125,11 +122,9 @@ pub struct Runtime {
     /// The controllers attached, and the window services each serves.
     pub windows: Windows,
     offered: Offered,
-    /// The agent identities kept, as last read or written.
-    identities: Vec<Identity>,
-    /// The agents `settings.toml` lists, as last read for the MCP tools and
-    /// the sessions a project restores.
-    listed: Vec<Agent>,
+    /// The agent identities and teams kept, and the agents `settings.toml`
+    /// lists, as last read or written.
+    roster: Roster,
     /// What the MCP tools asked that changes the runtime.
     asks: UnboundedReceiver<rail::Request>,
     asked: UnboundedSender<rail::Request>,
@@ -189,8 +184,11 @@ impl Runtime {
             watches,
             windows: Windows::default(),
             offered: Offered::default(),
-            identities: Shelf::all(),
-            listed: Vec::new(),
+            roster: Roster {
+                identities: Shelf::all(),
+                programs: Vec::new(),
+                teams: team::File::read().teams,
+            },
             asks,
             asked,
             mcp: file.mcp(),

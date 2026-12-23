@@ -72,7 +72,7 @@ impl Runtime {
         let Some(identity) = self
             .session(id)
             .and_then(|state| state.identity.clone())
-            .and_then(|identity| self.identity(&identity).cloned())
+            .and_then(|identity| self.roster.identity(&identity).cloned())
         else {
             self.emit(id, Event::Unreachable);
             return;

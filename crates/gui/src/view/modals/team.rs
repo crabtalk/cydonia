@@ -2,7 +2,7 @@
 //! already kept. Nothing is written until Save.
 
 use crate::{
-    model::workspace::Workspace,
+    model::{host::Answered as _, project::Machine, workspace::Workspace},
     view::{
         kit::{
             dialog::Dialog,
@@ -27,7 +27,7 @@ use bezel::{
         tooltip::{Tooltip, TooltipExt as _},
     },
 };
-use runtime::team::Team;
+use protocol::team::Team;
 
 /// Claimed on the name field, so `enter` saves.
 const TEAM_CONTEXT: &str = "CydoniaTeam";
@@ -58,6 +58,10 @@ pub(crate) struct TeamModal {
     name: Entity<TextField>,
     description: Entity<TextField>,
     picking: Popup<Picking>,
+    /// Why the last Save was refused.
+    error: Option<SharedString>,
+    /// Whether a Save waits on its answer.
+    saving: bool,
     workspace: Entity<Workspace>,
     root: WeakEntity<Cydonia>,
 }
@@ -91,7 +95,7 @@ impl TeamModal {
         let held = team.and_then(|id| model.team(id)).cloned();
         let kept = held.is_some();
         let draft = held.unwrap_or_else(|| Team::new(""));
-        let placeholder = model.free_team_name();
+        let placeholder = model.roster(Machine::Local).free_team_name();
         let name = form::field(TEAM_CONTEXT, draft.name.clone(), "", cx);
         name.update(cx, |field, cx| field.set_placeholder(placeholder, cx));
         let (min, max) = DESCRIPTION_ROWS;
@@ -109,6 +113,8 @@ impl TeamModal {
             name,
             description,
             picking: Popup::default(),
+            error: None,
+            saving: false,
             workspace,
             root,
         }
@@ -138,24 +144,44 @@ impl TeamModal {
     }
 
     fn save(&mut self, _: &SaveTeam, _: &mut Window, cx: &mut Context<Self>) {
-        let mut team = self.draft.clone();
-        team.name = self.name.read(cx).content().trim().to_owned();
-        team.description = self.description.read(cx).content().trim().to_owned();
-        let made = self.workspace.update(cx, |workspace, cx| match self.kept {
-            true => {
-                workspace.update_team(team, cx);
-                None
-            }
-            false => Some(workspace.new_team(team, cx)),
-        });
-        if let Some(id) = made {
-            let _ = self.root.update(cx, |root, cx| {
-                let row = Row::Group(Group::Team(id));
-                root.sidebar
-                    .update(cx, |sidebar, cx| sidebar.reveal(&row, cx))
-            });
+        if self.saving {
+            return;
         }
-        cx.emit(DismissEvent);
+        let mut team = self.draft.clone();
+        team.name = self.name.read(cx).content().to_string();
+        team.description = self.description.read(cx).content().to_string();
+        self.saving = true;
+        let kept = self.kept;
+        let saved = self.workspace.update(cx, |workspace, cx| match kept {
+            true => {
+                let id = team.id.clone();
+                workspace
+                    .update_team(team, cx)
+                    .answered(workspace, cx, |_, saved, _| saved.map(|()| id))
+            }
+            false => workspace.create_team(team, cx),
+        });
+        saved
+            .answered(self, cx, move |this, saved, cx| {
+                this.saving = false;
+                match saved {
+                    Ok(id) => {
+                        if !kept {
+                            let row = Row::Group(Group::Team(id));
+                            let _ = this.root.update(cx, |root, cx| {
+                                root.sidebar
+                                    .update(cx, |sidebar, cx| sidebar.reveal(&row, cx))
+                            });
+                        }
+                        cx.emit(DismissEvent);
+                    }
+                    Err(why) => {
+                        this.error = Some(why.into());
+                        cx.notify();
+                    }
+                }
+            })
+            .detach();
     }
 }
 
@@ -199,6 +225,15 @@ impl Render for TeamModal {
                     .text_color(theme.text),
             )
             .children(picker);
+        let buttons = DialogActions::new("team", answer)
+            .cancel(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
+            .on_confirm(cx.listener(|this, _, window, cx| this.save(&SaveTeam, window, cx)));
+        let actions = div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .children(self.error.clone().map(|why| form::error(&theme, why)))
+            .child(buttons);
         let dialog = Dialog {
             id: "team-dialog",
             wide: true,
@@ -213,10 +248,7 @@ impl Render for TeamModal {
                     self.description.clone(),
                 ),
             ],
-            actions: DialogActions::new("team", answer)
-                .cancel(cx.listener(|_, _, _, cx| cx.emit(DismissEvent)))
-                .on_confirm(cx.listener(|this, _, window, cx| this.save(&SaveTeam, window, cx)))
-                .into_any_element(),
+            actions: actions.into_any_element(),
         }
         .show(
             &theme,

@@ -238,9 +238,12 @@ Rules:
   config directory, and announced whole as a `Roster`, with the programs they
   can run on. A change to one renumbers its sessions by its handle and puts its
   choices on those running its program; a mode or config option picked in one
-  of those is the identity's. The `Workspace` holds each machine's `Roster` as
-  last announced (`Workspace::roster`) and changes an identity only through
-  `Workspace::call`.
+  of those is the identity's. Their teams are the runtime's too, held in
+  memory, written to `teams.toml` and announced in the `Roster`; an identity
+  removed leaves its team there. The `Workspace` holds each machine's `Roster`
+  as last announced (`Workspace::roster`) and changes an identity or a team
+  only through `Workspace::call`. Which teams are folded, and the order of the
+  identities in none, are the window's.
 - Every call the window makes on the runtime is a request of one of its
   services, made with `Host::call` (`Workspace::call` where the workspace
   applies the events it made) or, for one answered later with a ticket,
