@@ -1,4 +1,5 @@
 use artifact::testing::Scratch;
+use cydonia_acp::agents::program::Program;
 use cydonia_runtime::usage::{self, Logs};
 use protocol::project::Tokens;
 
@@ -54,6 +55,7 @@ fn spend_comes_from_the_agents_logs() {
     let logs = Logs {
         claude: Some(claude),
         codex: Some(home.join("codex")),
+        grok: None,
     };
     let stores = [artifact::project::fs::Project::new(&project)];
     let read = || {
@@ -147,6 +149,7 @@ fn a_codex_run_is_found_by_its_directory_and_start() {
     let logs = Logs {
         claude: None,
         codex: Some(sessions),
+        grok: None,
     };
     assert_eq!(logs.codex_threads(&project, since, &["taken"]), ["ours"]);
     thread("later", "later", &project, cli, at(9));
@@ -155,4 +158,19 @@ fn a_codex_run_is_found_by_its_directory_and_start() {
         logs.codex_threads(&project, since, &["taken", "ours", "later"])
             .is_empty()
     );
+}
+
+/// Grok refuses to resume a session it never wrote, and to start one under an
+/// id it holds.
+#[test]
+fn a_grok_session_is_written_where_either_version_keeps_it() {
+    let home = Scratch::new("grok-home");
+    let env = [("GROK_HOME".into(), home.path().display().to_string())].into();
+    let logs = Logs::of(&env);
+    assert!(logs.unwritten(Program::Grok, "one"));
+    std::fs::create_dir_all(home.path().join("agent-host/sessions/one")).unwrap();
+    std::fs::create_dir_all(home.path().join("sessions/%2Frepos%2Fa/two")).unwrap();
+    assert!(!logs.unwritten(Program::Grok, "one"));
+    assert!(!logs.unwritten(Program::Grok, "two"));
+    assert!(logs.unwritten(Program::Grok, "three"));
 }

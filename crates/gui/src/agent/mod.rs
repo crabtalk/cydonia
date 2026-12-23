@@ -179,6 +179,13 @@ impl Listing {
     pub fn on_machine(&self) -> bool {
         self.installed.is_some() || self.path.is_some()
     }
+
+    /// Its place among [`Program::SUPPORTED`], where it is one of them.
+    pub fn supported(&self) -> Option<usize> {
+        Program::SUPPORTED
+            .iter()
+            .position(|program| program.registry_ids().first() == Some(&self.agent.id.as_str()))
+    }
 }
 
 /// The whole catalog with each entry's local state. Blocking on the registry,

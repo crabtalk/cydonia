@@ -64,8 +64,8 @@ MCP server.
 A terminal run is filed in the project like any session, with a number such as
 `@claude#7`, but keeps no transcript: its conversation is the agent's own. It is
 called by the title the agent sets on its terminal, unless you rename it. Claude
-Code, Pi and OpenCode start it under a session ID Cydonia gives them, kept with
-the run; a Codex run's is read from Codex's `sessions` folder once Codex has
+Code, Pi, OpenCode and Grok Build start it under a session ID Cydonia gives
+them, kept with the run; a Codex run's is read from Codex's `sessions` folder once Codex has
 written it there, and an Antigravity run's is reported by the hook Cydonia adds
 to Antigravity's `~/.gemini/config/hooks.json`, under `cydonia`, when it starts
 one. Where Codex began several conversations in the directory during the run,
@@ -74,7 +74,7 @@ Cydonia does not choose between them, and `codex resume` opens on its list.
 A terminal run whose process is gone, such as one running when Cydonia last
 quit, starts again on that session when you bring it forward, by the agent's own
 command: `claude --resume`, `codex resume`, `pi --session-id`, `opencode
---session` or `agy --conversation`. One without a session ID starts a new
+--session`, `grok --resume` or `agy --conversation`. One without a session ID starts a new
 conversation. One that ended with an error, or whose connection was lost, keeps
 its terminal on screen with **Start again** under it.
 

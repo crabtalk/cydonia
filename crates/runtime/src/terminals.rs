@@ -275,10 +275,10 @@ impl Runtime {
         }
         match on {
             Some(On::New(program, agent_session)) => launch.start_session(*program, agent_session),
-            Some(On::Again(Program::Claude, agent_session))
-                if !Logs::of(&launch.env).claude_wrote(agent_session) =>
+            Some(On::Again(program, agent_session))
+                if Logs::of(&launch.env).unwritten(*program, agent_session) =>
             {
-                launch.start_session(Program::Claude, agent_session)
+                launch.start_session(*program, agent_session)
             }
             Some(On::Again(program, agent_session)) => {
                 launch.resume_session(*program, agent_session)

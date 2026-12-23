@@ -13,6 +13,8 @@ const MODEL_ARGUMENT: &str = "--model";
 const MODEL_SHORT_ARGUMENT: &str = "-m";
 const CONFIG_ARGUMENT: &str = "--config";
 const ACP_ARGUMENTS: [&str; 3] = ["acp", "--acp", "--experimental-acp"];
+/// What the registry gives Antigravity's `acp` besides.
+const ANTIGRAVITY_ACP_ARGUMENT: &str = "--process-per-session";
 const MCP_CONFIG_ARGUMENT: &str = "--mcp-config";
 const INTERACTIVE_PROMPT_ARGUMENT: &str = "--prompt-interactive";
 const INTERACTIVE_SHORT_PROMPT_ARGUMENT: &str = "-i";
@@ -83,7 +85,7 @@ impl Launch for Interactive {
 
     fn start_session(&mut self, program: Program, id: &str) {
         let flag = match program {
-            Program::Claude | Program::Pi => SESSION_ID_ARGUMENT,
+            Program::Claude | Program::Pi | Program::Grok => SESSION_ID_ARGUMENT,
             Program::OpenCode => SESSION_ARGUMENT,
             _ => return,
         };
@@ -92,7 +94,7 @@ impl Launch for Interactive {
 
     fn resume_session(&mut self, program: Program, id: &str) {
         let flag = match program {
-            Program::Claude => RESUME_ARGUMENT,
+            Program::Claude | Program::Grok => RESUME_ARGUMENT,
             // Pi starts the session where it has not written it down.
             Program::Pi => SESSION_ID_ARGUMENT,
             Program::OpenCode => SESSION_ARGUMENT,
@@ -128,7 +130,7 @@ impl Launch for Interactive {
         let program = agent.program();
         let native = (matches!(
             program,
-            Some(Program::Gemini | Program::Cursor | Program::OpenCode)
+            Some(Program::Gemini | Program::Cursor | Program::OpenCode | Program::Grok)
         ) || program
             .is_some_and(|program| program.recognizes_command(Path::new(&agent.command))))
             && !overrides.is_some_and(|launch| !launch.command.trim().is_empty());
@@ -144,13 +146,21 @@ impl Launch for Interactive {
                     }
                 })
             })?;
+        let acp = program
+            .and_then(Program::native)
+            .map_or(&[][..], |(_, args)| args);
         let mut launch = Self {
             command: command.to_owned(),
             args: if native {
                 agent
                     .args
                     .iter()
-                    .filter(|arg| !ACP_ARGUMENTS.contains(&arg.as_str()))
+                    .filter(|arg| {
+                        let arg = arg.as_str();
+                        !ACP_ARGUMENTS.contains(&arg)
+                            && !acp.contains(&arg)
+                            && arg != ANTIGRAVITY_ACP_ARGUMENT
+                    })
                     .cloned()
                     .collect()
             } else {
@@ -204,12 +214,12 @@ impl Launch for Interactive {
 }
 
 /// An id for a new session of `program`, where its CLI takes one to start
-/// on: Claude Code and Pi start a session under any id they are given, and
-/// OpenCode under one in its own form.
+/// on: Claude Code and Pi start a session under any id they are given, Grok
+/// under any UUID, and OpenCode under one in its own form.
 pub fn new_session(program: Program) -> Option<String> {
     let id = uuid::Uuid::now_v7();
     match program {
-        Program::Claude | Program::Pi => Some(id.to_string()),
+        Program::Claude | Program::Pi | Program::Grok => Some(id.to_string()),
         Program::OpenCode => Some(format!("{OPENCODE_SESSION_PREFIX}{}", id.simple())),
         _ => None,
     }

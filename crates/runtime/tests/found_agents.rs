@@ -24,6 +24,12 @@ fn a_program_on_the_path_runs_its_own_cli_and_an_adapter_never_stands_in() {
         .unwrap();
     assert_eq!(antigravity.command, "/opt/bin/agy");
     assert_eq!(antigravity.args, ["acp"]);
+    let grok = found
+        .iter()
+        .find(|agent| agent.program() == Some(Program::Grok))
+        .unwrap();
+    assert_eq!(grok.command, "/opt/bin/grok");
+    assert_eq!(grok.args, ["agent", "stdio"]);
     // Their CLIs do not speak ACP: a separate adapter does.
     for adapter in [Program::Claude, Program::Codex, Program::Pi] {
         assert!(found.iter().all(|agent| agent.program() != Some(adapter)));

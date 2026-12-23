@@ -663,12 +663,7 @@ impl Workspace {
         self.settings
             .agents
             .iter()
-            .find(|agent| {
-                agent
-                    .program()
-                    .and_then(|program| Harness::try_from(program).ok())
-                    == Some(harness)
-            })
+            .find(|agent| agent.program().map(Harness::from) == Some(harness))
             .map(|agent| agent.name.as_str())
     }
 

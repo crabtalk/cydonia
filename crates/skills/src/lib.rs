@@ -6,6 +6,7 @@ mod claude;
 mod codex;
 mod frontmatter;
 mod gemini;
+mod grok;
 mod harness;
 mod json;
 mod opencode;

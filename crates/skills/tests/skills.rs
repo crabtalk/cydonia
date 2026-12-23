@@ -21,6 +21,7 @@ impl Scratch {
             std::env::set_var("CODEX_HOME", path.join("home/.codex"));
             std::env::set_var("GEMINI_CLI_HOME", path.join("home"));
             std::env::set_var("PI_CODING_AGENT_DIR", path.join("home/.pi/agent"));
+            std::env::set_var("GROK_HOME", path.join("home/.grok"));
         }
         Self(dir)
     }
@@ -391,4 +392,72 @@ fn opencode_and_cursor_read_the_claude_and_agents_folders() {
     };
     assert_eq!(names(Harness::OpenCode), ["claude-one", "oc", "shared"]);
     assert_eq!(names(Harness::Cursor), ["claude-one", "cur", "shared"]);
+}
+
+#[test]
+fn antigravity_reads_its_own_folders_and_the_repositorys() {
+    let scratch = Scratch::new("antigravity");
+    for (root, name) in [
+        ("home/.gemini/antigravity-cli/skills", "cli"),
+        ("home/.gemini/config/skills", "global"),
+        ("home/.gemini/skills", "shared"),
+        ("home/.agents/skills", "agents"),
+        ("home/.claude/skills", "claude"),
+        ("project/.agents/skills", "above"),
+        ("project/sub/.agent/skills", "legacy"),
+    ] {
+        scratch.skill(root, name, &format!("---\nname: {name}\n---\n"));
+    }
+    let skills = Harness::Antigravity.scan(&[scratch.project().join("sub")]);
+    let names: Vec<_> = skills.iter().map(|skill| skill.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["above", "agents", "cli", "global", "legacy", "shared"]
+    );
+    assert!(skills.iter().all(|skill| !skill.switchable()));
+}
+
+#[test]
+fn grok_reads_every_depth_and_switches_by_name_in_its_config() {
+    let scratch = Scratch::new("grok");
+    for (root, dir, name) in [
+        ("home/.grok/skills", "one", "one"),
+        ("home/.grok/skills", "one/inner", "inner"),
+        ("home/.grok/skills", ".hidden", "hidden"),
+        ("home/.cursor/skills", "cursor", "cursor"),
+        ("home/.codex/skills", "codex", "codex"),
+        ("project/.claude/skills", "above", "above"),
+        ("project/sub/.grok/skills", "sub", "sub"),
+    ] {
+        scratch.skill(root, dir, &format!("---\nname: {name}\n---\n"));
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(
+        scratch.0.path().join("home/.grok/skills"),
+        scratch.0.path().join("home/.grok/skills/loop"),
+    )
+    .unwrap();
+    let config = "# mine\n[ui]\ntheme = \"dark\"\n";
+    fs::write(scratch.0.path().join("home/.grok/config.toml"), config).unwrap();
+    let project = [scratch.project().join("sub")];
+    let skills = Harness::Grok.scan(&project);
+    let names: Vec<_> = skills.iter().map(|skill| skill.name.as_str()).collect();
+    assert_eq!(names, ["above", "cursor", "hidden", "inner", "one", "sub"]);
+
+    let above = &skills[0];
+    above.set_enabled(false).unwrap();
+    let off: Vec<_> = Harness::Grok
+        .scan(&project)
+        .into_iter()
+        .filter(|skill| !skill.enabled)
+        .map(|skill| skill.name)
+        .collect();
+    assert_eq!(off, ["above"]);
+    above.set_enabled(true).unwrap();
+    assert!(Harness::Grok.scan(&project)[0].enabled);
+    assert_eq!(scratch.read("home/.grok/config.toml"), config);
+
+    fs::write(scratch.0.path().join("home/.grok/config.toml"), "broken [").unwrap();
+    assert!(above.set_enabled(false).is_err());
+    assert_eq!(scratch.read("home/.grok/config.toml"), "broken [");
 }

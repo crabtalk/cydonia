@@ -1,4 +1,4 @@
-use crate::{Harness, Scope, claude, codex, gemini, opencode, pi};
+use crate::{Harness, Scope, claude, codex, gemini, grok, opencode, pi};
 use std::path::Path;
 
 /// An agent's settings that switch its skills off, as read for one scope.
@@ -8,6 +8,7 @@ pub(crate) enum Switch {
     Gemini(gemini::Settings),
     OpenCode(opencode::Config),
     Pi(pi::Settings),
+    Grok(grok::Config),
 }
 
 impl Switch {
@@ -21,7 +22,8 @@ impl Switch {
             Harness::Gemini => Some(Self::Gemini(gemini::Settings::load(&home, scope))),
             Harness::OpenCode => Some(Self::OpenCode(opencode::Config::load(&home, scope))),
             Harness::Pi => Some(Self::Pi(pi::Settings::load(&home, scope))),
-            Harness::Cursor => None,
+            Harness::Grok => Some(Self::Grok(grok::Config::load(&home))),
+            Harness::Cursor | Harness::Antigravity => None,
         }
     }
 
@@ -33,6 +35,7 @@ impl Switch {
             Self::Gemini(settings) => settings.off(name),
             Self::OpenCode(config) => config.off(name),
             Self::Pi(settings) => settings.off(path),
+            Self::Grok(config) => config.off(name),
         }
     }
 
@@ -43,6 +46,7 @@ impl Switch {
             Self::Gemini(settings) => settings.set(name, on),
             Self::OpenCode(config) => config.set(name, on),
             Self::Pi(settings) => settings.set(path, on),
+            Self::Grok(config) => config.set(name, on),
         }
     }
 }

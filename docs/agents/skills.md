@@ -30,17 +30,21 @@ each one above it, up to the root of its git repository.
 | Cursor | `~/.cursor/skills`, `~/.agents/skills`, `~/.claude/skills`, `~/.codex/skills` | `.agents/skills`, `.cursor/skills`, `.claude/skills`, `.codex/skills`, in the project |
 | OpenCode | `~/.config/opencode/skills`, `~/.claude/skills`, `~/.agents/skills` | `.opencode/skills`, `.claude/skills`, `.agents/skills`, up to the repository |
 | pi | `~/.pi/agent/skills`, `~/.agents/skills` | `.pi/skills` in the project; `.agents/skills` in the project and every directory above it |
+| Antigravity | `~/.gemini/antigravity-cli/skills`, `~/.gemini/skills`, `~/.gemini/config/skills`, `~/.agents/skills` | `.agents/skills`, `.agent/skills`, up to the repository |
+| Grok Build | `~/.grok/skills`, `~/.agents/skills`, `~/.claude/skills`, `~/.cursor/skills` | `.grok/skills`, `.agents/skills`, `.claude/skills`, `.cursor/skills`, up to the repository |
 
 An agent's home follows its variable where it has one: `CLAUDE_CONFIG_DIR`,
-`CODEX_HOME`, `GEMINI_CLI_HOME` and `PI_CODING_AGENT_DIR`.
+`CODEX_HOME`, `GEMINI_CLI_HOME`, `PI_CODING_AGENT_DIR` and `GROK_HOME`.
 
 - Each folder directly under a skills directory is one skill. Under pi's, a
-  `SKILL.md` at any depth is one, and the folders inside it are its own.
+  `SKILL.md` at any depth is one, and the folders inside it are its own. Under
+  Grok Build's, a `SKILL.md` at any depth is one, inside another skill too.
 - A skill is named by the `name` in its `SKILL.md` front matter, or by its
   folder.
 - Claude Code's plugins that are switched on contribute the `skills` folder of
   each plugin, named `plugin:skill`.
-- Hidden folders are skipped; symlinked ones are followed.
+- Hidden folders are skipped, but under Grok Build's; symlinked ones are
+  followed.
 
 ## The library
 
@@ -57,6 +61,7 @@ The switch on a row writes the setting the agent itself reads:
 | Gemini CLI | `skills.disabled`, a list of names | the project's `.gemini/settings.json`; `~/.gemini/settings.json` for a personal skill |
 | OpenCode | `permission.skill`: `"<name>": "deny"` | the project's `opencode.json`; `~/.config/opencode/opencode.json` for a personal skill |
 | pi | `skills`: `"-<path>"` | the project's `.pi/settings.json`; `~/.pi/agent/settings.json` for a personal skill |
+| Grok Build | `skills.disabled`, a list of names | `~/.grok/config.toml`, for every skill of that name |
 
 A skill switched off in any file the agent reads shows as off, including one
 Cydonia does not write, such as a project's committed `.claude/settings.json`.
@@ -67,9 +72,13 @@ that lists it.
 
 ## Limits
 
-- Skills are listed for the agents you have set up. Antigravity's are not read.
-- Cursor's skills, and the skills of Claude Code's plugins, are listed without
-  a switch. A plugin is switched on or off in Claude Code.
+- Skills are listed for the agents you have set up.
+- Cursor's and Antigravity's skills, and the skills of Claude Code's plugins,
+  are listed without a switch. A plugin is switched on or off in Claude Code.
+- The skills of Antigravity's and Grok Build's plugins are not listed, nor those
+  in a folder Grok Build's `skills.paths` or Antigravity's `skills.json` adds.
+- Grok Build loads a project's skills only once you trust the folder in it. They
+  are listed either way.
 - OpenCode's 2.x `permissions` array is not read; only `permission.skill`.
 - The list is as of the last scan: a skill added while the tab is open shows
   after the tab is opened again.

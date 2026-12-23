@@ -10,6 +10,7 @@ mod index;
 use anyhow::Result;
 use artifact::project::fs;
 use chrono::{Duration, NaiveDate};
+use cydonia_acp::agents::program::Program;
 use index::Index;
 use protocol::project::{Spend, Tokens, Usage};
 use skills::Harness;
@@ -21,6 +22,8 @@ use std::{
 
 /// The variable naming Claude Code's home.
 const CLAUDE_HOME: &str = "CLAUDE_CONFIG_DIR";
+/// The variable naming Grok's home.
+const GROK_HOME: &str = "GROK_HOME";
 
 /// Where the agents keep their logs.
 pub struct Logs {
@@ -28,6 +31,8 @@ pub struct Logs {
     pub claude: Option<PathBuf>,
     /// Codex's `sessions` directory.
     pub codex: Option<PathBuf>,
+    /// Grok's home.
+    pub grok: Option<PathBuf>,
 }
 
 impl Logs {
@@ -36,6 +41,7 @@ impl Logs {
         Self {
             claude: Harness::Claude.home().map(|dir| dir.join("projects")),
             codex: Harness::Codex.home().map(|dir| dir.join("sessions")),
+            grok: Harness::Grok.home(),
         }
     }
 
@@ -44,6 +50,9 @@ impl Logs {
         let mut logs = Self::local();
         if let Some(dir) = env.get(CLAUDE_HOME) {
             logs.claude = Some(Path::new(dir).join("projects"));
+        }
+        if let Some(dir) = env.get(GROK_HOME) {
+            logs.grok = Some(PathBuf::from(dir));
         }
         logs
     }
@@ -57,9 +66,34 @@ impl Logs {
         }
     }
 
-    /// Blocking: whether Claude Code has written session `id` down, which it
+    /// Blocking: whether `program` has yet to write session `id` down. Such a
+    /// session cannot be resumed, and one written cannot be started under its
+    /// id again. `false` for a program whose sessions are not looked for.
+    pub fn unwritten(&self, program: Program, id: &str) -> bool {
+        match program {
+            Program::Claude => !self.claude_wrote(id),
+            Program::Grok => !self.grok_wrote(id),
+            _ => false,
+        }
+    }
+
+    /// Whether Grok holds session `id`: in `agent-host/sessions/<id>` where its
+    /// background service keeps it, else in `sessions/<directory>/<id>`.
+    fn grok_wrote(&self, id: &str) -> bool {
+        let Some(home) = &self.grok else {
+            return false;
+        };
+        home.join("agent-host/sessions").join(id).is_dir()
+            || home.join("sessions").read_dir().is_ok_and(|folders| {
+                folders
+                    .flatten()
+                    .any(|folder| folder.path().join(id).is_dir())
+            })
+    }
+
+    /// Whether Claude Code has written session `id` down, which it
     /// does at the session's first prompt.
-    pub fn claude_wrote(&self, id: &str) -> bool {
+    fn claude_wrote(&self, id: &str) -> bool {
         let Some(folders) = self.claude.as_deref().and_then(|dir| dir.read_dir().ok()) else {
             return false;
         };

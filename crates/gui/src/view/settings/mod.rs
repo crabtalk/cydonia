@@ -212,7 +212,9 @@ pub struct SettingsWindow {
     /// out on every frame a scroll draws — which is where this section's time
     /// went, measured. Keyed by agent id, so narrowing the search reconciles
     /// against what is on screen rather than scrolling it.
-    agents_list: bezel::ui::list::VariableList<String>,
+    agents_list: bezel::ui::list::VariableList<agents::CatalogueRow>,
+    /// Whether the agents beyond the supported ones are listed.
+    agents_more: bool,
     /// What the installer has printed for each of them, newest last: the tail
     /// is the row's status while it runs, and the whole of it is all a failure
     /// has to explain itself with — see [`crate::agent::record`].
@@ -383,6 +385,7 @@ impl SettingsWindow {
                 list.state.set_follow_mode(bezel::gpui::FollowMode::Normal);
                 list
             },
+            agents_more: false,
             output: HashMap::new(),
             search,
             interface_font,

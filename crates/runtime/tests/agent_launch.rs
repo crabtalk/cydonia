@@ -97,6 +97,24 @@ fn native_terminal_launch_reuses_installed_cli_and_removes_acp_mode() {
         ),
         ("opencode", "/installed/opencode", vec!["acp"], vec![]),
         (
+            "grok-build",
+            "/installed/.bin/grok",
+            vec!["agent", "stdio"],
+            vec![],
+        ),
+        (
+            "grok-build",
+            "npx",
+            vec!["-y", "@xai-official/grok@1.0.119", "agent", "stdio"],
+            vec!["-y", "@xai-official/grok@1.0.119"],
+        ),
+        (
+            "antigravity-acp",
+            "/installed/antigravity",
+            vec!["acp", "--process-per-session"],
+            vec![],
+        ),
+        (
             "opencode-v2",
             "/installed/opencode.exe",
             vec!["acp"],
@@ -158,6 +176,8 @@ fn known_executable_paths_resolve_without_registry_ids_and_receive_the_selected_
         "/custom/pi",
         "/custom/opencode.exe",
         "/custom/agy",
+        "/custom/antigravity",
+        "/custom/grok",
     ] {
         let agent = Agent {
             name: "Renamed program".into(),
@@ -184,7 +204,7 @@ fn known_executable_paths_resolve_without_registry_ids_and_receive_the_selected_
 }
 
 #[test]
-fn antigravity_acp_uses_agy_with_the_selected_model_without_claiming_skills_support() {
+fn antigravity_acp_uses_agy_with_the_selected_model() {
     let agent = Agent {
         name: "Antigravity".into(),
         id: Some("antigravity-acp".into()),
@@ -205,12 +225,6 @@ fn antigravity_acp_uses_agy_with_the_selected_model_without_claiming_skills_supp
     let launch = Interactive::resolve(&agent, &choices, None).unwrap();
     assert_eq!(launch.command, "agy");
     assert_eq!(launch.args, ["--model", "chosen-model"]);
-    assert!(
-        agent
-            .program()
-            .and_then(|program| skills::Harness::try_from(program).ok())
-            .is_none()
-    );
 }
 
 #[test]
@@ -359,6 +373,7 @@ fn claude_mcp_is_additive_launch_configuration_and_other_agents_are_unchanged() 
         Program::OpenCode,
         Program::Pi,
         Program::Antigravity,
+        Program::Grok,
     ] {
         let mut launch = original.clone();
         launch.attach_mcp(program, "http://127.0.0.1:1234/mcp", &path);
@@ -374,6 +389,7 @@ fn initial_tasks_reach_the_native_interactive_prompt_without_bootstrap_text() {
         (Program::Claude, "--"),
         (Program::Cursor, "--"),
         (Program::Pi, "--"),
+        (Program::Grok, "--"),
         (Program::Gemini, "--prompt-interactive"),
         (Program::Antigravity, "-i"),
         (Program::OpenCode, "--prompt"),
@@ -395,6 +411,7 @@ fn new_terminal_sessions_start_under_an_id_where_the_cli_takes_one() {
     for (program, flag, prefix) in [
         (Program::Claude, "--session-id", ""),
         (Program::Pi, "--session-id", ""),
+        (Program::Grok, "--session-id", ""),
         (Program::OpenCode, "--session", "ses_"),
     ] {
         let id = launch::new_session(program).unwrap();
@@ -426,6 +443,7 @@ fn terminal_runs_go_on_with_their_agent_session_by_each_clis_own_command() {
     for (program, expected) in [
         (Program::Claude, &["--model", "m", "--resume", "s"][..]),
         (Program::Pi, &["--model", "m", "--session-id", "s"][..]),
+        (Program::Grok, &["--model", "m", "--resume", "s"][..]),
         (Program::OpenCode, &["--model", "m", "--session", "s"][..]),
         (
             Program::Antigravity,
