@@ -27,15 +27,17 @@ use tempfile::TempDir;
 use crate::{
     Client,
     client::{
-        askpass::Askpass,
         controller::{Progress, Step},
         host::HostId,
         platform::Platform,
         session::{Link, Mode, Transport},
+        ssh::{askpass::Askpass, shell::Script},
     },
-    exec,
-    shell::Script,
+    services::exec,
 };
+
+pub mod askpass;
+pub mod shell;
 
 const CONTROL_SOCKET: &str = "ssh.sock";
 const ASKPASS_SOCKET: &str = "askpass.sock";
@@ -73,7 +75,7 @@ pub trait Delegate: Send + Sync + 'static {
     fn version_args(&self) -> Vec<OsString>;
 
     /// The arguments that run the server binary as a
-    /// [`proxy`](crate::proxy) reaching its daemon in `mode`.
+    /// [`proxy`](crate::server::proxy) reaching its daemon in `mode`.
     fn proxy_args(&self, mode: Mode) -> Vec<OsString>;
 
     /// A server binary on this machine built for `platform`.
@@ -84,7 +86,7 @@ pub trait Delegate: Send + Sync + 'static {
     fn ask(&self, prompt: String) -> BoxFuture<'static, Option<String>>;
 
     /// The program ssh runs as its askpass helper. Its `main` must hand the
-    /// process to [`Helper::from_env`](super::askpass::Helper::from_env)
+    /// process to [`Helper::from_env`](crate::client::ssh::askpass::Helper::from_env)
     /// before anything else.
     fn askpass_program(&self) -> io::Result<PathBuf> {
         std::env::current_exe()

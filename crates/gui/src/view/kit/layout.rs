@@ -3,7 +3,10 @@
 
 use crate::model::workspace::Workspace;
 use bezel::{
-    gpui::{AnyElement, App, Div, ElementId, Entity, Stateful, div, prelude::*, px},
+    gpui::{
+        AnyElement, App, ClickEvent, Div, ElementId, Entity, SharedString, Stateful, Window, div,
+        prelude::*, px,
+    },
     theme::Theme,
     ui::{tabs, widgets::Controls},
 };
@@ -17,8 +20,21 @@ const LAYOUT_INSET: f32 = 3.;
 /// The window layouts the picker offers, in its order: flat, then floating.
 const LAYOUTS: [(bool, &str); 2] = [(false, "Flat"), (true, "Floating")];
 
-/// A tab's label with its `×` where the layout puts it: trailing, flat.
-pub(crate) fn tab_label(label: tabs::Label, floating: bool) -> tabs::Label {
+/// A tab's label with its `×`, shown on hover and running `on_close`, where
+/// the layout puts it: trailing, flat. `key` is the tab's own.
+pub(crate) fn tab_label(
+    theme: &Theme,
+    key: &SharedString,
+    label: tabs::Label,
+    floating: bool,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> tabs::Label {
+    let close =
+        tabs::close(theme, key.clone(), tabs::Close::OnHover).on_click(move |click, window, cx| {
+            cx.stop_propagation();
+            on_close(click, window, cx);
+        });
+    let label = label.with_close(close);
     match floating {
         true => label,
         false => label.close_trailing(),

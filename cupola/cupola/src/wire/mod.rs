@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::Error;
 
+pub mod bytes;
+pub mod payload;
+
 /// The largest encoded envelope [`Envelope::read`] accepts.
 pub const MAX_FRAME: u32 = 64 << 20;
 

@@ -5,9 +5,11 @@
 use std::{ffi::OsString, os::unix::ffi::OsStringExt as _};
 
 use cupola::{
-    exec::Command,
-    fs::{Entry, Expect, Hash, Kind, Request},
-    payload,
+    services::{
+        exec::Command,
+        fs::{Entry, Expect, Hash, Kind, Request},
+    },
+    wire::payload,
 };
 use serde::{Serialize, de::DeserializeOwned};
 

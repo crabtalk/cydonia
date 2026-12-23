@@ -139,10 +139,11 @@ Three layers, from general to specific:
   card's directory, with its pictures), `form` (labelled fields, and a grouped
   form's sections), `icon` (entry-kind marks), `labels` (the label picker: each
   view that hangs one holds a `Labels` and implements `LabelHost`), `layout`
-  (the window layout picker, flat or floating, and the track every row of tabs
-  sits on in each), `entry_picker` (the popover that finds an entry and answers
-  its link), `link` (links to entries, and the `@` list in `link::mention`),
-  `menu` (the rows and triggers every view's `ContextMenu` is built from,
+  (the window layout picker, flat or floating, the track every row of tabs sits
+  on in each, and every tab's label with its `×`), `entry_picker` (the popover
+  that finds an entry and answers its link), `link` (links to entries, and the
+  `@` list in `link::mention`), `menu` (the rows and triggers every view's
+  `ContextMenu` is built from,
   `MenuHost` over the menu a view holds, and the window's own menu: the launch
   screen's), `new` (the "New …" choices), `orb` (the orb a turn in flight
   wears), `pager` (the dots under a run of pages or images), `picker` (the frame
@@ -161,9 +162,11 @@ Three layers, from general to specific:
   `new_board`, `install_app` (the reference an app is installed from),
   `palette` (search and commands), `servers` (the saved servers: connected
   to, disconnected from, added or removed), `no_agent` (a session asked for
-  with no agent installed), `team` (a team's icon, name and description, new
-  or kept), `whats_new` (the latest release's notes, raised once per notes
-  version; `release.rs` holds them and the version they are for).
+  with no agent installed), `session_mode` (GUI or Terminal, for a new session
+  of an agent set to choose on creation), `team` (a team's icon, name and
+  description, new or kept), `whats_new` (the latest release's notes, raised
+  once per notes version; `release.rs` holds them and the version they are
+  for).
 - **`crates/gui/src/view/component/`**: feature pieces a screen hangs in itself
   (terminal, composer, transcript, browser, panels). Shared helpers do not go
   here.

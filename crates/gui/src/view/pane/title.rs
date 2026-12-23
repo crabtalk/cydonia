@@ -250,11 +250,8 @@ impl Tab {
                 )
             }
         };
-        // In a space it closes the pane; alone, the tab with it — none while
-        // the sidebar lists the spaces, which draws no tabs.
-        let workspace = self.workspace.read(cx);
-        let alone = workspace.active_space().is_none();
-        let close = !(alone && workspace.settings.appearance.spaces_in_sidebar);
+        // In a space it closes the pane. An entry alone is closed by its tab.
+        let close = self.workspace.read(cx).active_space().is_some();
         let close = close.then(|| {
             menu::button("tab-close-pane", icons::notifications::X, reveal, false, cx)
                 .with_tooltip(|window, cx| Tooltip::text("Close", window, cx))

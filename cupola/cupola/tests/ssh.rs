@@ -6,7 +6,7 @@ use std::{ffi::OsString, path::Path, process::Command};
 
 use cupola::{
     client::ssh::{Control, Host, ServerPath},
-    exec,
+    services::exec,
 };
 
 fn control() -> Control {

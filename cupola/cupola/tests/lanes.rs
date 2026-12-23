@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use cupola::lanes::Lanes;
+use cupola::server::lanes::Lanes;
 
 const PATIENCE: Duration = Duration::from_secs(5);
 

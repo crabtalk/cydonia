@@ -30,15 +30,15 @@ pub struct Exec;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Command {
     /// Looked up on the server's `PATH` when it has no separator.
-    #[serde(with = "crate::bytes::os_string")]
+    #[serde(with = "crate::wire::bytes::os_string")]
     pub program: OsString,
-    #[serde(with = "crate::bytes::os_strings")]
+    #[serde(with = "crate::wire::bytes::os_strings")]
     pub args: Vec<OsString>,
     /// The server process's working directory when `None`.
-    #[serde(with = "crate::bytes::optional_path")]
+    #[serde(with = "crate::wire::bytes::optional_path")]
     pub cwd: Option<PathBuf>,
     /// Set over the server process's environment.
-    #[serde(with = "crate::bytes::os_pairs")]
+    #[serde(with = "crate::wire::bytes::os_pairs")]
     pub env: Vec<(OsString, OsString)>,
 }
 

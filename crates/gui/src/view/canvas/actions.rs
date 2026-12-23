@@ -411,6 +411,13 @@ impl CanvasView {
                 ));
             }
             selection.push(menu::row(
+                Item::action("Cut").disabled(read_only),
+                |this: &mut Self, _, cx| this.surface.update(cx, |surface, cx| surface.cut(cx)),
+            ));
+            selection.push(menu::row(Item::action("Copy"), |this: &mut Self, _, cx| {
+                this.surface.update(cx, |surface, cx| surface.copy(cx))
+            }));
+            selection.push(menu::row(
                 Item::action("Duplicate"),
                 |this: &mut Self, _, cx| {
                     this.surface.update(cx, |surface, cx| {
@@ -547,7 +554,15 @@ impl CanvasView {
         menu::sections([
             navigation,
             if canvas_scope {
-                vec![menu::submenu("Add", icons::math::Plus, creation)]
+                vec![
+                    menu::submenu("Add", icons::math::Plus, creation),
+                    menu::row(
+                        Item::action("Paste").disabled(read_only),
+                        |this: &mut Self, _, cx| {
+                            this.surface.update(cx, |surface, cx| surface.paste(cx))
+                        },
+                    ),
+                ]
             } else {
                 Vec::new()
             },

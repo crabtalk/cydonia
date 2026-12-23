@@ -23,7 +23,7 @@ use cupola::{
         ssh::Host,
     },
     memory::Wire,
-    ping::Ping,
+    services::ping::Ping,
 };
 use futures::{FutureExt as _, StreamExt as _, future::BoxFuture};
 

@@ -16,7 +16,7 @@ use futures::FutureExt as _;
 use crate::{
     Connection,
     client::session::{Exit, Link},
-    daemon::Daemon,
+    server::daemon::Daemon,
 };
 
 /// The exit code of a proxy that found no daemon to reach.
@@ -139,7 +139,7 @@ impl Daemon {
 }
 
 impl Link {
-    /// `command`, a [`proxy`](crate::proxy), started with its stdio as the
+    /// `command`, a [`proxy`](crate::server::proxy), started with its stdio as the
     /// connection and its stderr discarded. Its exit code tells
     /// [`Exit::NoDaemon`]; dropping the link kills it.
     pub fn proxy(mut command: async_process::Command) -> anyhow::Result<Self> {

@@ -997,17 +997,15 @@ impl Render for TerminalPanel {
                                         false => tabs::State::Resting,
                                     };
                                     let key = gpui::SharedString::from(format!("terminal-{id}"));
-                                    let close =
-                                        tabs::close(&theme, key.clone(), tabs::Close::OnHover)
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                cx.stop_propagation();
-                                                this.close(id, window, cx);
-                                            }));
                                     let label = layout::tab_label(
+                                        &theme,
+                                        &key,
                                         tabs::Label::new(directory)
-                                            .with_icon(icons::development::Terminal)
-                                            .with_close(close),
+                                            .with_icon(icons::development::Terminal),
                                         floating,
+                                        cx.listener(move |this, _, window, cx| {
+                                            this.close(id, window, cx)
+                                        }),
                                     );
                                     let tab = tabs::tab(&theme, key, label, state).on_click(
                                         cx.listener(move |this, _, window, cx| {

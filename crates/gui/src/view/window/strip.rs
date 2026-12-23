@@ -16,7 +16,6 @@ use crate::{
             watch::Watch,
         },
         pane::arrangement,
-        sidebar::{Group, Row},
         window::{
             chrome,
             entry::Host,
@@ -189,26 +188,9 @@ impl Strip {
                         .map(|space| space.label().to_owned())
                         .unwrap_or_default(),
                 };
-                let key = SharedString::from(format!("space::{space}"));
-                let close =
-                    tabs::close(theme, key.clone(), tabs::Close::OnHover).on_click(cx.listener({
-                        let space = space.clone();
-                        move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            let space = Row::Group(Group::Space(space.clone()));
-                            this.defer_window(window, cx, move |root, window, cx| {
-                                root.delete_entry(&space, window, cx)
-                            });
-                        }
-                    }));
                 (
-                    key,
-                    layout::tab_label(
-                        tabs::Label::new(name)
-                            .with_icon(icons::layout::LayoutDashboard)
-                            .with_close(close),
-                        workspace.settings.appearance.floating,
-                    ),
+                    SharedString::from(format!("space::{space}")),
+                    tabs::Label::new(name).with_icon(icons::layout::LayoutDashboard),
                     true,
                     status::Mark::of_most_pressing(workspace.space_sessions(space, cx)),
                 )
@@ -221,10 +203,26 @@ impl Strip {
             ),
         };
         let preview = slot.entry().is_some() && slot.entry() == workspace.preview_tab();
+        let floating = workspace.settings.appearance.floating;
         let label = match mark {
             Some(mark) => label.with_lead(mark.draw(cx)),
             None => label,
         };
+        let label = layout::tab_label(
+            theme,
+            &key,
+            label,
+            floating,
+            cx.listener({
+                let slot = slot.clone();
+                move |this, _, window, cx| {
+                    let slot = slot.clone();
+                    this.defer_window(window, cx, move |root, window, cx| {
+                        root.close_slot(&slot, window, cx)
+                    });
+                }
+            }),
+        );
         let state = match front {
             true => tabs::State::Focused,
             false => tabs::State::Resting,

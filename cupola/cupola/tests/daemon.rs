@@ -16,10 +16,14 @@ use std::{
 
 use cupola::{
     Client, Connection, Server, Service,
-    daemon::Daemon,
-    exec::{self, Exec, Output},
-    fs::{Expect, Fs, Request, Response},
-    proxy::{self, Launch, NO_DAEMON},
+    server::{
+        daemon::Daemon,
+        proxy::{self, Launch, NO_DAEMON},
+    },
+    services::{
+        exec::{self, Exec, Output},
+        fs::{Expect, Fs, Request, Response},
+    },
 };
 use futures::StreamExt as _;
 use tokio::task::JoinHandle;

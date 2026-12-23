@@ -580,6 +580,18 @@ cupola::service! {
         /// Add an empty artboard, its directory made now, at `cell` or after
         /// the last artboard in its row; answers it.
         fn add_artboard(project: PathBuf, design: String, title: String, cell: Option<Cell>) -> Result<Sheet, String>;
+        /// Add a copy of artboard `artboard` of design `from_design` in the
+        /// project at `from` on this machine, called as it is and placed as
+        /// `add_artboard` places one; answers it. Its directory's files are
+        /// copied on the runtime's writer.
+        fn copy_artboard(
+            from: PathBuf,
+            from_design: String,
+            artboard: String,
+            project: PathBuf,
+            design: String,
+            cell: Option<Cell>
+        ) -> Result<Sheet, String>;
         /// Call the artboard `title`, trimmed; an empty title is refused.
         fn rename_artboard(project: PathBuf, design: String, artboard: String, title: String) -> Result<(), String>;
         /// Take the artboard out of the design, and its directory with its

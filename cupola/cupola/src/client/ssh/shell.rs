@@ -2,7 +2,7 @@
 
 use std::ffi::{OsStr, OsString};
 
-use crate::bytes::{Names as _, Platform};
+use crate::wire::bytes::{Names as _, Platform};
 
 /// The bytes besides ASCII alphanumerics a word holds and stays unquoted.
 const PLAIN: &[u8] = b"/._-+,:@%=";

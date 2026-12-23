@@ -108,8 +108,8 @@ impl Cydonia {
             .detach();
     }
 
-    /// Start a session as the identity with this id, shown where `from`
-    /// stands.
+    /// Start a session as the identity with this id, in the mode
+    /// [`Cydonia::with_session_mode`] answers, shown where `from` stands.
     pub(crate) fn new_session_in(
         &mut self,
         from: &Member,
@@ -123,17 +123,21 @@ impl Cydonia {
             .showing_of(from, cx)
             .and_then(|(ix, _)| self.workspace.read(cx).projects.get(ix))
             .map_or(Machine::Local, |project| project.machine);
-        let from = from.clone();
-        self.workspace
-            .update(cx, |workspace, cx| {
-                workspace.new_session_as(machine, identity, None, None, true, cx)
-            })
-            .answered_in(self, window, cx, move |this, id, window, cx| {
-                if let Some(id) = id {
-                    this.switch_session(&from, id, window, cx);
-                }
-            })
-            .detach();
+        let (from, asked) = (from.clone(), identity.to_owned());
+        let start = move |this: &mut Self, mode, window: &mut Window, cx: &mut Context<Self>| {
+            let from = from.clone();
+            this.workspace
+                .update(cx, |workspace, cx| {
+                    workspace.new_session_as(machine, &asked, None, mode, true, cx)
+                })
+                .answered_in(this, window, cx, move |this, id, window, cx| {
+                    if let Some(id) = id {
+                        this.switch_session(&from, id, window, cx);
+                    }
+                })
+                .detach();
+        };
+        self.with_session_mode(identity, start, window, cx);
     }
 
     /// What the window is showing, as the sidebar's rows light against it.
@@ -206,7 +210,7 @@ impl Cydonia {
             }
             Row::App(id) => self.open_app(id, opening, window, cx),
             Row::Agent(id) => {
-                if let Some(session) = workspace.current_session(id, cx) {
+                if let Some(session) = workspace.latest_session(id, cx) {
                     self.select_session(session, opening, window, cx);
                 }
             }

@@ -1,11 +1,17 @@
-use crate::view::{
-    design::{
-        DesignView,
-        preview::{self, Revision},
+use crate::{
+    model::workspace::Showing,
+    view::{
+        design::{
+            DesignView,
+            preview::{self, Revision},
+        },
+        kit::canvas as canvas_kit,
     },
-    kit::canvas as canvas_kit,
 };
-use artifact::design::{Cell, Design};
+use artifact::{
+    design::{Artboard, Cell, Design},
+    reference::Within,
+};
 use bezel::{
     gpui::{
         AnyElement, AppContext as _, Context, Entity, ObjectFit, SharedString, StyledImage as _,
@@ -79,6 +85,11 @@ impl DesignView {
                 })
                 .with_changes(|_, change| match change {
                     Change::MoveNodes { .. } | Change::UpdateNode { .. } => Some(change),
+                    Change::AddNode { ref node, .. }
+                        if node.kind == ARTBOARD && node.url.is_some() =>
+                    {
+                        Some(change)
+                    }
                     _ => None,
                 })
         });
@@ -142,7 +153,16 @@ impl DesignView {
                                     })
                             })
                             .collect();
-                    if dropped.is_empty() && renamed.is_empty() {
+                    let pasted: Vec<(String, Cell)> = changes
+                        .iter()
+                        .filter_map(|change| match change {
+                            Change::AddNode { node, .. } => {
+                                Some((node.url.clone()?, this.grid.cell((node.x, node.y))))
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    if dropped.is_empty() && renamed.is_empty() && pasted.is_empty() {
                         return;
                     }
                     this.defer_edit(
@@ -156,9 +176,18 @@ impl DesignView {
                                 .iter()
                                 .map(|(id, title)| workspace.rename_artboard(entry, id, title, cx))
                                 .collect();
+                            let copies: Vec<_> = pasted
+                                .iter()
+                                .map(|(link, cell)| {
+                                    workspace.copy_artboard(entry, link, Some(*cell), cx)
+                                })
+                                .collect();
                             cx.background_spawn(async move {
                                 for rename in renames {
                                     rename.await?;
+                                }
+                                for copy in copies {
+                                    copy.await?;
                                 }
                                 Ok(())
                             })
@@ -200,6 +229,23 @@ impl DesignView {
             top += tallest + FRAME_GUTTER;
         }
         let pitch = width + FRAME_GUTTER;
+        let workspace = self
+            .root
+            .upgrade()
+            .map(|root| root.read(cx).workspace.clone());
+        let showing = Showing::Design(self.entry.id.clone());
+        let link = |artboard: &Artboard| {
+            let id = artboard.id.parse().ok()?;
+            workspace.as_ref()?.read(cx).link_within(
+                self.entry.project,
+                &showing,
+                Some(Within::Sheet {
+                    id: Some(id),
+                    range: None,
+                }),
+                cx,
+            )
+        };
         let nodes = record
             .artboards
             .iter()
@@ -209,6 +255,7 @@ impl DesignView {
                 id: artboard.id.clone(),
                 kind: ARTBOARD.into(),
                 label: Some(artboard.title.clone()),
+                url: link(artboard),
                 x: i64::from(cell.column) * pitch,
                 y: tops
                     .iter()

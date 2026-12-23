@@ -24,7 +24,7 @@ use bezel::{
     },
     theme::Theme,
     ui::{
-        input::{FieldEvent, TextField},
+        input::{Case, FieldEvent, TextField},
         popover,
         popover::DialogActions,
     },
@@ -92,6 +92,7 @@ impl NewBoard {
             cx,
         );
         let key = form::field(CREATE_CONTEXT, derived.clone(), "KEY", cx);
+        key.update(cx, |field, _| field.set_case(Case::Upper));
         // Subscribed rather than observed: a field notifies on its own caret
         // blink, and the key would be rederived twice a second.
         let watch = cx.subscribe(&name, |this, field, event: &FieldEvent, cx| {

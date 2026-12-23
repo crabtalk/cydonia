@@ -47,7 +47,8 @@ impl Command {
     #[cfg(unix)]
     pub fn run(self) -> ExitCode {
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-        let at = cupola::daemon::Daemon::at(home.unwrap_or_default().join(crate::STATE_DIR));
+        let at =
+            cupola::server::daemon::Daemon::at(home.unwrap_or_default().join(crate::STATE_DIR));
         match self {
             Self::Version => version::run(),
             Self::Proxy(mode) => match proxy::run(mode, &at) {

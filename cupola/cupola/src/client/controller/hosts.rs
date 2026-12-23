@@ -13,7 +13,7 @@ use crate::{
         host::HostId,
         ssh::{Endpoint, Host},
     },
-    fs::Replacement,
+    services::fs::Replacement,
 };
 
 /// One saved host.

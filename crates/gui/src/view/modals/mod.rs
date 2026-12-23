@@ -15,5 +15,6 @@ pub mod no_agent;
 pub mod palette;
 #[cfg(unix)]
 pub mod servers;
+pub mod session_mode;
 pub mod team;
 pub mod whats_new;

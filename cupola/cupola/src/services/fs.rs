@@ -27,12 +27,12 @@ pub struct Fs {
 pub enum Request {
     /// Answered with [`Response::List`].
     List {
-        #[serde(with = "crate::bytes::path")]
+        #[serde(with = "crate::wire::bytes::path")]
         path: PathBuf,
     },
     /// Answered with [`Response::Read`], holding at most `limit` bytes.
     Read {
-        #[serde(with = "crate::bytes::path")]
+        #[serde(with = "crate::wire::bytes::path")]
         path: PathBuf,
         limit: Option<u64>,
     },
@@ -45,7 +45,7 @@ pub enum Request {
     /// permissions; its owner, extended attributes and hard links are not
     /// kept. A new file gets the permissions `fs::write` would give it.
     Write {
-        #[serde(with = "crate::bytes::path")]
+        #[serde(with = "crate::wire::bytes::path")]
         path: PathBuf,
         bytes: Vec<u8>,
         expect: Expect,
@@ -84,7 +84,7 @@ pub struct Hash([u8; 32]);
 /// One name in a listed directory.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
-    #[serde(with = "crate::bytes::os_string")]
+    #[serde(with = "crate::wire::bytes::os_string")]
     pub name: OsString,
     pub kind: Kind,
 }

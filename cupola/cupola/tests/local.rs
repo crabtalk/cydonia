@@ -13,8 +13,8 @@ use cupola::{
         session::{Exit, Mode, Transport},
         ssh::Delegate,
     },
-    ping::Ping,
-    proxy::NO_DAEMON,
+    server::proxy::NO_DAEMON,
+    services::ping::Ping,
 };
 use futures::{FutureExt as _, future::BoxFuture};
 

@@ -245,7 +245,7 @@ async fn no_daemon_starts_a_fresh_one_and_fails_what_was_sent_to_the_old() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn no_daemon_ends_the_processes_of_the_old_one() {
-    use cupola::exec::{Command, Exec, Output};
+    use cupola::services::exec::{Command, Exec, Output};
 
     fn exec_server() -> Server {
         let (server, runner) = Server::new(1);

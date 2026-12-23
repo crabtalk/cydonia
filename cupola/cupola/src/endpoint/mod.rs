@@ -21,10 +21,21 @@ use futures::{
 };
 
 use crate::{
-    Attachment, Connection, Error, Runner, Service, Spawner, payload,
-    peer::Peer,
-    wire::{Envelope, Fault, Kind},
+    Error,
+    endpoint::peer::Peer,
+    wire::{Envelope, Fault, Kind, payload},
 };
+
+pub use crate::endpoint::{
+    connection::{Attachment, Connection},
+    runner::{Runner, Spawner},
+    service::Service,
+};
+
+mod connection;
+pub(crate) mod peer;
+mod runner;
+mod service;
 
 type Handler =
     Arc<dyn Fn(Vec<u8>, Attachment) -> BoxFuture<'static, Result<Vec<u8>, Fault>> + Send + Sync>;
