@@ -461,11 +461,7 @@ impl Cydonia {
             held.push(menu::row::<Cydonia>(put, {
                 let entry = entry.clone();
                 move |this, window, cx| {
-                    if terminal {
-                        this.delete_entry(&entry, window, cx);
-                    } else {
-                        this.archive_entry(&entry, !archived, window, cx);
-                    }
+                    this.archive_entry(&entry, !archived, window, cx);
                 }
             }));
         }
@@ -507,17 +503,13 @@ impl Cydonia {
             .unwrap_or_default();
 
         // Alone, so it is never the row beside the one meant.
-        let delete = if terminal {
-            Vec::new()
-        } else {
-            vec![menu::row::<Cydonia>(
-                Item::action("Delete").with_icon(icons::files::Trash),
-                {
-                    let entry = entry.clone();
-                    move |this, window, cx| this.ask_delete(&entry, window, cx)
-                },
-            )]
-        };
+        let delete = vec![menu::row::<Cydonia>(
+            Item::action("Delete").with_icon(icons::files::Trash),
+            {
+                let entry = entry.clone();
+                move |this, window, cx| this.ask_delete(&entry, window, cx)
+            },
+        )];
         // ── what the open page is, at the foot: read, never chosen ──
         let mut about: Vec<(Item, menu::Act)> = Vec::new();
         if matches!(entry.showing(), Some(Showing::Article(_)))

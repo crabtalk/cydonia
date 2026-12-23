@@ -13,6 +13,7 @@ use crate::{
     agent::{acp, serve},
     articles::{Articles, Written},
     identity::{Shelf, Store as _},
+    sessions::Held,
     settings::{self, File, Listed, Mcp},
     windows::{Answer, Windows},
 };
@@ -320,9 +321,11 @@ impl Runtime {
     }
 
     /// Read the agents the tools offer again: every identity, and the agents
-    /// `settings.toml` lists.
+    /// `settings.toml` lists. The held sessions of an identity whose handle
+    /// changed are numbered by the one it has.
     pub fn reload_agents(&mut self) {
         let identities = Shelf::all();
+        self.renumber(&identities);
         self.outbox.identities = Some(identities.iter().map(Into::into).collect());
         self.listed = settings::agents(Listed::read().agents);
         let agents = identities
@@ -471,8 +474,8 @@ impl Runtime {
         if state.mode == Mode::Terminal {
             if state.connection == Connection::Lost {
                 let _ = reply.send(Err(format!("could not start a terminal run on {agent}")));
-            } else if let Some(held) = self.held(id) {
-                held.starter = Some(reply);
+            } else if let Some(terminal) = self.held(id).and_then(Held::terminal) {
+                terminal.starter = Some(reply);
             }
             return;
         }

@@ -225,11 +225,12 @@ impl Row {
         }
     }
 
+    /// Whether it is a terminal run whose process is running or starting.
     pub(crate) fn terminal_run(&self, workspace: &Workspace, cx: &App) -> bool {
         match self.showing() {
             Some(Showing::Session(id)) => workspace
                 .session(*id, cx)
-                .is_some_and(|chat| chat.mode == Mode::Terminal),
+                .is_some_and(|chat| chat.mode == Mode::Terminal && !chat.idle()),
             _ => false,
         }
     }

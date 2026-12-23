@@ -8,7 +8,7 @@ use bezel::gpui::{App, Context, EventEmitter, Task};
 use cupola::{client::ssh::Control, services::exec};
 use futures::{StreamExt, channel::mpsc};
 use portable_pty::{CommandBuilder, PtySize};
-use protocol::agent::Interactive;
+use protocol::{agent::Interactive, session::Standing};
 use runtime::agent::path;
 use std::{
     path::{Path, PathBuf},
@@ -65,11 +65,17 @@ pub enum Place {
 }
 
 impl State {
-    pub fn failed(&self) -> bool {
-        matches!(
-            self,
-            Self::Failed(_) | Self::Exited { success: false, .. } | Self::Lost
-        )
+    /// What a run's process ending so says to the runtime. Nothing for one
+    /// the window stopped itself.
+    pub fn standing(&self) -> Option<Standing> {
+        match self {
+            Self::Running => Some(Standing::Running),
+            Self::Exited { success: true, .. } => Some(Standing::Exited),
+            Self::Exited { success: false, .. } | Self::Failed(_) | Self::Lost => {
+                Some(Standing::Failed)
+            }
+            Self::Stopped => None,
+        }
     }
 }
 
@@ -266,13 +272,13 @@ impl Buffer {
         }
     }
 
+    /// End the program. [`Exited`] is for one that ended by itself.
     pub fn stop(&mut self, cx: &mut Context<Self>) {
         if self.shell.take().is_some() {
             self.state = State::Stopped;
             self._pump = None;
             self.hold = None;
             self.emulator.release_hold();
-            cx.emit(Exited);
             cx.notify();
         }
     }

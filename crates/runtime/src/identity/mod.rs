@@ -6,6 +6,7 @@
 //! are held in memory for as long as the process runs.
 
 use crate::{config, identity::launch::Creation};
+use artifact::session::number::Number;
 use mcp::rail;
 use protocol::{
     agent::{Agent, Interactive},
@@ -34,6 +35,10 @@ pub struct Identity {
     /// letters, digits and `-`, unique on this machine.
     #[serde(skip)]
     pub handle: String,
+    /// The handles it had before, oldest first. Another identity may hold one
+    /// now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub former: Vec<String>,
     pub name: String,
     /// The project directory its sessions run in.
     pub workspace: PathBuf,
@@ -92,6 +97,7 @@ impl Identity {
         Self {
             id: id.to_string(),
             handle: String::new(),
+            former: Vec::new(),
             name: name.to_owned(),
             workspace,
             acp: acp.to_owned(),
@@ -118,6 +124,14 @@ impl Identity {
             true => FALLBACK_HANDLE.to_owned(),
             false => handle.to_owned(),
         }
+    }
+
+    /// Whether `number` is one it gave a session under a handle it had before.
+    pub fn outgrew(&self, number: &Number) -> bool {
+        number
+            .agent
+            .as_ref()
+            .is_some_and(|handle| self.former.contains(handle))
     }
 
     /// Whether `agent` is the program it runs, named as [`Agent::named`]
@@ -163,9 +177,10 @@ pub trait Store {
     /// Remove the identity under `handle`, its directory with it.
     fn remove(handle: &str);
 
-    /// Move the identity under `from` to `to`. `false` where `to` is taken or
-    /// nothing moved.
-    fn rename(from: &str, to: &str) -> bool;
+    /// Give `identity` the handle `to`, and write it back there with the one it
+    /// had among its former. `false`, changing nothing, where `to` is taken or
+    /// `identity` is not held.
+    fn rename(identity: &mut Identity, to: &str) -> bool;
 
     /// Whether an identity is held under `handle`.
     fn holds(handle: &str) -> bool;
@@ -239,11 +254,20 @@ impl Store for Disk {
         }
     }
 
-    fn rename(from: &str, to: &str) -> bool {
-        let (Some(from), Some(to)) = (Self::home(from), Self::home(to)) else {
+    fn rename(identity: &mut Identity, to: &str) -> bool {
+        let (Some(from), Some(home)) = (Self::home(&identity.handle), Self::home(to)) else {
             return false;
         };
-        !to.exists() && std::fs::rename(from, to).is_ok()
+        if home.exists() || std::fs::rename(from, home).is_err() {
+            return false;
+        }
+        let left = std::mem::replace(&mut identity.handle, to.to_owned());
+        identity
+            .former
+            .retain(|handle| *handle != left && handle != to);
+        identity.former.push(left);
+        Self::save(identity);
+        true
     }
 
     fn holds(handle: &str) -> bool {

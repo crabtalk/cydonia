@@ -128,16 +128,14 @@ pub(crate) fn labelled(
         .into_any_element()
 }
 
-/// What the form makes, centred over its fields, with `caption` under it.
-pub(crate) fn preview(mark: impl IntoElement, caption: Option<impl IntoElement>) -> Div {
+/// What the form makes, centred over its fields.
+pub(crate) fn preview(mark: impl IntoElement) -> Div {
     div()
         .flex()
         .flex_col()
         .items_center()
-        .gap(px(4.))
         .py(px(PREVIEW_PAD))
         .child(mark)
-        .children(caption)
 }
 
 /// A grouped form's section: `header` over a card of `rows`, each a

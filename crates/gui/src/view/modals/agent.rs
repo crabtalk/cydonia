@@ -22,7 +22,7 @@ use bezel::{
         App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
         SharedString, Subscription, WeakEntity, Window, actions, div, prelude::*, px,
     },
-    theme::{TextStyle, Theme, Typeset as _},
+    theme::Theme,
     ui::{
         combobox::{Combobox, ComboboxEvent},
         input::{FieldEvent, TextField},
@@ -57,8 +57,8 @@ pub fn bindings() -> Vec<KeyBinding> {
 
 /// An identity being made or changed, as a modal.
 pub(crate) struct AgentModal {
-    /// What Save writes, but for the name and a new identity's handle, which
-    /// are the fields'.
+    /// What Save writes, but for the name and the handle, which are the
+    /// fields'.
     draft: Identity,
     /// Whether `draft` is kept already.
     kept: bool,
@@ -67,7 +67,7 @@ pub(crate) struct AgentModal {
     /// The sidebar's team a new identity is put in.
     team: Option<String>,
     name: Entity<TextField>,
-    /// A new identity's handle as typed; left empty, the one its name makes.
+    /// The handle as typed; left empty, the one the name makes.
     handle: Entity<TextField>,
     /// The workspaces on offer, index for index with `workspace`'s rows.
     workspaces: Vec<PathBuf>,
@@ -169,7 +169,7 @@ impl AgentModal {
             workspaces.push(draft.workspace.clone());
         }
         let name = form::field(AGENT_CONTEXT, draft.name.clone(), "name this agent…", cx);
-        let handle = form::field(AGENT_CONTEXT, "", "", cx);
+        let handle = form::field(AGENT_CONTEXT, draft.handle.clone(), "", cx);
         let suggested = Identity::handle_for(&draft.name);
         handle.update(cx, |field, cx| field.set_placeholder(suggested, cx));
         let workspace = picker(
@@ -234,7 +234,7 @@ impl AgentModal {
             cx,
         );
         let pickers = [
-            // The handle a new agent's name makes follows it as it is typed.
+            // The handle the name makes follows it as it is typed.
             cx.subscribe(&name, |this, name, event: &FieldEvent, cx| {
                 if matches!(event, FieldEvent::Changed(_)) {
                     let suggested = Identity::handle_for(name.read(cx).content());
@@ -363,13 +363,15 @@ impl AgentModal {
     fn save(&mut self, _: &SaveAgent, _: &mut Window, cx: &mut Context<Self>) {
         let name = self.name.read(cx).content().trim().to_owned();
         let typed = self.handle.read(cx).content().trim().to_owned();
-        let handle = match typed.is_empty() {
-            true => String::new(),
-            false => Identity::handle_for(&typed),
+        let handle = match (typed.is_empty(), self.kept) {
+            // Making one suffixes the name's clear of those taken.
+            (true, false) => String::new(),
+            (true, true) => Identity::handle_for(&name),
+            (false, _) => Identity::handle_for(&typed),
         };
         let refused = match () {
             _ if name.is_empty() => Some("Name the agent."),
-            _ if !self.kept && !handle.is_empty() && Shelf::holds(&handle) => {
+            _ if handle != self.draft.handle && Shelf::holds(&handle) => {
                 Some("Another agent has that handle.")
             }
             _ if self.draft.workspace.as_os_str().is_empty() => {
@@ -425,18 +427,12 @@ impl AgentModal {
         let identity = Identity {
             name,
             terminal,
-            handle: match self.kept {
-                true => self.draft.handle.clone(),
-                false => handle,
-            },
+            handle,
             ..self.draft.clone()
         };
         let (kept, from, team) = (self.kept, self.from, self.team.clone());
         let saved = self.workspace_model.update(cx, |workspace, cx| match kept {
-            true => {
-                workspace.update_identity(identity, cx);
-                true
-            }
+            true => workspace.update_identity(identity, cx),
             false => {
                 let Some(made) = workspace.create_identity(identity, cx) else {
                     return false;
@@ -506,12 +502,6 @@ impl Render for AgentModal {
             true => format!("Edit {}", self.draft.name),
             false => "New agent".to_owned(),
         };
-        let handle = self.kept.then(|| {
-            div()
-                .text_style(TextStyle::Caption)
-                .text_color(theme.text_muted)
-                .child(format!("@{}", self.draft.handle))
-        });
         let avatar = form::preview(
             div()
                 .id("agent-avatar")
@@ -520,17 +510,15 @@ impl Render for AgentModal {
                 .with_tooltip(|window, cx| Tooltip::text("Reroll", window, cx))
                 .on_click(cx.listener(|this, _, _, cx| this.reroll(cx)))
                 .child(mascot(&Face::from(self.draft.avatar.0), 0.)),
-            handle,
         );
         let fields = [
-            Some(form::labelled(&theme, form::WIDE_LABEL, "Name", self.name.clone())),
-            (!self.kept)
-                .then(|| form::labelled(&theme, form::WIDE_LABEL, "Handle", self.handle.clone())),
-            Some(form::labelled(&theme, form::WIDE_LABEL, "Workspace", self.workspace.clone())),
-            Some(form::labelled(&theme, form::WIDE_LABEL, "Program", self.program.clone())),
-            Some(form::labelled(&theme, form::WIDE_LABEL, "Session",
+            form::labelled(&theme, form::WIDE_LABEL, "Name", self.name.clone()),
+            form::labelled(&theme, form::WIDE_LABEL, "Handle", self.handle.clone()),
+            form::labelled(&theme, form::WIDE_LABEL, "Workspace", self.workspace.clone()),
+            form::labelled(&theme, form::WIDE_LABEL, "Program", self.program.clone()),
+            form::labelled(&theme, form::WIDE_LABEL, "Session",
                 div().id("agent-session-mode").child(self.creation.clone())
-                    .with_tooltip(|window, cx| Tooltip::text("Choose on creation: the add button offers GUI or Terminal. Dragging creates a GUI session.", window, cx)))),
+                    .with_tooltip(|window, cx| Tooltip::text("Choose on creation: the add button offers GUI or Terminal. Dragging creates a GUI session.", window, cx))),
         ];
         let terminal_required = self.draft.creation != Creation::Gui
             && self
@@ -614,7 +602,7 @@ impl Render for AgentModal {
             title: popover::dialog_title(&theme, title).into_any_element(),
             body: [avatar.into_any_element()]
                 .into_iter()
-                .chain(fields.into_iter().flatten())
+                .chain(fields)
                 .chain([terminal.into_any_element()])
                 .chain(
                     (!self.switches.is_empty())

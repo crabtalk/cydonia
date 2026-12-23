@@ -23,7 +23,7 @@ use cydonia_acp_proto::SessionConfigOptionValue;
 use file::Change;
 use project::Project;
 use serde_json::{Map, Value};
-use session::{Opening, Settled, State};
+use session::{Opening, Settled, Standing, State};
 use skills::{Harness, Skill};
 use std::path::PathBuf;
 use table::{Listing, Sort};
@@ -32,7 +32,7 @@ use window::{Act, Artboard, Page, Served, Shown};
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 28;
+pub const VERSION: u32 = 29;
 
 pub mod agent;
 pub mod article;
@@ -147,8 +147,10 @@ cupola::service! {
         fn label(session: u64, labels: Vec<String>);
         /// Point the session at the program it runs now.
         fn set_entry(session: u64, entry: Agent);
-        /// Whether a terminal run's process failed.
-        fn terminal(session: u64, failed: bool);
+        /// How a terminal run's process stands, from the window running it.
+        /// One that exited archives the session; one that failed leaves it
+        /// where it is, to be resumed.
+        fn terminal(session: u64, standing: Standing);
         /// The agent identities the machine keeps, in no order.
         fn identities() -> Vec<Identity>;
     }
@@ -751,8 +753,9 @@ cupola::service! {
         type Event = ();
         type Snapshot = ();
         /// Run terminal session `session` in the session's directory, as
-        /// `launch` says. Whether its process fails comes back through
-        /// [`sessions`]' `terminal`.
+        /// `launch` says. How its process stands comes back through
+        /// [`sessions`]' `terminal`. The window ends the process when the
+        /// session is archived or let go.
         fn start(session: u64, launch: Option<Interactive>);
     }
 }

@@ -4,14 +4,27 @@ use artifact::{
     testing::Scratch,
 };
 use cydonia_acp::proto::StopReason;
-use cydonia_runtime::{Runtime, agent::acp, testing::agent};
+use cydonia_runtime::{
+    Runtime,
+    agent::acp,
+    identity::{Identity, Shelf, Store as _},
+    testing::agent,
+    windows::Controller,
+};
+use futures::FutureExt as _;
 use protocol::{
+    agent::Interactive,
     choices::Choices,
-    session::{Connection, Event, Opening, State},
+    session::{Connection, Event, Opening, Standing, State},
     sessions::Handler as _,
+    terminals,
 };
 use std::{
     path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -409,4 +422,100 @@ fn a_restored_session_takes_its_identitys_choices_only_when_given_them() {
     let kept = runtime.session(kept).unwrap();
     assert_eq!(kept.identity.as_deref(), Some("alice"));
     assert_eq!(kept.preferences, Choices::default());
+}
+
+/// A runtime with one terminal run, asked of the window behind the controller,
+/// which answers `answer`; the count is of the runs the window was asked for.
+fn terminal_run(
+    scratch: &Scratch,
+    answer: Result<(), String>,
+) -> (Runtime, u64, Controller, Arc<AtomicUsize>) {
+    let identity = Shelf::create(Identity {
+        terminal: Some(Interactive {
+            command: "agent".into(),
+            args: Vec::new(),
+            env: Default::default(),
+        }),
+        ..Identity::new(
+            "Alice",
+            scratch.path().to_path_buf(),
+            "test",
+            Choices::default(),
+        )
+    })
+    .unwrap();
+    let mut runtime = Runtime::load();
+    let window = runtime.windows.attach();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    runtime
+        .windows
+        .serve::<terminals::Service>(window, move |_| {
+            count.fetch_add(1, Ordering::SeqCst);
+            std::future::ready(answer.clone().map(terminals::Response::start)).boxed()
+        });
+    let id = runtime.open(Opening {
+        entry: agent("agent", &[]),
+        cwd: scratch.path().to_path_buf(),
+        mode: Mode::Terminal,
+        preferences: Some(Choices::default()),
+        seed: None,
+        identity: Some(identity.id),
+    });
+    (runtime, id, window, asked)
+}
+
+#[test]
+fn a_terminal_run_is_kept_however_its_process_ends() {
+    let scratch = Scratch::config_home("terminal-ends");
+    let (mut runtime, id, _, asked) = terminal_run(&scratch, Ok(()));
+    let record = runtime.session(id).unwrap().record.clone().unwrap();
+    let store = fs::Project::new(scratch.path());
+
+    runtime.terminal(id, Standing::Running);
+    assert!(runtime.session(id).unwrap().live());
+    runtime.resume(id);
+    assert_eq!(asked.load(Ordering::SeqCst), 1, "it is already running");
+
+    runtime.terminal(id, Standing::Failed);
+    let state = runtime.session(id).unwrap();
+    assert_eq!(state.connection, Connection::Lost);
+    assert!(!state.closed);
+    runtime.settle_writes();
+    assert!(!store.session(&record).unwrap().closed);
+
+    runtime.resume(id);
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
+    runtime.terminal(id, Standing::Running);
+    runtime.terminal(id, Standing::Exited);
+    assert!(runtime.session(id).unwrap().closed);
+    runtime.settle_writes();
+    assert!(store.session(&record).unwrap().closed);
+
+    runtime.unarchive(id);
+    runtime.resume(id);
+    assert_eq!(asked.load(Ordering::SeqCst), 3);
+}
+
+#[test]
+fn a_terminal_run_can_start_again_once_its_window_is_gone() {
+    let scratch = Scratch::config_home("terminal-window");
+    let (mut runtime, id, window, _) = terminal_run(&scratch, Ok(()));
+    runtime.terminal(id, Standing::Running);
+    runtime.windows.detach(window);
+    runtime.poll();
+    let state = runtime.session(id).unwrap();
+    assert!(state.idle());
+    assert!(!state.closed);
+}
+
+#[tokio::test]
+async fn a_terminal_run_its_window_never_answered_for_is_unreachable() {
+    let scratch = Scratch::config_home("terminal-refused");
+    let (mut runtime, id, _, _) = terminal_run(&scratch, Err("gone".into()));
+    poll_until(&mut runtime, |runtime| {
+        runtime.session(id).unwrap().connection == Connection::Lost
+    })
+    .await;
+    assert!(!runtime.session(id).unwrap().closed);
 }

@@ -12,6 +12,7 @@ use crate::{
     agent::acp,
     identity::{Identity, Shelf, Store as _},
     preferences,
+    terminals::Terminal,
 };
 use artifact::{
     label,
@@ -27,8 +28,8 @@ use protocol::{
     choices::{self, Choices, Offers},
     project,
     session::{
-        Change, Choice, Connection, Event, Flight, History, Opening, Prompt, Settled, Started,
-        State,
+        Change, Choice, Connection, Event, Flight, History, Opening, Prompt, Settled, Standing,
+        Started, State,
     },
     sessions::Handler,
 };
@@ -76,7 +77,7 @@ pub(crate) enum Inbound {
 }
 
 /// The task driving one agent process. Dropping it stops the task.
-struct Driver(JoinHandle<()>);
+pub(crate) struct Driver(JoinHandle<()>);
 
 impl Drop for Driver {
     fn drop(&mut self) {
@@ -84,32 +85,37 @@ impl Drop for Driver {
     }
 }
 
+/// What a session runs in.
+pub(crate) enum Run {
+    /// An agent process the runtime talks to: `live` once it has answered.
+    Agent {
+        live: Option<Box<acp::Session>>,
+        _driver: Driver,
+    },
+    Terminal(Terminal),
+}
+
 /// One session as the runtime holds it: its state, and what only this side
-/// has — the agent process and its task, the reply a permission request waits
-/// on, and the tool calls waiting on it to settle or, for a terminal run, to
-/// start.
+/// has — what it runs in, the reply a permission request waits on, and the
+/// tool calls waiting on it to settle.
 pub(crate) struct Held {
     pub(crate) state: State,
-    live: Option<acp::Session>,
-    driver: Option<Driver>,
-    /// Moved each time an agent process is started or stopped.
-    generation: u64,
+    /// Nothing while no process of the session's is running or starting.
+    pub(crate) run: Option<Run>,
+    /// Moved each time a run is started or stopped.
+    pub(crate) generation: u64,
     reply: Option<Reply<RequestPermissionResponse>>,
     waiters: Vec<Waiter>,
-    /// Answered when a window says whether the terminal run started.
-    pub(crate) starter: Option<Starter>,
 }
 
 impl Held {
     fn new(state: State) -> Self {
         Self {
             state,
-            live: None,
-            driver: None,
+            run: None,
             generation: 0,
             reply: None,
             waiters: Vec::new(),
-            starter: None,
         }
     }
 
@@ -118,10 +124,25 @@ impl Held {
         Project::new(&self.state.cwd)
     }
 
-    /// Let the agent process go, and anything it still had to say.
-    fn stop(&mut self) {
-        self.driver = None;
-        self.live = None;
+    /// The agent process, once it has answered.
+    fn live(&self) -> Option<&acp::Session> {
+        match &self.run {
+            Some(Run::Agent { live, .. }) => live.as_deref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn terminal(&mut self) -> Option<&mut Terminal> {
+        match &mut self.run {
+            Some(Run::Terminal(terminal)) => Some(terminal),
+            _ => None,
+        }
+    }
+
+    /// Let what it runs in go, and anything it still had to say. A terminal's
+    /// process is its window's to end.
+    pub(crate) fn stop(&mut self) {
+        self.run = None;
         self.generation += 1;
     }
 }
@@ -169,12 +190,27 @@ impl Runtime {
     /// whose agent is not among them holds a placeholder with its name and
     /// id and no command, and cannot reconnect. An archived session's
     /// transcript stays on disk.
-    pub(crate) fn restore_filed(&mut self, project: PathBuf, filed: Vec<Summary>) {
+    pub(crate) fn restore_filed(&mut self, project: PathBuf, mut filed: Vec<Summary>) {
         let store = self.store(&project);
         let identities = match filed.iter().any(|summary| summary.identity.is_some()) {
             true => Shelf::all(),
             false => Vec::new(),
         };
+        let mut outgrown: Vec<_> = filed
+            .iter_mut()
+            .filter_map(|summary| {
+                let id = summary.identity.as_deref()?;
+                let identity = identities.iter().find(|identity| identity.id == id)?;
+                let n = summary.number.as_ref().filter(|n| identity.outgrew(n))?.n;
+                Some((n, identity, summary))
+            })
+            .collect();
+        outgrown.sort_by_key(|(n, ..)| *n);
+        for (_, identity, summary) in outgrown {
+            if let Ok(Some(number)) = store.move_agent_session(&identity.handle, &summary.id) {
+                summary.number = Some(number);
+            }
+        }
         for mut summary in filed {
             if summary.number.is_none() {
                 summary.number = numbered(
@@ -219,6 +255,41 @@ impl Runtime {
         }
     }
 
+    /// Number every held session of `identities` still under a former handle
+    /// of its identity by the handle that one has.
+    pub(crate) fn renumber(&mut self, identities: &[Identity]) {
+        let mut outgrown: Vec<_> = self
+            .sessions
+            .iter()
+            .filter_map(|(session, held)| {
+                let id = held.state.identity.as_deref()?;
+                let identity = identities.iter().find(|identity| identity.id == id)?;
+                let n = held
+                    .state
+                    .number
+                    .as_ref()
+                    .filter(|n| identity.outgrew(n))?
+                    .n;
+                Some((n, *session, identity))
+            })
+            .collect();
+        outgrown.sort_by_key(|(n, session, _)| (*n, *session));
+        for (_, session, identity) in outgrown {
+            let Some(state) = self.session(session) else {
+                continue;
+            };
+            let Some(record) = &state.record else {
+                continue;
+            };
+            let moved = self
+                .store(&state.cwd)
+                .move_agent_session(&identity.handle, record);
+            if let Ok(Some(number)) = moved {
+                self.emit(session, Event::Numbered(number));
+            }
+        }
+    }
+
     /// Session `id` as it stands, for a window about to show it. Its events
     /// still in the outbox are taken out: the state already carries them.
     pub fn show(&mut self, id: u64) -> Option<State> {
@@ -236,6 +307,7 @@ impl Runtime {
         self.take_answered();
         self.take_welcomed();
         self.take_watches();
+        self.drop_unhosted();
         while let Ok(input) = self.inbox.try_recv() {
             let id = input.session;
             let current = self
@@ -362,7 +434,10 @@ impl Runtime {
             }
         });
         if let Some(held) = self.held(id) {
-            held.driver = Some(Driver(task));
+            held.run = Some(Run::Agent {
+                live: None,
+                _driver: Driver(task),
+            });
         }
     }
 
@@ -458,7 +533,7 @@ impl Runtime {
         let Some(held) = self.sessions.get(&id) else {
             return;
         };
-        let Some(live) = &held.live else {
+        let Some(live) = held.live() else {
             self.emit(id, Event::Requeued(content));
             return;
         };
@@ -483,7 +558,7 @@ impl Runtime {
     /// The agent never answered: what it said on its stderr first, then why.
     fn unreachable(&mut self, id: u64, said: Vec<String>, error: String) {
         if let Some(held) = self.held(id) {
-            held.driver = None;
+            held.stop();
         }
         self.emit(id, Event::Unreachable);
         for line in said {
@@ -524,7 +599,9 @@ impl Runtime {
                 }
             }
             let agent_session = session.session_id.to_string();
-            held.live = Some(session);
+            if let Some(Run::Agent { live, .. }) = &mut held.run {
+                *live = Some(Box::new(session));
+            }
             let (cwd, entry) = (held.state.cwd.clone(), held.state.entry.clone());
             let offers = Offers {
                 modes: modes.clone(),
@@ -568,8 +645,7 @@ impl Runtime {
             }
             acp::Event::Closed => {
                 if let Some(held) = self.held(id) {
-                    held.live = None;
-                    held.driver = None;
+                    held.run = None;
                 }
                 self.emit(id, Event::Lost);
                 self.flush(id);
@@ -668,7 +744,7 @@ impl Handler for Runtime {
             true => self.start(id, launch),
             false => {
                 self.mint_record(id);
-                self.start_terminal(id, seed);
+                self.start_terminal(id, seed, false);
             }
         }
         id
@@ -715,6 +791,10 @@ impl Handler for Runtime {
             Ok(record) => State::restore(id, cwd, entry, record, preferences),
             Err(summary) => State::restore_unloaded(id, cwd, entry, summary, preferences),
         };
+        state.former = self
+            .store(&state.cwd)
+            .former_sessions(&record)
+            .unwrap_or_default();
         if let Some((identity, choices)) = identity {
             state.identity = Some(identity);
             if let Some(choices) = choices {
@@ -953,16 +1033,14 @@ impl Handler for Runtime {
     }
 
     /// Replays the conversation the agent still holds when it supports
-    /// `session/load`. A terminal run starts again on its agent session.
+    /// `session/load`. A terminal run starts again on its agent session,
+    /// unless its process is still running.
     fn resume(&mut self, session: u64) {
         let Some(state) = self.session(session) else {
             return;
         };
         if state.mode == Mode::Terminal {
-            if !state.closed {
-                self.find_agent_session(session);
-                self.start_terminal(session, None);
-            }
+            self.resume_terminal(session);
             return;
         }
         if state.closed || !self.load_history(session) {
@@ -1014,6 +1092,12 @@ impl Handler for Runtime {
     }
 
     fn deliver(&mut self, session: u64, content: String) -> Result<(), String> {
+        if self
+            .session(session)
+            .is_some_and(|state| state.mode == Mode::Terminal)
+        {
+            return Err("messages to a terminal run are typed in its terminal".to_owned());
+        }
         if !self.load_history(session) {
             return Err("the session is not open in Cydonia".to_owned());
         }
@@ -1081,7 +1165,7 @@ impl Handler for Runtime {
         let failed = self
             .sessions
             .get(&session)
-            .and_then(|held| held.live.as_ref()?.cancel().err());
+            .and_then(|held| held.live()?.cancel().err());
         if let Some(error) = failed {
             let text = format!("cancel failed: {}", acp::error_text(&error));
             self.notice(session, true, text);
@@ -1106,11 +1190,7 @@ impl Handler for Runtime {
         if !offered {
             return false;
         }
-        if let Some(live) = self
-            .sessions
-            .get(&session)
-            .and_then(|held| held.live.as_ref())
-        {
+        if let Some(live) = self.sessions.get(&session).and_then(|held| held.live()) {
             live.set_mode(&mode);
         }
         if default {
@@ -1139,11 +1219,7 @@ impl Handler for Runtime {
         if !offered {
             return false;
         }
-        if let Some(live) = self
-            .sessions
-            .get(&session)
-            .and_then(|held| held.live.as_ref())
-        {
+        if let Some(live) = self.sessions.get(&session).and_then(|held| held.live()) {
             live.set_config_option(&config, value.clone());
         }
         if default {
@@ -1196,15 +1272,16 @@ impl Handler for Runtime {
     fn terminal_title(&mut self, session: u64, title: String) {
         let title = title.trim();
         let mut chars = title.chars();
-        let title = match chars.next() {
+        let (title, working) = match chars.next() {
             Some(mark)
                 if (matches!(mark, '\u{2800}'..='\u{28ff}') || ACTIVITY_MARKS.contains(mark))
                     && chars.next().is_none_or(char::is_whitespace) =>
             {
-                title[mark.len_utf8()..].trim()
+                (title[mark.len_utf8()..].trim(), true)
             }
-            _ => title,
+            _ => (title, false),
         };
+        self.terminal_works(session, working);
         if title.is_empty()
             || self
                 .session(session)
@@ -1231,30 +1308,8 @@ impl Handler for Runtime {
         }
     }
 
-    fn terminal(&mut self, session: u64, failed: bool) {
-        let event = match failed {
-            true => Event::Unreachable,
-            false => Event::Idle,
-        };
-        self.emit(session, event);
-        let Some(held) = self.held(session) else {
-            return;
-        };
-        if let Some(starter) = held.starter.take() {
-            let started = match failed {
-                true => Err("the terminal run did not start".to_owned()),
-                false => held
-                    .state
-                    .navigation_key()
-                    .map(|key| Started {
-                        id: key.into_owned(),
-                        number: held.state.number.clone(),
-                        resumed: false,
-                    })
-                    .ok_or_else(|| "the terminal run has no ID".to_owned()),
-            };
-            let _ = starter.send(started);
-        }
+    fn terminal(&mut self, session: u64, standing: Standing) {
+        self.terminal_stands(session, standing);
     }
 
     fn identities(&mut self) -> Vec<protocol::agent::Identity> {

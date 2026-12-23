@@ -70,6 +70,10 @@ pub trait Launch: Sized {
     /// Go on with session `id` of `program`.
     fn resume_session(&mut self, program: Program, id: &str);
 
+    /// Open on `program`'s own list of its sessions in the directory, where
+    /// it has one.
+    fn pick_session(&mut self, program: Program);
+
     fn resolve(agent: &Agent, choices: &Choices, overrides: Option<&Self>) -> Option<Self>;
 }
 
@@ -121,7 +125,9 @@ impl Launch for Interactive {
     fn resume_session(&mut self, program: Program, id: &str) {
         let flag = match program {
             Program::Claude => RESUME_ARGUMENT,
-            Program::Pi | Program::OpenCode => SESSION_ARGUMENT,
+            // Pi starts the session where it has not written it down.
+            Program::Pi => SESSION_ID_ARGUMENT,
+            Program::OpenCode => SESSION_ARGUMENT,
             Program::Antigravity => CONVERSATION_ARGUMENT,
             // A subcommand, ahead of the options.
             Program::Codex => {
@@ -132,6 +138,12 @@ impl Launch for Interactive {
             _ => return,
         };
         self.args.extend([flag.to_owned(), id.to_owned()]);
+    }
+
+    fn pick_session(&mut self, program: Program) {
+        if program == Program::Codex {
+            self.args.insert(0, RESUME_COMMAND.to_owned());
+        }
     }
 
     fn prompt(&mut self, program: Option<Program>, prompt: String) {

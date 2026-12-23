@@ -15,9 +15,8 @@ use crate::{
 };
 use bezel::{
     gpui::{
-        App, AppContext as _, Context, DismissEvent, Div, Entity, EventEmitter, FocusHandle,
-        Focusable, KeyBinding, SharedString, Subscription, WeakEntity, Window, actions, div,
-        prelude::*, px,
+        App, AppContext as _, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
+        KeyBinding, SharedString, Subscription, WeakEntity, Window, actions, div, prelude::*, px,
     },
     theme::Theme,
     ui::{
@@ -205,7 +204,7 @@ impl Render for TeamModal {
             wide: true,
             title: popover::dialog_title(&theme, title).into_any_element(),
             body: vec![
-                form::preview(icon, None::<Div>).into_any_element(),
+                form::preview(icon).into_any_element(),
                 form::labelled(&theme, form::WIDE_LABEL, "Name", self.name.clone()),
                 form::labelled(
                     &theme,

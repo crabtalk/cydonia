@@ -1062,11 +1062,7 @@ impl Sidebar {
                 cx.stop_propagation();
                 let entry = entry.clone();
                 this.defer_window(window, cx, move |root, window, cx| {
-                    if terminal {
-                        root.delete_entry(&entry, window, cx);
-                    } else {
-                        root.archive_entry(&entry, !archived, window, cx);
-                    }
+                    root.archive_entry(&entry, !archived, window, cx);
                 });
             }))
     }

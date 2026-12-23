@@ -166,8 +166,9 @@ fn a_machines_terminal_run_starts_on_it_and_reports_back_to_it(cx: &mut gpui::Te
     let held = SessionId { machine: saved, id };
     until(cx, |cx| {
         let chat = workspace.read(cx).session_entity(held)?.read(cx);
-        let failed = chat.terminal.as_ref()?.read(cx).state.failed();
-        (failed && chat.state.connection == Connection::Lost).then_some(())
+        let standing = chat.terminal.as_ref()?.read(cx).state.standing();
+        (standing == Some(session::Standing::Failed) && chat.state.connection == Connection::Lost)
+            .then_some(())
     });
 }
 

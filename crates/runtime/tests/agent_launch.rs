@@ -426,7 +426,7 @@ fn terminal_runs_go_on_with_their_agent_session_by_each_clis_own_command() {
     };
     for (program, expected) in [
         (Program::Claude, &["--model", "m", "--resume", "s"][..]),
-        (Program::Pi, &["--model", "m", "--session", "s"][..]),
+        (Program::Pi, &["--model", "m", "--session-id", "s"][..]),
         (Program::OpenCode, &["--model", "m", "--session", "s"][..]),
         (
             Program::Antigravity,

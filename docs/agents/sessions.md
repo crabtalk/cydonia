@@ -68,12 +68,20 @@ Code, Pi and OpenCode start it under a session ID Cydonia gives them, kept with
 the run; a Codex run's is read from Codex's `sessions` folder once Codex has
 written it there, and an Antigravity run's is reported by the hook Cydonia adds
 to Antigravity's `~/.gemini/config/hooks.json`, under `cydonia`, when it starts
-one. A terminal run whose process is gone, such as one held when Cydonia last
+one. Where Codex began several conversations in the directory during the run,
+Cydonia does not choose between them, and `codex resume` opens on its list.
+
+A terminal run whose process is gone, such as one running when Cydonia last
 quit, starts again on that session when you bring it forward, by the agent's own
-command: `claude --resume`, `codex resume`, `pi --session`, `opencode --session`
-or `agy --conversation`. One without a session ID starts a new conversation.
-**Terminate** in its menu stops it, and it leaves the sidebar when its process
-exits. `session_wait` refuses one.
+command: `claude --resume`, `codex resume`, `pi --session-id`, `opencode
+--session` or `agy --conversation`. One without a session ID starts a new
+conversation. One that ended with an error, or whose connection was lost, keeps
+its terminal on screen with **Start again** under it.
+
+**Terminate** in its menu stops the process and archives the session, and so
+does the process exiting by itself without an error. **Resume** in an archived
+one starts it again; **Delete** removes it from Cydonia. `session_wait` refuses
+one.
 
 ## The rail
 
@@ -132,9 +140,11 @@ of its own: ⌥⌘N opens it, typing narrows it by name or project, and Esc, or 
 in an empty search, goes back. A session started before agents stays under its
 project.
 
-- An agent's handle, shown as `@neon` under its blob, names it in links to its
-  sessions. It is set when the agent is made, from **Handle** or, left empty,
-  from the name, and does not change; the name can.
+- An agent's handle, such as `@neon`, names it in links to its sessions. Set it
+  in **Handle**; left empty, it is made from the name. No two agents share one.
+- Changing an agent's handle renames its sessions with it: `@neon#3` becomes
+  `@argon#3`, or the next free number where `@argon` had a third session there
+  already. Links written with the old handle still open them.
 - Each agent wears a pixel blob drawn from its id. Click the blob in the editor
   to draw another; **Save** keeps the one shown.
 - The modes and models on offer are the ones the program reported the last time

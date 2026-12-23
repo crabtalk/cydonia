@@ -40,6 +40,9 @@ pub struct Facts {
     /// What it is called by: `#12`, or `@claude#3` for a session numbered
     /// among its agent's.
     pub number: Option<Number>,
+    /// The numbers a session had before — see
+    /// [`protocol::session::State::former`]. Empty for every other kind.
+    pub former: Vec<Number>,
     pub touched: u128,
     pub created: Option<u128>,
     pub archived: bool,
@@ -481,6 +484,7 @@ impl Project {
                     title: chat.title.clone(),
                     label: chat.label(),
                     number: chat.number.clone(),
+                    former: chat.former.clone(),
                     touched: chat.touched(),
                     created: None,
                     archived: chat.closed,
@@ -497,6 +501,7 @@ impl Project {
                     title: board.name.clone(),
                     label: board.label().to_owned(),
                     number: board.number.map(Number::project),
+                    former: Vec::new(),
                     touched: board.touched,
                     created: board.created,
                     archived: board.archived,
@@ -513,6 +518,7 @@ impl Project {
                     title: article.title.clone(),
                     label: article.label().to_owned(),
                     number: article.number.map(Number::project),
+                    former: Vec::new(),
                     touched: article.touched,
                     created: article.created,
                     archived: article.archived,
@@ -529,6 +535,7 @@ impl Project {
                     title: table.name.clone(),
                     label: table.name.clone(),
                     number: table.number.map(Number::project),
+                    former: Vec::new(),
                     touched: table.touched_ms(),
                     created: Some(table.created_ms()),
                     archived: table.archived,
@@ -545,6 +552,7 @@ impl Project {
                     title: canvas.label().to_owned(),
                     label: canvas.label().to_owned(),
                     number: canvas.number.map(Number::project),
+                    former: Vec::new(),
                     touched: canvas.touched,
                     created: canvas.created,
                     archived: canvas.archived,
@@ -561,6 +569,7 @@ impl Project {
                     title: design.label().to_owned(),
                     label: design.label().to_owned(),
                     number: design.number.map(Number::project),
+                    former: Vec::new(),
                     touched: design.touched,
                     created: design.created(),
                     archived: design.archived,

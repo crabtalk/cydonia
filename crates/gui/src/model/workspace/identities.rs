@@ -176,21 +176,30 @@ impl Workspace {
         Some(id)
     }
 
-    /// Write `identity` over the one with its id, under the handle that one
-    /// has.
-    pub fn update_identity(&mut self, identity: Identity, cx: &mut Context<Self>) {
+    /// Write `identity` over the one with its id, under its handle. Its
+    /// sessions in the open projects are numbered by a new handle at once, the
+    /// rest as their project opens. `false`, changing nothing, where the
+    /// handle could not be taken.
+    pub fn update_identity(&mut self, identity: Identity, cx: &mut Context<Self>) -> bool {
         let id = identity.id.clone();
+        let Some(held) = self.identities.iter_mut().find(|held| held.id == id) else {
+            return false;
+        };
+        if held.handle != identity.handle && !identity::Shelf::rename(held, &identity.handle) {
+            return false;
+        }
         self.edit_identity(
             &id,
             |held| {
                 *held = Identity {
-                    handle: std::mem::take(&mut held.handle),
+                    former: std::mem::take(&mut held.former),
                     ..identity
                 }
             },
             cx,
         );
         cx.notify();
+        true
     }
 
     /// Remove the identity with this id, its directory with it. Its sessions

@@ -68,6 +68,20 @@ impl Windows {
             .retain(|held| held.controller != controller);
     }
 
+    /// The most recently active controller serving `S`.
+    pub fn serving<S: Service>(&self) -> Option<Controller> {
+        self.lock()
+            .controllers
+            .iter()
+            .filter(|held| held.served.contains_key(S::NAME))
+            .max_by_key(|held| held.active)
+            .map(|held| held.controller)
+    }
+
+    pub fn attached(&self, controller: Controller) -> bool {
+        self.lock().held(controller).is_some()
+    }
+
     /// Make `controller` the most recently active.
     pub fn activate(&self, controller: Controller) {
         let mut attached = self.lock();
@@ -94,17 +108,27 @@ impl Windows {
     /// Ask `request` of the most recently active controller serving `S`;
     /// refused where none does.
     pub fn call<S: Service>(&self, request: S::Request) -> Result<Answer<S>, String> {
+        self.call_on::<S>(request).map(|(_, answer)| answer)
+    }
+
+    /// [`Self::call`], naming the controller asked.
+    pub fn call_on<S: Service>(
+        &self,
+        request: S::Request,
+    ) -> Result<(Controller, Answer<S>), String> {
         let call = {
             let attached = self.lock();
             attached
                 .controllers
                 .iter()
-                .filter_map(|held| Some((held.active, held.served.get(S::NAME)?)))
-                .max_by_key(|(active, _)| *active)
-                .and_then(|(_, call)| call.downcast_ref::<Call<S>>().cloned())
+                .filter_map(|held| Some((held, held.served.get(S::NAME)?)))
+                .max_by_key(|(held, _)| held.active)
+                .and_then(|(held, call)| {
+                    Some((held.controller, call.downcast_ref::<Call<S>>()?.clone()))
+                })
         };
         match call {
-            Some(call) => Ok(call(request)),
+            Some((controller, call)) => Ok((controller, call(request))),
             None => Err(format!("no cydonia window serves {}", S::NAME)),
         }
     }

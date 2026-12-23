@@ -378,6 +378,10 @@ Rules:
   machine: in a PTY on this computer, holding the program itself or, for a
   machine over ssh, an `ssh` through that machine's ControlMaster
   (`cupola::client::ssh::Control`).
+- What a session runs in, an agent process or a window's terminal, is the
+  runtime's `sessions::Run`. The window running a terminal says how its process
+  stands (`session::Standing`) and never archives or deletes the session for it;
+  the runtime decides what that does (`Runtime::terminal_stands`).
 - The MCP tools reach the runtime through the one `mcp::rail` hand
   `Runtime::serve_tools` installs, on the desktop and on `cydonia-server`
   alike; the article, board, canvas and design tools work the runtime's

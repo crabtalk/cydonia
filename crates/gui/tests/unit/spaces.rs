@@ -41,7 +41,9 @@ fn two_boards(
 }
 
 #[gpui::test]
-fn terminal_run_tabs_are_filed_and_go_when_their_process_exits(cx: &mut gpui::TestAppContext) {
+fn a_terminal_run_is_archived_and_its_tab_closed_when_its_process_exits(
+    cx: &mut gpui::TestAppContext,
+) {
     let scratch = Scratch::config_home("terminal-run");
     let (workspace, _, _) = two_boards(&scratch, cx);
     let (id, member, identity_id) = workspace.update(cx, |workspace, cx| {
@@ -110,8 +112,9 @@ fn terminal_run_tabs_are_filed_and_go_when_their_process_exits(cx: &mut gpui::Te
         cx.emit(crate::model::terminal::Exited);
         cx.notify();
     });
+    cx.run_until_parked();
     workspace.read_with(cx, |workspace, cx| {
-        assert!(workspace.session(id, cx).is_none());
+        assert!(workspace.session(id, cx).unwrap().closed);
         assert!(!workspace.tab_strip().contains(&member));
         assert!(
             workspace
@@ -120,6 +123,69 @@ fn terminal_run_tabs_are_filed_and_go_when_their_process_exits(cx: &mut gpui::Te
                 .any(|identity| identity.id == identity_id)
         );
     });
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn a_terminal_run_outlives_the_app_quitting(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    let scratch = Scratch::config_home("terminal-quit");
+    let (workspace, _, _) = two_boards(&scratch, cx);
+    let (id, path) = workspace.update(cx, |workspace, cx| {
+        let path = workspace.projects[0].path.clone();
+        let mut identity = runtime::identity::Identity::new(
+            "Terminal",
+            path.clone(),
+            "custom",
+            Default::default(),
+        );
+        identity.terminal = Some(protocol::agent::Interactive {
+            command: "/bin/sleep".into(),
+            args: vec!["30".into()],
+            env: Default::default(),
+        });
+        let identity =
+            <runtime::identity::Shelf as runtime::identity::Store>::create(identity).unwrap();
+        workspace.settings.features.sessions = true;
+        workspace.install_agents(
+            vec![protocol::agent::Agent {
+                name: "custom".into(),
+                id: None,
+                command: "".into(),
+                args: Vec::new(),
+                env: Default::default(),
+            }],
+            cx,
+        );
+        let identity_id = identity.id.clone();
+        workspace.identities.push(identity);
+        let id = workspace
+            .new_session_as(
+                crate::model::project::Machine::Local,
+                &identity_id,
+                None,
+                Some(artifact::session::mode::Mode::Terminal),
+                true,
+                cx,
+            )
+            .now_or_never()
+            .flatten()
+            .unwrap();
+        (id, path)
+    });
+    cx.run_until_parked();
+    workspace.read_with(cx, |workspace, cx| {
+        let chat = workspace.session(id, cx).unwrap();
+        assert_eq!(
+            chat.terminal.as_ref().unwrap().read(cx).state,
+            crate::model::terminal::State::Running
+        );
+        assert!(chat.live());
+    });
+    cx.quit();
+    let filed = artifact::project::fs::Project::new(&path).sessions();
+    assert_eq!(filed.len(), 1);
+    assert!(!filed[0].closed);
 }
 
 /// The first drag mints the space over the pane that was already there, and

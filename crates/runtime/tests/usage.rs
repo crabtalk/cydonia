@@ -123,11 +123,12 @@ fn a_codex_run_is_found_by_its_directory_and_start() {
     let thread = |name: &str,
                   id: &str,
                   cwd: &std::path::Path,
+                  source: &str,
                   began: chrono::DateTime<chrono::Utc>| {
         std::fs::write(
             day.join(format!("rollout-{name}.jsonl")),
             format!(
-                "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"timestamp\":\"{}\",\"cwd\":\"{}\"}}}}\n",
+                "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"timestamp\":\"{}\",\"cwd\":\"{}\",\"source\":{source}}}}}\n",
                 began.to_rfc3339(),
                 cwd.display()
             ),
@@ -135,41 +136,23 @@ fn a_codex_run_is_found_by_its_directory_and_start() {
         .unwrap();
     };
     let since = std::time::SystemTime::from(now);
-    thread(
-        "before",
-        "before",
-        &project,
-        now - chrono::Duration::minutes(10),
-    );
-    thread(
-        "other",
-        "other",
-        elsewhere.path(),
-        now + chrono::Duration::seconds(1),
-    );
-    thread(
-        "taken",
-        "taken",
-        &project,
-        now + chrono::Duration::seconds(2),
-    );
-    thread("ours", "ours", &project, now + chrono::Duration::seconds(3));
-    thread(
-        "later",
-        "later",
-        &project,
-        now + chrono::Duration::seconds(9),
-    );
+    let at = |seconds| now + chrono::Duration::seconds(seconds);
+    let cli = "\"cli\"";
+    thread("before", "before", &project, cli, at(-600));
+    thread("other", "other", elsewhere.path(), cli, at(1));
+    thread("taken", "taken", &project, cli, at(2));
+    thread("app", "app", &project, "\"vscode\"", at(2));
+    thread("sub", "sub", &project, "{\"subagent\":\"review\"}", at(2));
+    thread("ours", "ours", &project, cli, at(3));
     let logs = Logs {
         claude: None,
         codex: Some(sessions),
     };
-    assert_eq!(
-        logs.codex_thread(&project, since, &["taken"]).as_deref(),
-        Some("ours")
-    );
-    assert_eq!(
-        logs.codex_thread(&project, since, &["taken", "ours", "later"]),
-        None
+    assert_eq!(logs.codex_threads(&project, since, &["taken"]), ["ours"]);
+    thread("later", "later", &project, cli, at(9));
+    assert_eq!(logs.codex_threads(&project, since, &["taken"]).len(), 2);
+    assert!(
+        logs.codex_threads(&project, since, &["taken", "ours", "later"])
+            .is_empty()
     );
 }

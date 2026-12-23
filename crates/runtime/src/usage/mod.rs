@@ -14,10 +14,13 @@ use index::Index;
 use protocol::project::{Spend, Tokens, Usage};
 use skills::Harness;
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     time::SystemTime,
 };
+
+/// The variable naming Claude Code's home.
+const CLAUDE_HOME: &str = "CLAUDE_CONFIG_DIR";
 
 /// Where the agents keep their logs.
 pub struct Logs {
@@ -36,10 +39,34 @@ impl Logs {
         }
     }
 
-    /// Blocking: the Codex thread begun in `cwd` at `since` or after, the
-    /// earliest not among `taken`.
-    pub fn codex_thread(&self, cwd: &Path, since: SystemTime, taken: &[&str]) -> Option<String> {
-        codex::thread_since(self.codex.as_deref()?, cwd, since, taken)
+    /// [`Self::local`], for a process given `env` over this one's.
+    pub fn of(env: &BTreeMap<String, String>) -> Self {
+        let mut logs = Self::local();
+        if let Some(dir) = env.get(CLAUDE_HOME) {
+            logs.claude = Some(Path::new(dir).join("projects"));
+        }
+        logs
+    }
+
+    /// Blocking: the threads begun in Codex's terminal interface in `cwd` at
+    /// `since` or after, but for those in `taken`.
+    pub fn codex_threads(&self, cwd: &Path, since: SystemTime, taken: &[&str]) -> Vec<String> {
+        match self.codex.as_deref() {
+            Some(sessions) => codex::threads_since(sessions, cwd, since, taken),
+            None => Vec::new(),
+        }
+    }
+
+    /// Blocking: whether Claude Code has written session `id` down, which it
+    /// does at the session's first prompt.
+    pub fn claude_wrote(&self, id: &str) -> bool {
+        let Some(folders) = self.claude.as_deref().and_then(|dir| dir.read_dir().ok()) else {
+            return false;
+        };
+        let log = format!("{id}.jsonl");
+        folders
+            .flatten()
+            .any(|folder| folder.path().join(&log).is_file())
     }
 
     /// Blocking: index what the logs have had appended since `project`'s

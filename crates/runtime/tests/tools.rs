@@ -276,6 +276,53 @@ fn started_on(runtime: &mut Runtime, project: &Path, agent: &str) -> String {
         .to_owned()
 }
 
+/// Renaming an agent's handle renumbers its sessions, held or filed in a shut
+/// project, and the numbers they had still name them after another agent takes
+/// the old handle.
+#[test]
+fn a_renamed_agents_sessions_answer_to_both_handles() {
+    let (_scratch, mut runtime, project, identity, record) = identity_on("renamed", true);
+    let record = record.unwrap();
+    let held = runtime.by_record(&record).unwrap();
+    let old = Number::agent("alice", 1);
+    let new = Number::agent("ally", 1);
+    assert_eq!(runtime.session(held).unwrap().number.as_ref(), Some(&old));
+
+    let mut alice = Shelf::all()
+        .into_iter()
+        .find(|held| held.id == identity)
+        .unwrap();
+    assert!(Shelf::rename(&mut alice, "ally"));
+    let mut shut = Runtime::load();
+    shut.open_project(project.clone());
+    let filed = shut.by_record(&record).unwrap();
+    assert_eq!(shut.session(filed).unwrap().number.as_ref(), Some(&new));
+    assert_eq!(shut.session(filed).unwrap().former, vec![old.clone()]);
+
+    runtime.reload_agents();
+    assert_eq!(runtime.session(held).unwrap().number.as_ref(), Some(&new));
+    assert_eq!(runtime.session(held).unwrap().former, [old]);
+
+    let next = Shelf::create(Identity::new(
+        "Alice",
+        project.clone(),
+        "test",
+        Choices::default(),
+    ))
+    .unwrap();
+    runtime.reload_agents();
+    assert_eq!(started_on(&mut runtime, &project, &next.id), "@alice#2");
+    for session in ["@alice#1", "@ally#1"] {
+        let read = Server::new().mount(&tools::session::TOOLS).call(
+            "session_read",
+            json!({ "session": session }),
+            Some(&project),
+        );
+        assert!(read.is_ok(), "read as {session}");
+    }
+    let _ = std::fs::remove_dir_all(project.parent().unwrap());
+}
+
 /// An agent's sessions are numbered by its handle in the project: an agent
 /// made again with a deleted one's handle goes on from its sessions there,
 /// and starts from 1 in another project. A session is read by that name.

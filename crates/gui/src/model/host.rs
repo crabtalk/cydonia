@@ -33,7 +33,7 @@ use protocol::{
     article, board, canvas,
     choices::Offers,
     design, file, files, project,
-    session::{Change, Connection, Event, State},
+    session::{Change, Connection, Event, Standing, State},
     sessions, table,
 };
 use runtime::{
@@ -420,7 +420,9 @@ impl Host {
         });
         Mirror::install(cx);
         let quit = cx.on_app_quit(|cx| {
-            cx.global::<Self>().runtime.settle_writes();
+            let runtime = &mut cx.global_mut::<Self>().runtime;
+            runtime.attach_terminals();
+            runtime.settle_writes();
             async {}
         });
         cx.set_global(Self {
@@ -910,6 +912,20 @@ impl Host {
                 chat.reached = connected;
                 cx.notify();
             });
+            // Its machine let go of the run with the connection it ran over.
+            let chat = chat.read(cx);
+            let session = chat.session;
+            let standing = chat
+                .terminal
+                .as_ref()
+                .and_then(|buffer| buffer.read(cx).state.standing());
+            if connected && standing == Some(Standing::Running) {
+                let report = sessions::Request::terminal {
+                    session: session.id,
+                    standing: Standing::Running,
+                };
+                Self::call(cx, session.machine, report).detach();
+            }
         }
         cx.global_mut::<Self>().reach_changed = true;
         Self::hand_on(cx);
