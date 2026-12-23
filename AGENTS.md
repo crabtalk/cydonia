@@ -232,8 +232,15 @@ Rules:
   its own thread, and `Host` polls it when its `waker` is notified. A
   session's record and its preferences are the runtime's: `delete` removes
   both. So are the project's defaults for an agent, which `set_mode` and
-  `set_config` keep when the window asks; a choice an agent identity owns is
-  the window's to write to the identity.
+  `set_config` keep for a session that takes no identity's choices.
+- Agent identities are the runtime's (`runtime::agents`), behind
+  `protocol::agents::Handler`: held in memory, written to their machine's
+  config directory, and announced whole as a `Roster`, with the programs they
+  can run on. A change to one renumbers its sessions by its handle and puts its
+  choices on those running its program; a mode or config option picked in one
+  of those is the identity's. The `Workspace` holds each machine's `Roster` as
+  last announced (`Workspace::roster`) and changes an identity only through
+  `Workspace::call`.
 - Every call the window makes on the runtime is a request of one of its
   services, made with `Host::call` (`Workspace::call` where the workspace
   applies the events it made) or, for one answered later with a ticket,

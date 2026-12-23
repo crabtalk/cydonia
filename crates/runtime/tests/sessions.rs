@@ -7,13 +7,13 @@ use cydonia_acp::proto::StopReason;
 use cydonia_runtime::{
     Runtime,
     agent::acp,
-    identity::{Identity, Shelf, Store as _},
+    identity::{Shelf, Store as _},
     testing::agent,
     windows::Controller,
 };
 use futures::FutureExt as _;
 use protocol::{
-    agent::Interactive,
+    agent::{Identity, Interactive},
     choices::Choices,
     session::{Connection, Event, Opening, Standing, State},
     sessions::Handler as _,

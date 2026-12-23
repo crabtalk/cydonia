@@ -1,8 +1,8 @@
-//! The machine's one [`Runtime`], answering the projects, sessions, tables,
-//! articles, boards, canvases, designs, files and windows services.
+//! The machine's one [`Runtime`], answering the projects, sessions, agents,
+//! tables, articles, boards, canvases, designs, files and windows services.
 
 use cupola::{Emitter, Server, Service};
-use protocol::{articles, boards, canvases, designs, files, projects, session, sessions, tables};
+use protocol::{agents, articles, boards, canvases, designs, files, projects, sessions, tables};
 use runtime::{Runtime, answer::Answer};
 use std::{
     future,
@@ -17,6 +17,7 @@ use std::{
 pub struct Machine {
     runtime: Arc<Mutex<Runtime>>,
     sessions: Emitter<sessions::Service>,
+    agents: Emitter<agents::Service>,
     projects: Emitter<projects::Service>,
     tables: Emitter<tables::Service>,
     articles: Emitter<articles::Service>,
@@ -28,13 +29,14 @@ pub struct Machine {
 
 impl Machine {
     /// The runtime as this machine's files leave it, answering
-    /// [`projects::Service`], [`sessions::Service`], [`tables::Service`],
+    /// [`projects::Service`], [`sessions::Service`], [`agents::Service`], [`tables::Service`],
     /// [`articles::Service`], [`boards::Service`], [`canvases::Service`], [`designs::Service`],
     /// [`files::Service`] and [`protocol::windows::Service`] on `server`.
     pub fn load(server: &Server) -> Self {
         let machine = Self {
             runtime: Arc::new(Mutex::new(Runtime::load())),
             sessions: server.emitter(),
+            agents: server.emitter(),
             projects: server.emitter(),
             tables: server.emitter(),
             articles: server.emitter(),
@@ -44,6 +46,7 @@ impl Machine {
             designs: server.emitter(),
         };
         machine.answer::<sessions::Service>(server);
+        machine.answer::<agents::Service>(server);
         machine.answer::<projects::Service>(server);
         machine.answer::<tables::Service>(server);
         machine.answer::<articles::Service>(server);
@@ -88,10 +91,10 @@ impl Machine {
             let _ = self.designs.emit(&event);
         }
         for change in outbox.sessions {
-            let _ = self.sessions.emit(&session::Pushed::Change(change));
+            let _ = self.sessions.emit(&change);
         }
-        if let Some(identities) = outbox.identities {
-            let _ = self.sessions.emit(&session::Pushed::Identities(identities));
+        if let Some(roster) = outbox.agents {
+            let _ = self.agents.emit(&roster);
         }
         for event in outbox.tables {
             let _ = self.tables.emit(&event);

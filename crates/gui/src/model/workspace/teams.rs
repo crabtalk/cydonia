@@ -7,6 +7,7 @@
 //! one in none is listed ahead of the teams.
 
 use super::*;
+use protocol::agent::Identity;
 use runtime::team::Team;
 
 impl Workspace {

@@ -8,7 +8,7 @@
 //! nothing but the state and the event.
 
 use crate::{
-    agent::{Agent, Identity},
+    agent::Agent,
     choices::{self, Choices, Offers},
 };
 use artifact::session::{
@@ -295,14 +295,6 @@ pub enum Event {
 pub struct Change {
     pub session: u64,
     pub event: Event,
-}
-
-/// What the `sessions` service pushes: a change to one session, or the agent
-/// identities the machine keeps, whole, whenever they change.
-#[derive(Clone, Serialize, Deserialize)]
-pub enum Pushed {
-    Change(Change),
-    Identities(Vec<Identity>),
 }
 
 /// How a session is opened.

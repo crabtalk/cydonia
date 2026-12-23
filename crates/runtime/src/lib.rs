@@ -11,11 +11,15 @@ use boards::Boards;
 use canvases::Canvases;
 use designs::Designs;
 use files::Files;
+use identity::{Shelf, Store as _};
 use mcp::rail;
 use preferences::OfferCache;
 use projects::Open;
 use protocol::{
-    agent::Agent, article, board, canvas, design, file, project, session::Change, table,
+    agent::{Agent, Identity, Roster},
+    article, board, canvas, design, file, project,
+    session::Change,
+    table,
 };
 use sessions::{Held, Input};
 use settings::Mcp;
@@ -36,6 +40,7 @@ use windows::Windows;
 use worker::{Answers, Worker};
 
 pub mod agent;
+pub mod agents;
 pub mod answer;
 pub mod articles;
 pub mod attachment;
@@ -69,8 +74,8 @@ mod worker;
 #[derive(Default)]
 pub struct Outbox {
     pub sessions: Vec<Change>,
-    /// The agent identities kept, where they changed.
-    pub identities: Option<Vec<protocol::agent::Identity>>,
+    /// The agents kept and their programs, where either changed.
+    pub agents: Option<Roster>,
     pub projects: Vec<project::Event>,
     pub tables: Vec<table::Event>,
     pub articles: Vec<article::Event>,
@@ -120,6 +125,8 @@ pub struct Runtime {
     /// The controllers attached, and the window services each serves.
     pub windows: Windows,
     offered: Offered,
+    /// The agent identities kept, as last read or written.
+    identities: Vec<Identity>,
     /// The agents `settings.toml` lists, as last read for the MCP tools and
     /// the sessions a project restores.
     listed: Vec<Agent>,
@@ -182,6 +189,7 @@ impl Runtime {
             watches,
             windows: Windows::default(),
             offered: Offered::default(),
+            identities: Shelf::all(),
             listed: Vec::new(),
             asks,
             asked,

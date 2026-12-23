@@ -34,13 +34,8 @@ use cydonia_acp::proto::SessionConfigOptionValue;
 use editor::AppExt as _;
 use futures::StreamExt as _;
 use markdown::AppExt as _;
-use protocol::agent::Agent;
-use runtime::{
-    Runtime,
-    identity::{self, Identity},
-    settings::Mcp,
-    watch,
-};
+use protocol::agent::{Agent, Roster};
+use runtime::{Runtime, settings::Mcp, watch};
 use skills::Harness;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -175,9 +170,9 @@ pub struct Workspace {
     /// project's: a space can hold panes from several — see [`spaces`]. Which
     /// one is shown is the strip's `front`.
     pub spaces: Vec<Space>,
-    /// Every agent identity on this machine, read at launch — see
-    /// [`runtime::identity`].
-    pub identities: Vec<Identity>,
+    /// The agents this machine and each connected one keep, as their runtimes
+    /// last announced them.
+    rosters: HashMap<Machine, Roster>,
     /// The window's tabs, and which is in front — see [`tabs`].
     strip: Vec<Slot>,
     front: Option<Slot>,
@@ -298,7 +293,7 @@ impl Workspace {
             sort,
             window: state.window,
             spaces,
-            identities: <identity::Shelf as identity::Store>::all(),
+            rosters: HashMap::from([(Machine::Local, Host::local(cx, |runtime| runtime.roster()))]),
             strip: Vec::new(),
             front: None,
             preview: None,
@@ -390,6 +385,7 @@ impl Workspace {
                 .map(|team| team.id.clone())
                 .collect(),
             open_agents: self
+                .roster(Machine::Local)
                 .identities
                 .iter()
                 .filter(|identity| self.open_agents.contains(&identity.id))
@@ -619,9 +615,13 @@ impl Workspace {
         else {
             return;
         };
-        let ids: Vec<String> = Host::machine_agents(cx)
-            .into_iter()
-            .filter(|id| self.registry_asked.insert(id.clone()))
+        let ids: Vec<String> = self
+            .rosters
+            .iter()
+            .filter(|(machine, _)| **machine != Machine::Local)
+            .flat_map(|(_, roster)| &roster.identities)
+            .filter(|identity| self.registry_asked.insert(identity.acp.clone()))
+            .map(|identity| identity.acp.clone())
             .collect();
         if ids.is_empty() {
             return;
@@ -711,6 +711,7 @@ impl Workspace {
         std::fs::write(path, listed).unwrap();
         self.settings.agents = agents;
         Host::local(cx, Runtime::reload_agents);
+        self.take_events(cx);
     }
 
     /// Re-read `settings.toml`. Installing an agent writes that file, and
@@ -721,6 +722,7 @@ impl Workspace {
             self.settings = settings;
             cx.set_global(self.settings.browser.clone());
             Host::local(cx, Runtime::reload_agents);
+            self.take_events(cx);
             self.readopt_agents(cx);
             self.load_agent_icons(cx);
         }

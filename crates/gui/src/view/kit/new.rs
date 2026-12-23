@@ -2,7 +2,7 @@
 //! article, a canvas, a design or a table.
 
 use crate::{
-    model::{host::Host, project::Machine, workspace::Workspace},
+    model::{project::Machine, workspace::Workspace},
     view::kit::{
         icon,
         menu::{self, Act},
@@ -10,7 +10,7 @@ use crate::{
 };
 use artifact::kind::Kind;
 use bezel::{
-    gpui::{App, Context, SharedString, Window},
+    gpui::{Context, SharedString, Window},
     ui::{
         icons::{self, Icon},
         menu::Item,
@@ -66,46 +66,28 @@ pub(crate) struct Offered {
 
 /// What `workspace` offers to make on `machine`, the agents `machine` keeps
 /// whose workspace is `home` first.
-pub(crate) fn offered(
-    workspace: &Workspace,
-    machine: Machine,
-    home: Option<&Path>,
-    cx: &App,
-) -> Offered {
+pub(crate) fn offered(workspace: &Workspace, machine: Machine, home: Option<&Path>) -> Offered {
     let features = &workspace.settings.features;
-    let mut agents: Vec<(SharedString, String, Icon, bool)> = match machine {
-        Machine::Local => workspace
-            .listed_identities()
-            .into_iter()
-            .map(|identity| {
-                let icon = workspace
-                    .identity_icon(identity)
-                    .unwrap_or_else(|| icons::social::MessageCircle.into());
-                let here = Some(identity.workspace.as_path()) == home;
-                (
-                    identity.id.clone().into(),
-                    identity.name.clone(),
-                    icon,
-                    here,
-                )
-            })
-            .collect(),
-        Machine::Saved(id) => Host::identities(cx, id)
-            .iter()
-            .map(|identity| {
-                let here = Some(identity.workspace.as_path()) == home;
-                let icon = workspace
-                    .registry_icon(&identity.acp)
-                    .unwrap_or_else(|| icons::development::Bot.into());
-                (
-                    identity.id.clone().into(),
-                    identity.name.clone(),
-                    icon,
-                    here,
-                )
-            })
-            .collect(),
-    };
+    let mut agents: Vec<(SharedString, String, Icon, bool)> = workspace
+        .listed_on(machine)
+        .into_iter()
+        .map(|identity| {
+            let icon =
+                workspace
+                    .identity_icon(machine, identity)
+                    .unwrap_or_else(|| match machine {
+                        Machine::Local => icons::social::MessageCircle.into(),
+                        Machine::Saved(_) => icons::development::Bot.into(),
+                    });
+            let here = Some(identity.workspace.as_path()) == home;
+            (
+                identity.id.clone().into(),
+                identity.name.clone(),
+                icon,
+                here,
+            )
+        })
+        .collect();
     agents.sort_by_key(|(.., here)| !here);
     let agents = agents
         .into_iter()

@@ -904,7 +904,7 @@ impl Cydonia {
         let active = workspace.active_project();
         let machine = active.map_or(Machine::Local, |project| project.machine);
         let home = active.map(|project| project.path.as_path());
-        new::offered(workspace, machine, home, cx)
+        new::offered(workspace, machine, home)
             .agents
             .into_iter()
             .map(|(id, name, icon)| {
@@ -932,7 +932,7 @@ impl Cydonia {
         let open = workspace.projects.get(ix);
         let machine = open.map_or(Machine::Local, |project| project.machine);
         let home = open.map(|project| project.path.as_path());
-        let offered = new::offered(workspace, machine, home, cx);
+        let offered = new::offered(workspace, machine, home);
         let mut rows: Vec<AnyElement> = Vec::new();
         // One row, and a panel of agents under it once there is a choice to
         // make: a bare "New session" opens on whichever agent is first, and

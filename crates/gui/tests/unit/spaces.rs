@@ -47,15 +47,12 @@ fn a_terminal_run_is_archived_and_its_tab_closed_when_its_process_exits(
     let scratch = Scratch::config_home("terminal-run");
     let (workspace, _, _) = two_boards(&scratch, cx);
     let (id, member, identity_id) = workspace.update(cx, |workspace, cx| {
-        let identity = <runtime::identity::Shelf as runtime::identity::Store>::create(
-            runtime::identity::Identity::new(
-                "Terminal",
-                workspace.projects[0].path.clone(),
-                "custom",
-                Default::default(),
-            ),
-        )
-        .unwrap();
+        let identity = protocol::agent::Identity::new(
+            "Terminal",
+            workspace.projects[0].path.clone(),
+            "custom",
+            Default::default(),
+        );
         workspace.settings.features.sessions = true;
         workspace.install_agents(
             vec![protocol::agent::Agent {
@@ -67,8 +64,11 @@ fn a_terminal_run_is_archived_and_its_tab_closed_when_its_process_exits(
             }],
             cx,
         );
-        let identity_id = identity.id.clone();
-        workspace.identities.push(identity);
+        let identity_id = workspace
+            .create_identity(crate::model::project::Machine::Local, identity, cx)
+            .now_or_never()
+            .unwrap()
+            .unwrap();
         let id = workspace
             .new_session_as(
                 crate::model::project::Machine::Local,
@@ -116,12 +116,7 @@ fn a_terminal_run_is_archived_and_its_tab_closed_when_its_process_exits(
     workspace.read_with(cx, |workspace, cx| {
         assert!(workspace.session(id, cx).unwrap().closed);
         assert!(!workspace.tab_strip().contains(&member));
-        assert!(
-            workspace
-                .identities
-                .iter()
-                .any(|identity| identity.id == identity_id)
-        );
+        assert!(workspace.identity(&identity_id).is_some());
     });
 }
 
@@ -133,19 +128,13 @@ fn a_terminal_run_outlives_the_app_quitting(cx: &mut gpui::TestAppContext) {
     let (workspace, _, _) = two_boards(&scratch, cx);
     let (id, path) = workspace.update(cx, |workspace, cx| {
         let path = workspace.projects[0].path.clone();
-        let mut identity = runtime::identity::Identity::new(
-            "Terminal",
-            path.clone(),
-            "custom",
-            Default::default(),
-        );
+        let mut identity =
+            protocol::agent::Identity::new("Terminal", path.clone(), "custom", Default::default());
         identity.terminal = Some(protocol::agent::Interactive {
             command: "/bin/sleep".into(),
             args: vec!["30".into()],
             env: Default::default(),
         });
-        let identity =
-            <runtime::identity::Shelf as runtime::identity::Store>::create(identity).unwrap();
         workspace.settings.features.sessions = true;
         workspace.install_agents(
             vec![protocol::agent::Agent {
@@ -157,8 +146,11 @@ fn a_terminal_run_outlives_the_app_quitting(cx: &mut gpui::TestAppContext) {
             }],
             cx,
         );
-        let identity_id = identity.id.clone();
-        workspace.identities.push(identity);
+        let identity_id = workspace
+            .create_identity(crate::model::project::Machine::Local, identity, cx)
+            .now_or_never()
+            .unwrap()
+            .unwrap();
         let id = workspace
             .new_session_as(
                 crate::model::project::Machine::Local,

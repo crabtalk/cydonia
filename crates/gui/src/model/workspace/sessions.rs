@@ -647,67 +647,28 @@ impl Workspace {
     }
 
     /// Switch a session's mode — what the composer's mode picker reports.
-    /// See [`runtime::Runtime::set_mode`]. A pick in a session an identity owns
-    /// becomes the identity's; one in any other session, the project's
-    /// default for its agent.
-    pub fn set_session_mode(&mut self, id: SessionId, mode_id: String, cx: &mut Context<Self>) {
-        let owner = self.session_owner(id, cx);
+    pub fn set_session_mode(&mut self, id: SessionId, mode: String, cx: &mut Context<Self>) {
         let set = sessions::Request::set_mode {
             session: id.id,
-            mode: mode_id.clone(),
-            default: owner.is_none(),
+            mode,
         };
-        Host::call(cx, id.machine, set)
-            .answered(self, cx, move |this, taken, cx| {
-                let taken = matches!(taken, sessions::Response::set_mode(true));
-                if let Some(identity) = owner.filter(|_| taken) {
-                    this.edit_identity(
-                        &identity,
-                        |identity| identity.choices.mode = Some(mode_id),
-                        cx,
-                    );
-                }
-            })
-            .detach();
+        self.call(id.machine, set, cx).detach();
     }
 
     /// The same for a config option, which is where the model lives.
     pub fn set_session_config(
         &mut self,
         id: SessionId,
-        config_id: String,
+        config: String,
         value: SessionConfigOptionValue,
         cx: &mut Context<Self>,
     ) {
-        let owner = self.session_owner(id, cx);
         let set = sessions::Request::set_config {
             session: id.id,
-            config: config_id.clone(),
-            value: value.clone(),
-            default: owner.is_none(),
+            config,
+            value,
         };
-        Host::call(cx, id.machine, set)
-            .answered(self, cx, move |this, taken, cx| {
-                let taken = matches!(taken, sessions::Response::set_config(true));
-                if let Some(identity) = owner.filter(|_| taken) {
-                    this.edit_identity(
-                        &identity,
-                        |identity| {
-                            identity.choices.config.insert(config_id, value);
-                        },
-                        cx,
-                    );
-                }
-            })
-            .detach();
-    }
-
-    /// The kept agent identity whose choices session `id` takes, if any: the
-    /// one it runs as, while it runs that identity's program.
-    fn session_owner(&self, id: SessionId, cx: &App) -> Option<String> {
-        let session = self.session(id, cx)?;
-        let identity = self.identity(session.identity.as_deref()?)?;
-        identity.runs(&session.entry).then(|| identity.id.clone())
+        self.call(id.machine, set, cx).detach();
     }
 
     /// The session the chat pane would show. Gated, and it is the gate that

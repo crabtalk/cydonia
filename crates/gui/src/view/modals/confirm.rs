@@ -2,10 +2,11 @@
 //! from a card's, so it lives beside neither.
 
 #[cfg(unix)]
-use crate::model::machines;
+use crate::model::project::Machine;
 use crate::{
     model::{
         host::Answered as _,
+        machines,
         session::SessionId,
         workspace::{Entry, Showing},
     },
@@ -49,7 +50,7 @@ pub(crate) enum Doomed {
     /// A label, off every entry in every open project carrying it.
     Label(String),
     /// An agent identity, by its id.
-    Identity(String),
+    Identity(Machine, String),
     /// A saved server, by its id.
     #[cfg(unix)]
     Server(HostId),
@@ -198,7 +199,7 @@ impl Cydonia {
             }
             Doomed::Column(board, column) => self.drop_column(board, column, cx),
             Doomed::Turn(id, at) => self.rewind(*id, *at, window, cx),
-            Doomed::Identity(id) => {
+            Doomed::Identity(machine, id) => {
                 let workspace = self.workspace.read(cx);
                 let sessions: Vec<Row> = workspace
                     .identity_open_sessions(id, cx)
@@ -213,8 +214,9 @@ impl Cydonia {
                 for session in &sessions {
                     self.archive_entry(session, true, window, cx);
                 }
-                self.workspace
-                    .update(cx, |workspace, cx| workspace.remove_identity(id, cx));
+                self.workspace.update(cx, |workspace, cx| {
+                    workspace.remove_identity(*machine, id, cx)
+                });
             }
             Doomed::Label(name) => {
                 self.workspace
@@ -281,9 +283,10 @@ impl Cydonia {
         );
     }
 
-    /// The same for an agent identity, by its id and its name.
+    /// The same for an agent identity `machine` keeps, by its id and its name.
     pub(crate) fn ask_delete_identity(
         &mut self,
+        machine: Machine,
         id: String,
         name: String,
         window: &mut Window,
@@ -307,7 +310,7 @@ impl Cydonia {
         self.ask(
             Confirm {
                 label: format!("the agent \u{201c}{name}\u{201d}"),
-                doomed: Doomed::Identity(id),
+                doomed: Doomed::Identity(machine, id),
                 goes: None,
                 note,
                 root: cx.entity().downgrade(),

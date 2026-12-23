@@ -7,13 +7,7 @@
 //! arrives. Files are written by the runtime's writer, in the order the calls
 //! asked for them.
 
-use crate::{
-    Runtime,
-    agent::acp,
-    identity::{Identity, Shelf, Store as _},
-    preferences,
-    terminals::Terminal,
-};
+use crate::{Runtime, agent::acp, preferences, terminals::Terminal};
 use artifact::{
     label,
     project::{Project as _, fs::Project},
@@ -24,7 +18,7 @@ use cydonia_acp::proto::{
 };
 use cydonia_acp_events::Reply;
 use protocol::{
-    agent::Agent,
+    agent::{Agent, Identity},
     choices::{self, Choices, Offers},
     project,
     session::{
@@ -192,10 +186,7 @@ impl Runtime {
     /// transcript stays on disk.
     pub(crate) fn restore_filed(&mut self, project: PathBuf, mut filed: Vec<Summary>) {
         let store = self.store(&project);
-        let identities = match filed.iter().any(|summary| summary.identity.is_some()) {
-            true => Shelf::all(),
-            false => Vec::new(),
-        };
+        let identities = self.identities.clone();
         let mut outgrown: Vec<_> = filed
             .iter_mut()
             .filter_map(|summary| {
@@ -255,35 +246,32 @@ impl Runtime {
         }
     }
 
-    /// Number every held session of `identities` still under a former handle
-    /// of its identity by the handle that one has.
-    pub(crate) fn renumber(&mut self, identities: &[Identity]) {
+    /// Number every held session still under a former handle of its identity
+    /// by the handle that one has.
+    pub(crate) fn renumber(&mut self) {
         let mut outgrown: Vec<_> = self
             .sessions
             .iter()
             .filter_map(|(session, held)| {
-                let id = held.state.identity.as_deref()?;
-                let identity = identities.iter().find(|identity| identity.id == id)?;
+                let identity = self.identity(held.state.identity.as_deref()?)?;
                 let n = held
                     .state
                     .number
                     .as_ref()
                     .filter(|n| identity.outgrew(n))?
                     .n;
-                Some((n, *session, identity))
+                Some((n, *session, identity.handle.clone()))
             })
             .collect();
         outgrown.sort_by_key(|(n, session, _)| (*n, *session));
-        for (_, session, identity) in outgrown {
+        for (_, session, handle) in outgrown {
             let Some(state) = self.session(session) else {
                 continue;
             };
             let Some(record) = &state.record else {
                 continue;
             };
-            let moved = self
-                .store(&state.cwd)
-                .move_agent_session(&identity.handle, record);
+            let moved = self.store(&state.cwd).move_agent_session(&handle, record);
             if let Ok(Some(number)) = moved {
                 self.emit(session, Event::Numbered(number));
             }
@@ -756,9 +744,9 @@ impl Handler for Runtime {
         seed: Option<String>,
         mode: Option<Mode>,
     ) -> Result<u64, String> {
-        let identity = Shelf::all()
-            .into_iter()
-            .find(|held| held.id == identity)
+        let identity = self
+            .identity(&identity)
+            .cloned()
             .ok_or_else(|| "the agent is gone".to_owned())?;
         let entry = Agent::named(&self.listed, Some(&identity.acp), &identity.acp)
             .cloned()
@@ -854,7 +842,14 @@ impl Handler for Runtime {
         });
     }
 
-    fn adopt(&mut self, session: u64, identity: String, preferences: Choices) {
+    fn adopt(&mut self, session: u64, identity: String) {
+        let Some(state) = self.session(session) else {
+            return;
+        };
+        let preferences = match self.identity(&identity) {
+            Some(held) if held.runs(&state.entry) => held.choices.clone(),
+            _ => state.preferences.clone(),
+        };
         self.emit(
             session,
             Event::Adopted {
@@ -933,15 +928,11 @@ impl Handler for Runtime {
         let held = self.sessions.get(&session)?;
         if held.state.number.is_none()
             && let Some(number) = held.state.record.as_deref().and_then(|record| {
-                let identities = match held.state.identity.is_some() {
-                    true => Shelf::all(),
-                    false => Vec::new(),
-                };
                 numbered(
                     &self.store(&held.state.cwd),
                     record,
                     held.state.identity.as_deref(),
-                    &identities,
+                    &self.identities,
                 )
             })
         {
@@ -1182,7 +1173,7 @@ impl Handler for Runtime {
 
     /// Applied here as well as sent: the agent's `CurrentModeUpdate` is the
     /// confirmation, and settles any disagreement when it lands.
-    fn set_mode(&mut self, session: u64, mode: String, default: bool) -> bool {
+    fn set_mode(&mut self, session: u64, mode: String) -> bool {
         let offered = self
             .offered(session)
             .modes
@@ -1193,13 +1184,12 @@ impl Handler for Runtime {
         if let Some(live) = self.sessions.get(&session).and_then(|held| held.live()) {
             live.set_mode(&mode);
         }
-        if default {
-            let kept = mode.clone();
+        self.emit(session, Event::ModeSet(mode.clone()));
+        if !self.choose(session, |choices| choices.mode = Some(mode.clone())) {
             self.remember_default(session, move |cwd, entry| {
-                preferences::remember_mode(cwd, entry, &kept)
+                preferences::remember_mode(cwd, entry, &mode)
             });
         }
-        self.emit(session, Event::ModeSet(mode));
         self.save_preferences(session);
         true
     }
@@ -1209,7 +1199,6 @@ impl Handler for Runtime {
         session: u64,
         config: String,
         value: SessionConfigOptionValue,
-        default: bool,
     ) -> bool {
         let offered = self
             .offered(session)
@@ -1222,13 +1211,21 @@ impl Handler for Runtime {
         if let Some(live) = self.sessions.get(&session).and_then(|held| held.live()) {
             live.set_config_option(&config, value.clone());
         }
-        if default {
-            let (id, kept) = (config.clone(), value.clone());
+        self.emit(
+            session,
+            Event::ConfigSet {
+                id: config.clone(),
+                value: value.clone(),
+            },
+        );
+        let kept = self.choose(session, |choices| {
+            choices.config.insert(config.clone(), value.clone());
+        });
+        if !kept {
             self.remember_default(session, move |cwd, entry| {
-                preferences::remember_config(cwd, entry, &id, kept)
+                preferences::remember_config(cwd, entry, &config, value)
             });
         }
-        self.emit(session, Event::ConfigSet { id: config, value });
         self.save_preferences(session);
         true
     }
@@ -1310,10 +1307,6 @@ impl Handler for Runtime {
 
     fn terminal(&mut self, session: u64, standing: Standing) {
         self.terminal_stands(session, standing);
-    }
-
-    fn identities(&mut self) -> Vec<protocol::agent::Identity> {
-        Shelf::all().iter().map(Into::into).collect()
     }
 
     fn snapshot(&mut self) -> Vec<State> {

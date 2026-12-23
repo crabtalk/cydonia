@@ -320,15 +320,21 @@ impl Runtime {
         self.reload_mcp();
     }
 
-    /// Read the agents the tools offer again: every identity, and the agents
-    /// `settings.toml` lists. The held sessions of an identity whose handle
-    /// changed are numbered by the one it has.
+    /// Read the agent identities and the agents `settings.toml` lists again,
+    /// off disk.
     pub fn reload_agents(&mut self) {
-        let identities = Shelf::all();
-        self.renumber(&identities);
-        self.outbox.identities = Some(identities.iter().map(Into::into).collect());
+        self.identities = Shelf::all();
         self.listed = settings::agents(Listed::read().agents);
-        let agents = identities
+        self.announce_agents();
+    }
+
+    /// Offer the agents held to the tools and to the windows, the sessions of
+    /// an identity whose handle changed numbered by the one it has.
+    pub(crate) fn announce_agents(&mut self) {
+        self.renumber();
+        self.outbox.agents = Some(self.roster());
+        let agents = self
+            .identities
             .iter()
             .map(rail::Agent::from)
             .chain(self.listed.iter().map(|agent| rail::Agent {
@@ -499,7 +505,7 @@ impl Runtime {
     /// that identity works in the open project at `project` — see
     /// [`State::current`].
     fn current_of(&self, project: &Path, agent: &str) -> Option<u64> {
-        let identity = Shelf::all().into_iter().find(|held| held.id == agent)?;
+        let identity = self.identity(agent)?;
         let ix = self.open_ix(project)?;
         if self.open_ix(&identity.workspace) != Some(ix) {
             return None;
@@ -525,7 +531,7 @@ impl Runtime {
             return Err("sessions are off — turn them on in Settings › Features".to_owned());
         }
         let cwd = self.projects[ix].project.path.clone();
-        if let Some(identity) = Shelf::all().into_iter().find(|held| held.id == agent) {
+        if let Some(identity) = self.identity(agent).cloned() {
             if self.open_ix(&identity.workspace) != Some(ix) {
                 return Err("the agent belongs to a different project".to_owned());
             }

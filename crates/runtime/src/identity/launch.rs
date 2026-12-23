@@ -1,12 +1,10 @@
 use crate::agent::mcp as agent_mcp;
-use artifact::session::mode::Mode;
 use cydonia_acp::{agents::program::Program, proto::SessionConfigOptionValue};
 use mcp::{Server, http};
 use protocol::{
     agent::{Agent, Interactive},
     choices::Choices,
 };
-use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
 
 const MODEL_OPTION: &str = "model";
@@ -27,36 +25,6 @@ const RESUME_COMMAND: &str = "resume";
 const CONVERSATION_ARGUMENT: &str = "--conversation";
 /// What every OpenCode session id starts with; it refuses any other.
 const OPENCODE_SESSION_PREFIX: &str = "ses_";
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Creation {
-    #[default]
-    Gui,
-    Terminal,
-    Choose,
-}
-
-impl Creation {
-    pub const ALL: [Self; 3] = [Self::Gui, Self::Terminal, Self::Choose];
-
-    pub fn resolve(self, explicit: Option<Mode>) -> Mode {
-        explicit.unwrap_or(match self {
-            Self::Gui | Self::Choose => Mode::Gui,
-            Self::Terminal => Mode::Terminal,
-        })
-    }
-}
-
-impl std::fmt::Display for Creation {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Gui => "GUI",
-            Self::Terminal => "Terminal",
-            Self::Choose => "Choose on creation",
-        })
-    }
-}
 
 /// How a terminal run's [`Interactive`] is made and given what it is offered.
 pub trait Launch: Sized {

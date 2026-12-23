@@ -5,7 +5,6 @@ use crate::{
     Runtime,
     agent::{acp, serve},
     identity::{
-        Identity, Shelf, Store as _,
         antigravity::{self, Conversation, Hooks},
         launch::{self, Launch as _},
     },
@@ -16,7 +15,7 @@ use crate::{
 use artifact::session::mode::Mode;
 use cydonia_acp::agents::program::Program;
 use protocol::{
-    agent::Interactive,
+    agent::{Identity, Interactive},
     choices::Choices,
     session::{Event, Standing, Started},
     sessions::Handler as _,
@@ -73,7 +72,7 @@ impl Runtime {
         let Some(identity) = self
             .session(id)
             .and_then(|state| state.identity.clone())
-            .and_then(|identity| Shelf::all().into_iter().find(|held| held.id == identity))
+            .and_then(|identity| self.identity(&identity).cloned())
         else {
             self.emit(id, Event::Unreachable);
             return;

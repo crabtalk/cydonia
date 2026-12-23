@@ -157,6 +157,18 @@ pub struct Agent {
     pub mode: Mode,
 }
 
+/// The identity as the tools offer it for a new session.
+impl From<&protocol::agent::Identity> for Agent {
+    fn from(identity: &protocol::agent::Identity) -> Self {
+        Self {
+            name: identity.name.clone(),
+            id: Some(identity.id.clone()),
+            workspace: Some(identity.workspace.clone()),
+            mode: identity.creation.resolve(None),
+        }
+    }
+}
+
 impl Agent {
     pub fn in_project(&self, project: &Path) -> bool {
         self.workspace

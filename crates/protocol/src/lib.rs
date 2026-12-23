@@ -2,7 +2,7 @@
 //! the state and events they carry. Builds without the runtime, a store or an
 //! async runtime, so any client of a machine can link it.
 
-use agent::{Agent, Identity, Interactive};
+use agent::{Agent, Identity, Interactive, Roster};
 use article::Cover;
 use artifact::{
     article::{comments::Comments, properties::CommentDisplay},
@@ -50,7 +50,7 @@ cupola::service! {
     /// The sessions a machine runs and the agents they talk to.
     pub service sessions {
         const NAME = "sessions";
-        type Event = session::Pushed;
+        type Event = session::Change;
         type Snapshot = Vec<State>;
         /// Open a session; answers its id. One shown in the transcript is
         /// filed and gets an agent at once; a terminal run is started through
@@ -78,8 +78,9 @@ cupola::service! {
         /// Let a session go and delete its file and its choices, after every
         /// write already asked for.
         fn delete(session: u64);
-        /// Run the session as `identity`, with its choices.
-        fn adopt(session: u64, identity: String, preferences: Choices);
+        /// Run the session as the identity `identity`, with its choices where
+        /// it runs its program, and its own otherwise.
+        fn adopt(session: u64, identity: String);
         /// Read the transcript back off disk; `false` where it would not read.
         fn load_history(session: u64) -> bool;
         /// Leave an archived session's transcript on disk, where what is on
@@ -119,19 +120,14 @@ cupola::service! {
         fn offered(session: u64) -> Offers;
         /// What `agent` last offered in the project at `cwd`.
         fn offers(cwd: PathBuf, agent: Agent) -> Offers;
-        /// Switch the agent's mode; answers whether the agent offers it.
-        /// `default` keeps an offered mode as the project's default for the
-        /// session's agent too.
-        fn set_mode(session: u64, mode: String, default: bool) -> bool;
-        /// Set a config option; answers whether the agent offers it.
-        /// `default` keeps an offered value as the project's default for the
-        /// session's agent too.
-        fn set_config(
-            session: u64,
-            config: String,
-            value: SessionConfigOptionValue,
-            default: bool
-        ) -> bool;
+        /// Switch the agent's mode; answers whether the agent offers it. An
+        /// offered mode is kept as the choice of the identity the session
+        /// runs as, where it runs that identity's program, and as the
+        /// project's default for its program otherwise.
+        fn set_mode(session: u64, mode: String) -> bool;
+        /// Set a config option; answers whether the agent offers it. An
+        /// offered value is kept as [`Self::set_mode`] keeps a mode.
+        fn set_config(session: u64, config: String, value: SessionConfigOptionValue) -> bool;
         /// Say something in the session's transcript.
         fn notice(session: u64, failed: bool, text: String);
         /// Answer the pending permission request with this option.
@@ -151,8 +147,32 @@ cupola::service! {
         /// One that exited archives the session; one that failed leaves it
         /// where it is, to be resumed.
         fn terminal(session: u64, standing: Standing);
-        /// The agent identities the machine keeps, in no order.
-        fn identities() -> Vec<Identity>;
+    }
+}
+
+cupola::service! {
+    /// The agent identities a machine keeps. A change to one renumbers its
+    /// sessions by its handle, and gives those on its program its choices.
+    pub service agents {
+        const NAME = "agents";
+        type Event = Roster;
+        type Snapshot = Roster;
+        /// Keep a new identity, under its handle, or with none one made from
+        /// its name, suffixed clear of those taken; answers it as kept.
+        /// Refused, in words, where its handle is taken or it would not
+        /// write.
+        fn create(identity: Identity) -> Result<Identity, String>;
+        /// Write `identity` over the one with its id, its former handles
+        /// aside; with no handle, under the one its name makes. Refused, in
+        /// words and changing nothing, where the identity is gone, its handle
+        /// is another's or it would not write.
+        fn update(identity: Identity) -> Result<(), String>;
+        /// Give the identity this display name. Its handle stays. `false`
+        /// where it is gone or would not write.
+        fn rename(identity: String, name: String) -> bool;
+        /// Remove the identity, its directory with it. Its sessions stay in
+        /// their projects, orphaned. `false` where it is already gone.
+        fn remove(identity: String) -> bool;
     }
 }
 

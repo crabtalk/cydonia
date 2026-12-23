@@ -616,7 +616,7 @@ impl Library {
                     agent: facts
                         .identity
                         .as_deref()
-                        .and_then(|id| workspace.identity(id))
+                        .and_then(|id| workspace.identity_on(open.machine, id))
                         .map(|identity| identity.name.clone().into()),
                     client: facts.client.map(Into::into),
                     touched: facts.touched,

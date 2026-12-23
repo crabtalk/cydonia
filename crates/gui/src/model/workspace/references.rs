@@ -19,7 +19,7 @@ use artifact::{
     table,
 };
 use bezel::gpui::{App, Entity, Global, WeakEntity};
-use runtime::identity::Identity;
+use protocol::agent::Identity;
 use std::{
     ops::Range,
     path::{Path, PathBuf},
@@ -231,10 +231,10 @@ impl Workspace {
         Ok((resolved, within))
     }
 
-    /// The agent identity `text` names: the one with its handle working in the
-    /// project it names, or the active one, else the one there that had it
-    /// before. Nothing for text naming no agent.
-    pub fn agent_named(&self, text: &str) -> Option<&Identity> {
+    /// The agent identity `text` names, with its machine: the one with its
+    /// handle working in the project it names, or the active one, else the one
+    /// there that had it before. Nothing for text naming no agent.
+    pub fn agent_named(&self, text: &str) -> Option<(Machine, &Identity)> {
         let reference = reference::parse(text)?;
         let Target::Agent {
             handle,
@@ -245,13 +245,15 @@ impl Workspace {
         };
         let project = self.named_project(reference.project, None)?;
         let here = || {
-            self.identities
+            self.roster(project.machine)
+                .identities
                 .iter()
                 .filter(|identity| identity.workspace == project.path)
         };
         here()
             .find(|identity| identity.handle == handle)
             .or_else(|| here().find(|identity| identity.former.iter().any(|had| had == handle)))
+            .map(|identity| (project.machine, identity))
     }
 
     /// The board holding the card `text` names, `text` being a card

@@ -141,11 +141,11 @@ fn sessions(query: &str, cx: &App) -> Option<Vec<Mention>> {
     let (handle, rest) = query.split_once('#')?;
     let workspace = references::current(cx)?;
     let workspace = workspace.read(cx);
-    let active = workspace.active_project().map(|project| &project.path);
+    let active = workspace.active_project()?;
     let identity = workspace
-        .listed_identities()
+        .listed_on(active.machine)
         .into_iter()
-        .find(|identity| identity.handle == handle && Some(&identity.workspace) == active)?;
+        .find(|identity| identity.handle == handle && identity.workspace == active.path)?;
     let rest = rest.to_lowercase();
     let mut sessions = workspace.identity_open_sessions(&identity.id, cx);
     sessions.sort_by_key(|chat| std::cmp::Reverse(chat.touched()));
@@ -180,18 +180,20 @@ fn agents(query: &str, cx: &App) -> Vec<Mention> {
         return Vec::new();
     };
     let workspace = workspace.read(cx);
-    let active = workspace.active_project().map(|project| &project.path);
+    let active = workspace
+        .active_project()
+        .map(|project| (project.machine, &project.path));
     let query = query.to_lowercase();
     let mut held: Vec<_> = workspace
-        .listed_identities()
+        .every_identity()
         .into_iter()
-        .filter(|identity| {
+        .filter(|(_, identity)| {
             identity.name.to_lowercase().contains(&query) || identity.handle.contains(&query)
         })
         .collect();
-    held.sort_by_key(|identity| Some(&identity.workspace) != active);
+    held.sort_by_key(|(machine, identity)| Some((*machine, &identity.workspace)) != active);
     held.into_iter()
-        .filter_map(|identity| {
+        .filter_map(|(_, identity)| {
             let project = reference::project_name(&identity.workspace)?;
             let url = Reference {
                 project: Some(&project),
@@ -613,7 +615,7 @@ fn card_mention(carded: &Carded) -> Mention {
 pub(crate) fn preview(url: &str, cx: &App) -> Option<Preview> {
     let reference = url.strip_prefix(crate::view::kit::link::SCHEME)?;
     let agent = crate::model::workspace::references::current(cx)
-        .and_then(|workspace| Some(workspace.read(cx).agent_named(reference)?.name.clone()));
+        .and_then(|workspace| Some(workspace.read(cx).agent_named(reference)?.1.name.clone()));
     if let Some(name) = agent {
         return Some(Preview {
             title: Some(SharedString::from(name)),

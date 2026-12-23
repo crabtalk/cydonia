@@ -6,10 +6,12 @@ use artifact::{
 };
 use cydonia_runtime::{
     Runtime,
-    identity::{Identity, Shelf, Store as _},
+    identity::{Shelf, Store as _},
 };
 use mcp::{Server, proto::Request, rail, testing::refused, tool::Outcome, tools};
-use protocol::{choices::Choices, project, projects::Handler as _, sessions::Handler as _};
+use protocol::{
+    agent::Identity, choices::Choices, project, projects::Handler as _, sessions::Handler as _,
+};
 use serde_json::json;
 use std::{
     path::{Path, PathBuf},

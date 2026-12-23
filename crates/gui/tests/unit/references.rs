@@ -5,7 +5,7 @@ use crate::{
     model::{
         article::Disk,
         host::Host,
-        project::Project,
+        project::{Machine, Project},
         settings::Settings,
         state::State,
         workspace::{
@@ -24,8 +24,8 @@ use artifact::{
     testing::Scratch,
 };
 use bezel::gpui::{self, AppContext as _};
-use protocol::tables::Handler as _;
-use runtime::identity::Identity;
+use futures::FutureExt as _;
+use protocol::{agent::Identity, tables::Handler as _};
 use std::rc::Rc;
 
 const TEXT: &str = "# Guide\n\nIntro.\n\n## Set up\n\nStep one.\n\n- a\n- b\n\n## Use\n\nGo.\n";
@@ -190,7 +190,11 @@ fn an_agent_is_named_by_the_handle_it_had(cx: &mut gpui::TestAppContext) {
     workspace.update(cx, |workspace, cx| {
         let mut keep = |name: &str, cx: &mut _| {
             let identity = Identity::new(name, dir.clone(), "test", Default::default());
-            workspace.create_identity(identity, cx).unwrap()
+            workspace
+                .create_identity(Machine::Local, identity, cx)
+                .now_or_never()
+                .unwrap()
+                .unwrap()
         };
         let (id, _) = (keep("Alice", cx), keep("Bob", cx));
         let store = fs::Project::new(&dir);
@@ -204,13 +208,19 @@ fn an_agent_is_named_by_the_handle_it_had(cx: &mut gpui::TestAppContext) {
 
         let mut renamed = workspace.identity(&id).unwrap().clone();
         renamed.handle = "bob".to_owned();
-        assert!(!workspace.update_identity(renamed.clone(), cx));
+        let mut update = |workspace: &mut Workspace, identity: Identity| {
+            workspace
+                .update_identity(Machine::Local, identity, cx)
+                .now_or_never()
+                .unwrap()
+        };
+        assert!(update(workspace, renamed.clone()).is_err());
         assert_eq!(workspace.identity(&id).unwrap().handle, "alice");
         renamed.handle = "ally".to_owned();
-        assert!(workspace.update_identity(renamed, cx));
+        update(workspace, renamed).unwrap();
 
         for handle in ["@alice", "@ally"] {
-            assert_eq!(workspace.agent_named(handle).unwrap().id, id);
+            assert_eq!(workspace.agent_named(handle).unwrap().1.id, id);
             let session = workspace.resolve(&format!("{handle}#1"), cx).ok().unwrap();
             assert_eq!(session.number, Number::agent("ally", 1));
         }

@@ -1,7 +1,7 @@
 //! The window's hold on the machines it works on: this machine's [`Runtime`],
 //! embedded, and each connected machine through its [`Remote`]. It calls
 //! them, hands each session's change to the session showing it, keeps the
-//! projects', tables', articles', boards', canvases' and designs' events, each
+//! agents each machine announces, the projects', tables', articles', boards', canvases' and designs' events, each
 //! connected machine's snapshots and what was sent to each session for the
 //! workspace, hands each answer to a call made with a ticket to whoever asked
 //! and each watched directory's change to its [`Directory`], polls the
@@ -29,7 +29,7 @@ use futures::{
     stream,
 };
 use protocol::{
-    agent::{Agent, Identity},
+    agent::{Agent, Roster},
     article, board, canvas,
     choices::Offers,
     design, file, files, project,
@@ -274,6 +274,9 @@ pub struct Host {
     reached: HashMap<HostId, Reached>,
     /// The session showing each session.
     chats: HashMap<SessionId, WeakEntity<ChatSession>>,
+    /// The agents each machine keeps, as it announced them, not yet taken by
+    /// the workspace.
+    agents: Vec<(Machine, Roster)>,
     /// The projects' events not yet taken by the workspace.
     projects: Vec<(Machine, project::Event)>,
     /// The tables' events not yet taken by the workspace.
@@ -295,8 +298,8 @@ pub struct Host {
     /// The sessions their machines let go of, not yet taken by the
     /// workspace.
     released: Vec<SessionId>,
-    /// Whether a machine connected or lost its connection, or what it keeps
-    /// beside its projects changed, since the workspace last took the events.
+    /// Whether a machine connected or lost its connection, or answered what an
+    /// agent offers, since the workspace last took the events.
     reach_changed: bool,
     /// The machines forgotten, not yet taken by the workspace.
     dropped: Vec<HostId>,
@@ -333,8 +336,6 @@ struct Reached {
     offers: HashMap<(PathBuf, String), Offers>,
     /// The offers asked of the machine since its last snapshot.
     asked_offers: RefCell<HashSet<(PathBuf, String)>>,
-    /// Its agent identities, as last read.
-    identities: Vec<Identity>,
 }
 
 /// One following of a saved machine, from a connection until it is let go.
@@ -430,6 +431,7 @@ impl Host {
             controller,
             reached: HashMap::new(),
             chats: HashMap::new(),
+            agents: Vec::new(),
             projects: Vec::new(),
             tables: Vec::new(),
             articles: Vec::new(),
@@ -570,6 +572,8 @@ impl Host {
             let value = f(&mut host.runtime);
             let outbox = host.runtime.take();
             let machine = Machine::Local;
+            host.agents
+                .extend(outbox.agents.map(|roster| (machine, roster)));
             for event in outbox.projects {
                 host.take_project(machine, event);
             }
@@ -850,7 +854,6 @@ impl Host {
                 states: HashMap::new(),
                 offers: HashMap::new(),
                 asked_offers: RefCell::new(HashSet::new()),
-                identities: Vec::new(),
             });
         reached.answers.link(sender);
         reached.link = Some(Link {
@@ -973,12 +976,7 @@ impl Host {
                         snapshotted = true;
                     }
                     Followed::Event(event) => match *event {
-                        remote::Event::Identities(identities) => {
-                            if let Some(reached) = host.reached.get_mut(&id) {
-                                reached.identities = identities;
-                            }
-                            host.reach_changed = true;
-                        }
+                        remote::Event::Agents(roster) => host.agents.push((machine, roster)),
                         remote::Event::Session(change) => {
                             if let Some(reached) = host.reached.get_mut(&id) {
                                 reached.apply(&change);
@@ -1003,21 +1001,12 @@ impl Host {
             Mirror::snapshot(cx, id, tracked);
         }
         Self::changed(machine, changed, cx);
-        if snapshotted {
-            Self::call(cx, machine, sessions::Request::identities {})
-                .answered_in_app(cx, move |identities, cx| {
-                    let sessions::Response::identities(identities) = identities else {
-                        return;
-                    };
-                    if let Some(reached) = cx.global_mut::<Self>().reached.get_mut(&id) {
-                        reached.identities = identities;
-                    }
-                    cx.global_mut::<Self>().reach_changed = true;
-                    Self::hand_on(cx);
-                })
-                .detach();
-        }
         Self::hand_on(cx);
+    }
+
+    /// The agents each machine announced since the last take, oldest first.
+    pub fn take_agents(cx: &mut App) -> Vec<(Machine, Roster)> {
+        std::mem::take(&mut cx.global_mut::<Self>().agents)
     }
 
     /// The projects' events made since the last take, in the order they were
@@ -1078,15 +1067,16 @@ impl Host {
         std::mem::take(&mut cx.global_mut::<Self>().dropped)
     }
 
-    /// Whether a machine connected or lost its connection, or what it keeps
-    /// beside its projects changed, since the last take.
+    /// Whether a machine connected or lost its connection, or answered what an
+    /// agent offers, since the last take.
     pub fn take_reach_changed(cx: &mut App) -> bool {
         std::mem::take(&mut cx.global_mut::<Self>().reach_changed)
     }
 
     /// Whether events wait for the workspace.
     fn waiting(&self) -> bool {
-        !(self.projects.is_empty()
+        !(self.agents.is_empty()
+            && self.projects.is_empty()
             && self.tables.is_empty()
             && self.articles.is_empty()
             && self.boards.is_empty()
@@ -1113,29 +1103,6 @@ impl Host {
                     .collect()
             })
             .unwrap_or_default()
-    }
-
-    /// What the identities every connected machine keeps run on, each named
-    /// once: a registry id, or a hand-written entry's name.
-    pub fn machine_agents(cx: &App) -> Vec<String> {
-        let mut agents: Vec<String> = cx
-            .global::<Self>()
-            .reached
-            .values()
-            .flat_map(|reached| &reached.identities)
-            .map(|identity| identity.acp.clone())
-            .collect();
-        agents.sort();
-        agents.dedup();
-        agents
-    }
-
-    /// The agent identities `machine` keeps.
-    pub fn identities(cx: &App, id: HostId) -> &[Identity] {
-        cx.global::<Self>()
-            .reached
-            .get(&id)
-            .map_or(&[], |reached| &reached.identities)
     }
 
     /// What `agent` last offered in the project at `cwd` on `machine`. On a

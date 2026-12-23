@@ -7,8 +7,9 @@
 
 use crate::{
     config,
-    identity::{Identity, Shelf, Store as _},
+    identity::{Shelf, Store as _},
 };
+use protocol::agent::Identity;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 

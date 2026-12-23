@@ -3,7 +3,12 @@
 //! written until Save.
 
 use crate::{
-    model::{host::Host, project::Machine, session::SessionId, workspace::Workspace},
+    model::{
+        host::{Answered as _, Host},
+        project::Machine,
+        session::SessionId,
+        workspace::Workspace,
+    },
     view::{
         kit::{
             dialog::Dialog,
@@ -34,16 +39,10 @@ use bezel::{
 };
 use cydonia_acp::proto::SessionConfigOptionValue;
 use protocol::{
-    agent::{Agent, Interactive},
+    agent::{Agent, Avatar, Creation, Identity, Interactive},
     choices::Choices,
 };
-use runtime::{
-    identity::{
-        Avatar, Identity, Shelf, Store as _,
-        launch::{Creation, Launch as _},
-    },
-    preferences as session_preferences,
-};
+use runtime::identity::launch::Launch as _;
 use std::path::PathBuf;
 
 /// Claimed on the name field, so `enter` saves.
@@ -57,6 +56,8 @@ pub fn bindings() -> Vec<KeyBinding> {
 
 /// An identity being made or changed, as a modal.
 pub(crate) struct AgentModal {
+    /// The machine that keeps it, whose projects and programs are on offer.
+    machine: Machine,
     /// What Save writes, but for the name and the handle, which are the
     /// fields'.
     draft: Identity,
@@ -84,14 +85,18 @@ pub(crate) struct AgentModal {
     switches: Vec<(Switch, Entity<Combobox>)>,
     /// What was wrong last time. The modal stays open while there is one.
     error: Option<SharedString>,
+    /// Whether a Save waits for the machine's answer.
+    saving: bool,
     workspace_model: Entity<Workspace>,
     root: WeakEntity<Cydonia>,
     _pickers: [Subscription; 4],
+    _offers: Subscription,
     _switches: Vec<Subscription>,
 }
 
 impl Cydonia {
-    /// Raise the modal: on the identity [`EditAgent::id`] names, or on a new
+    /// Raise the modal: on the identity [`EditAgent::id`] names of those
+    /// [`EditAgent::machine`] keeps, or on a new
     /// one where it names none.
     pub(crate) fn edit_agent_action(
         &mut self,
@@ -106,47 +111,57 @@ impl Cydonia {
         self.close_menu(cx);
         let workspace = self.workspace.clone();
         let root = cx.entity().downgrade();
-        let (id, from, home) = (edit.id.clone(), edit.from, edit.workspace.clone());
-        let team = edit.team.clone();
+        let edit = edit.clone();
         self.toggle_modal(window, cx, |window, cx| {
-            let mut modal = AgentModal::new(id.as_deref(), from, home, workspace, root, window, cx);
-            modal.team = team;
-            modal
+            AgentModal::new(edit, workspace, root, window, cx)
         });
     }
 }
 
 impl AgentModal {
     fn new(
-        id: Option<&str>,
-        from: Option<u64>,
-        home: Option<PathBuf>,
+        edit: EditAgent,
         workspace_model: Entity<Workspace>,
         root: WeakEntity<Cydonia>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let EditAgent {
+            machine,
+            id,
+            from,
+            workspace: home,
+            team,
+        } = edit;
         let workspace = workspace_model.read(cx);
-        let held = id.and_then(|id| workspace.identity(id)).cloned();
+        let held = id
+            .and_then(|id| workspace.identity_on(machine, &id))
+            .cloned();
         let kept = held.is_some();
-        let programs = workspace.settings.agents.clone();
+        let programs = workspace.roster(machine).programs.clone();
         let mut workspaces: Vec<PathBuf> = workspace
             .projects
             .iter()
-            .filter(|project| project.machine == Machine::Local)
+            .filter(|project| project.machine == machine)
             .map(|project| project.path.clone())
             .collect();
         let seed = from
             .filter(|_| !kept)
-            .and_then(|session| workspace.session(SessionId::local(session), cx))
+            .and_then(|session| {
+                workspace.session(
+                    SessionId {
+                        machine,
+                        id: session,
+                    },
+                    cx,
+                )
+            })
             .map(|chat| {
-                let choices =
-                    session_preferences::load(&chat.cwd, &chat.entry, chat.record.as_deref());
                 Identity::new(
                     &chat.entry.name,
                     chat.cwd.clone(),
                     chat.entry.reference(),
-                    choices,
+                    chat.preferences.clone(),
                 )
             });
         let draft = held.or(seed).unwrap_or_else(|| {
@@ -154,14 +169,17 @@ impl AgentModal {
                 .or_else(|| {
                     workspace
                         .active_project()
+                        .filter(|project| project.machine == machine)
                         .map(|project| project.path.clone())
                 })
                 .or_else(|| workspaces.first().cloned())
                 .unwrap_or_default();
-            let program = workspace
-                .preferred_agent(cx)
-                .map(|agent| agent.reference().to_owned())
-                .unwrap_or_default();
+            let program = match machine {
+                Machine::Local => workspace.preferred_agent(cx),
+                Machine::Saved(_) => programs.first().cloned(),
+            }
+            .map(|agent| agent.reference().to_owned())
+            .unwrap_or_default();
             Identity::new("", cwd, &program, Choices::default())
         });
         // A kept identity's workspace stays on offer while its project is shut.
@@ -264,11 +282,18 @@ impl AgentModal {
                 }
             }),
         ];
+        // Another machine's offers arrive after they are first asked for.
+        let offers = cx.observe_in(&workspace_model, window, |this, _, window, cx| {
+            if this.switches.is_empty() {
+                this.offer(window, cx);
+            }
+        });
         let mut modal = Self {
+            machine,
             draft,
             kept,
             from: from.filter(|_| !kept),
-            team: None,
+            team,
             name,
             handle,
             workspaces,
@@ -282,9 +307,11 @@ impl AgentModal {
             terminal_expanded: false,
             switches: Vec::new(),
             error: None,
+            saving: false,
             workspace_model,
             root,
             _pickers: pickers,
+            _offers: offers,
             _switches: Vec::new(),
         };
         modal.offer(window, cx);
@@ -304,8 +331,8 @@ impl AgentModal {
             cx.notify();
             return;
         };
-        let offers = Host::offers(cx, Machine::Local, &self.draft.workspace, agent)
-            .with(&self.draft.choices);
+        let offers =
+            Host::offers(cx, self.machine, &self.draft.workspace, agent).with(&self.draft.choices);
         let mut events = Vec::new();
         self.switches = Switch::of(&offers)
             .into_iter()
@@ -361,23 +388,18 @@ impl AgentModal {
     }
 
     fn save(&mut self, _: &SaveAgent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
         let name = self.name.read(cx).content().trim().to_owned();
-        let typed = self.handle.read(cx).content().trim().to_owned();
-        let handle = match (typed.is_empty(), self.kept) {
-            // Making one suffixes the name's clear of those taken.
-            (true, false) => String::new(),
-            (true, true) => Identity::handle_for(&name),
-            (false, _) => Identity::handle_for(&typed),
-        };
+        let handle = self.handle.read(cx).content().trim().to_owned();
         let refused = match () {
             _ if name.is_empty() => Some("Name the agent."),
-            _ if handle != self.draft.handle && Shelf::holds(&handle) => {
-                Some("Another agent has that handle.")
-            }
             _ if self.draft.workspace.as_os_str().is_empty() => {
                 Some("Open a project for it to work in.")
             }
             _ if self.draft.acp.is_empty() => Some("Install an agent program first."),
+            _ if !Host::connected(cx, self.machine) => Some("The server is not connected."),
             _ => None,
         };
         if let Some(why) = refused {
@@ -430,37 +452,48 @@ impl AgentModal {
             handle,
             ..self.draft.clone()
         };
-        let (kept, from, team) = (self.kept, self.from, self.team.clone());
-        let saved = self.workspace_model.update(cx, |workspace, cx| match kept {
-            true => workspace.update_identity(identity, cx),
-            false => {
-                let Some(made) = workspace.create_identity(identity, cx) else {
-                    return false;
-                };
-                if let Some(session) = from {
-                    workspace.give_session(SessionId::local(session), &made, cx);
-                }
-                if let Some(team) = team {
-                    workspace.place_agent(&made, Some(&team), usize::MAX, cx);
-                }
-                true
+        let (kept, machine, from, team) = (self.kept, self.machine, self.from, self.team.clone());
+        self.saving = true;
+        let saved = self.workspace_model.update(cx, |workspace, cx| {
+            if kept {
+                return workspace.update_identity(machine, identity, cx);
             }
+            workspace.create_identity(machine, identity, cx).answered(
+                workspace,
+                cx,
+                move |workspace, made, cx| {
+                    let made = made?;
+                    if let Some(id) = from {
+                        workspace.give_session(SessionId { machine, id }, &made, cx);
+                    }
+                    if let Some(team) = team {
+                        workspace.place_agent(&made, Some(&team), usize::MAX, cx);
+                    }
+                    Ok(())
+                },
+            )
         });
-        match saved {
-            true => cx.emit(DismissEvent),
-            false => {
-                self.error = Some("The agent could not be written.".into());
-                cx.notify();
-            }
-        }
+        saved
+            .answered(self, cx, |this, saved, cx| {
+                this.saving = false;
+                match saved {
+                    Ok(()) => cx.emit(DismissEvent),
+                    Err(why) => {
+                        this.error = Some(why.into());
+                        cx.notify();
+                    }
+                }
+            })
+            .detach();
     }
 
     /// Ask before removing the kept identity: the delete question takes this
     /// modal's place.
     fn remove(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (id, name) = (self.draft.id.clone(), self.draft.name.clone());
+        let machine = self.machine;
         self.defer_window(window, cx, move |root, window, cx| {
-            root.ask_delete_identity(id, name, window, cx)
+            root.ask_delete_identity(machine, id, name, window, cx)
         });
     }
 }

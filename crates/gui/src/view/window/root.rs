@@ -170,13 +170,14 @@ pub struct SwitchTab {
     pub index: Option<usize>,
 }
 
-/// Raise the agent modal on the identity `id` names, or on a new one for
+/// Raise the agent modal on the identity `id` names of those `machine` keeps, or on a new one for
 /// `None`: filled from the session `from` names, which saving makes the new
 /// identity's, working in `workspace` when it names one, and put in the
 /// sidebar's team `team` names.
 #[derive(Clone, Debug, PartialEq, gpui::Action)]
 #[action(namespace = cydonia, no_json)]
 pub struct EditAgent {
+    pub machine: Machine,
     pub id: Option<String>,
     pub from: Option<u64>,
     pub workspace: Option<PathBuf>,
@@ -573,8 +574,8 @@ pub struct Cydonia {
     /// [`crate::view::kit::menu`].
     pub(crate) menu: ContextMenu<Cydonia, Menu>,
     /// The agent identities the File menu was last built with, by id and
-    /// name, and the open projects none of them works in.
-    menu_agents: (Vec<(String, String)>, Vec<PathBuf>),
+    /// name, and the open projects no agent works in.
+    menu_agents: (Vec<(String, String)>, menubar::Agentless),
     /// The sidebar's search across projects — see [`crate::view::search`].
     pub(crate) search: Entity<crate::view::search::Search>,
     meter: Entity<Stats>,
@@ -608,14 +609,15 @@ impl Cydonia {
         let workspace = self.workspace.read(cx);
         let agents = (
             workspace
+                .roster(Machine::Local)
                 .identities
                 .iter()
                 .map(|identity| (identity.id.clone(), identity.name.clone()))
                 .collect(),
-            workspace.agentless_projects(),
+            menubar::Agentless(workspace.agentless_projects()),
         );
         if agents != self.menu_agents {
-            cx.set_global(menubar::Agentless(agents.1.clone()));
+            cx.set_global(agents.1.clone());
             self.menu_agents = agents;
             menubar::refresh(cx);
         }
@@ -1296,18 +1298,19 @@ impl Cydonia {
         self.new_session_as(Machine::Local, &action.identity, None, window, cx);
     }
 
-    /// Show the latest session of the identity with this id, as its own row
+    /// Show the latest session of the identity with this id `machine` keeps, as its own row
     /// would: in the space holding it, else as a tab. Start one where it has
     /// none.
     pub(crate) fn open_agent(
         &mut self,
+        machine: Machine,
         identity: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match self.workspace.read(cx).latest_session(identity, cx) {
             Some(id) => self.select_session(id, Opening::Preview, window, cx),
-            None => self.new_session_as(Machine::Local, identity, None, window, cx),
+            None => self.new_session_as(machine, identity, None, window, cx),
         }
     }
 
@@ -1337,7 +1340,7 @@ impl Cydonia {
         };
         match mode {
             Some(mode) => start(self, Some(mode), window, cx),
-            None => self.with_session_mode(identity, start, window, cx),
+            None => self.with_session_mode(machine, identity, start, window, cx),
         }
     }
 
@@ -1362,16 +1365,26 @@ impl Cydonia {
             self.new_session_in(&focused, &identity, window, cx);
             return;
         }
-        // A project on another machine starts a session as one of its agents.
+        // A project on another machine starts a session as one of its agents, or
+        // makes its first.
         if let Some(open) = workspace
             .active_project()
             .filter(|open| open.machine != Machine::Local)
         {
             let machine = open.machine;
-            let offered = new::offered(workspace, machine, Some(&open.path), cx);
+            let offered = new::offered(workspace, machine, Some(&open.path));
             if let Some((identity, ..)) = offered.agents.first() {
                 let identity = identity.to_string();
                 self.new_session_as(machine, &identity, None, window, cx);
+            } else {
+                let new = EditAgent {
+                    machine,
+                    id: None,
+                    from: None,
+                    workspace: Some(open.path.clone()),
+                    team: None,
+                };
+                self.edit_agent_action(&new, window, cx);
             }
             return;
         }
@@ -1383,6 +1396,7 @@ impl Cydonia {
             Some(identity) => self.new_session_as(Machine::Local, &identity, None, window, cx),
             None if installed => {
                 let new = EditAgent {
+                    machine: Machine::Local,
                     id: None,
                     from: None,
                     workspace: None,

@@ -137,7 +137,7 @@ impl Cydonia {
                 })
                 .detach();
         };
-        self.with_session_mode(identity, start, window, cx);
+        self.with_session_mode(machine, identity, start, window, cx);
     }
 
     /// What the window is showing, as the sidebar's rows light against it.
@@ -397,6 +397,7 @@ impl Cydonia {
                 Item::action("Make agent from this…").with_icon(icons::development::Bot),
                 move |this, window, cx| {
                     let edit = EditAgent {
+                        machine: Machine::Local,
                         id: None,
                         from: Some(from),
                         workspace: None,

@@ -99,9 +99,9 @@ impl markdown::Links for Links {
                     .workspace
                     .read(cx)
                     .agent_named(reference)
-                    .map(|identity| identity.id.clone());
+                    .map(|(machine, identity)| (machine, identity.id.clone()));
                 match agent {
-                    Some(id) => root.open_agent(&id, window, cx),
+                    Some((machine, id)) => root.open_agent(machine, &id, window, cx),
                     None => root.open_reference(reference, window, cx),
                 }
             });
@@ -168,7 +168,7 @@ impl markdown::Links for Links {
         let root = window.root::<Cydonia>().flatten()?;
         if let Some(reference) = link.url.strip_prefix(SCHEME) {
             let agent = root.read(cx).workspace.read(cx).agent_named(reference);
-            if let Some(identity) = agent {
+            if let Some((_, identity)) = agent {
                 return Some(Tooltip::card(
                     format!("Agent · @{}", identity.handle),
                     None,

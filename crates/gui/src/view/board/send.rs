@@ -179,7 +179,6 @@ impl BoardView {
                     workspace,
                     machine,
                     Some(workspace.path_of(this.board.project)),
-                    cx,
                 )
             };
             let fresh = new::rows(offered, |kind| {
@@ -217,7 +216,7 @@ impl BoardView {
                     let identity = at.map(String::from).or_else(|| match machine {
                         Machine::Local => Some(workspace.identity_for(&home, cx)?.id.clone()),
                         Machine::Saved(_) => {
-                            let offered = new::offered(workspace, machine, Some(&home), cx);
+                            let offered = new::offered(workspace, machine, Some(&home));
                             Some(offered.agents.first()?.0.to_string())
                         }
                     });

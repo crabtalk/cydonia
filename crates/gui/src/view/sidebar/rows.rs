@@ -14,7 +14,7 @@ use crate::{
         project::{Machine, ProjectId},
         session::{SessionId, Status},
         state,
-        workspace::{Opening, Showing},
+        workspace::{Opening, Showing, Workspace},
     },
     view::{
         keymap::{self, Command},
@@ -54,7 +54,7 @@ use bezel::{
 };
 #[cfg(unix)]
 use cupola::client::{host::HostId, session::Status as Connection};
-use runtime::identity::launch::Creation;
+use protocol::agent::Creation;
 use std::{rc::Rc, time::Duration};
 
 /// What a busy agent's blob is drawn on, claimed while its row is drawn — see
@@ -482,7 +482,7 @@ impl Sidebar {
         let title = matches!(shape, Shape::Extended { detail: true })
             .then(|| workspace.latest_title(id, cx))
             .flatten();
-        let Some(identity) = workspace.identity_on(Machine::Local, id, cx) else {
+        let Some(identity) = workspace.identity(id) else {
             return Empty.into_any_element();
         };
         let sessions = workspace.identity_sessions(id, cx);
@@ -491,7 +491,7 @@ impl Sidebar {
             .filter(|chat| matches!(chat.status(), Status::Working | Status::Asking))
             .map(|chat| chat.elapsed().unwrap_or_default())
             .max();
-        let face = Face::from(identity.avatar).motion(match busy {
+        let face = Face::from(identity.avatar.0).motion(match busy {
             Some(_) => Motion::BUSY,
             None => Motion::ALIVE,
         });
@@ -667,7 +667,7 @@ impl Sidebar {
         let row = frame.on_click(cx.listener(move |this, _, window, cx| {
             let open = open.clone();
             this.defer_window(window, cx, move |root, window, cx| {
-                root.open_agent(&open, window, cx)
+                root.open_agent(Machine::Local, &open, window, cx)
             });
         }));
         let id = id.to_owned();
@@ -1216,13 +1216,13 @@ impl Sidebar {
             workspace.projects[ix].path.clone(),
             workspace.projects[ix].machine,
         );
-        let mut offered = new::offered(workspace, machine, Some(&home), cx);
+        let mut offered = new::offered(workspace, machine, Some(&home));
         offered.agents.retain(|(id, ..)| {
             workspace
-                .identity_on(machine, id, cx)
+                .identity_on(machine, id)
                 .is_some_and(|identity| identity.workspace == home)
         });
-        let agentless = offered.sessions && offered.agents.is_empty() && machine == Machine::Local;
+        let agentless = offered.sessions && offered.agents.is_empty();
         offered.sessions &= !agentless;
         // A lone agent is a plain "New session" row, which names none.
         let lone = match offered.agents.as_slice() {
@@ -1246,6 +1246,7 @@ impl Sidebar {
         });
         if agentless {
             let new = EditAgent {
+                machine,
                 id: None,
                 from: None,
                 workspace: Some(home),
@@ -1365,6 +1366,9 @@ impl Sidebar {
         if workspace.machine_of(project) == Machine::Local {
             rows.extend(menu::on_disk(workspace.path_of(project).to_path_buf()));
         }
+        if workspace.machine_of(project) != Machine::Local && workspace.settings.features.sessions {
+            rows.push(Self::agents_menu(workspace, project));
+        }
         #[cfg(unix)]
         if let Machine::Saved(id) = workspace.machine_of(project) {
             rows.extend(Self::connection_rows(id, cx));
@@ -1376,6 +1380,47 @@ impl Sidebar {
         rows
     }
 
+    /// A remote project's agents, each opening its editor, and a new one: the
+    /// Agents section lists this machine's alone.
+    fn agents_menu(workspace: &Workspace, project: ProjectId) -> (Item, Act) {
+        let (machine, home) = (workspace.machine_of(project), workspace.path_of(project));
+        let edit = |id: Option<String>| {
+            let edit = EditAgent {
+                machine,
+                id,
+                from: None,
+                workspace: Some(home.to_path_buf()),
+                team: None,
+            };
+            move |root: &mut Cydonia, window: &mut Window, cx: &mut Context<Cydonia>| {
+                root.edit_agent_action(&edit, window, cx)
+            }
+        };
+        let held = workspace
+            .listed_on(machine)
+            .into_iter()
+            .filter(|identity| identity.workspace == home)
+            .map(|identity| {
+                let icon = workspace
+                    .identity_icon(machine, identity)
+                    .unwrap_or_else(|| icons::development::Bot.into());
+                menu::row::<Cydonia>(
+                    Item::action(format!("Edit {}…", identity.name)).with_icon(icon),
+                    edit(Some(identity.id.clone())),
+                )
+            })
+            .collect();
+        let new = vec![menu::row::<Cydonia>(
+            Item::action("New agent…").with_icon(icons::math::Plus),
+            edit(None),
+        )];
+        menu::submenu(
+            "Agents",
+            icons::development::Bot,
+            menu::sections([held, new]),
+        )
+    }
+
     /// What the `+` on the Agents heading makes: an agent, in no team, or a
     /// team, whose name field opens on its row.
     fn new_rows() -> Vec<(Item, Act<Cydonia>)> {
@@ -1384,6 +1429,7 @@ impl Sidebar {
                 Item::action("New agent…").with_icon(icons::development::Bot),
                 |root, window, cx| {
                     let new = EditAgent {
+                        machine: Machine::Local,
                         id: None,
                         from: None,
                         workspace: None,
@@ -1407,6 +1453,7 @@ impl Sidebar {
                 Item::action("New agent…").with_icon(icons::development::Bot),
                 move |root, window, cx| {
                     let edit = EditAgent {
+                        machine: Machine::Local,
                         id: None,
                         from: None,
                         workspace: None,
@@ -1482,6 +1529,7 @@ impl Sidebar {
                 Item::action("Edit agent…").with_icon(icons::development::Bot),
                 move |root, window, cx| {
                     let edit = EditAgent {
+                        machine: Machine::Local,
                         id: Some(edit.clone()),
                         from: None,
                         workspace: None,
@@ -1509,7 +1557,7 @@ impl Sidebar {
         let remove = vec![menu::row::<Cydonia>(
             Item::action("Remove").with_icon(icons::files::Trash),
             move |root, window, cx| {
-                root.ask_delete_identity(remove.clone(), name.clone(), window, cx)
+                root.ask_delete_identity(Machine::Local, remove.clone(), name.clone(), window, cx)
             },
         )];
         menu::sections([vec![sessions], held, remove])

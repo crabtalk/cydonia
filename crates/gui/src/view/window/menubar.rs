@@ -23,7 +23,7 @@
 //! same question each time it opens.
 
 use crate::{
-    model::{settings, update},
+    model::{host::Host, project::Machine, settings, update},
     view::{
         article::{ToggleOutline, TogglePlainText},
         keymap,
@@ -43,7 +43,6 @@ use bezel::{
     },
     ui::input,
 };
-use runtime::identity;
 use std::path::PathBuf;
 
 /// Whether the tree hangs on the system bar.
@@ -54,8 +53,8 @@ pub(crate) const NEW_SESSION_AS: &str = "New Session As";
 
 /// The open projects no agent works in, which File's New Session As offers to
 /// make one for. Set by the window, which sees them change.
-#[derive(Default)]
-pub(crate) struct Agentless(pub Vec<PathBuf>);
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct Agentless(pub Vec<(Machine, PathBuf)>);
 
 impl Global for Agentless {}
 
@@ -267,9 +266,8 @@ fn menus(cx: &App) -> Vec<Menu> {
 }
 
 /// File, whose session items depend on what is installed: one agent is one
-/// "New Session", and a second is what brings in the rest. The agents are read
-/// off `settings.toml` rather than the workspace, which at launch has no window
-/// yet to be read from.
+/// "New Session", and a second is what brings in the rest. Built before there
+/// is a window to read the workspace from.
 fn file_menu(cx: &App) -> Vec<MenuItem> {
     let (developer, sessions) = settings::load()
         .map(|settings| (settings.developer_mode, settings.features.sessions))
@@ -279,7 +277,10 @@ fn file_menu(cx: &App) -> Vec<MenuItem> {
     // in, and the way to make one last: the File menu is where the palette
     // finds them, as a page of their own.
     if sessions {
-        let mut identities = <identity::Shelf as identity::Store>::all();
+        let mut identities = cx
+            .try_global::<Host>()
+            .map(|host| host.runtime.roster().identities)
+            .unwrap_or_default();
         identities.sort_by_key(|identity| identity.name.to_lowercase());
         let rows = identities.into_iter().map(|identity| {
             MenuItem::action(
@@ -292,7 +293,7 @@ fn file_menu(cx: &App) -> Vec<MenuItem> {
         let agentless = cx
             .try_global::<Agentless>()
             .map(|agentless| agentless.0.clone());
-        let agentless = agentless.into_iter().flatten().map(|path| {
+        let agentless = agentless.into_iter().flatten().map(|(machine, path)| {
             let name = path
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
@@ -300,6 +301,7 @@ fn file_menu(cx: &App) -> Vec<MenuItem> {
             MenuItem::action(
                 format!("New Agent in {name}…"),
                 EditAgent {
+                    machine,
                     id: None,
                     from: None,
                     workspace: Some(path),
@@ -311,6 +313,7 @@ fn file_menu(cx: &App) -> Vec<MenuItem> {
             rows.chain(agentless).chain([MenuItem::action(
                 "New Agent…",
                 EditAgent {
+                    machine: Machine::Local,
                     id: None,
                     from: None,
                     workspace: None,

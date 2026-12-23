@@ -117,13 +117,17 @@ impl Workspace {
         answer
     }
 
-    /// Apply the connected machines' snapshots, then the projects', tables',
+    /// Apply the connected machines' snapshots, then the agents each machine
+    /// announced and the projects', tables',
     /// articles', boards', canvases' and designs' events and the sends every
     /// machine made since the last take.
     pub(crate) fn take_events(&mut self, cx: &mut Context<Self>) {
         Host::flush(cx);
         for (id, snapshot) in Host::take_snapshots(cx) {
             self.apply_snapshot(id, *snapshot, cx);
+        }
+        for (machine, roster) in Host::take_agents(cx) {
+            self.apply_roster(machine, roster, cx);
         }
         for (machine, event) in Host::take_projects(cx) {
             self.apply_project(machine, event, cx);
@@ -151,6 +155,7 @@ impl Workspace {
         }
         for id in Host::take_dropped(cx) {
             let machine = Machine::Saved(id);
+            self.rosters.remove(&machine);
             for ix in (0..self.projects.len()).rev() {
                 if self.projects[ix].machine == machine {
                     self.drop_project(ix, cx);
@@ -158,17 +163,17 @@ impl Workspace {
             }
         }
         if Host::take_reach_changed(cx) {
-            self.load_registry_icons(cx);
             cx.notify();
         }
         self.land_on_welcome(cx);
     }
 
     /// Take machine `id` as `snapshot` holds it, in place of all held of it
-    /// before: its projects, and their sessions, articles, boards, canvases,
+    /// before: its agents and its projects, and their sessions, articles, boards, canvases,
     /// designs and tables.
     fn apply_snapshot(&mut self, id: HostId, snapshot: Snapshot, cx: &mut Context<Self>) {
         let machine = Machine::Saved(id);
+        self.apply_roster(machine, snapshot.agents, cx);
         let open: Vec<ProjectId> = snapshot
             .projects
             .iter()

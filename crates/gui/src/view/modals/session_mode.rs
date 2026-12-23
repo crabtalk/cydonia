@@ -1,7 +1,10 @@
 //! The question a new session of an agent set to choose on creation asks:
 //! GUI or Terminal.
 
-use crate::view::{kit::dialog::Dialog, window::root::Cydonia};
+use crate::{
+    model::project::Machine,
+    view::{kit::dialog::Dialog, window::root::Cydonia},
+};
 use artifact::session::mode::Mode;
 use bezel::{
     gpui::{
@@ -14,7 +17,7 @@ use bezel::{
         widgets::{ButtonStyle, Buttons as _},
     },
 };
-use runtime::identity::launch::Creation;
+use protocol::agent::Creation;
 use std::rc::Rc;
 
 /// What a pick starts.
@@ -29,11 +32,13 @@ pub(crate) struct SessionMode {
 }
 
 impl Cydonia {
-    /// Run `start` with the mode a new session as `identity` opens in: the
+    /// Run `start` with the mode a new session as `identity`, which `machine`
+    /// keeps, opens in: the
     /// one picked, where the identity chooses on creation, else `None` for
     /// the identity's own.
     pub(crate) fn with_session_mode(
         &mut self,
+        machine: Machine,
         identity: &str,
         start: impl Fn(&mut Self, Option<Mode>, &mut Window, &mut Context<Self>) + 'static,
         window: &mut Window,
@@ -42,7 +47,7 @@ impl Cydonia {
         let Some(agent) = self
             .workspace
             .read(cx)
-            .identity(identity)
+            .identity_on(machine, identity)
             .filter(|agent| agent.creation == Creation::Choose)
         else {
             start(self, None, window, cx);
