@@ -49,10 +49,12 @@ its text and puts a link to it in the card's place.
 Text cards and edges take a text size and a colour. Any card takes a
 **Shape**: rectangle, rounded, stadium, circle, diamond, hexagon,
 parallelogram or cylinder. A web page card reloads when its HTML file is saved,
-and keeps a development server's hot reload. Its name sits above it, the
-file's name or the site's host until you rename it with a double-click on the
-name. Double-click the card to use its page, and Esc or a click outside to stop;
-its menu sets the viewport, reloads it and edits its address.
+and keeps a development server's hot reload. While an HTML file loads, its card
+shows the page as it last was; a web address shows **Loading…**, and no picture
+of it is kept. Its name sits above it, the file's name or the site's host until
+you rename it with a double-click on the name. Double-click the card to use its
+page, and Esc or a click outside to stop; its menu sets the viewport, reloads it
+and edits its address.
 
 ## Edges
 

@@ -5,6 +5,7 @@
 pub mod apps;
 pub mod article;
 pub mod canvas;
+pub mod capped;
 pub mod cover;
 pub mod disk;
 pub mod file;
@@ -20,6 +21,7 @@ pub mod media;
 pub mod migrate;
 pub mod mirror;
 pub mod notify;
+pub mod previews;
 pub mod prices;
 pub mod project;
 pub mod session;

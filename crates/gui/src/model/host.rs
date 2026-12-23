@@ -10,6 +10,7 @@
 
 use crate::model::{
     mirror::Mirror,
+    previews::Previews,
     project::Machine,
     session::{ChatSession, SessionId},
     watch::directory::Directory,
@@ -420,6 +421,7 @@ impl Host {
             }
         });
         Mirror::install(cx);
+        Previews::install(cx);
         let quit = cx.on_app_quit(|cx| {
             let runtime = &mut cx.global_mut::<Self>().runtime;
             runtime.attach_terminals();

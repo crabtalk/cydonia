@@ -154,6 +154,26 @@ impl Mirror {
         Some(tracked)
     }
 
+    /// What names the content of the files under the directory `local` is the
+    /// link of; `None` until each is linked as its machine last reported it.
+    pub fn version(cx: &App, local: &Path) -> Option<String> {
+        let (id, path) = Self::remote(cx, local)?;
+        let held = cx.global::<Self>().machines.get(&id)?;
+        let mut files = held
+            .reported
+            .iter()
+            .find(|(tracked, _)| path.starts_with(tracked))?
+            .1
+            .iter()
+            .filter_map(|file| Some((file.path.strip_prefix(&path).ok()?, &file.hash)))
+            .map(|(name, hash)| {
+                (held.linked.get(&local.join(name)) == Some(hash)).then_some((name, hash))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        files.sort_unstable();
+        (!files.is_empty()).then(|| artifact::project::version(format!("{files:?}").as_bytes()))
+    }
+
     /// Let go of `path` on machine `id`: its links are removed, and those of
     /// the paths still tracked over or under it made again.
     fn untracked(cx: &mut App, id: HostId, path: PathBuf) {

@@ -1,10 +1,7 @@
 use crate::{
     model::workspace::Showing,
     view::{
-        design::{
-            DesignView,
-            preview::{self, Revision},
-        },
+        design::{DesignView, preview},
         kit::canvas as canvas_kit,
     },
 };
@@ -14,8 +11,8 @@ use artifact::{
 };
 use bezel::{
     gpui::{
-        AnyElement, AppContext as _, Context, Entity, ObjectFit, SharedString, StyledImage as _,
-        Window, div, img, prelude::*,
+        AnyElement, AppContext as _, Context, Entity, ObjectFit, Pixels, SharedString,
+        StyledImage as _, Window, div, img, prelude::*,
     },
     theme::{TextStyle, Theme, Typeset as _},
 };
@@ -28,6 +25,8 @@ use canvas::{
 
 const ARTBOARD: &str = "artboard";
 const FRAME_GUTTER: i64 = 120;
+/// How wide an artboard is drawn for its text to be at full size, in pixels.
+const SAID_WIDTH: f32 = 180.;
 
 /// Where the canvas last drew its cells: how far apart columns are, and each
 /// row shown, top down, by the row it is and where its top is.
@@ -62,10 +61,10 @@ impl DesignView {
         let owner = cx.weak_entity();
         let kinds = Kinds::new().with(
             ARTBOARD,
-            kind::Kind::new(move |node, _, _, cx| {
+            kind::Kind::new(move |node, look, _, cx| {
                 owner
                     .upgrade()
-                    .map(|view| view.read(cx).frame(node, &view, cx))
+                    .map(|view| view.read(cx).frame(node, look.card.size.width, &view, cx))
                     .unwrap_or_else(|| div().into_any_element())
             })
             .can(Capabilities {
@@ -205,9 +204,9 @@ impl DesignView {
             .iter()
             .map(|artboard| {
                 i64::from(
-                    Revision::new(artboard, record.viewport)
-                        .and_then(|key| self.thumbnails.get(&key)?.as_ref().ok())
-                        .map_or(record.viewport.height, |preview| preview.height),
+                    self.revision(artboard, record.viewport)
+                        .and_then(|key| self.kept(&key, cx))
+                        .map_or(record.viewport.height, |kept| kept.height),
                 )
             })
             .collect();
@@ -300,7 +299,14 @@ impl DesignView {
             .into_any_element()
     }
 
-    fn frame(&self, node: &Node, owner: &Entity<Self>, cx: &bezel::gpui::App) -> AnyElement {
+    /// Artboard `node`, drawn `width` wide.
+    fn frame(
+        &self,
+        node: &Node,
+        width: Pixels,
+        owner: &Entity<Self>,
+        cx: &bezel::gpui::App,
+    ) -> AnyElement {
         let record = self.source.read(cx);
         let Some(artboard) = record
             .artboards
@@ -310,11 +316,14 @@ impl DesignView {
             return div().into_any_element();
         };
         let theme = Theme::of(cx);
-        let key = Revision::new(artboard, record.viewport);
-        let image = key.as_ref().and_then(|key| self.thumbnails.get(key));
-        let detail = key
+        let key = self.revision(artboard, record.viewport);
+        let held = key.as_ref().and_then(|key| self.pictures.get(key));
+        let failed = key.as_ref().and_then(|key| self.failed.get(key));
+        let read = key
             .as_ref()
-            .and_then(|key| self.details.get(key)?.preview.as_ref());
+            .is_some_and(|key| self.saved(key, cx).is_some());
+        // The said text shrinks with an artboard too small for it.
+        let said = (width.as_f32() / SAID_WIDTH).min(1.);
         let live = self
             .hover
             .as_ref()
@@ -334,23 +343,25 @@ impl DesignView {
                     view.hover_artboard(&hover_id, *over, window, cx)
                 });
             })
-            .child(match image {
-                Some(Ok(preview)) => img(detail.unwrap_or(preview).image.clone())
+            .child(match held.and_then(|held| held.image.clone()) {
+                Some(image) => img(image)
                     .size_full()
                     .object_fit(ObjectFit::Fill)
                     .into_any_element(),
-                state => div()
+                None => div()
                     .size_full()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_style(TextStyle::Callout)
+                    .text_style_at(TextStyle::Callout, said)
                     .text_color(theme.text_muted)
                     .child(
-                        match (state, key.as_ref()) {
-                            (Some(Err(error)), _) => error.as_str(),
-                            (_, Some(_)) => "Rendering preview…",
-                            _ => "Waiting for index.html",
+                        match failed {
+                            Some(error) => error.as_str(),
+                            // On its way from its file.
+                            None if read => "",
+                            None if artboard.revision.is_some() => "Rendering preview…",
+                            None => "Waiting for index.html",
                         }
                         .to_owned(),
                     )
@@ -397,16 +408,13 @@ impl DesignView {
             return;
         };
         let viewport = record.viewport;
-        let Some(key) = Revision::new(&artboard, viewport) else {
+        let Some(key) = self.revision(&artboard, viewport) else {
             return;
         };
-        let Some(Ok(preview)) = self.thumbnails.get(&key) else {
+        let Some(height) = self.saved(&key, cx).map(|saved| saved.height) else {
             return;
         };
-        let full = artifact::web::Viewport {
-            height: preview.height,
-            ..viewport
-        };
+        let full = artifact::web::Viewport { height, ..viewport };
         if let Some(folder) = self.folder.clone()
             && let Ok(page) = preview::open(&folder, &artboard, full, false, window, cx)
         {

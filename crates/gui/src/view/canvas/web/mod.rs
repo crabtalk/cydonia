@@ -1,7 +1,13 @@
 use crate::{
     model::{
-        file::File, file_url, host::Host, mirror::Mirror, project::Machine,
-        watch::directory::Directory, workspace::references,
+        file::File,
+        file_url,
+        host::Host,
+        mirror::Mirror,
+        previews::{Previews, Saved, Slot, WIDTH},
+        project::Machine,
+        watch::directory::Directory,
+        workspace::references,
     },
     view::{
         canvas::CanvasView,
@@ -17,7 +23,8 @@ use bezel::gpui::{Bounds, point, size};
 use bezel::{
     gpui::{
         AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, ObjectFit,
-        Render, StyledImage as _, Subscription, Task, Window, actions, div, img, prelude::*, px,
+        Render, RenderImage, StyledImage as _, Subscription, Task, Window, actions, div, img,
+        prelude::*, px,
     },
     theme::{TextStyle, Theme, Typeset as _},
 };
@@ -30,9 +37,10 @@ use canvas::{
 use cupola::client::host::HostId;
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     rc::Rc,
+    sync::Arc,
 };
 use url::Url;
 
@@ -190,6 +198,9 @@ pub(crate) struct Page {
     browser: Option<Entity<WebView>>,
     interactive: bool,
     navigation: Navigation,
+    /// The last picture of an HTML file, drawn until its page is loaded.
+    picture: Option<Arc<RenderImage>>,
+    _settling: Option<Task<()>>,
     focus: FocusHandle,
     /// The file shown, read where it is on this machine.
     source: Option<Entity<File>>,
@@ -238,6 +249,8 @@ impl Page {
             console: ConsoleLog::default(),
             interactive: false,
             navigation: Navigation::default(),
+            picture: None,
+            _settling: None,
             focus: cx.focus_handle(),
             source: None,
             watched: None,
@@ -246,6 +259,13 @@ impl Page {
             source_error: None,
             presentation_error: None,
         };
+        cx.global_mut::<Previews>().load();
+        cx.on_release(|page: &mut Self, cx| {
+            if let Some(picture) = page.picture.take() {
+                cx.drop_image(picture, None);
+            }
+        })
+        .detach();
         page.open(window, cx);
         page
     }
@@ -359,8 +379,8 @@ impl Page {
                     Some(Ok(_)) => {
                         this.source_error = None;
                         if let Some(page) = &this.browser {
-                            this.navigation.reset();
                             page.update(cx, |page, _| page.reload_bypassing_cache());
+                            this.settle(cx);
                         }
                     }
                     Some(Err(error)) => {
@@ -379,6 +399,50 @@ impl Page {
             self.source = Some(file);
         }
         self.present(window, cx);
+        self.settle(cx);
+    }
+
+    /// Wait for the page to load: until it has, an HTML file's last picture
+    /// is drawn, and then the picture kept of it is taken again. No picture
+    /// is kept of a web address.
+    fn settle(&mut self, cx: &mut Context<Self>) {
+        self.navigation.reset();
+        self._settling = None;
+        let (Some(browser), Ok(frame)) = (self.browser.clone(), &self.frame) else {
+            return self.show_picture(None, cx);
+        };
+        let Source::File(file) = &frame.source else {
+            return self.show_picture(None, cx);
+        };
+        let height = frame.viewport.height;
+        let slot = Slot::new(&self.root.join(file), frame.viewport);
+        let last = Previews::read(cx, slot.clone(), WIDTH);
+        let navigation = self.navigation.clone();
+        self._settling = Some(cx.spawn(async move |this, cx| {
+            let last = last.await;
+            let _ = this.update(cx, |this, cx| this.show_picture(last, cx));
+            let settled = navigation.settled(&browser, cx).await;
+            let _ = this.update(cx, |this, cx| this.show_picture(None, cx));
+            if settled.is_err() {
+                return;
+            }
+            let snapshot = browser.read_with(cx, |page, cx| page.snapshot(cx)).await;
+            if let Ok(image) = snapshot {
+                let saved = Saved {
+                    revision: String::new(),
+                    height,
+                };
+                let saving = cx.update(|cx| Previews::save(cx, slot, saved, image, HashSet::new()));
+                let _ = saving.await;
+            }
+        }));
+    }
+
+    fn show_picture(&mut self, picture: Option<Arc<RenderImage>>, cx: &mut Context<Self>) {
+        if let Some(old) = std::mem::replace(&mut self.picture, picture) {
+            cx.drop_image(old, None);
+        }
+        cx.notify();
     }
 
     fn present(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -450,8 +514,8 @@ impl Page {
 
     fn reload(&mut self, cx: &mut Context<Self>) {
         if let Some(page) = &self.browser {
-            self.navigation.reset();
             page.update(cx, |page, _| page.reload_bypassing_cache());
+            self.settle(cx);
             cx.notify();
         }
     }
@@ -491,7 +555,20 @@ impl Render for Page {
             div()
                 .w(px(viewport.width as f32 * scale))
                 .h(px(viewport.height as f32 * scale))
-                .child(page.clone())
+                .relative()
+                .children(self.picture.clone().map(|picture| {
+                    img(picture)
+                        .absolute()
+                        .inset_0()
+                        .size_full()
+                        .object_fit(ObjectFit::Fill)
+                }))
+                .child(
+                    div()
+                        .size_full()
+                        .when(self.picture.is_some(), |page| page.opacity(0.01))
+                        .child(page.clone()),
+                )
                 .into_any_element()
         } else {
             div().into_any_element()
@@ -520,7 +597,7 @@ impl Render for Page {
                     .relative()
                     .overflow_hidden()
                     .bg(theme.surface_card)
-                    .when(loading, |frame| {
+                    .when(loading && self.picture.is_none(), |frame| {
                         frame.child(
                             div()
                                 .absolute()

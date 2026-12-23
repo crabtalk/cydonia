@@ -1,15 +1,29 @@
 use artifact::web::Viewport;
 use bezel::{
-    gpui::{App, Entity, Window, px, size},
+    gpui::{App, AsyncApp, Entity, Window, px, size},
     ui::{
         icons::{Icon, glyph},
         menu::Item,
     },
 };
 use browser::{LoadState, Presentation, WebView};
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 const INITIAL_DOCUMENT: &str = "about:blank";
+/// How long a page is given to load.
+const WAIT: Duration = Duration::from_secs(12);
+/// How long a page is given to answer a script.
+const EVAL: Duration = Duration::from_secs(2);
+const STEP: Duration = Duration::from_millis(50);
+/// Resolves once the page's loaded pictures are decoded and its fonts are
+/// ready. WebKit decodes a large picture after the load finishes, so a
+/// snapshot taken at the load can miss it. A snapshot waits for WebKit's next
+/// screen update, which draws what is decoded by then.
+const PAINTED: &str = "Promise.all([...document.images]
+    .filter(image => image.complete && image.naturalWidth > 0)
+    .map(image => image.decode().catch(() => null)))
+  .then(() => document.fonts.ready)
+  .then(() => true)";
 
 pub(crate) mod console;
 
@@ -32,6 +46,37 @@ impl Navigation {
 
     pub(crate) fn ready(&self, page: &WebView) -> bool {
         self.0.get() && !page.is_loading() && page.can_evaluate()
+    }
+
+    /// Answered once `browser`'s page is loaded and what it loaded is ready
+    /// to be drawn, so that a snapshot holds it.
+    pub(crate) async fn settled(
+        &self,
+        browser: &Entity<WebView>,
+        cx: &mut AsyncApp,
+    ) -> Result<(), String> {
+        let mut waited = Duration::ZERO;
+        loop {
+            let ready = browser.read_with(cx, |page, _| {
+                if let Some(error) = &page.error {
+                    return Err(error.clone());
+                }
+                Ok(self.ready(page))
+            })?;
+            if ready {
+                break;
+            }
+            if waited >= WAIT {
+                return Err("The page took too long to load".into());
+            }
+            cx.background_executor().timer(STEP).await;
+            waited += STEP;
+        }
+        // A page whose pictures never decode is taken as it is drawn.
+        let _ = browser
+            .read_with(cx, |page, cx| page.eval_async::<bool>(PAINTED, EVAL, cx))
+            .await;
+        Ok(())
     }
 }
 

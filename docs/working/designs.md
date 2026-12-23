@@ -36,6 +36,16 @@ An artboard's title sits above it; double-click the title to rename it. An
 artboard's menu renames or deletes it too, and **New artboard** adds one. An
 artboard with no `index.html` yet says it is waiting for one.
 
+## Previews
+
+Zoomed out, an artboard is drawn as a picture of its page. Cydonia renders each
+page once and keeps the picture in `~/.config/cydonia/cache/previews/`, so a
+design opened again, after a restart too, shows at once. A page is rendered
+again when a file in its artboard's folder changes. **Reload preview** in an
+artboard's menu renders it again by hand, for a page that loads something from
+the web. The folder is held to 256 MB, the pictures unused longest going first;
+deleting it is safe.
+
 ## Exporting
 
 **Export** in a design's menu writes it as static site files, as a folder or a
