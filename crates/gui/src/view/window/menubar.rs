@@ -269,8 +269,8 @@ fn menus(cx: &App) -> Vec<Menu> {
 /// "New Session", and a second is what brings in the rest. Built before there
 /// is a window to read the workspace from.
 fn file_menu(cx: &App) -> Vec<MenuItem> {
-    let (developer, sessions) = settings::load()
-        .map(|settings| (settings.developer_mode, settings.features.sessions))
+    let sessions = settings::load()
+        .map(|settings| settings.features.sessions)
         .unwrap_or_default();
     let mut file = vec![MenuItem::action("New Session", NewSession)];
     // One row an agent, by name, then one for each open project no agent works
@@ -333,11 +333,7 @@ fn file_menu(cx: &App) -> Vec<MenuItem> {
         MenuItem::action("New Design", NewDesign),
         MenuItem::action("New Table", NewTable),
         MenuItem::action("Install App…", InstallApp),
-    ]);
-    if developer {
-        file.push(MenuItem::action("Load App from Folder…", LoadApp));
-    }
-    file.extend([
+        MenuItem::action("Load App from Folder…", LoadApp),
         MenuItem::separator(),
         MenuItem::action("Open Project…", OpenProject),
         MenuItem::action("Close Project", CloseProject),
@@ -394,7 +390,6 @@ impl Cydonia {
         let features = &workspace.settings.features;
         let (sessions, boards, tables) = (features.sessions, features.boards, features.tables);
         let (canvases, designs) = (features.canvases, features.designs);
-        let developer = workspace.settings.developer_mode;
         let (review, files) = (features.panel.review, features.panel.files);
         let project = workspace.active.is_some();
         // Nothing on screen is nothing to step from — the launch view is not
@@ -413,9 +408,7 @@ impl Cydonia {
                 root.on_action(cx.listener(Self::edit_agent_action))
                     .on_action(cx.listener(Self::new_session_as_action))
             })
-            .when(developer, |root| {
-                root.on_action(cx.listener(Self::load_app_action))
-            })
+            .on_action(cx.listener(Self::load_app_action))
             .when(project, |root| {
                 root.on_action(cx.listener(Self::close_project_action))
                     .on_action(cx.listener(Self::new_article_action))

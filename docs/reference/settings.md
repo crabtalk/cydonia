@@ -24,7 +24,7 @@ that table.
 | `download_web_images` | `true` | Whether a pasted picture link is downloaded into the article's `assets/` |
 | `paste_images_in_source` | `true` | Whether a picture pasted in the Markdown source goes in as an image line |
 | `drawer_composer` | `true` | Whether a session opened in a drawer carries a composer to reply in |
-| `developer_mode` | `false` | Whether apps loaded from a folder are listed, built and run; off, only installed apps are |
+| `developer_mode` | `false` | Whether apps built from a `cydonia-guest` crate are loaded, listed and run |
 
 `auto_update` switches the looking and the fetching, not the swap: a staged
 release waits until a restart is asked for. Off is an app that reaches the

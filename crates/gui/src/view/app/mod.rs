@@ -79,16 +79,14 @@ impl Cydonia {
         self.open_app(id, Opening::Kept, window, cx);
     }
 
-    /// Load the crate in a folder the person picks, and open it.
+    /// Load the app in a folder the person picks, and open it: the service a
+    /// `crab.toml` is of or, with developer mode on, a crate built to wasm.
     pub(crate) fn load_app_action(
         &mut self,
         _: &LoadApp,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.workspace.read(cx).settings.developer_mode {
-            return;
-        }
         self.commit(cx);
         self.close_menu(cx);
         let picked = cx.prompt_for_paths(PathPromptOptions {
@@ -104,23 +102,40 @@ impl Cydonia {
             let Some(dir) = paths.into_iter().next() else {
                 return;
             };
-            let loaded = cx
-                .background_executor()
-                .spawn(async move {
-                    let app = Loaded::read(&dir)?;
-                    app.save()?;
-                    anyhow::Ok(app)
-                })
-                .await;
+            let Ok(developer) = this.read_with(cx, |this, cx| {
+                this.workspace.read(cx).settings.developer_mode
+            }) else {
+                return;
+            };
+            let loaded = match developer && !dir.join("crab.toml").exists() {
+                true => cx
+                    .background_executor()
+                    .spawn(async move {
+                        let app = Loaded::read(&dir)?;
+                        app.save()?;
+                        anyhow::Ok(app.id)
+                    })
+                    .await
+                    .map_err(|error| format!("{error:#}")),
+                false => {
+                    let Ok(loaded) = this.update(cx, |this, cx| {
+                        this.workspace
+                            .update(cx, |workspace, cx| workspace.load_app(dir, cx))
+                    }) else {
+                        return;
+                    };
+                    loaded.await
+                }
+            };
             let refused = this.update_in(cx, |this, window, cx| match loaded {
-                Ok(app) => {
-                    this.open_recorded(&app.id, window, cx);
+                Ok(id) => {
+                    this.open_recorded(&id, window, cx);
                     None
                 }
-                Err(error) => Some(window.prompt(
+                Err(why) => Some(window.prompt(
                     PromptLevel::Critical,
                     "The app could not be loaded",
-                    Some(&format!("{error:#}")),
+                    Some(&why),
                     &["OK"],
                     cx,
                 )),

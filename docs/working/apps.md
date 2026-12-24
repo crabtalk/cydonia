@@ -25,12 +25,45 @@ answer. An app with none kept shows an **Open** button.
 The list is what each server offered when Cydonia last asked it for its tools:
 in **Settings › MCP**, when a session starts and when an app opens. An app is
 gone from the list, and its tabs close, once its server stops offering it or is
-turned off. Apps of a server on another machine are not listed, and none are on
-Linux.
+turned off. Apps of a server on another machine are not listed. None of these, nor
+the ones you build, are shown on Linux.
 
 A page in a tab is held to the same limits as [one in a
 session](../agents/mcp.md#pages-in-a-session), and has no session to send
 messages to.
+
+## Building one
+
+An app you write is a [CrabTalk](https://crabtalk.ai) service whose tools open
+pages. It takes the `crab` command, 0.2.4 or newer, and `npm`:
+
+```sh
+crab new tally --ui vanilla
+npm install --prefix tally/ui
+```
+
+**File › Load App from Folder…** takes the folder holding its `crab.toml`, and
+lists the app marked Local. Opening it runs
+
+```sh
+crab --context node deploy <folder>
+```
+
+which builds it and has CrabTalk's local node serve it, starting the node where
+it is not running. The app opens at its first tool with `query`, `ui` and no
+required argument.
+
+From then on, saving a file in the folder builds it again and reloads it in its
+open tabs, calling that tool again. A build error shows in the tab, with **Build
+again**. The built pages, `target/`, `node_modules/` and hidden directories are
+not watched, nor is anything outside the folder.
+
+After a restart, a tab on it shows an **Open** button, and nothing is built until
+you open it. **Remove** in its menu takes it off the list; its folder stays, and
+so does what the local node keeps of it.
+
+Agents writing an app read the `apps` resource — see
+[What agents are told](../agents/prompts.md).
 
 ## Installing
 
@@ -43,22 +76,5 @@ hosts are the only ones it can reach.
 An app keeps its record and its own tables under
 `~/.local/share/cydonia/app/<id>/`.
 
-## Building one from a folder
-
-With **Developer mode** on in **Settings › General**, **File › Load App from
-Folder…** takes a Rust crate built against `cydonia-guest`. The app is marked
-Local. Opening it builds it with
-
-```sh
-cargo build --release --target wasm32-unknown-unknown
-```
-
-so the machine needs `rustup target add wasm32-unknown-unknown`. From then on,
-saving any file of the crate builds it again and reloads it in its open tabs. A
-build error, a trap or a panic shows in the app's tab.
-
-With Developer mode off, loaded apps are neither listed nor built; installed
-apps still are.
-
-Agents writing an app read the `apps` resource — see
-[What agents are told](../agents/prompts.md).
+With **Developer mode** on in **Settings › General**, a folder holding a crate
+built against `cydonia-guest` in place of a `crab.toml` loads too.

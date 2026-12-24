@@ -22,6 +22,7 @@ mod found_agents;
 mod gateway;
 mod git;
 mod identity;
+mod local_apps;
 mod move_entries;
 mod path;
 mod preferences;

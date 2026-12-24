@@ -102,15 +102,22 @@ impl Link {
         })
     }
 
-    /// Call the tool `name` for the user to open its page.
-    pub(crate) async fn open_app(&self, name: &str) -> Result<AppCall, String> {
+    /// Call the tool `name` for the user to open its page, or without one the
+    /// first tool that has a page to open.
+    pub(crate) async fn open_app(&self, name: Option<&str>) -> Result<AppCall, String> {
         // Listed again: a server deployed since names another page.
         let tools = self.tools().await.map_err(|why| why.to_string())?;
         let tool = tools
             .iter()
-            .find(|tool| tool.name == name && Ui::from(*tool).global)
-            .ok_or_else(|| format!("{} no longer offers it", self.server.name))?;
-        let call = CallToolRequestParams::new(name.to_owned()).with_arguments(Default::default());
+            .find(|tool| {
+                name.is_none_or(|name| tool.name == name) && Ui::from(*tool).global
+            })
+            .ok_or_else(|| match name {
+                Some(_) => format!("{} no longer offers it", self.server.name),
+                None => "No tool of it has a page to open: one marked `query` and `ui`, that needs no argument.".to_owned(),
+            })?;
+        let call =
+            CallToolRequestParams::new(tool.name.to_string()).with_arguments(Default::default());
         let result = self
             .run(call)
             .await

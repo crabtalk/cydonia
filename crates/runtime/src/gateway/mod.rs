@@ -7,7 +7,9 @@
 
 mod entries;
 mod link;
+mod local;
 mod login;
+mod node;
 mod page;
 mod proxy;
 
@@ -18,7 +20,9 @@ use crate::{
     },
     gateway::{
         entries::Entries,
+        local::Loaded,
         login::{Login, Vault},
+        node::Node,
         proxy::{Calls, Proxy},
     },
     sessions::Input,
@@ -87,6 +91,7 @@ pub struct Gateway {
     /// Where calls that have a page go: the runtime loaded last.
     calls: Mutex<Option<Calls>>,
     entries: Mutex<Entries>,
+    loaded: Mutex<Vec<Loaded>>,
     /// Moved each time [`Self::apps`] may answer otherwise.
     listed: AtomicU64,
 }
@@ -106,6 +111,7 @@ impl Gateway {
                 logins: Mutex::default(),
                 calls: Mutex::default(),
                 entries: Mutex::new(Entries::read()),
+                loaded: Mutex::new(Loaded::read()),
                 listed: AtomicU64::new(0),
             }
         })
@@ -164,14 +170,15 @@ impl Gateway {
         self.listed.load(Ordering::Acquire)
     }
 
-    /// The apps the enabled servers offer, as each last listed them. Connects
-    /// to none.
+    /// The apps the enabled servers offer, as each last listed them, and
+    /// those loaded from a folder. Connects to none.
     pub fn apps(&self) -> Vec<App> {
         let entries = self.entries();
         self.servers()
             .iter()
             .filter(|server| server.enabled)
             .flat_map(|server| entries.apps(&server.name).to_vec())
+            .chain(self.loaded_apps())
             .collect()
     }
 
@@ -187,6 +194,7 @@ impl Gateway {
                 server: name.to_owned(),
                 tool: tool.name.to_string(),
                 title: link::title(tool),
+                local: None,
             })
             .collect();
         if self.entries().note(name, apps) {
@@ -197,11 +205,15 @@ impl Gateway {
     /// Open the app `tool` of the server named `server`, and keep what came
     /// of it.
     pub(crate) async fn open_app(&self, server: &str, tool: &str) -> Result<AppCall, String> {
+        let loaded = Self::is_loaded(server);
+        if loaded {
+            self.reach(server).await?;
+        }
         let link = self
             .link(server, None)
             .await
             .map_err(|why| why.to_string())?;
-        let call = link.open_app(tool).await?;
+        let call = link.open_app((!loaded).then_some(tool)).await?;
         self.entries().keep(&call);
         Ok(call)
     }
@@ -259,15 +271,31 @@ impl Gateway {
         ))
     }
 
-    /// The connection to the enabled server named `name`, opened where it is
-    /// not already. A command runs in `project`, or in the home directory
-    /// without one.
+    /// The connection to the enabled server or the loaded app named `name`,
+    /// opened where it is not already. A command runs in `project`, or in the
+    /// home directory without one.
     pub async fn link(&self, name: &str, project: Option<&Path>) -> Result<Arc<Link>, Refused> {
-        let server = self
-            .servers()
-            .into_iter()
-            .find(|server| server.enabled && server.name == name)
-            .ok_or_else(|| Refused::Failed(format!("there is no MCP server named {name}")))?;
+        let served = match Self::is_loaded(name) {
+            true => Some(self.built(name, false).await.map_err(Refused::Failed)?),
+            false => None,
+        };
+        let server = match &served {
+            Some(served) => McpServer {
+                name: name.to_owned(),
+                enabled: true,
+                command: None,
+                args: Vec::new(),
+                env: Default::default(),
+                // Another build of it is another server.
+                url: Some(format!("{}#{}", served.url, served.digest)),
+                id: None,
+            },
+            None => self
+                .servers()
+                .into_iter()
+                .find(|server| server.enabled && server.name == name)
+                .ok_or_else(|| Refused::Failed(format!("there is no MCP server named {name}")))?,
+        };
         let project = project
             .filter(|_| server.command.is_some())
             .map(Path::to_owned);
@@ -289,7 +317,10 @@ impl Gateway {
             return Ok(link.clone());
         }
         *held = None;
-        let link = Arc::new(Link::open(server, project.as_deref()).await?);
+        let link = Arc::new(match served {
+            Some(served) => Link::within(server, Node::new(served)).await?,
+            None => Link::open(server, project.as_deref()).await?,
+        });
         *held = Some(link.clone());
         Ok(link)
     }

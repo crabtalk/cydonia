@@ -1,4 +1,4 @@
-//! An app of an MCP server's in a tab of its own: its page, or how opening it
+//! An app of an MCP server's, or one loaded from a folder, in a tab of its own: its page, or how opening it
 //! stands.
 
 use crate::{
@@ -11,12 +11,14 @@ use crate::{
 use artifact::session::chat::AppCall;
 use bezel::{
     gpui::{Context, Entity, IntoElement, Render, Window, div, prelude::*},
-    theme::{ControlSize, Sizing as _, Theme},
+    theme::{ControlSize, Sizing as _, TextStyle, Theme, Typeset as _},
     ui::{
         icons,
+        scroll::{self, Axes},
         widgets::{ButtonStyle, Buttons as _, Content as _},
     },
 };
+use protocol::app::Build;
 use std::rc::Rc;
 
 pub(crate) struct AppPage {
@@ -71,6 +73,22 @@ impl AppPage {
         }
         cx.notify();
     }
+
+    /// The button that opens the app again.
+    fn again(
+        &self,
+        label: &'static str,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        theme
+            .button(label, ButtonStyle::Prominent, None)
+            .control_size(ControlSize::Small)
+            .id("open-app")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.run.update(cx, |run, cx| run.reopen(cx));
+            }))
+    }
 }
 
 impl Render for AppPage {
@@ -80,22 +98,46 @@ impl Render for AppPage {
         if let Some((_, frame)) = &self.frame {
             return body.child(frame.clone());
         }
-        let (title, hint, open) = match &self.run.read(cx).stage {
+        let run = self.run.read(cx);
+        if let Some(Build::Failed(why)) = run.build()
+            && matches!(run.stage, Stage::Failed(_))
+        {
+            return body.child(
+                scroll::pane("app-build", Axes::Vertical)
+                    .flex_1()
+                    .min_h_0()
+                    .p_4()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_style(TextStyle::Headline)
+                            .text_color(theme.text)
+                            .child("The app did not build"),
+                    )
+                    .child(
+                        div()
+                            .text_style(TextStyle::Callout)
+                            .text_color(theme.text_muted)
+                            .font_family(theme.font_mono.clone())
+                            .child(why.clone()),
+                    )
+                    .child(self.again("Build again", &theme, cx)),
+            );
+        }
+        let (title, hint, open) = match &run.stage {
             Stage::Failed(why) => ("The app did not open", why.clone(), Some("Try again")),
             Stage::Closed => ("Not open", self.title.clone(), Some("Open")),
+            Stage::Opening if matches!(run.build(), Some(Build::Building)) => {
+                ("Building…", self.title.clone(), None)
+            }
             Stage::Opening | Stage::Open(_) => ("Opening…", self.title.clone(), None),
         };
         body.items_center()
             .justify_center()
             .child(theme.empty_state(icons::development::AppWindow, title, hint))
-            .children(open.map(|label| {
-                theme
-                    .button(label, ButtonStyle::Prominent, None)
-                    .control_size(ControlSize::Small)
-                    .id("open-app")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.run.update(cx, |run, cx| run.reopen(cx));
-                    }))
-            }))
+            .children(open.map(|label| self.again(label, &theme, cx)))
     }
 }

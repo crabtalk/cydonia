@@ -9,6 +9,10 @@ use crate::model::apps::{
     HeldApp, Origin, Program,
     served::{self, ServedApp},
 };
+use protocol::apps;
+
+/// What marks an app built on this machine.
+const LOCAL: &str = "Local";
 
 impl Workspace {
     /// Re-list the apps, keeping the program of every app still there.
@@ -44,8 +48,8 @@ impl Workspace {
             .filter(move |held| developer || !held.program.read(cx).local())
     }
 
-    /// Take `apps` as all this machine's MCP servers offer, keeping what is
-    /// open of those still there.
+    /// Take `apps` as all this machine's MCP servers offer and has loaded,
+    /// keeping what is open of those still there.
     pub(super) fn serve_apps(&mut self, apps: Vec<protocol::app::App>, cx: &mut Context<Self>) {
         if !served::SHOWN {
             return;
@@ -56,10 +60,11 @@ impl Workspace {
             .map(|app| {
                 let id = ServedApp::id_of(&app);
                 match held.iter().position(|held| held.id == id) {
-                    Some(ix) => ServedApp {
-                        app,
-                        ..held.swap_remove(ix)
-                    },
+                    Some(ix) => {
+                        let held = held.swap_remove(ix);
+                        held.run.update(cx, |run, cx| run.listed(app.clone(), cx));
+                        ServedApp { app, ..held }
+                    }
                     None => ServedApp::new(app, cx),
                 }
             })
@@ -75,6 +80,34 @@ impl Workspace {
         self.served.iter().find(|held| held.id == id)
     }
 
+    /// List the app in `folder`, and answer its id.
+    pub fn load_app(
+        &mut self,
+        folder: std::path::PathBuf,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<String, String>> {
+        if !served::SHOWN {
+            let why = "Cydonia has no web view on Linux to show an app in.";
+            return Task::ready(Err(why.to_owned()));
+        }
+        self.call(Machine::Local, apps::Request::load { folder }, cx)
+            .answered(self, cx, |_, answer, _| match answer {
+                apps::Response::load(loaded) => {
+                    loaded.map(|server| ServedApp::id_of_loaded(&server))
+                }
+                _ => Err("it was not answered".to_owned()),
+            })
+    }
+
+    /// Forget the loaded app `id`. Its folder stays.
+    pub fn unload_app(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(server) = self.served(id).map(|held| held.app.server.clone()) else {
+            return;
+        };
+        self.call(Machine::Local, apps::Request::unload { server }, cx)
+            .detach();
+    }
+
     /// What the app `id` is called, where it is listed.
     pub fn app_label(&self, id: &str, cx: &App) -> Option<String> {
         self.served(id)
@@ -86,10 +119,13 @@ impl Workspace {
     /// or that it is built on this machine.
     pub fn app_badge(&self, id: &str, cx: &App) -> Option<String> {
         self.served(id)
-            .map(|held| held.app.server.clone())
+            .map(|held| match held.app.local {
+                Some(_) => LOCAL.to_owned(),
+                None => held.app.server.clone(),
+            })
             .or_else(|| {
                 let local = self.program(id, cx)?.read(cx).local();
-                local.then(|| "Local".to_owned())
+                local.then(|| LOCAL.to_owned())
             })
     }
 

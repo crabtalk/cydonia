@@ -20,7 +20,8 @@ impl Runtime {
         });
     }
 
-    /// The apps this machine's servers offer to open, as last listed.
+    /// The apps this machine's servers offer to open, as last listed,
+    /// and those loaded from a folder.
     pub fn apps(&self) -> Vec<App> {
         Gateway::get().apps()
     }
@@ -37,6 +38,18 @@ impl Runtime {
 }
 
 impl Handler for Runtime {
+    fn load(&mut self, folder: PathBuf) -> Result<String, String> {
+        let loaded = Gateway::get().load(&folder);
+        self.take_apps();
+        loaded.map_err(|why| format!("{why:#}"))
+    }
+
+    fn unload(&mut self, server: String) -> Result<(), String> {
+        let unloaded = Gateway::get().unload(&server);
+        self.take_apps();
+        unloaded.map_err(|why| format!("{why:#}"))
+    }
+
     fn open(&mut self, server: String, tool: String, ticket: u64) {
         self.answer_app(async move {
             let call = Gateway::get().open_app(&server, &tool).await;

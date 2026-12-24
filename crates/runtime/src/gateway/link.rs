@@ -6,7 +6,7 @@ use crate::{
 };
 use artifact::session::chat::AppCall;
 use rmcp::{
-    ClientHandler, RoleClient, RoleServer,
+    ClientHandler, RoleClient, RoleServer, ServerHandler, ServiceExt as _,
     model::{
         CallToolRequestParams, CallToolResponse, CallToolResult, ClientCapabilities, ClientConfig,
         ErrorData, Implementation, JsonObject, PaginatedRequestParams, ProgressNotificationParam,
@@ -52,6 +52,9 @@ const FLAT_PAGE: &str = "ui/resourceUri";
 /// How much of a call, its arguments and result as JSON, is kept for its page.
 const SHOWN_BYTES: usize = 1024 * 1024;
 
+/// How much is on its way at once to a server answering in this process.
+const WITHIN_BYTES: usize = 64 * 1024;
+
 /// How long a server is given to answer that it is there. A command may be
 /// installing itself first, as `npx` does.
 const OPENING: Duration = Duration::from_secs(90);
@@ -61,7 +64,7 @@ const STDERR_LINES: usize = 6;
 
 /// `CREATE_NO_WINDOW` from the Win32 process creation flags.
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub(super) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// The agents waiting for a call's progress: each with the token it asked
 /// with, by the token the server was asked with.
@@ -192,13 +195,38 @@ impl Link {
                 OPENING.as_secs()
             )))
         })?;
-        Ok(Self {
+        Ok(Self::over(server, client, signed_in))
+    }
+
+    /// A connection to `handler`, which answers in this process.
+    pub(super) async fn within(
+        server: McpServer,
+        handler: impl ServerHandler,
+    ) -> Result<Self, Refused> {
+        let (near, far) = tokio::io::duplex(WITHIN_BYTES);
+        tokio::spawn(async move {
+            if let Ok(serving) = handler.serve(far).await {
+                let _ = serving.waiting().await;
+            }
+        });
+        let client = Client::serve(near)
+            .await
+            .map_err(|why| Refused::Failed(why.to_string()))?;
+        Ok(Self::over(server, client, false))
+    }
+
+    fn over(
+        server: McpServer,
+        client: RunningService<RoleClient, Client>,
+        signed_in: bool,
+    ) -> Self {
+        Self {
             server,
             signed_in,
             client,
             tools: Mutex::default(),
             refused: AtomicBool::new(false),
-        })
+        }
     }
 
     pub fn is_closed(&self) -> bool {

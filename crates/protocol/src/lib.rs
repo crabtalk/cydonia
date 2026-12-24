@@ -571,9 +571,18 @@ cupola::service! {
         const NAME = "apps";
         type Event = app::Event;
         type Snapshot = ();
+        /// List the app in `folder`, which holds a `crab.toml`, and answer the
+        /// server it is asked by. A folder loaded already is answered as it
+        /// stands; one of a name loaded from elsewhere is refused.
+        fn load(folder: PathBuf) -> Result<String, String>;
+        /// Forget the loaded app `server`. Its folder, and what the local node
+        /// holds of it, are left as they are.
+        fn unload(server: String) -> Result<(), String>;
         /// Call the tool `tool` of `server` with no arguments, for the user to
         /// open its page. Refused unless the server marks the tool as one to
-        /// open. Made on nothing but the user's own action.
+        /// open. Made on nothing but the user's own action, and for a loaded
+        /// app that is open, a build of a file saved since. A loaded app is
+        /// built first where it has not been, or its last build failed.
         fn open(server: String, tool: String, ticket: u64);
         /// What the last [`Self::open`] of the tool came to. Calls nothing.
         fn kept(server: String, tool: String, ticket: u64);

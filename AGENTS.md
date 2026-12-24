@@ -418,6 +418,12 @@ Rules:
   (`Workspace::served`), each with an `Entity<Run>` its tabs observe. A server's
   tool is called to open one (`Run::open`, `Run::reopen`) on the user's own
   action alone; a tab restored shows what was kept (`Run::recall`).
+- An app loaded from a folder is the runtime's (`runtime::gateway::local`): its
+  folder kept in `local-apps.json`, its builds, made with `crab` one at a time,
+  and the watch that makes the next. Its build stands on its `App` in
+  `app::Event::Listed`. The local node's service is reached as an MCP server
+  answering in process (`runtime::gateway::node`), through a `Link` as any
+  other. A `Run` open on one calls its tool again on each new build.
 - A view observes every entity it draws from: `cx.observe` when it is made, or
   `kit::watch::Watch` where which entity it draws can change.
 - A piece drawn inside another view from an entity that view does not observe is

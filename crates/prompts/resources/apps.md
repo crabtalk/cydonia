@@ -1,190 +1,107 @@
 ---
 name: apps
-description: Write a Cydonia app — a Rust crate built to wasm against cydonia-guest, its manifest in Cargo.toml, that draws its UI as nodes and keeps data in tables of its own. Use before creating or changing a Cydonia app.
+description: Write an app for Cydonia — an MCP App, a CrabTalk service in Rust whose tools open HTML pages, built with the crab CLI and loaded from its folder. Use before creating or changing an app.
 ---
 
 # Apps
 
-An app is a Rust crate that depends on `cydonia-guest`, anywhere on disk. It
-belongs to no project. File › Load App from Folder… (with developer mode on,
-in Settings › General) records it for this machine and lists it under Apps in
-the sidebar and the library; it has no `#N`. Opening it builds it; from then
-on, saving any file of the crate builds it again and reloads it into its open
-tabs. A build error, a trap or a panic shows in the app's tab. With developer
-mode off, loaded apps are not listed or built: only installed apps are.
+An app is an MCP App: an MCP server's tool and the HTML page that shows what it
+answered. The kind you write here is a CrabTalk service, a Rust crate with a
+`crab.toml`, its pages a web project in `ui/`. It can be anywhere on disk, and
+belongs to no project: it has no `#N`.
 
-A crate in a project's directory is not listed until it is loaded.
+The user loads it with **File › Load App from Folder…**. You cannot load it.
+Cydonia then lists it under Apps, marked Local; opening it builds it, has the
+local `crab node` serve it, and shows its page in a tab. From then on, saving a
+file of it builds it again and reloads its open tabs. A build error shows in the
+tab, as `crab` wrote it.
 
-Cydonia builds with
+`crab` has its own skills for the details, which its MCP server and plugin
+carry: `crab-build` for the service, `crab-ui` for its pages and `crab-ship` for
+deploying to CrabTalk Cloud. Read those where you have them.
+
+## Start one
+
+It takes `crab` 0.2.4 or newer and `npm`. `crab --version` says which is
+installed, `crab update` updates it, and where there is none the user installs
+it from <https://crabtalk.ai>.
 
 ```sh
-cargo build --release --target wasm32-unknown-unknown
+crab new tally --ui vanilla    # or svelte, react
+npm install --prefix tally/ui
+crab --context node deploy tally
 ```
 
-so the machine needs `rustup target add wasm32-unknown-unknown`.
+The last command is what Cydonia runs on each build. Run it yourself to see that
+the app builds. `--context node` is the local node; without it, a deploy may go
+to the user's CrabTalk account.
 
-## The crate
-
-```toml
-[package]
-name = "notes"
-version = "0.1.0"
-edition = "2024"
-
-[lib]
-crate-type = ["cdylib"]
-
-[dependencies]
-cydonia-guest = "0.2"
-
-[package.metadata.cydonia]
-name = "Notes"
-calls = ["tables"]
-hosts = []
-
-[workspace]
-```
-
-`[package.metadata.cydonia]` is the app's manifest: `name` is what Cydonia
-lists the app as (the crate's name if left out), `calls` the groups of calls
-the app makes, `hosts` the hosts it fetches from. A key it does not know is a
-compile error. Cydonia reads the table before the first build too.
-
-`cydonia-guest` is the library the app compiles into its `.wasm`; its version
-is the version of the Cydonia the app runs in.
+## The tool that opens it
 
 ```rust
-use cydonia_guest::{App, node::*, wire::{Space, TextStyle}};
-
-struct Counter {
-    count: u32,
+/// Show the tally
+#[tool(access = "public", query, ui = "tally", prompt = "show my tally")]
+pub fn show() -> Result<Tally> {
+    Ok(Tally { count: berm_lang::get(COUNT)? })
 }
 
-#[derive(Clone)]
-enum Msg {
-    Add,
+/// What `show` answers.
+#[derive(Schema)]
+pub struct Tally {
+    pub count: Option<String>,
 }
-
-impl App for Counter {
-    type Msg = Msg;
-
-    fn init() -> Self {
-        Counter { count: 0 }
-    }
-
-    fn update(&mut self, msg: Msg) {
-        match msg {
-            Msg::Add => self.count += 1,
-        }
-    }
-
-    fn view(&self) -> Node<Msg> {
-        column([
-            text(self.count.to_string()).style(TextStyle::Title).into(),
-            button("Add").on_click(Msg::Add).into(),
-        ])
-        .gap(Space::Medium)
-        .padding(Space::Large)
-        .into()
-    }
-}
-
-cydonia_guest::app!(Counter);
 ```
 
-- Cydonia holds one instance per open tab. The app's state is the `App` value
-  in its own memory, kept between calls; `view` is called again after every
-  `update`.
-- `app!` goes once in the crate root and takes the app's type alone. It writes
-  the exports Cydonia calls and the manifest from `[package.metadata.cydonia]`.
-- A call outside the groups the manifest names is answered with an error.
+- `ui` names the page, `ui/dist/tally.html` once built.
+- Cydonia opens a loaded app at its first tool with `query`, `ui` and no required
+  argument, and calls it with none. An app without one does not open.
+- That tool is called again on each reload. `query` tools read and never write.
+- Return a `#[derive(Schema)]` struct from every tool a page reads: the page gets
+  a JSON object.
+- What the page saves goes through a tool of its own without `ui`, into the
+  service's storage.
+- Every page in `ui/dist` is named by some tool's `ui`, and every `ui` names a
+  page there; `crab` refuses the build otherwise.
 
-## Nodes
+## The page
 
-Built with the functions in `cydonia_guest::node`, each turned into a
-`Node<Msg>` with `.into()`.
+One HTML file with its scripts and styles inlined, which the project `crab new`
+writes does already. It speaks to Cydonia with `App` from
+`@modelcontextprotocol/ext-apps`:
 
-| Node | Built with | Sends |
-|---|---|---|
-| layout | `column([...])`, `row([...])`, then `.gap`, `.padding`, `.align`, `.justify`, `.grow()`, `.scroll()`, `.surface`, `.width`, `.height`, `.child`, `.children` | — |
-| text | `text(s)`, then `.style(TextStyle)`, `.tone(Tone)`, `.lines(n)` | — |
-| button | `button(label)`, then `.style(ButtonStyle)`, `.on_click(msg)` | `msg`, cloned |
-| input | `input(key)`, then `.placeholder`, `.on_input(Msg::Text)` | the text, on each committed change |
-| select | `select(key, [(value, label), ...])`, then `.placeholder`, `.selected(Some(value))`, `.on_select(Msg::Picked)` | the chosen value |
-| link | `link(label, url)` | — (Cydonia opens the URL) |
-| image | `image(url, width, height)` or `image_bytes(mime, bytes, width, height)`, then `.round()` | — |
-| list | `list(key, count, row_height)` | — |
+```ts
+const app = new App({ name: "tally", version: "1.0.0" });
+app.ontoolresult = (result) => draw(result.structuredContent);
+await app.connect();
 
-- Styling is by theme tokens only: `Space`, `TextStyle`, `Tone`, `Surface`,
-  `ButtonStyle`, `Align`, `Justify` in `cydonia_guest::wire`. There are no
-  colours or fonts to set.
-- The root node fills the tab. A layout takes the room its parent leaves along
-  the parent's axis with `.grow()`.
-- A button with no `on_click` is drawn disabled.
-- Keys name a node across draws. An input's and a select's key is required: it
-  is what Cydonia holds the field's text and the select's menu by.
-- `list` is virtualized: it draws `count` rows of `row_height`, filling its
-  parent, and Cydonia asks the app for the rows on screen through
-  `App::rows(&self, list, range)`, by the list's key. Rows are asked again after
-  every `update`.
-- `image` from a URL is fetched by Cydonia, and only from a host the manifest
-  names in `hosts`; any other draws as an empty box of its size.
-
-## Inputs
-
-Cydonia owns an input's text, caret, selection and composition. The app hears a
-committed change through `on_input` — never text still being composed — and
-sets the text with `cydonia_guest::host::set_input(key, value)`, which
-`on_input` does not hear.
-
-## Tables
-
-With `calls = ["tables"]` in the manifest, the app reads and writes tables of
-its own, kept for it on this machine. They are the same whichever project is in
-front, and no project lists them. Each call answers later, as the message its
-last argument makes of the result:
-
-```rust
-use cydonia_guest::{tables, wire::ColType};
-
-tables::list(Msg::Tables);                                         // Result<Vec<Table>, String>
-tables::create("Notes", [("text", ColType::Text)], Msg::Created);  // Result<Table, String>
-tables::insert("notes", rows, Msg::Inserted);                      // Result<Vec<i64>, String>
-tables::query("SELECT text FROM notes", Msg::Loaded);              // Result<Rows, String>
-tables::delete("notes", "text", "old", Msg::Deleted);              // Result<(), String>
+const saved = await app.callServerTool({ name: "add", arguments: { by: 1 } });
+if (saved.isError) { /* its text content says why */ }
 ```
 
-- A table's `key` is what SQL names it by, derived from its name at creation;
-  its `name` is what Cydonia shows. Look a table up by name with `tables::list`
-  rather than creating it on every run.
-- `insert` takes `tables::Record`s, column name to JSON value, and writes all of
-  them or none.
-- `query` runs one read-only statement.
-- `delete` takes away the rows whose column holds the value.
-- Column types: `Text`, `Number`, `Date` (unix seconds), `Check` (0 or 1).
+- Set the handlers before `connect`.
+- Keep nothing in `localStorage`, cookies or IndexedDB: state goes through tools.
+- `ui/crab.d.ts` types every public tool. Each build writes it; never edit it.
+- Follow the theme with `applyDocumentTheme` and `applyHostStyleVariables`, from
+  `app.getHostContext()` and `app.onhostcontextchanged`.
+- The page is framed at the tab's size, and at the height it asks for in a
+  session.
+- It reaches no origin it does not declare. In `crab.toml`:
 
-## Fetch
+  ```toml
+  [ui.pages.tally]
+  title = "Tally"
+  csp = { connect_domains = ["https://api.example.com"] }
+  ```
 
-The app reaches the hosts its manifest names in `hosts`, over `http` or
-`https`, and no others: a request to another host is answered with an error and
-never made.
+  `resource_domains` is for scripts, styles, pictures and fonts, `frame_domains`
+  for frames. Prefer a tool that fetches, its hosts under `[http] fetch`.
 
-```rust
-use cydonia_guest::{fetch, wire::Request};
+## What to know
 
-fetch::get("https://yc-oss.github.io/api/meta.json", Msg::Meta);   // Result<Response, String>
-fetch::send(Request { method: "POST".into(), url, headers, body: Some(bytes) }, Msg::Sent);
-```
-
-- A response of any status is `Ok`; `Err` is a refused host, a failed
-  connection or a timeout (30 seconds).
-- Redirects are not followed. A 3xx comes back with its `location` header,
-  and following it is another request, held to the same hosts.
-- `Response` has `status`, `headers` (names in lowercase), `body` bytes,
-  `header(name)` and `text()`. A body is read up to 32 MiB.
-- Requests run at the same time as one another; the app decides how many it
-  makes at once.
-
-## Not there
-
-No filesystem, no clock, no network beyond the hosts the manifest names.
+- A tab restored after a restart shows an Open button until the user opens the
+  app again.
+- What the app stores is kept by the local node, across builds.
+- Files under `target/`, `node_modules/`, hidden directories and the built pages
+  are not watched, nor is anything outside the app's folder. After an
+  `npm install`, the user presses **Build again** or saves a file.
+- Apps are not shown on Linux.
