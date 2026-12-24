@@ -4,13 +4,18 @@
 
 use crate::{
     model::{host::Host, project::Machine, settings::Paint},
-    view::kit::web::console::ConsoleLog,
+    view::{
+        kit::{text, web::console::ConsoleLog},
+        window::menubar,
+    },
 };
 use artifact::session::chat::AppCall;
+use base64::{Engine as _, prelude::BASE64_STANDARD};
 use bezel::{
     gpui::{
-        AnyElement, Bounds, Context, Entity, EventEmitter, Hsla, IntoElement, Pixels, Render,
-        SharedString, Subscription, Task, Window, canvas, div, prelude::*, px,
+        AnyElement, AsyncWindowContext, Bounds, Context, Entity, EventEmitter, Hsla, IntoElement,
+        Pixels, Render, SharedString, Subscription, Task, WeakEntity, Window, canvas, div,
+        prelude::*, px,
     },
     theme::{ControlSize, Sizing as _, TextStyle, Theme, Typeset as _},
     ui::{
@@ -21,6 +26,7 @@ use bezel::{
 use browser::{
     ConsoleLevel, ConsoleMessage, DataStore, EvalError, LoadState, Response, WebView, WebViewEvent,
 };
+use percent_encoding::percent_decode_str;
 use protocol::{
     app::{Event, Page, Reach},
     apps,
@@ -52,6 +58,8 @@ const VERSION: &str = "2026-01-26";
 /// does not take.
 const INTERNAL: i32 = -32603;
 const INVALID: i32 = -32602;
+/// The code of a file that was not saved.
+const REFUSED: i32 = -32000;
 
 /// How long a call into the page is given, and one waiting for what it posts,
 /// which the page itself answers empty before that.
@@ -69,6 +77,8 @@ const HEIGHT: f32 = 240.;
 const HEIGHT_MAX: f32 = 8000.;
 /// The most a page may say it shows, in bytes.
 const SAYS_MAX: usize = 16 * 1024;
+/// The largest state a page may save, in bytes.
+const PLACE_MAX: usize = 64 * 1024;
 /// How much of a message waiting to be sent shows before it scrolls.
 const MESSAGE_MAX: f32 = 160.;
 const RADIUS: f32 = 10.;
@@ -76,6 +86,8 @@ const RADIUS: f32 = 10.;
 /// What a page shows, and where its server is.
 pub(crate) struct Source {
     pub(crate) machine: Machine,
+    /// The session the call is in, by the runtime's id; none for a tab's.
+    pub(crate) session: Option<u64>,
     /// The project a server that is a command runs in; the home directory
     /// without one.
     pub(crate) project: Option<PathBuf>,
@@ -108,6 +120,28 @@ pub(crate) enum To {
     Nobody,
 }
 
+/// A state the page asked to have saved, with the requests to answer once it
+/// is, each with the page that made it.
+struct Save {
+    state: Option<String>,
+    asked: Vec<(Option<WeakEntity<WebView>>, Value)>,
+}
+
+/// A file a page hands over.
+enum File {
+    Held {
+        name: String,
+        bytes: Vec<u8>,
+    },
+    /// One its server holds, to be read there.
+    Kept {
+        name: String,
+        uri: String,
+    },
+    /// One on the web.
+    Linked(String),
+}
+
 /// A message of the page's waiting for the user, with the request it is to
 /// answer.
 struct Asked {
@@ -134,6 +168,14 @@ pub(crate) struct AppFrame {
     /// What it last said it shows, for the agent.
     says: Option<String>,
     pub(crate) console: ConsoleLog,
+    /// Whether the page was told what it last saved, and so may save.
+    places: bool,
+    /// Whether a save is being made.
+    saving: bool,
+    /// The save to make after it.
+    unsaved: Option<Save>,
+    /// Whether the user is being asked where a file of the page's goes.
+    exporting: bool,
     linked: Option<Instant>,
     _load: Task<()>,
     _posts: Task<()>,
@@ -244,6 +286,55 @@ fn address(scheme: &str, rest: &str) -> String {
     }
 }
 
+impl File {
+    /// The file a content block holds or links to.
+    fn read(content: &Value) -> Option<Self> {
+        match content["type"].as_str()? {
+            "resource" => {
+                let resource = &content["resource"];
+                Some(Self::Held {
+                    name: Self::name(resource["uri"].as_str()?),
+                    bytes: Self::bytes(resource)?,
+                })
+            }
+            "resource_link" => {
+                let uri = content["uri"].as_str()?;
+                Some(match uri.split_once(':')?.0 {
+                    "http" | "https" => Self::Linked(uri.to_owned()),
+                    _ => Self::Kept {
+                        name: Self::name(uri),
+                        uri: uri.to_owned(),
+                    },
+                })
+            }
+            _ => None,
+        }
+    }
+
+    fn bytes(resource: &Value) -> Option<Vec<u8>> {
+        match resource["text"].as_str() {
+            Some(text) => Some(text.as_bytes().to_vec()),
+            None => BASE64_STANDARD.decode(resource["blob"].as_str()?).ok(),
+        }
+    }
+
+    /// The name `uri` ends in, as a file may have it.
+    fn name(uri: &str) -> String {
+        let path = uri.split_once("://").map_or(uri, |(_, path)| path);
+        let path = path.split(['?', '#']).next().unwrap_or_default();
+        let last = path.trim_end_matches('/').rsplit('/').next();
+        let last = percent_decode_str(last.unwrap_or_default()).decode_utf8_lossy();
+        let name: String = text::file_name(&last)
+            .chars()
+            .filter(|c| !c.is_control())
+            .collect();
+        match name.trim_start_matches('.').trim() {
+            "" => "download".to_owned(),
+            name => name.to_owned(),
+        }
+    }
+}
+
 impl AppFrame {
     pub(crate) fn new(source: Source, fit: Fit, cx: &mut Context<Self>) -> Self {
         let mut frame = Self {
@@ -259,6 +350,10 @@ impl AppFrame {
             asked: None,
             says: None,
             console: ConsoleLog::default(),
+            places: false,
+            saving: false,
+            unsaved: None,
+            exporting: false,
             linked: None,
             _load: Task::ready(()),
             _posts: Task::ready(()),
@@ -334,6 +429,7 @@ impl AppFrame {
     pub(crate) fn rest(&mut self) {
         self.browser = None;
         self.ready = false;
+        self.places = false;
         self.asked = None;
         self._browser = None;
         self._posts = Task::ready(());
@@ -462,23 +558,11 @@ impl AppFrame {
         let Some(method) = message["method"].as_str().map(str::to_owned) else {
             return;
         };
-        let params = message["params"].take();
+        let mut params = message["params"].take();
         match (method.as_str(), id) {
-            ("ui/initialize", Some(id)) => {
-                self.told = self.context(cx);
-                let capabilities = json!({
-                    "openLinks": {}, "serverTools": {}, "serverResources": {}, "logging": {},
-                    "message": { "text": {} },
-                    "updateModelContext": { "text": {}, "structuredContent": {} },
-                });
-                let answer = json!({
-                    "protocolVersion": VERSION,
-                    "hostInfo": { "name": "Cydonia", "version": env!("CARGO_PKG_VERSION") },
-                    "hostCapabilities": capabilities,
-                    "hostContext": self.told,
-                });
-                self.answer(id, Ok(answer), cx);
-            }
+            ("ui/initialize", Some(id)) => self.greet(id, cx),
+            ("ui/set-view-state", Some(id)) => self.place(id, params["state"].take(), cx),
+            ("ui/download-file", Some(id)) => self.export(id, &params, window, cx),
             ("ui/notifications/initialized", _) => {
                 self.ready = true;
                 let read = |text: &str| serde_json::from_str::<Value>(text).unwrap_or_default();
@@ -563,8 +647,244 @@ impl AppFrame {
         }
     }
 
+    /// Answer the page's `ui/initialize`, with what it saved the last time.
+    fn greet(&mut self, id: Value, cx: &mut Context<Self>) {
+        let source = &self.source;
+        let (session, server) = (source.session, source.call.server.clone());
+        let call = source.call.id.clone();
+        let answer = Host::ask(cx, source.machine, move |ticket| apps::Request::placed {
+            session,
+            server,
+            call,
+            ticket,
+        });
+        let asker = self.asker();
+        cx.spawn(async move |this, cx| {
+            let place = match answer.await {
+                Ok(Event::Placed {
+                    state: Ok(state), ..
+                }) => state.map_or(Some(Value::Null), |state| serde_json::from_str(&state).ok()),
+                _ => None,
+            };
+            this.update(cx, |this, cx| {
+                if this.asker() != asker {
+                    return;
+                }
+                this.places = place.is_some();
+                this.told = this.context(cx);
+                let mut context = this.told.clone();
+                let mut capabilities = json!({
+                    "openLinks": {}, "serverTools": {}, "serverResources": {}, "logging": {},
+                    "downloadFile": {},
+                    "message": { "text": {} },
+                    "updateModelContext": { "text": {}, "structuredContent": {} },
+                });
+                if let Some(place) = place {
+                    context["viewState"] = place;
+                    capabilities["viewState"] = json!({ "maxBytes": PLACE_MAX });
+                }
+                let answer = json!({
+                    "protocolVersion": VERSION,
+                    "hostInfo": { "name": "Cydonia", "version": env!("CARGO_PKG_VERSION") },
+                    "hostCapabilities": capabilities,
+                    "hostContext": context,
+                });
+                this.answer(id, Ok(answer), cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The page running, which a request of it is answered to alone: one
+    /// started since numbers its requests anew.
+    fn asker(&self) -> Option<WeakEntity<WebView>> {
+        self.browser.as_ref().map(Entity::downgrade)
+    }
+
+    /// Have `state` saved for the page, once any save being made is.
+    fn place(&mut self, id: Value, state: Value, cx: &mut Context<Self>) {
+        let refused = match &state {
+            _ if !self.places => Some("this page's state cannot be saved".to_owned()),
+            Value::Null => None,
+            Value::Object(_) if state.to_string().len() <= PLACE_MAX => None,
+            Value::Object(_) => Some(format!("the state is over {PLACE_MAX} bytes")),
+            _ => Some("the state is not an object".to_owned()),
+        };
+        if let Some(message) = refused {
+            let error = json!({ "code": INVALID, "message": message });
+            return self.answer(id, Err(error), cx);
+        }
+        let mut asked = self.unsaved.take().map_or(Vec::new(), |save| save.asked);
+        asked.push((self.asker(), id));
+        let state = (!state.is_null()).then(|| state.to_string());
+        self.unsaved = Some(Save { state, asked });
+        if !self.saving {
+            self.save(cx);
+        }
+    }
+
+    /// Make the save waiting, and any asked for while it is made.
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let Some(Save { state, asked }) = self.unsaved.take() else {
+            return;
+        };
+        self.saving = true;
+        let source = &self.source;
+        let (session, server) = (source.session, source.call.server.clone());
+        let call = source.call.id.clone();
+        let answer = Host::ask(cx, source.machine, move |ticket| {
+            apps::Request::save_place {
+                session,
+                server,
+                call,
+                state,
+                ticket,
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let saved = match answer.await {
+                Ok(Event::PlaceSaved { saved, .. }) => saved,
+                _ => Err("its machine is not connected".to_owned()),
+            };
+            this.update(cx, |this, cx| {
+                let running = this.asker();
+                for (asker, id) in asked {
+                    if asker == running {
+                        let answer = match &saved {
+                            Ok(()) => Ok(json!({})),
+                            Err(why) => Err(json!({ "code": INTERNAL, "message": why })),
+                        };
+                        this.answer(id, answer, cx);
+                    }
+                }
+                this.saving = false;
+                this.save(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Whether the user is at the page: the pointer over it, in the window in
+    /// front.
+    fn attended(&self, window: &Window) -> bool {
+        self.bounds.get().contains(&window.mouse_position()) && window.is_window_active()
+    }
+
+    /// Ask the user where each file `params` holds goes, and write it there. A
+    /// link to the web opens in the browser. Refused unless the user is at the
+    /// page, and for one while another is asked about.
+    fn export(&mut self, id: Value, params: &Value, window: &mut Window, cx: &mut Context<Self>) {
+        let refuse = |code: i32, message: &str| Err(json!({ "code": code, "message": message }));
+        let files: Option<Vec<_>> = params["contents"]
+            .as_array()
+            .filter(|contents| !contents.is_empty())
+            .and_then(|contents| contents.iter().map(File::read).collect());
+        let Some(files) = files else {
+            return self.answer(id, refuse(INVALID, "there is no file in it"), cx);
+        };
+        if self.exporting || !self.attended(window) {
+            let message = "the user did not ask for a file";
+            return self.answer(id, refuse(REFUSED, message), cx);
+        }
+        self.exporting = true;
+        let asker = self.asker();
+        cx.spawn_in(window, async move |this, cx| {
+            let mut came = Ok(json!({}));
+            for file in files {
+                if let Err(why) = Self::write(&this, file, cx).await {
+                    came = refuse(REFUSED, &why);
+                    break;
+                }
+            }
+            this.update(cx, |this, cx| {
+                this.exporting = false;
+                if this.asker() == asker {
+                    this.answer(id, came, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Put `file` where the user picks.
+    async fn write(
+        this: &WeakEntity<Self>,
+        file: File,
+        cx: &mut AsyncWindowContext,
+    ) -> Result<(), String> {
+        let gone = |_| "the page is closed".to_owned();
+        let (name, bytes) = match file {
+            File::Held { name, bytes } => (name, bytes),
+            File::Kept { name, uri } => {
+                let params = json!({ "uri": uri });
+                let read = this
+                    .update(cx, |this, cx| this.ask("resources/read".into(), params, cx))
+                    .map_err(gone)?;
+                let read = read.await.map_err(|_| "its server did not give it")?;
+                let bytes = File::bytes(&read["contents"][0]).ok_or("its server gave no file")?;
+                (name, bytes)
+            }
+            File::Linked(url) => {
+                let opened = this.update(cx, |this, cx| this.browse(&url, cx));
+                return match opened.map_err(gone)? {
+                    true => Ok(()),
+                    false => Err("a link was just opened".to_owned()),
+                };
+            }
+        };
+        let picked = cx
+            .update(|_, cx| {
+                let dir = dirs::download_dir().or_else(dirs::home_dir);
+                cx.prompt_for_new_path(&dir.unwrap_or_default(), Some(&name))
+            })
+            .map_err(gone)?;
+        let Ok(Ok(Some(to))) = picked.await else {
+            return Err("the user did not save it".to_owned());
+        };
+        let written = cx
+            .background_executor()
+            .spawn(async move { std::fs::write(to, bytes) })
+            .await;
+        written.map_err(|why| {
+            let why = why.to_string();
+            let said = why.clone();
+            cx.update(|_, cx| {
+                menubar::workspace(cx, |root, window, cx| {
+                    root.show_error("Cannot save the file".into(), said, window, cx)
+                })
+            })
+            .ok();
+            why
+        })
+    }
+
     /// Pass a request to the page's server, which answers it.
     fn pass(&mut self, id: Value, method: String, params: Value, cx: &mut Context<Self>) {
+        let answer = self.ask(method, params, cx);
+        let asker = self.asker();
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            this.update(cx, |this, cx| {
+                if this.asker() == asker {
+                    this.answer(id, answer, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Make a request of the page's server: its result, or the JSON-RPC error
+    /// it came to.
+    fn ask(
+        &self,
+        method: String,
+        params: Value,
+        cx: &mut Context<Self>,
+    ) -> impl Future<Output = Result<Value, Value>> + use<> {
         let source = &self.source;
         let (server, project) = (source.call.server.clone(), source.project.clone());
         let answer = Host::ask(cx, source.machine, move |ticket| apps::Request::request {
@@ -574,12 +894,10 @@ impl AppFrame {
             params: params.to_string(),
             ticket,
         });
-        // The page that asked. One started since numbers its requests anew.
-        let asker = self.browser.as_ref().map(Entity::downgrade);
-        cx.spawn(async move |this, cx| {
+        async move {
             let lost = || json!({ "code": INTERNAL, "message": "the server is not reachable" });
             let read = |text: String| serde_json::from_str::<Value>(&text);
-            let answer = match answer.await {
+            match answer.await {
                 Ok(Event::Answered {
                     answer: Ok(result), ..
                 }) => read(result).map_err(|_| lost()),
@@ -587,20 +905,12 @@ impl AppFrame {
                     answer: Err(error), ..
                 }) => Err(read(error).unwrap_or_else(|_| lost())),
                 _ => Err(lost()),
-            };
-            this.update(cx, |this, cx| {
-                if this.browser.as_ref().map(Entity::downgrade) == asker {
-                    this.answer(id, answer, cx);
-                }
-            })
-            .ok();
-        })
-        .detach();
+            }
+        }
     }
 
-    /// Open the link `params` names in the browser. Refused unless the pointer
-    /// is over the page in the window in front, and for one right after
-    /// another.
+    /// Open the link `params` names in the browser. Refused unless the user is
+    /// at the page, and for one right after another.
     fn follow(&mut self, params: &Value, window: &Window, cx: &mut Context<Self>) -> bool {
         let url = params["url"]
             .as_str()
@@ -609,15 +919,16 @@ impl AppFrame {
         else {
             return false;
         };
-        let over = self.bounds.get().contains(&window.mouse_position());
-        if !over
-            || !window.is_window_active()
-            || self.linked.is_some_and(|last| last.elapsed() < LINK_GAP)
-        {
+        self.attended(window) && self.browse(url.as_str(), cx)
+    }
+
+    /// Open `url` in the browser, unless one was just opened.
+    fn browse(&mut self, url: &str, cx: &mut Context<Self>) -> bool {
+        if self.linked.is_some_and(|last| last.elapsed() < LINK_GAP) {
             return false;
         }
         self.linked = Some(Instant::now());
-        cx.open_url(url.as_str());
+        cx.open_url(url);
         true
     }
 

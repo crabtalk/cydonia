@@ -367,7 +367,62 @@ fn a_call_with_a_page_is_shown_in_its_session_and_the_page_calls_its_server() {
             };
             assert_eq!(answer.is_ok(), allowed, "{params}: {answer:?}");
         }
+
+        // What the page saves is its own call's, and goes with the session.
+        let call = runtime
+            .session(id)
+            .unwrap()
+            .items
+            .iter()
+            .find_map(|item| match item {
+                ChatItem::App(call) => Some(call.id.clone()),
+                _ => None,
+            });
+        let call = call.unwrap();
+        let place = Some(r#"{"open":"TRK-218"}"#.to_owned());
+        save_place(&mut runtime, Some(id), &call, place.clone())
+            .await
+            .unwrap();
+        assert_eq!(placed(&mut runtime, Some(id), &call).await, Ok(place));
+        assert_eq!(placed(&mut runtime, None, &call).await, Ok(None));
+        assert_eq!(placed(&mut runtime, Some(id), "other").await, Ok(None));
+        assert!(placed(&mut runtime, Some(id), "").await.is_err());
+        let kept = || {
+            let dir = cydonia_runtime::config::data_dir()
+                .unwrap()
+                .join("app-places");
+            std::fs::read_dir(dir).unwrap().count()
+        };
+        assert_eq!(kept(), 1);
+        runtime.delete(id);
+        runtime.settle_writes();
+        assert_eq!(kept(), 0);
     });
+}
+
+async fn save_place(
+    runtime: &mut Runtime,
+    session: Option<u64>,
+    call: &str,
+    state: Option<String>,
+) -> Result<(), String> {
+    apps::Handler::save_place(runtime, session, "up".into(), call.into(), state, 3);
+    match answer(runtime).await {
+        Event::PlaceSaved { ticket: 3, saved } => saved,
+        other => panic!("{other:?}"),
+    }
+}
+
+async fn placed(
+    runtime: &mut Runtime,
+    session: Option<u64>,
+    call: &str,
+) -> Result<Option<String>, String> {
+    apps::Handler::placed(runtime, session, "up".into(), call.into(), 4);
+    match answer(runtime).await {
+        Event::Placed { ticket: 4, state } => state,
+        other => panic!("{other:?}"),
+    }
 }
 
 /// The next answer to a call of `apps`, within five seconds.
@@ -432,27 +487,56 @@ fn an_app_opens_by_hand_and_what_it_answered_is_kept() {
         gateway.check("up", None).await;
         assert_eq!(gateway.apps(), [up(Some(icon))]);
 
-        let mut ask = async |tool: &str, kept: bool| {
+        let ask = async |runtime: &mut Runtime, tool: &str, kept: bool| {
             match kept {
-                true => apps::Handler::kept(&mut runtime, "up".into(), tool.into(), 1),
-                false => apps::Handler::open(&mut runtime, "up".into(), tool.into(), 1),
+                true => apps::Handler::kept(runtime, "up".into(), tool.into(), 1),
+                false => apps::Handler::open(runtime, "up".into(), tool.into(), false, 1),
             }
-            match answer(&mut runtime).await {
+            match answer(runtime).await {
                 Event::Opened { call, .. } => call.ok(),
                 Event::Kept { call, .. } => call,
                 other => panic!("{other:?}"),
             }
         };
-        assert_eq!(ask("echo", true).await, None);
-        assert_eq!(ask("page_only", false).await, None);
-        assert_eq!(ask("issue", false).await, None);
-        let opened = ask("echo", false).await.unwrap();
+        assert_eq!(ask(&mut runtime, "echo", true).await, None);
+        assert_eq!(ask(&mut runtime, "page_only", false).await, None);
+        assert_eq!(ask(&mut runtime, "issue", false).await, None);
+        let opened = ask(&mut runtime, "echo", false).await.unwrap();
         assert_eq!(opened.input, "{}");
-        assert_eq!(ask("echo", true).await, Some(opened));
+        assert_eq!(ask(&mut runtime, "echo", true).await, Some(opened.clone()));
+
+        // One that saved its place is returned to, until it is opened again.
+        let place = Some("{}".to_owned());
+        assert_ne!(
+            ask(&mut runtime, "echo", false).await.unwrap().id,
+            opened.id
+        );
+        let opened = ask(&mut runtime, "echo", true).await.unwrap();
+        save_place(&mut runtime, None, &opened.id, place.clone())
+            .await
+            .unwrap();
+        assert_eq!(ask(&mut runtime, "echo", false).await, Some(opened.clone()));
+        assert_eq!(
+            placed(&mut runtime, None, &opened.id).await,
+            Ok(place.clone())
+        );
+        apps::Handler::open(&mut runtime, "up".into(), "echo".into(), true, 1);
+        let Event::Opened {
+            call: Ok(again), ..
+        } = answer(&mut runtime).await
+        else {
+            panic!("not opened again");
+        };
+        assert_ne!(again.id, opened.id);
+        assert_eq!(placed(&mut runtime, None, &opened.id).await, Ok(None));
+        save_place(&mut runtime, None, &again.id, place)
+            .await
+            .unwrap();
 
         // Whoever signs in next is not shown it.
         gateway.sign_out("up").unwrap();
-        assert_eq!(ask("echo", true).await, None);
+        assert_eq!(ask(&mut runtime, "echo", true).await, None);
+        assert_eq!(placed(&mut runtime, None, &again.id).await, Ok(None));
         gateway.remove("up").unwrap();
         assert_eq!(gateway.apps(), []);
     });

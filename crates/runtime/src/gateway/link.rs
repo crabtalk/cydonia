@@ -4,7 +4,7 @@ use crate::{
     agent::{mcp::McpServer, path},
     gateway::{Gateway, vault::Vault},
 };
-use artifact::session::chat::AppCall;
+use artifact::{session::chat::AppCall, stamp};
 use axum::http::header;
 use protocol::app::Unopened;
 use rmcp::{
@@ -416,6 +416,7 @@ impl Link {
         let input = serde_json::to_string(&input.unwrap_or_default()).ok()?;
         let result = serde_json::to_string(result).ok()?;
         (input.len() + result.len() <= SHOWN_BYTES).then(|| AppCall {
+            id: stamp::fresh().to_string(),
             server: self.server.name.clone(),
             tool: tool.name.to_string(),
             title: title(tool),

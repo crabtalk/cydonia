@@ -7,7 +7,13 @@
 //! arrives. Files are written by the runtime's writer, in the order the calls
 //! asked for them.
 
-use crate::{Runtime, agent::acp, gateway::Gateway, preferences, terminals::Terminal};
+use crate::{
+    Runtime,
+    agent::acp,
+    gateway::{Gateway, Place},
+    preferences,
+    terminals::Terminal,
+};
 use artifact::{
     label,
     project::{Project as _, fs::Project},
@@ -995,6 +1001,7 @@ impl Handler for Runtime {
         self.writer.queue(move || {
             let _ = store.remove_session(&record);
             let _ = preferences::forget_session(&cwd, &record);
+            Place::drop_session(&cwd, &record);
         });
     }
 

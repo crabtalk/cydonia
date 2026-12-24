@@ -427,6 +427,11 @@ Rules:
   says it changed (`app::Event::Changed`, `Run::renew`); a tab restored shows
   what was kept (`Run::recall`). Any other is an agent's to open, and
   `Cydonia::ask_for_app` begins the message.
+- What an app's page saves of its place (`ui/set-view-state`) is the runtime's
+  (`gateway::Place`): a file for each call under `app-places/`, by the call's
+  session, or for a tab's page by the call it shows. It goes with the session,
+  the server or the next opening of the page, and is given to that page alone:
+  never to an agent or the server. The `AppFrame` makes one save at a time.
 - The browser tools reach an app's page by its `AppFrame::id`, through the
   window's `browser` service. A web view evaluates in its main frame alone, and
   the app's page is a frame in it: a script goes through `app.run` in

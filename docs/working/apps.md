@@ -48,6 +48,22 @@ Linux.
 A page in a tab is held to the same limits as [one in a
 session](../agents/mcp.md#pages-in-a-session).
 
+### Its place and its files
+
+A page can save its place, such as a filter or the open item, and has it back
+after a restart. The place belongs to that opening of the page: **Open again**,
+or a change of its server's tools, starts over. In a session, each page keeps
+its own until you delete the session. It stays on the computer the server is
+connected from, is not shown to agents, and is deleted with the server or, for
+a page in a tab, when you sign out.
+
+Clicking a page that saved its place returns to it without calling the server's
+tool. **Open again** calls it.
+
+A page can save a file, such as an export, when you ask for one in it. Cydonia
+asks where it goes, and nothing is written until you pick a place. A file the
+page links to on the web opens in your browser.
+
 ## An app and your agents
 
 A page in a tab can write a message for an agent, such as "take this issue". It

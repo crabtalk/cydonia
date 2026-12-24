@@ -35,6 +35,7 @@ image.workspace = true
 markdown = { workspace = true, features = ["mermaid"] }
 mcp.workspace = true
 notify.workspace = true
+percent-encoding.workspace = true
 portable-pty.workspace = true
 runtime.workspace = true
 protocol.workspace = true

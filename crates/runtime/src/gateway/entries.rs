@@ -2,7 +2,7 @@
 //! what each page answered when it was last opened. Kept on disk, so naming
 //! them connects to nothing.
 
-use crate::config;
+use crate::{config, gateway::Place};
 use anyhow::Result;
 use artifact::{fs, session::chat::AppCall};
 use protocol::app::App;
@@ -27,6 +27,13 @@ struct Offered {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(transparent)]
 pub(super) struct Entries(BTreeMap<String, Offered>);
+
+/// Drop what the page of `call`, which a tab showed, saved.
+fn drop_place(call: &AppCall) {
+    if let Ok(place) = Place::of(None, &call.server, &call.id) {
+        let _ = place.save(None);
+    }
+}
 
 impl Entries {
     fn path() -> Result<PathBuf> {
@@ -68,8 +75,12 @@ impl Entries {
         }
         let held = self.0.entry(server.to_owned()).or_default();
         let pages = app.as_ref().map_or(&[][..], |app| &app.pages);
-        held.opened
-            .retain(|tool, _| pages.iter().any(|page| page.tool == *tool));
+        for (_, call) in held
+            .opened
+            .extract_if(.., |tool, _| pages.iter().all(|page| page.tool != *tool))
+        {
+            drop_place(&call);
+        }
         if app.as_ref().is_none_or(|app| app.icon.is_none()) {
             held.icon_from = None;
         }
@@ -106,7 +117,9 @@ impl Entries {
     /// Keep `call` as what opening its page last came to.
     pub(super) fn keep(&mut self, call: &AppCall) {
         if let Some(held) = self.0.get_mut(&call.server) {
-            held.opened.insert(call.tool.clone(), call.clone());
+            if let Some(last) = held.opened.insert(call.tool.clone(), call.clone()) {
+                drop_place(&last);
+            }
             self.save();
         }
     }
@@ -117,12 +130,14 @@ impl Entries {
             && !held.opened.is_empty()
         {
             held.opened.clear();
+            Place::drop_tabs(server);
             self.save();
         }
     }
 
-    /// Forget all of `server`'s.
+    /// Forget all of `server`'s, what its pages saved in sessions included.
     pub(super) fn forget(&mut self, server: &str) {
+        Place::drop_server(server);
         if self.0.remove(server).is_some() {
             self.save();
         }

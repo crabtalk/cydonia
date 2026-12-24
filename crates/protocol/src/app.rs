@@ -85,6 +85,16 @@ pub enum Event {
         ticket: u64,
         page: Result<Page, String>,
     },
+    /// What a page saved of its place, as JSON, or why it cannot be read.
+    Placed {
+        ticket: u64,
+        state: Result<Option<String>, String>,
+    },
+    /// A page's place is on disk, or why it is not.
+    PlaceSaved {
+        ticket: u64,
+        saved: Result<(), String>,
+    },
     /// The result of a page's request, or the JSON-RPC error it got, each as
     /// JSON.
     Answered {
@@ -101,6 +111,8 @@ impl Event {
             Self::Opened { ticket, .. }
             | Self::Kept { ticket, .. }
             | Self::Page { ticket, .. }
+            | Self::Placed { ticket, .. }
+            | Self::PlaceSaved { ticket, .. }
             | Self::Answered { ticket, .. } => Some(*ticket),
         }
     }

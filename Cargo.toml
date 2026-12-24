@@ -44,6 +44,7 @@ lopdf = { git = "https://github.com/crabtalk/lopdf", branch = "main", default-fe
 markdown = { version = "0.3.4", package = "bezel-markdown", default-features = false }
 mcp = { version = "0.2.0", path = "crates/mcp", package = "cydonia-mcp", default-features = false }
 notify = "8"
+percent-encoding = "2"
 portable-pty = "0.9"
 postcard = { version = "1", default-features = false, features = ["use-std"] }
 pulldown-cmark = { version = "0.13", default-features = false }

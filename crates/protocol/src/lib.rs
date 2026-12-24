@@ -572,12 +572,21 @@ cupola::service! {
         type Snapshot = ();
         /// Call the tool `tool` of `server` with no arguments, for the user to
         /// open its page. Refused unless the server marks the tool as one to
-        /// open. Made on nothing but the user's own action.
-        fn open(server: String, tool: String, ticket: u64);
+        /// open. Made on nothing but the user's own action. Unless `again`,
+        /// what [`Self::kept`] has answers instead of a call, where its page
+        /// saved its place.
+        fn open(server: String, tool: String, again: bool, ticket: u64);
         /// What the last [`Self::open`] of the tool came to. Calls nothing.
         fn kept(server: String, tool: String, ticket: u64);
         /// The page `uri` names on the server `server`.
         fn page(server: String, project: Option<PathBuf>, uri: String, ticket: u64);
+        /// What the page of call `call` of `server` saved of its place: a call
+        /// in session `session`, or one a tab shows.
+        fn placed(session: Option<u64>, server: String, call: String, ticket: u64);
+        /// Keep `state`, as JSON, as that page's place, or drop what it saved.
+        /// It goes with the call: with its session, or once a tab's page is
+        /// opened again.
+        fn save_place(session: Option<u64>, server: String, call: String, state: Option<String>, ticket: u64);
         /// Make the page's request `method` of the server `server`, with
         /// `params` as JSON: a call of a tool the server lets its pages call, a
         /// read of a resource, or a listing. Any other is refused.

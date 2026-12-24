@@ -36,6 +36,12 @@ them to your session with the next message.
 - `ui/update-model-context` tells the agent what the page shows, with each
   message the user sends while it is open. Call it when that changes, with text
   or `structuredContent`, up to 16 KB.
+- `ui/set-view-state` keeps what the user would lose when the page reloads, up
+  to 64 KB, and `hostContext.viewState` gives it back. It belongs to one tool
+  call: a new call starts with `null`. It is not shown to agents.
+- `ui/download-file` asks the user where a file goes. Send it from the user's
+  click: it is refused while the pointer is not over the page. An `http` or
+  `https` link opens in the browser; any other is read from the server.
 - The browser tools read, click and screenshot a page that is running:
   `browser_tabs` lists it, and its id goes in `app`. Use them to check what you
   built.

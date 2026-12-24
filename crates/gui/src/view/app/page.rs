@@ -103,6 +103,7 @@ impl AppPage {
             self.frame = call.map(|call| {
                 let source = Source {
                     machine: Machine::Local,
+                    session: None,
                     project: None,
                     call: call.as_ref().clone(),
                 };

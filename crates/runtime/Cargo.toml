@@ -41,6 +41,7 @@ rusqlite.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 shell-words.workspace = true
 skills.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "process", "rt-multi-thread", "sync", "time"] }

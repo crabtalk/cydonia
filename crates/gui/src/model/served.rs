@@ -112,17 +112,23 @@ impl ServedPage {
 
 impl Run {
     /// Open the page, unless it is open. Called on the user's own action alone:
-    /// it calls the server's tool.
+    /// it calls the server's tool, but for a page that saved its place, which is
+    /// returned to.
     pub fn open(&mut self, cx: &mut Context<Self>) {
-        if !self.fresh || self.outdated || matches!(self.stage, Stage::Failed(_)) {
+        if self.outdated || matches!(self.stage, Stage::Failed(_)) {
             self.reopen(cx);
+        } else if !self.fresh {
+            if !matches!(self.stage, Stage::Open(_)) {
+                self.stage = Stage::Opening;
+            }
+            self.call(false, cx);
         }
     }
 
-    /// [`Self::open`], whether or not it is open.
+    /// Call the server's tool for the page, whether or not it is open.
     pub fn reopen(&mut self, cx: &mut Context<Self>) {
         self.stage = Stage::Opening;
-        self.call(cx);
+        self.call(true, cx);
     }
 
     /// Its server said its tools or pages changed.
@@ -135,18 +141,20 @@ impl Run {
     /// showing what it has until that is answered. Called by a tab showing it.
     pub fn renew(&mut self, cx: &mut Context<Self>) {
         if self.fresh && self.outdated {
-            self.call(cx);
+            self.call(true, cx);
         }
     }
 
-    /// Call the page's tool, and show what it comes to.
-    fn call(&mut self, cx: &mut Context<Self>) {
+    /// Open the page, and show what it comes to. Calls its tool for certain
+    /// where `again`.
+    fn call(&mut self, again: bool, cx: &mut Context<Self>) {
         self.fresh = true;
         self.outdated = false;
         let (server, tool) = (self.server.clone(), self.tool.clone());
         let answer = Host::ask(cx, Machine::Local, move |ticket| Request::open {
             server,
             tool,
+            again,
             ticket,
         });
         self._asked = cx.spawn(async move |this, cx| {
@@ -157,6 +165,13 @@ impl Run {
                 _ => Stage::Failed(Unopened::Failed("it was not answered".to_owned())),
             };
             this.update(cx, |this, cx| {
+                // The call on screen goes on as it is.
+                if let (Stage::Open(shown), Stage::Open(call)) = (&this.stage, &stage)
+                    && !call.id.is_empty()
+                    && shown.id == call.id
+                {
+                    return;
+                }
                 this.stage = stage;
                 cx.notify();
             })

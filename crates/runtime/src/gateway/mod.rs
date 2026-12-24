@@ -10,6 +10,7 @@ mod icon;
 mod link;
 mod login;
 mod page;
+mod place;
 mod proxy;
 mod vault;
 
@@ -44,6 +45,7 @@ use futures::future;
 use link::Ui;
 pub use link::{Link, Refused, Status};
 pub use login::{Asked, SignIn};
+pub(crate) use place::Place;
 use protocol::app::{App, Unopened};
 use rmcp::{
     model::Tool,
@@ -354,8 +356,22 @@ impl Gateway {
     }
 
     /// Open the page of `tool` of the server named `server`, and keep what came
-    /// of it.
-    pub(crate) async fn open_app(&self, server: &str, tool: &str) -> Result<AppCall, Unopened> {
+    /// of it. Unless `again`, what it last came to answers, calling nothing,
+    /// where the page saved its place there.
+    pub(crate) async fn open_app(
+        &self,
+        server: &str,
+        tool: &str,
+        again: bool,
+    ) -> Result<AppCall, Unopened> {
+        let placed = |call: &AppCall| {
+            Place::of(None, server, &call.id)
+                .and_then(|place| place.read())
+                .is_ok_and(|state| state.is_some())
+        };
+        if !again && let Some(call) = self.opened(server, tool).filter(placed) {
+            return Ok(call);
+        }
         let link = self.link(server, None).await?;
         let call = link.open_app(tool).await?;
         self.entries().keep(&call);

@@ -1,4 +1,4 @@
-use crate::view::kit::web::app::{guarded, policy};
+use crate::view::kit::web::app::{File, guarded, policy};
 use protocol::app::{Page, Reach};
 
 #[test]
@@ -30,6 +30,20 @@ fn a_page_reaches_only_what_it_declares() {
         declared.contains("connect-src https://a.test wss://*.b.test:8080 c.test;"),
         "{declared}"
     );
+}
+
+#[test]
+fn a_file_of_a_page_is_named_without_a_path() {
+    for (uri, name) in [
+        ("file:///export.json", "export.json"),
+        ("ui://up/reports/Q4%20Report.pdf?v=2", "Q4 Report.pdf"),
+        ("file:///..%2F..%2F.zshrc", "-..-.zshrc"),
+        ("file:///.zshrc", "zshrc"),
+        ("file:///a/..", "download"),
+        ("file:///", "download"),
+    ] {
+        assert_eq!(File::name(uri), name, "{uri}");
+    }
 }
 
 #[test]

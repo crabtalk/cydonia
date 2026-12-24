@@ -1717,6 +1717,7 @@ fn page(
         let frame = cx.new(|cx| {
             let source = Source {
                 machine: id.machine,
+                session: Some(id.id),
                 project: Some(chat.cwd.clone()),
                 call: call.clone(),
             };

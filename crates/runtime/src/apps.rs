@@ -1,7 +1,12 @@
 //! The pages of the user's MCP servers, and their requests:
 //! `protocol::apps`, answered through the gateway's connections.
 
-use crate::{Runtime, agent::acp, gateway::Gateway};
+use crate::{
+    Runtime,
+    agent::acp,
+    gateway::{Gateway, Place},
+};
+use anyhow::Context as _;
 use protocol::{
     app::{App, Event},
     apps::Handler,
@@ -18,6 +23,17 @@ impl Runtime {
             let _ = sender.send(answer.await);
             wake.notify_one();
         });
+    }
+
+    /// Where call `call` of `server`, in `session` or in a tab, keeps its
+    /// place.
+    fn place(&self, session: Option<u64>, server: &str, call: &str) -> anyhow::Result<Place> {
+        let Some(session) = session else {
+            return Place::of(None, server, call);
+        };
+        let state = self.session(session).context("the session is gone")?;
+        let record = state.record.as_deref().context("the session is not kept")?;
+        Place::of(Some((&state.cwd, record)), server, call)
     }
 
     /// The apps this machine's servers have, as last listed.
@@ -41,9 +57,9 @@ impl Runtime {
 }
 
 impl Handler for Runtime {
-    fn open(&mut self, server: String, tool: String, ticket: u64) {
+    fn open(&mut self, server: String, tool: String, again: bool, ticket: u64) {
         self.answer_app(async move {
-            let call = Gateway::get().open_app(&server, &tool).await;
+            let call = Gateway::get().open_app(&server, &tool, again).await;
             Event::Opened { ticket, call }
         });
     }
@@ -90,6 +106,29 @@ impl Handler for Runtime {
                     .map_err(|error| serde_json::json!(error).to_string()),
             }
         });
+    }
+
+    fn placed(&mut self, session: Option<u64>, server: String, call: String, ticket: u64) {
+        let state = self
+            .place(session, &server, &call)
+            .and_then(|place| place.read())
+            .map_err(|why| format!("{why:#}"));
+        self.outbox.apps.push(Event::Placed { ticket, state });
+    }
+
+    fn save_place(
+        &mut self,
+        session: Option<u64>,
+        server: String,
+        call: String,
+        state: Option<String>,
+        ticket: u64,
+    ) {
+        let saved = self
+            .place(session, &server, &call)
+            .and_then(|place| place.save(state.as_deref()))
+            .map_err(|why| format!("{why:#}"));
+        self.outbox.apps.push(Event::PlaceSaved { ticket, saved });
     }
 
     fn snapshot(&mut self) {}

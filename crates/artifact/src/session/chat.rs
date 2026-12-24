@@ -60,6 +60,10 @@ pub enum ChatItem {
 /// A finished call of an MCP App's tool.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppCall {
+    /// Tells it from every other call of its session or tab. Empty for one kept
+    /// without an id.
+    #[serde(default)]
+    pub id: String,
     /// The server's name in Settings › MCP.
     pub server: String,
     pub tool: String,
