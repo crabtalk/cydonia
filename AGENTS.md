@@ -427,6 +427,11 @@ Rules:
   says it changed (`app::Event::Changed`, `Run::renew`); a tab restored shows
   what was kept (`Run::recall`). Any other is an agent's to open, and
   `Cydonia::ask_for_app` begins the message.
+- What an app's page last said it shows is its `AppFrame`'s, in the window. The
+  runtime asks for it with each prompt (`focus::Request::pages`) and gives it to
+  the agent as the page's words. A page's message goes to the session it is in,
+  or from a tab to the agent picked there (`Workspace::message`), once the user
+  sends it.
 - A view observes every entity it draws from: `cx.observe` when it is made, or
   `kit::watch::Watch` where which entity it draws can change.
 - A piece drawn inside another view from an entity that view does not observe is

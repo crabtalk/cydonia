@@ -52,7 +52,10 @@ use bezel::{
     },
 };
 use futures::StreamExt as _;
-use protocol::{focus, servers, window::Shown};
+use protocol::{
+    focus, servers,
+    window::{Shown, Viewed},
+};
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 pub(crate) const SIDEBAR_WIDTH: f32 = 200.;
@@ -796,6 +799,13 @@ impl Cydonia {
             while let Some((machine, request, reply)) = asks.next().await {
                 let answer = this.update(cx, |this, cx| match request {
                     focus::Request::shown {} => focus::Response::shown(this.shown(machine, cx)),
+                    focus::Request::pages { session } => {
+                        let session = SessionId {
+                            machine,
+                            id: session,
+                        };
+                        focus::Response::pages(this.viewed(session, cx))
+                    }
                     focus::Request::front { project } => {
                         this.workspace.update(cx, |workspace, cx| {
                             workspace.open_project_on(machine, project, cx)
@@ -870,6 +880,28 @@ impl Cydonia {
                 entry
             })
             .collect()
+    }
+
+    /// The app pages a prompt of `session` is sent with, as the `focus` service
+    /// answers them.
+    fn viewed(&self, session: SessionId, cx: &App) -> Vec<Viewed> {
+        let fronts = self
+            .arrangement(cx)
+            .map(|space| space.tree.fronts())
+            .unwrap_or_default();
+        // An app in a tab is of this machine's servers.
+        let tabs = self
+            .leaves
+            .iter()
+            .filter(|_| session.machine == Machine::Local)
+            .filter(|leaf| fronts.contains(&leaf.read(cx).entry))
+            .filter_map(|leaf| leaf.read(cx).page_shown(cx)?.read(cx).viewed(cx));
+        let drawn = self
+            .session_views(session, cx)
+            .first()
+            .map(|view| view.read(cx).state.viewed(cx))
+            .unwrap_or_default();
+        tabs.chain(drawn).collect()
     }
 
     /// Reconcile the tabs with what the window holds: one for every entry

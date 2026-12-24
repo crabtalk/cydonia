@@ -32,6 +32,16 @@ pub struct Shown {
     pub focused: bool,
 }
 
+/// An app's page the user has open, and what it last said it shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Viewed {
+    /// The name of the MCP server it is from.
+    pub server: String,
+    pub title: String,
+    /// In the page's own words.
+    pub says: String,
+}
+
 /// What a tool asks of a page.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Act {

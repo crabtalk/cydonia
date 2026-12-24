@@ -26,7 +26,7 @@ use cydonia_acp_events::Reply;
 use protocol::{
     agent::{Agent, Identity},
     choices::{self, Choices, Offers},
-    project,
+    focus, project,
     session::{
         Change, Choice, Connection, Event, Flight, History, Opening, Prompt, Settled, Standing,
         Started, State,
@@ -636,7 +636,11 @@ impl Runtime {
             .identity
             .as_deref()
             .and_then(|identity| self.team_context(identity));
-        live.prompt(&content, held.state.number.clone(), team);
+        let pages = self
+            .windows
+            .call::<focus::Service>(focus::Request::pages { session: id })
+            .ok();
+        live.prompt(&content, held.state.number.clone(), team, pages);
         let flight = Flight {
             at: SystemTime::now(),
             used: held.state.usage.map_or(0, |usage| usage.used),

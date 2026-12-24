@@ -6,6 +6,7 @@ use crate::{
     agent::{context, mcp, path, serve},
     attachment,
     gateway::Gateway,
+    windows::Answer,
 };
 use ::mcp::Server;
 use anyhow::{Result, anyhow};
@@ -27,6 +28,7 @@ use cydonia_acp_events::{self as acp_events, Reply};
 use protocol::{
     agent::Agent,
     choices::{self, Choices},
+    focus,
 };
 use std::{
     path::PathBuf,
@@ -57,6 +59,8 @@ const DEBUG: &str = "CYDONIA_DEBUG";
 /// cydonia-acp's read loop holds a `Peer` of its own, so the write loop that owns
 /// stdin outlives every handle this side can drop.
 const SHUTDOWN_GRACE: Duration = Duration::from_millis(250);
+/// How long a window is given to say which app pages the user has open.
+const PAGES: Duration = Duration::from_secs(2);
 
 // A GPUI (or any multi-threaded) frontend holds `Session` in its UI state
 // and moves `Event` — reply included — across executor threads.
@@ -446,8 +450,15 @@ impl Session {
     /// takes them, read and encoded off the UI thread. An agent that does not
     /// still has their paths in the text.
     /// `number` is what the session is called by, named in the app's context,
-    /// and `team` what that says of its agent's team.
-    pub fn prompt(&self, content: &str, number: Option<Number>, team: Option<String>) {
+    /// `team` what that says of its agent's team, and `pages` a window's answer
+    /// of the app pages the user has open.
+    pub fn prompt(
+        &self,
+        content: &str,
+        number: Option<Number>,
+        team: Option<String>,
+        pages: Option<Answer<focus::Service>>,
+    ) {
         let capabilities = &self.init.agent_capabilities.prompt_capabilities;
         let pictures = match capabilities.image {
             true => attachment::attached(content),
@@ -465,6 +476,13 @@ impl Session {
         let history_fork = self.history_fork.clone();
         let bridge = self.bridge.clone();
         runtime().spawn(async move {
+            let pages = match pages {
+                Some(pages) => match tokio::time::timeout(PAGES, pages).await {
+                    Ok(Ok(focus::Response::pages(pages))) => pages,
+                    _ => Vec::new(),
+                },
+                None => Vec::new(),
+            };
             // The context asks a window what it shows, which may answer on
             // the thread this was called from.
             let mut blocks = tokio::task::spawn_blocking(move || {
@@ -472,6 +490,7 @@ impl Session {
                     &cwd,
                     number.as_ref(),
                     team.as_deref(),
+                    &pages,
                     built_in_mcp,
                     embedded,
                     vec![message],

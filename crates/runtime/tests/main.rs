@@ -2,6 +2,7 @@ mod acp_events;
 mod agent_launch;
 mod agent_proxy;
 mod agents;
+mod app_pages;
 mod article_edit;
 mod article_tools;
 mod articles;

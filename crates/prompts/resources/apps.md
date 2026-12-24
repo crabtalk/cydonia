@@ -31,4 +31,9 @@ them to your session with the next message.
   it starts a message asking for one.
 - `serverInfo.icons` gives the app its icon: a PNG, JPEG or WebP as a `data:`
   URI or at an address on the server's own origin.
+- `ui/message` from a page waits for the user to send it: to the session it is in,
+  or from a tab, to the agent they pick.
+- `ui/update-model-context` tells the agent what the page shows, with each
+  message the user sends while it is open. Call it when that changes, with text
+  or `structuredContent`, up to 16 KB.
 - Pages are not shown on Linux.

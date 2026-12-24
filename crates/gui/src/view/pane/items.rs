@@ -240,7 +240,8 @@ impl Tab {
             return;
         };
         let (title, run) = (held.screen.title.clone(), held.run.clone());
-        let page = cx.new(|cx| AppPage::new(app, title, run, cx));
+        let workspace = self.workspace.clone();
+        let page = cx.new(|cx| AppPage::new(app, title, run, workspace, cx));
         self.app_pages.push(page);
     }
 

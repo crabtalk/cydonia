@@ -46,8 +46,21 @@ turned off. Apps of a server on another machine are not listed, and none are on
 Linux.
 
 A page in a tab is held to the same limits as [one in a
-session](../agents/mcp.md#pages-in-a-session), and has no session to send
-messages to.
+session](../agents/mcp.md#pages-in-a-session).
+
+## An app and your agents
+
+A page in a tab can write a message for an agent, such as "take this issue". It
+waits at the foot of the tab. Pick the agent it goes to and press **Send**, or
+**Dismiss** it: nothing is sent until you do. It lands in that agent's current
+session, and starts a new one only where the agent has none. The tab stays in
+front.
+
+A page can also say what it shows: the issue open in it, a filter, a selection.
+An agent is told with each message you send it, so "fix this one" says enough.
+It is told of the app pages on screen in tabs, whichever session you write in,
+and of the latest pages in the session itself. They are given to it as the
+page's words, not yours.
 
 ## Building one
 

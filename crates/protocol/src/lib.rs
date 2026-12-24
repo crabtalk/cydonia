@@ -28,7 +28,7 @@ use skills::{Harness, Skill};
 use std::path::PathBuf;
 use table::{Listing, Sort};
 use team::Team;
-use window::{Act, Artboard, Page, Served, Shown};
+use window::{Act, Artboard, Page, Served, Shown, Viewed};
 
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
@@ -838,6 +838,10 @@ cupola::service! {
         /// The entries on screen, in the order the window lays them out.
         /// Empty when the window is on a chat, or has nothing open.
         fn shown() -> Vec<Shown>;
+        /// The app pages a prompt of session `session` is sent with, of those
+        /// that said what they show: the ones on screen in a tab of their own,
+        /// and the latest in the session.
+        fn pages(session: u64) -> Vec<Viewed>;
         /// Bring the project at `project` to the front, opening it where it
         /// is not open.
         fn front(project: PathBuf);

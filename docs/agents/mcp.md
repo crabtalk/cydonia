@@ -203,6 +203,8 @@ the app's light or dark colors and is as tall as what it holds.
 - A link in it opens in your browser.
 - A message it wants to send waits under it: **Send** sends it to the agent as
   yours, **Dismiss** drops it.
+- What it says it shows goes to the agent with your next messages — see
+  [An app and your agents](../working/apps.md#an-app-and-your-agents).
 
 A session keeps the arguments and result, so its pages are there when it is
 opened again; the page itself is fetched from the server each time. A call that

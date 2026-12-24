@@ -62,7 +62,7 @@ use markdown::{
     Doc, Selection,
     render::selectable::{self, Pointer},
 };
-use protocol::session::Connection;
+use protocol::{session::Connection, window::Viewed};
 mod follow;
 pub(crate) mod gallery;
 mod rows;
@@ -111,6 +111,8 @@ pub(crate) const MARK_AWAY: f32 = 0.16;
 
 /// How many of a session's app pages run at once, past those on screen.
 const LIVE_PAGES: usize = 6;
+/// How many of a session's app pages its agent is told of.
+const TOLD_PAGES: usize = 4;
 
 /// How much of a question its mark's tooltip carries.
 const ASKED_MAX: usize = 80;
@@ -238,6 +240,20 @@ impl State {
     fn scroll_by(&self, delta: Pixels) {
         follow::wheel(&self.list.state, -delta);
         self.list.state.scroll_by(delta);
+    }
+
+    /// What the latest pages that said what they show say, in the order they
+    /// are drawn.
+    pub(crate) fn viewed(&self, cx: &App) -> Vec<Viewed> {
+        let pages = self.pages.borrow();
+        let mut said: Vec<_> = pages
+            .iter()
+            .filter_map(|(ix, (page, _))| Some((*ix, page.read(cx).viewed()?)))
+            .collect();
+        said.sort_by_key(|(ix, _)| *ix);
+        let past = said.len().saturating_sub(TOLD_PAGES);
+        said.drain(..past);
+        said.into_iter().map(|(_, viewed)| viewed).collect()
     }
 
     /// Let go of the running pages past [`LIVE_PAGES`], those farthest from

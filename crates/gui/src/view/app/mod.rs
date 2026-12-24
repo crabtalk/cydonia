@@ -65,7 +65,7 @@ impl Cydonia {
         let identity = workspace.session_identity(cx).map(|held| held.id.clone());
         let latest = || {
             workspace
-                .latest_session(identity.as_deref()?, cx)
+                .current_session(identity.as_deref()?, cx)
                 .filter(takes)
         };
         if let Some(session) = front.or_else(latest) {

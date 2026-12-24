@@ -19,6 +19,7 @@ use browser::{DataStore, EvalError, LoadState, Response, WebView, WebViewEvent};
 use protocol::{
     app::{Event, Page, Reach},
     apps,
+    window::Viewed,
 };
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -41,8 +42,10 @@ const STORE_DIR: &str = "app-pages";
 
 /// The version of MCP Apps spoken here.
 const VERSION: &str = "2026-01-26";
-/// JSON-RPC's code for an error of the receiver's own.
+/// JSON-RPC's codes for an error of the receiver's own, and for parameters it
+/// does not take.
 const INTERNAL: i32 = -32603;
+const INVALID: i32 = -32602;
 
 /// How long a call into the page is given, and one waiting for what it posts,
 /// which the page itself answers empty before that.
@@ -56,6 +59,8 @@ const LINK_GAP: Duration = Duration::from_secs(1);
 /// How tall a page is before it says, and the tallest it is drawn.
 const HEIGHT: f32 = 240.;
 const HEIGHT_MAX: f32 = 8000.;
+/// The most a page may say it shows, in bytes.
+const SAYS_MAX: usize = 16 * 1024;
 /// How much of a message waiting to be sent shows before it scrolls.
 const MESSAGE_MAX: f32 = 160.;
 const RADIUS: f32 = 10.;
@@ -72,9 +77,10 @@ pub(crate) struct Source {
 /// What a page is laid out in.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Fit {
-    /// A column, as tall as the page is, in a session it may write to.
+    /// A column, as tall as the page is, in the session its messages go to.
     Column,
-    /// The whole of a pane, with no session.
+    /// The whole of a pane, which draws the message waiting — see
+    /// [`AppFrame::question`].
     Pane,
 }
 
@@ -83,6 +89,15 @@ pub(crate) enum FrameEvent {
     Scrolled(Pixels),
     /// A message the page wrote and the user agreed to send.
     Said(String),
+}
+
+/// Who a page's message goes to.
+pub(crate) enum To {
+    /// The session it is in.
+    Session,
+    /// The agent the element picks.
+    Agent(AnyElement),
+    Nobody,
 }
 
 /// A message of the page's waiting for the user, with the request it is to
@@ -106,6 +121,8 @@ pub(crate) struct AppFrame {
     /// The context the page was last told.
     told: Value,
     asked: Option<Asked>,
+    /// What it last said it shows, for the agent.
+    says: Option<String>,
     linked: Option<Instant>,
     _load: Task<()>,
     _posts: Task<()>,
@@ -195,6 +212,18 @@ fn guarded(page: &Page) -> String {
     )
 }
 
+/// The text of `content`, a content block or a list of them.
+fn written(content: &Value) -> String {
+    let parts = content
+        .as_array()
+        .map_or(std::slice::from_ref(content), Vec::as_slice);
+    let text: Vec<_> = parts
+        .iter()
+        .filter_map(|part| part["text"].as_str())
+        .collect();
+    text.join("\n\n")
+}
+
 /// `scheme://rest` as a page names it: a web view on Windows serves it on
 /// `http`.
 fn address(scheme: &str, rest: &str) -> String {
@@ -216,6 +245,7 @@ impl AppFrame {
             bounds: Rc::default(),
             told: Value::Null,
             asked: None,
+            says: None,
             linked: None,
             _load: Task::ready(()),
             _posts: Task::ready(()),
@@ -229,6 +259,7 @@ impl AppFrame {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.rest();
         self.page = None;
+        self.says = None;
         let source = &self.source;
         let (server, project) = (source.call.server.clone(), source.project.clone());
         let uri = source.call.page.clone();
@@ -250,6 +281,21 @@ impl AppFrame {
             .ok();
         });
         cx.notify();
+    }
+
+    /// The page and what it last said it shows, where it said.
+    pub(crate) fn viewed(&self) -> Option<Viewed> {
+        let call = &self.source.call;
+        Some(Viewed {
+            server: call.server.clone(),
+            title: call.title.clone(),
+            says: self.says.clone()?,
+        })
+    }
+
+    /// Whether a message of the page's waits for the user.
+    pub(crate) fn asks(&self) -> bool {
+        self.asked.is_some()
     }
 
     /// Whether the page is running.
@@ -394,12 +440,11 @@ impl AppFrame {
         match (method.as_str(), id) {
             ("ui/initialize", Some(id)) => {
                 self.told = self.context(cx);
-                let mut capabilities = json!({
+                let capabilities = json!({
                     "openLinks": {}, "serverTools": {}, "serverResources": {}, "logging": {},
+                    "message": { "text": {} },
+                    "updateModelContext": { "text": {}, "structuredContent": {} },
                 });
-                if self.fit == Fit::Column {
-                    capabilities["message"] = json!({ "text": {} });
-                }
                 let answer = json!({
                     "protocolVersion": VERSION,
                     "hostInfo": { "name": "Cydonia", "version": env!("CARGO_PKG_VERSION") },
@@ -446,20 +491,29 @@ impl AppFrame {
                 self.answer(id, Ok(result), cx);
             }
             ("ui/message", Some(id)) => {
-                let content = &params["content"];
-                let parts = content
-                    .as_array()
-                    .map_or(std::slice::from_ref(content), Vec::as_slice);
-                let text = parts
-                    .iter()
-                    .filter_map(|part| part["text"].as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n\n");
-                if text.trim().is_empty() || self.asked.is_some() || self.fit == Fit::Pane {
+                let text = written(&params["content"]);
+                if text.trim().is_empty() || self.asked.is_some() {
                     return self.answer(id, Ok(json!({ "isError": true })), cx);
                 }
                 self.asked = Some(Asked { id, text });
                 cx.notify();
+            }
+            ("ui/update-model-context", Some(id)) => {
+                let mut says = written(&params["content"]);
+                let held = &params["structuredContent"];
+                if held.as_object().is_some_and(|held| !held.is_empty()) {
+                    if !says.is_empty() {
+                        says.push_str("\n\n");
+                    }
+                    says.push_str(&held.to_string());
+                }
+                if says.len() > SAYS_MAX {
+                    let message = format!("the context is over {SAYS_MAX} bytes");
+                    let error = json!({ "code": INVALID, "message": message });
+                    return self.answer(id, Err(error), cx);
+                }
+                self.says = (!says.trim().is_empty()).then_some(says);
+                self.answer(id, Ok(json!({})), cx);
             }
             ("ui/request-display-mode", Some(id)) => {
                 self.answer(id, Ok(json!({ "mode": self.mode() })), cx);
@@ -636,9 +690,17 @@ impl AppFrame {
         );
     }
 
-    /// The message waiting, and the two answers to it.
-    fn question(&self, asked: &Asked, theme: &Theme, cx: &Context<Self>) -> AnyElement {
-        div()
+    /// The message waiting, who it goes to, and the two answers to it.
+    pub(crate) fn question(&self, to: To, cx: &Context<Self>) -> Option<AnyElement> {
+        let asked = self.asked.as_ref()?;
+        let theme = Theme::of(cx);
+        let server = &self.source.call.server;
+        let (said, picker) = match to {
+            To::Session => (true, None),
+            To::Agent(picker) => (true, Some(picker)),
+            To::Nobody => (false, None),
+        };
+        let question = div()
             .p(px(12.))
             .flex()
             .flex_col()
@@ -649,10 +711,10 @@ impl AppFrame {
                 div()
                     .text_style(TextStyle::Caption)
                     .text_color(theme.text_muted)
-                    .child(format!(
-                        "{} wants to send this as your message",
-                        self.source.call.server
-                    )),
+                    .child(match said {
+                        true => format!("{server} wants to send this as your message"),
+                        false => format!("{server} wants to send this, and you have no agent"),
+                    }),
             )
             .child(
                 scroll::pane("app-message", Axes::Vertical)
@@ -666,6 +728,7 @@ impl AppFrame {
                     .flex()
                     .justify_end()
                     .gap(px(8.))
+                    .children(picker)
                     .child(
                         theme
                             .button("Dismiss", ButtonStyle::Secondary, None)
@@ -673,15 +736,15 @@ impl AppFrame {
                             .id("dismiss-app-message")
                             .on_click(cx.listener(|this, _, _, cx| this.settle(false, cx))),
                     )
-                    .child(
+                    .children(said.then(|| {
                         theme
                             .button("Send", ButtonStyle::Prominent, None)
                             .control_size(ControlSize::Small)
                             .id("send-app-message")
-                            .on_click(cx.listener(|this, _, _, cx| this.settle(true, cx))),
-                    ),
-            )
-            .into_any_element()
+                            .on_click(cx.listener(|this, _, _, cx| this.settle(true, cx)))
+                    })),
+            );
+        Some(question.into_any_element())
     }
 }
 
@@ -770,11 +833,7 @@ impl Render for AppFrame {
                         .inset_0(),
                     ),
             )
-            .children(
-                self.asked
-                    .as_ref()
-                    .map(|asked| self.question(asked, &theme, cx)),
-            )
+            .children(column.then(|| self.question(To::Session, cx)).flatten())
             .into_any_element()
     }
 }

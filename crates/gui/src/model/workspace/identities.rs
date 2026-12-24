@@ -313,6 +313,30 @@ impl Workspace {
             .map(|chat| chat.session)
     }
 
+    /// The session a message to the identity lands in, where it has one — see
+    /// [`State::current`].
+    pub fn current_session(&self, id: &str, cx: &App) -> Option<SessionId> {
+        let sessions = self.identity_sessions(id, cx);
+        let current = State::current(sessions.iter().map(|chat| &***chat), id)?;
+        sessions
+            .into_iter()
+            .find(|chat| std::ptr::eq(&***chat, current))
+            .map(|chat| chat.session)
+    }
+
+    /// Send `text` to the identity as the user: in its current session, or
+    /// where it has none, in a new one behind what is in front.
+    pub fn message(&mut self, id: &str, text: String, cx: &mut Context<Self>) {
+        match self.current_session(id, cx) {
+            Some(session) => self.send(session, text, cx),
+            None => {
+                let gui = Some(Mode::Gui);
+                self.new_session_as(Machine::Local, id, Some(text), gui, false, cx)
+                    .detach();
+            }
+        }
+    }
+
     /// The title of the identity's latest session, where it has one with a
     /// title.
     pub fn latest_title(&self, id: &str, cx: &App) -> Option<String> {
