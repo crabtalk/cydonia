@@ -5,6 +5,7 @@
 use crate::{
     agent::{context, mcp, path, serve},
     attachment,
+    gateway::Gateway,
 };
 use ::mcp::Server;
 use anyhow::{Result, anyhow};
@@ -181,7 +182,8 @@ impl Session {
         // the protocol tap, still echoes the lines where a developer looks.
         command.stderr(Stdio::piped());
 
-        let configured = mcp::servers();
+        Gateway::get().reload();
+        let configured = Gateway::get().servers();
 
         let (client, events) = acp_events::channel();
         let (conn, mut child) = cydonia_acp::spawn(&mut command, client, debug_tap())
@@ -218,7 +220,7 @@ impl Session {
         // Only now are the agent's MCP capabilities known, so remote
         // servers can be dropped for agents that can't reach them.
         let (mcp_servers, built_in_mcp) =
-            acp_mcp_servers(&configured, &init, &cwd, launch.record.as_deref());
+            acp_mcp_servers(&configured, &init, &cwd, launch.record.as_deref()).await;
 
         let mut loaded = false;
         let mut response = None;
@@ -641,72 +643,73 @@ impl Drop for Session {
     }
 }
 
-/// The enabled servers an agent can actually reach, in ACP's shape.
-/// Remote servers are dropped for agents that don't advertise HTTP MCP
-/// rather than being sent and failing.
+/// Cydonia's own server and the enabled ones of the user's, in ACP's shape.
 ///
-/// Cydonia's own door goes first, when the agent can reach it. It is not in
-/// `mcp.toml` and must not be — that file is the servers the user added, and
-/// this one is not the user's to remove.
-fn acp_mcp_servers(
+/// An agent that takes MCP over HTTP reaches the user's servers through the
+/// [`Gateway`]. Any other starts the ones that are commands itself and is
+/// offered none that is an address.
+async fn acp_mcp_servers(
     configured: &[mcp::McpServer],
     init: &InitializeResponse,
     cwd: &std::path::Path,
     record: Option<&str>,
 ) -> (Vec<McpServer>, bool) {
     let http = init.agent_capabilities.mcp_capabilities.http;
-    let ours = http.then(serve::url).flatten().map(|url| {
-        McpServer::Http(McpServerHttp {
+    // Which project this session is, and which session. Cydonia's tools then
+    // take no directory, and a user's command runs in the project.
+    let caller: Vec<HttpHeader> = std::iter::once(serve::project(cwd))
+        .chain(record.map(serve::session))
+        .map(header)
+        .collect();
+    let mut servers = Vec::new();
+    if let Some(url) = http.then(serve::url).flatten() {
+        servers.push(McpServer::Http(McpServerHttp {
             name: Server::NAME.to_owned(),
             url,
-            // Which project this session is. The tools then take no directory
-            // at all — one a session's model had to supply is one it could
-            // supply wrongly, about something already known here.
-            headers: std::iter::once(serve::project(cwd))
-                .chain(record.map(serve::session))
-                .map(|(name, value)| HttpHeader {
-                    name: name.to_owned(),
-                    value,
-                    meta: None,
-                })
-                .collect(),
+            headers: caller.clone(),
             meta: None,
-        })
-    });
-    let available = ours.is_some();
-    let servers = ours
-        .into_iter()
-        .chain(
-            configured
-                .iter()
-                .filter(|server| server.enabled)
-                .filter_map(|server| match (&server.command, &server.url) {
-                    (Some(command), _) => Some(McpServer::Stdio(McpServerStdio {
-                        name: server.name.clone(),
-                        command: command.into(),
-                        args: server.args.clone(),
-                        env: server
-                            .env
-                            .iter()
-                            .map(|(name, value)| EnvVariable {
-                                name: name.clone(),
-                                value: value.clone(),
-                                meta: None,
-                            })
-                            .collect(),
+        }));
+    }
+    let available = !servers.is_empty();
+    for server in configured.iter().filter(|server| server.enabled) {
+        let address = match http {
+            true => Gateway::get().address(&server.name).await,
+            false => None,
+        };
+        if let Some((url, key)) = address {
+            servers.push(McpServer::Http(McpServerHttp {
+                name: server.name.clone(),
+                url,
+                headers: caller.iter().cloned().chain([header(key)]).collect(),
+                meta: None,
+            }));
+        } else if let Some(command) = &server.command {
+            servers.push(McpServer::Stdio(McpServerStdio {
+                name: server.name.clone(),
+                command: command.into(),
+                args: server.args.clone(),
+                env: server
+                    .env
+                    .iter()
+                    .map(|(name, value)| EnvVariable {
+                        name: name.clone(),
+                        value: value.clone(),
                         meta: None,
-                    })),
-                    (None, Some(url)) if http => Some(McpServer::Http(McpServerHttp {
-                        name: server.name.clone(),
-                        url: url.clone(),
-                        headers: Vec::new(),
-                        meta: None,
-                    })),
-                    _ => None,
-                }),
-        )
-        .collect();
+                    })
+                    .collect(),
+                meta: None,
+            }));
+        }
+    }
     (servers, available)
+}
+
+fn header((name, value): (&str, String)) -> HttpHeader {
+    HttpHeader {
+        name: name.to_owned(),
+        value,
+        meta: None,
+    }
 }
 
 /// Try each advertised auth method in order. Non-interactive methods

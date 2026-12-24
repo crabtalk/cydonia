@@ -9,17 +9,18 @@
 //! catalog runs to thousands of entries and the query is answered server-side.
 
 use crate::config;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use cydonia_acp::agents::mcp::{self as registry, Distribution};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
+use url::Url;
 
 const BYPASS_ENV: [&str; 2] = ["NO_PROXY", "no_proxy"];
 const LOOPBACK: &str = "localhost,127.0.0.1,::1";
 
 /// One MCP server offered to agents: either a local `command args...` over
 /// stdio, or a remote `url`, which needs the agent to advertise HTTP MCP.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McpServer {
     pub name: String,
     #[serde(default = "enabled_by_default")]
@@ -42,17 +43,76 @@ const fn enabled_by_default() -> bool {
 }
 
 impl McpServer {
-    /// What the row shows under the name: the address, whichever kind it is.
+    /// An enabled server from what a person types: `address` is an `http(s)`
+    /// URL, or a command line as a shell reads it, `KEY=value` words before the
+    /// program setting its environment.
+    pub fn parse(name: &str, address: &str) -> Result<Self> {
+        let (name, address) = (name.trim(), address.trim());
+        // Agents build tool names out of it, which allow no other characters.
+        let plain = |ch: char| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_');
+        if name.is_empty() || !name.chars().all(plain) {
+            bail!("A name takes letters, digits, - and _.");
+        }
+        if name.eq_ignore_ascii_case(mcp::Server::NAME) {
+            bail!("{name} is the name of Cydonia's own server.");
+        }
+        let mut server = Self {
+            name: name.to_owned(),
+            enabled: true,
+            command: None,
+            args: Vec::new(),
+            env: BTreeMap::new(),
+            url: None,
+            id: None,
+        };
+        if address.starts_with("http://") || address.starts_with("https://") {
+            Url::parse(address).context("That address does not read as a URL.")?;
+            server.url = Some(address.to_owned());
+            return Ok(server);
+        }
+        let mut words = shell_words::split(address)
+            .context("That command does not read: a quote is left open.")?
+            .into_iter()
+            .peekable();
+        while let Some((key, value)) = words.peek().and_then(|word| assignment(word)) {
+            server.env.insert(key, value);
+            words.next();
+        }
+        server.command = Some(words.next().context("Give a command or a URL.")?);
+        server.args = words.collect();
+        Ok(server)
+    }
+
+    /// The address or the command line, as [`Self::parse`] reads it back.
     pub fn address(&self) -> String {
         match (&self.command, &self.url) {
-            (Some(command), _) => match self.args.is_empty() {
-                true => command.clone(),
-                false => format!("{command} {}", self.args.join(" ")),
-            },
+            (Some(command), _) => self
+                .env
+                .iter()
+                .map(|(key, value)| format!("{key}={}", shell_words::quote(value)))
+                .chain(
+                    [command]
+                        .into_iter()
+                        .chain(&self.args)
+                        .map(|word| shell_words::quote(word).into_owned()),
+                )
+                .collect::<Vec<_>>()
+                .join(" "),
             (None, Some(url)) => url.clone(),
             (None, None) => String::new(),
         }
     }
+}
+
+/// `KEY=value`, where `word` is one.
+fn assignment(word: &str) -> Option<(String, String)> {
+    let (key, value) = word.split_once('=')?;
+    let named = !key.is_empty()
+        && !key.starts_with(|ch: char| ch.is_ascii_digit())
+        && key
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_');
+    named.then(|| (key.to_owned(), value.to_owned()))
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]

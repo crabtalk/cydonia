@@ -4,7 +4,8 @@ description: The three directories Cydonia reads and writes.
 ---
 
 ```
-~/.config/cydonia/       settings.toml, state.toml, mcp.toml, saved agents, the agent catalogue cache
+~/.config/cydonia/       settings.toml, state.toml, mcp.toml, mcp-tokens.json,
+                         saved agents, the agent catalogue cache
 ~/.local/share/cydonia/  installed agents, caches, and migration backups
 <project>/.cydonia/      that project's articles, boards, tables, canvases, designs, sessions, store and agents' worktrees
 ```

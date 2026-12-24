@@ -1,20 +1,14 @@
-//! The MCP section: the tool server this app answers on.
-//!
-//! Two switches and an address. The port is the system's to choose and nobody
-//! types it, so the row is there to say where a thing is listening rather than
-//! to be copied out of.
-//!
-//! What it does not hold yet is the other direction: the servers cydonia
-//! *dials*, which `agent/mcp.rs` has been written for and has no caller.
+//! The MCP section: the tool server this app answers on, and where it is
+//! listening. The servers the user adds are [`super::servers`]'s.
 
 use crate::view::settings::{SettingsWindow, Switch, labelled, note};
 use bezel::{
-    gpui::{AnyElement, ClipboardItem, Context, prelude::*},
+    gpui::{AnyElement, ClipboardItem, Context, div, prelude::*, px},
     motion::{Fade, Painter},
     theme::Theme,
     ui::{
         icons,
-        widgets::{ButtonStyle, Buttons, Scaffolding},
+        widgets::{ButtonStyle, Buttons, SECTION_GAP, Scaffolding},
     },
 };
 use runtime::settings::Mcp;
@@ -71,7 +65,7 @@ impl SettingsWindow {
         // The other half of what decides whether anything is listening. Said
         // rather than left to be found out from an address that never appears.
         let quiet = workspace.mcp(cx).serve && !workspace.settings.features.sessions;
-        theme
+        let door = theme
             .group_box()
             .children(Door::ALL.map(|switch| self.mcp_switch(switch, cx)))
             .children(quiet.then(|| {
@@ -81,7 +75,13 @@ impl SettingsWindow {
                     false,
                 )
             }))
-            .children(self.mcp_address(cx))
+            .children(self.mcp_address(cx));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(SECTION_GAP))
+            .child(door)
+            .child(self.servers_group(cx))
             .into_any_element()
     }
 

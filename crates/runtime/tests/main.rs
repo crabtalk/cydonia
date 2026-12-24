@@ -19,6 +19,7 @@ mod entries;
 mod files;
 mod fork;
 mod found_agents;
+mod gateway;
 mod git;
 mod identity;
 mod move_entries;

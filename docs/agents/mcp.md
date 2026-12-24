@@ -141,9 +141,36 @@ resources. [What agents are told](./prompts.md) has their text, and the instruct
 
 ## Servers you add
 
-**Settings › MCP** installs a server from the registry or takes one you name
-yourself, and writes `~/.config/cydonia/mcp.toml`. The settings window owns that
-file and rewrites it whole: fields survive the round trip, comments do not.
+**Settings › MCP** lists your own MCP servers and offers each one that is on to
+the agents you run. **Add Server** takes a name and an address: a URL, or the
+command that starts the server. `KEY=value` words before a command set its
+environment, as in `API_KEY=abc npx some-mcp-server`.
+
+Each row says how its server stands: how many tools it has, why it did not
+connect, or that it needs you to sign in. **Sign In** opens the server's own
+page in your browser, and the row carries on once you are back. A sign-in is
+kept until **Sign Out** or until the server ends it, in
+`~/.config/cydonia/mcp-tokens.json`, which only your user account can read.
+
+Cydonia connects to each server and agents reach it through Cydonia, so an agent
+never holds a sign-in. A server that is a URL has one connection. One that is a
+command runs once per project, in the project's directory, for all of that
+project's sessions.
+
+Agents get a server's tools, resources, prompts and completions, and the
+progress of its calls. Its other notifications, its logs, sampling and
+elicitation are not passed on. Tools a server keeps for its own
+[MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) pages are
+left out of what agents see.
+
+An agent that does not take MCP servers over HTTP starts the commands itself and
+is not offered the URLs. A session in a terminal is offered Cydonia's own tools
+and none of these servers. A session on another machine uses that machine's
+`mcp.toml`.
+
+The list is `~/.config/cydonia/mcp.toml`, which the settings window rewrites
+whole: fields survive the round trip, comments do not. A change is offered to
+sessions started after it.
 
 ```toml
 [[servers]]
@@ -159,6 +186,4 @@ enabled = true
 url = "https://example.com/mcp"
 ```
 
-A server is either a local `command args...` over stdio or a remote `url`, which
-needs the agent to advertise HTTP MCP. A server is enabled unless the file says
-otherwise.
+A server is enabled unless the file says otherwise.

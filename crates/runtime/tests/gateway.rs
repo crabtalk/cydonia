@@ -1,0 +1,281 @@
+use artifact::testing::Scratch;
+use axum::{
+    Form, Json, Router,
+    extract::{Request, State},
+    http::{StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use cydonia_runtime::{
+    agent::{acp, mcp::McpServer},
+    gateway::{Gateway, Status},
+};
+use rmcp::{
+    ErrorData, RoleClient, RoleServer, ServerHandler, ServiceExt as _,
+    model::{
+        CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ListToolsResult,
+        PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+    },
+    service::{RequestContext, RunningService},
+    transport::{
+        StreamableHttpClientTransport, StreamableHttpServerConfig, StreamableHttpService,
+        streamable_http_client::StreamableHttpClientTransportConfig,
+        streamable_http_server::session::local::LocalSessionManager,
+    },
+};
+use serde_json::{Value, json};
+use std::{collections::HashMap, net::Ipv4Addr, sync::Arc};
+use tokio::net::TcpListener;
+
+const UI: &str = "io.modelcontextprotocol/ui";
+const TOKEN: &str = "let-me-in";
+
+/// A server with one tool for agents and one for its own pages.
+#[derive(Clone)]
+struct Upstream;
+
+impl ServerHandler for Upstream {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+    }
+
+    async fn list_tools(
+        &self,
+        _: Option<PaginatedRequestParams>,
+        _: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        let tool = |name: &str, meta: Value| -> Tool {
+            serde_json::from_value(json!({
+                "name": name, "inputSchema": { "type": "object" }, "_meta": meta,
+            }))
+            .unwrap()
+        };
+        Ok(ListToolsResult::with_all_items(vec![
+            tool("echo", json!({ "ui": { "resourceUri": "ui://up/page" } })),
+            tool("page_only", json!({ "ui": { "visibility": ["app"] } })),
+        ]))
+    }
+
+    /// Answers the arguments, the caller's `_meta` and whether it renders
+    /// pages.
+    async fn call_tool(
+        &self,
+        call: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let renders = context
+            .client_capabilities()
+            .and_then(|held| held.extensions)
+            .is_some_and(|held| held.contains_key(UI));
+        let mut result = CallToolResult::success(vec![ContentBlock::text(call.name.to_string())]);
+        result.structured_content = Some(json!({
+            "arguments": call.arguments,
+            "use": context.meta.0.get("claudecode/toolUseId"),
+            "renders": renders,
+        }));
+        Ok(CallToolResponse::Complete(result))
+    }
+}
+
+/// Serve [`Upstream`] on a free port, behind OAuth where `guarded`, and answer
+/// its address.
+async fn upstream(guarded: bool) -> String {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let mcp = StreamableHttpService::new(
+        || Ok(Upstream),
+        Arc::new(LocalSessionManager::default()),
+        StreamableHttpServerConfig::default(),
+    );
+    let mut router = Router::new().route_service("/mcp", mcp);
+    if guarded {
+        router = router
+            .layer(middleware::from_fn_with_state(origin.clone(), guard))
+            .merge(authority(&origin));
+    }
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    format!("{origin}/mcp")
+}
+
+async fn guard(State(origin): State<String>, request: Request, next: Next) -> Response {
+    let bearer = format!("Bearer {TOKEN}");
+    if request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .is_some_and(|held| held == bearer.as_str())
+    {
+        return next.run(request).await;
+    }
+    let challenge =
+        format!("Bearer resource_metadata=\"{origin}/.well-known/oauth-protected-resource/mcp\"");
+    (
+        StatusCode::UNAUTHORIZED,
+        [(header::WWW_AUTHENTICATE, challenge)],
+    )
+        .into_response()
+}
+
+/// An authorization server that trades the code `good` for [`TOKEN`].
+fn authority(origin: &str) -> Router {
+    let resource = json!({
+        "resource": format!("{origin}/mcp"), "authorization_servers": [origin],
+    });
+    let server = json!({
+        "issuer": origin,
+        "authorization_endpoint": format!("{origin}/authorize"),
+        "token_endpoint": format!("{origin}/token"),
+        "registration_endpoint": format!("{origin}/register"),
+        "response_types_supported": ["code"],
+        "code_challenge_methods_supported": ["S256"],
+    });
+    Router::new()
+        .route(
+            "/.well-known/oauth-protected-resource/mcp",
+            get(|| async { Json(resource) }),
+        )
+        .route(
+            "/.well-known/oauth-authorization-server",
+            get(|| async { Json(server) }),
+        )
+        .route(
+            "/register",
+            post(|Json(mut asked): Json<Value>| async move {
+                asked["client_id"] = json!("client");
+                (StatusCode::CREATED, Json(asked))
+            }),
+        )
+        .route(
+            "/token",
+            post(|Form(asked): Form<HashMap<String, String>>| async move {
+                match asked.get("code").map(String::as_str) {
+                    Some("good") => Json(json!({ "access_token": TOKEN, "token_type": "Bearer" }))
+                        .into_response(),
+                    _ => (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({ "error": "invalid_grant" })),
+                    )
+                        .into_response(),
+                }
+            }),
+        )
+}
+
+/// Connect to `name` as an agent does.
+async fn agent(name: &str) -> RunningService<RoleClient, ()> {
+    let (url, (_, key)) = Gateway::get().address(name).await.unwrap();
+    let mut config = StreamableHttpClientTransportConfig::with_uri(url);
+    config.auth_header = key.strip_prefix("Bearer ").map(str::to_owned);
+    ().serve(StreamableHttpClientTransport::from_config(config))
+        .await
+        .unwrap()
+}
+
+#[test]
+fn an_agent_reaches_a_server_through_the_gateway() {
+    let _home = Scratch::config_home("gateway");
+    acp::runtime().block_on(async {
+        let url = upstream(false).await;
+        let gateway = Gateway::get();
+        gateway
+            .put(McpServer::parse("up", &url).unwrap(), None)
+            .unwrap();
+        let agent = agent("up").await;
+
+        let tools = agent.list_all_tools().await.unwrap();
+        let names: Vec<_> = tools.iter().map(|tool| tool.name.as_ref()).collect();
+        assert_eq!(names, ["echo"]);
+        assert!(
+            agent
+                .call_tool(CallToolRequestParams::new("page_only"))
+                .await
+                .is_err()
+        );
+
+        let mut call = CallToolRequestParams::new("echo")
+            .with_arguments(json!({ "a": 1 }).as_object().unwrap().clone());
+        let mut meta = rmcp::model::RequestMetaObject::new();
+        meta.0.insert("claudecode/toolUseId".into(), json!("use-1"));
+        call.meta = Some(meta);
+        let answer = agent.call_tool(call).await.unwrap();
+        assert_eq!(
+            answer.structured_content,
+            Some(json!({ "arguments": { "a": 1 }, "use": "use-1", "renders": true }))
+        );
+
+        let (url, _) = gateway.address("up").await.unwrap();
+        let unkeyed = ().serve(StreamableHttpClientTransport::from_uri(url)).await;
+        assert!(unkeyed.is_err());
+    });
+}
+
+#[test]
+fn a_guarded_server_is_reached_once_signed_in() {
+    let home = Scratch::config_home("gateway-login");
+    acp::runtime().block_on(async {
+        let url = upstream(true).await;
+        let gateway = Gateway::get();
+        gateway
+            .put(McpServer::parse("guarded", &url).unwrap(), None)
+            .unwrap();
+        assert_eq!(gateway.check("guarded").await, Status::SignIn);
+
+        let back = async |code: &str| {
+            let sign_in = gateway.sign_in("guarded").await.unwrap();
+            let page = url::Url::parse(&sign_in.url).unwrap();
+            let asked: HashMap<_, _> = page.query_pairs().into_owned().collect();
+            let mut callback = url::Url::parse(&asked["redirect_uri"]).unwrap();
+            callback
+                .query_pairs_mut()
+                .append_pair("code", code)
+                .append_pair("state", &asked["state"]);
+            reqwest::get(callback).await.unwrap();
+            sign_in.done.await.unwrap()
+        };
+        assert!(back("bad").await.is_err());
+        assert_eq!(gateway.check("guarded").await, Status::SignIn);
+        assert_eq!(back("good").await, Ok(()));
+        let connected = Status::Connected {
+            tools: 2,
+            signed_in: true,
+        };
+        assert_eq!(gateway.check("guarded").await, connected);
+        assert_eq!(
+            agent("guarded").await.list_all_tools().await.unwrap().len(),
+            1
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let kept = cydonia_runtime::config::dir()
+                .unwrap()
+                .join("mcp-tokens.json");
+            let mode = std::fs::metadata(kept).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        gateway.sign_out("guarded").unwrap();
+        assert_eq!(gateway.check("guarded").await, Status::SignIn);
+    });
+    drop(home);
+}
+
+#[test]
+fn a_typed_server_reads_back_as_it_was_typed() {
+    let server = McpServer::parse("files", "TOKEN='a b' npx -y server '/my dir'").unwrap();
+    assert_eq!(server.command.as_deref(), Some("npx"));
+    assert_eq!(server.args, ["-y", "server", "/my dir"]);
+    assert_eq!(server.env["TOKEN"], "a b");
+    assert_eq!(
+        McpServer::parse("files", &server.address()).unwrap(),
+        server
+    );
+    for (name, address) in [
+        ("two words", "npx"),
+        ("cydonia", "npx"),
+        ("", "npx"),
+        ("a", ""),
+    ] {
+        assert!(McpServer::parse(name, address).is_err());
+    }
+}

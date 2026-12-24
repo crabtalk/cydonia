@@ -46,6 +46,7 @@ mod general;
 mod internal;
 mod mcp;
 mod performance;
+pub(super) mod servers;
 mod shortcuts;
 mod statistics;
 mod theme;
@@ -149,9 +150,9 @@ impl Section {
                 Some("Press a chord to record it. ⎋ leaves it alone, ⌫ takes it away.")
             }
             Self::Features => Some("Parts of cydonia you can put away, and ones to ask for."),
-            Self::Mcp => {
-                Some("The tools cydonia offers the agents it runs, over a port on this machine.")
-            }
+            Self::Mcp => Some(
+                "The tools cydonia offers the agents it runs, and the servers you add for them.",
+            ),
             Self::Browser => Some("The browser tabs in the right panel."),
             Self::Internal => Some("Switches for looking at what has not happened yet."),
             Self::Backups => {
@@ -233,6 +234,8 @@ pub struct SettingsWindow {
     dark_theme: bezel::gpui::Entity<bezel::ui::combobox::Combobox>,
     /// The applications `Open with` offers, listed off the main thread once.
     apps: apps::Listed,
+    /// The MCP servers the user added, as they last answered.
+    servers: servers::Servers,
     #[cfg(not(target_os = "linux"))]
     browser_data: browser::BrowserData,
     /// The field whose dialog is up — see [`SettingsWindow::field_dialog`].
@@ -394,6 +397,7 @@ impl SettingsWindow {
             light_theme,
             dark_theme,
             apps,
+            servers: Default::default(),
             #[cfg(not(target_os = "linux"))]
             browser_data: Default::default(),
             #[cfg(not(target_os = "linux"))]
@@ -409,6 +413,9 @@ impl SettingsWindow {
         this.load(cx);
         if section == Section::Statistics {
             this.load_statistics(cx);
+        }
+        if section == Section::Mcp {
+            this.load_servers(cx);
         }
         #[cfg(not(target_os = "linux"))]
         if section == Section::Browser {
@@ -676,12 +683,12 @@ impl SettingsWindow {
             Section::Agents => self.load(cx),
             Section::Backups => self.load_backups(),
             Section::Statistics => self.load_statistics(cx),
+            Section::Mcp => self.load_servers(cx),
             Section::General
             | Section::Appearance
             | Section::Documents
             | Section::Shortcuts
             | Section::Features
-            | Section::Mcp
             | Section::Browser
             | Section::Performance
             | Section::Internal => {}
@@ -858,9 +865,11 @@ impl Render for SettingsWindow {
                     }),
             )
             .child(strip)
+            .on_action(cx.listener(Self::save_server))
             .children(self.trust_dialog(window, cx));
         #[cfg(not(target_os = "linux"))]
         let root = root.children(self.field_dialog(window, cx));
+        let root = root.children(self.server_dialog(window, cx));
         bezel::ui::window::frame(root, window, cx)
     }
 }

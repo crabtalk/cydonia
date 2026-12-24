@@ -401,6 +401,10 @@ Rules:
   the agents' switches in `[browser]`) are the runtime's, read from its
   machine's `settings.toml`; the settings screen changes them with
   `Runtime::set_mcp`.
+- The user's own MCP servers are the runtime's (`runtime::gateway`), read from
+  its machine's `mcp.toml`: one `Link` to each, with its sign-in, shared by
+  every session and closed with the runtime. An agent that takes MCP over HTTP
+  is given an address of the gateway's, never the server's.
 - A view observes every entity it draws from: `cx.observe` when it is made, or
   `kit::watch::Watch` where which entity it draws can change.
 - A piece drawn inside another view from an entity that view does not observe is

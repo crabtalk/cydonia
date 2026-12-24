@@ -46,6 +46,7 @@ pub mod canvases;
 pub mod config;
 pub mod designs;
 mod files;
+pub mod gateway;
 pub mod git;
 pub mod identity;
 pub mod preferences;
