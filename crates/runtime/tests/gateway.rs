@@ -361,7 +361,6 @@ fn an_app_opens_by_hand_and_what_it_answered_is_kept() {
             server: "up".into(),
             tool: "echo".into(),
             title: "echo".into(),
-            local: None,
         };
         assert_eq!(apps, [echo]);
 

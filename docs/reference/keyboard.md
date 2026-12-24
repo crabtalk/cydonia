@@ -15,7 +15,6 @@ description: The default chords, and how to change one.
 | New Board | ⌘⇧B | `new_board` |
 | New Design | ⌘⇧D | `new_design` |
 | New Table | — | `new_table` |
-| Load App from Folder… | — | `load_app` |
 | Open Project… | ⌘O | `open_project` |
 | Close Project | — | `close_project` |
 | Toggle Sidebar | ⌘B | `toggle_sidebar` |

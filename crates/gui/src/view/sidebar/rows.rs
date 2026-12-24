@@ -939,7 +939,7 @@ impl Sidebar {
         let Some(held) = workspace.served(id) else {
             return Empty.into_any_element();
         };
-        let (label, badge) = (held.app.title.clone(), held.badge().to_owned());
+        let (label, badge) = (held.app.title.clone(), held.app.server.clone());
         let light = self.lit.light(entry, workspace, cx);
         let tint = light.tint(false, &theme);
         let open = entry.clone();

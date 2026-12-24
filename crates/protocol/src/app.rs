@@ -3,42 +3,16 @@
 
 use artifact::session::chat::AppCall;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 
 /// A tool of a server's that the user may open by hand, its page a place to
 /// start from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct App {
-    /// The server's name in Settings › MCP, or what a loaded app is asked by.
+    /// The server's name in Settings › MCP.
     pub server: String,
-    /// Empty for a loaded app, whose first tool with a page to open is found
-    /// as it opens.
     pub tool: String,
     /// What the server calls it to a person.
     pub title: String,
-    /// Where it is loaded from a folder of this machine.
-    #[serde(default)]
-    pub local: Option<Local>,
-}
-
-/// An app built here and served by the local `crab node`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Local {
-    /// The directory holding its `crab.toml`.
-    pub folder: PathBuf,
-    pub build: Build,
-}
-
-/// How the last build of a loaded app stands.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Build {
-    /// Not built since the runtime started.
-    Waiting,
-    Building,
-    /// What `crab` said of why.
-    Failed(String),
-    /// The digest of what the node now serves.
-    Ready(String),
 }
 
 /// A `ui://` page as its server gave it.

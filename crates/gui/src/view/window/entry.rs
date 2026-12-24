@@ -369,15 +369,6 @@ impl Cydonia {
                 .map(|held| held.run.clone()),
             _ => None,
         };
-        let loaded = match entry {
-            Row::App(id) => self
-                .workspace
-                .read(cx)
-                .served(id)
-                .and_then(|held| held.app.local.as_ref())
-                .map(|local| (id.clone(), local.folder.clone())),
-            _ => None,
-        };
         // An MCP server's apps are its own to offer.
         let served = run.is_some();
         if let Some(run) = run {
@@ -516,7 +507,6 @@ impl Cydonia {
         // ── where it is on disk ──
         let disk: Vec<(Item, menu::Act)> = entry
             .place(self.workspace.read(cx), cx)
-            .or_else(|| loaded.as_ref().map(|(_, folder)| folder.clone()))
             .map(|path| menu::on_disk(path).into_iter().collect())
             .unwrap_or_default();
 
@@ -527,15 +517,6 @@ impl Cydonia {
             delete.push(menu::row::<Cydonia>(
                 Item::action("Delete").with_icon(icons::files::Trash),
                 move |this, window, cx| this.ask_delete(&entry, window, cx),
-            ));
-        }
-        if let Some((id, _)) = loaded {
-            delete.push(menu::row::<Cydonia>(
-                Item::action("Remove").with_icon(icons::files::Trash),
-                move |this, _, cx| {
-                    this.workspace
-                        .update(cx, |workspace, cx| workspace.unload_app(&id, cx))
-                },
             ));
         }
         // ── what the open page is, at the foot: read, never chosen ──

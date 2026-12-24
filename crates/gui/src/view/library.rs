@@ -551,7 +551,7 @@ impl Library {
                 .iter()
                 .map(|held| Listing {
                     title: held.app.title.clone().into(),
-                    badge: Some(held.badge().into()),
+                    badge: Some(held.app.server.clone().into()),
                     row: Some(Row::App(held.id.clone())),
                     reference: None,
                     number: None,

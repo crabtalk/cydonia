@@ -28,10 +28,9 @@ use crate::{
         article::{ToggleOutline, TogglePlainText},
         keymap,
         window::root::{
-            ChooseAgent, CloseProject, Cydonia, EditAgent, ImportCanvas, LoadApp, NewArticle,
-            NewBoard, NewCanvas, NewDesign, NewSession, NewSessionAs, NewTable, NextEntry,
-            OpenProject, OpenSettings, PrevEntry, ToggleChanges, ToggleSidebar, ToggleTerminal,
-            WhatsNew,
+            ChooseAgent, CloseProject, Cydonia, EditAgent, ImportCanvas, NewArticle, NewBoard,
+            NewCanvas, NewDesign, NewSession, NewSessionAs, NewTable, NextEntry, OpenProject,
+            OpenSettings, PrevEntry, ToggleChanges, ToggleSidebar, ToggleTerminal, WhatsNew,
         },
     },
 };
@@ -133,11 +132,6 @@ pub fn init(cx: &mut App) {
         let edit = edit.clone();
         workspace(cx, move |this, window, cx| {
             this.edit_agent_action(&edit, window, cx)
-        })
-    });
-    cx.on_action(|_: &LoadApp, cx: &mut App| {
-        workspace(cx, |this, window, cx| {
-            this.load_app_action(&LoadApp, window, cx)
         })
     });
 
@@ -327,7 +321,6 @@ fn file_menu(cx: &App) -> Vec<MenuItem> {
         MenuItem::action("Import Canvas…", ImportCanvas),
         MenuItem::action("New Design", NewDesign),
         MenuItem::action("New Table", NewTable),
-        MenuItem::action("Load App from Folder…", LoadApp),
         MenuItem::separator(),
         MenuItem::action("Open Project…", OpenProject),
         MenuItem::action("Close Project", CloseProject),
@@ -401,7 +394,6 @@ impl Cydonia {
                 root.on_action(cx.listener(Self::edit_agent_action))
                     .on_action(cx.listener(Self::new_session_as_action))
             })
-            .on_action(cx.listener(Self::load_app_action))
             .when(project, |root| {
                 root.on_action(cx.listener(Self::close_project_action))
                     .on_action(cx.listener(Self::new_article_action))
