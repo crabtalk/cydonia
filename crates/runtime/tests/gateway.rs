@@ -13,16 +13,17 @@ use cydonia_runtime::{
     gateway::{Asked, Gateway, Status},
 };
 use protocol::{
-    app::{App, Event},
+    app::{App, Event, Screen},
     apps,
     sessions::Handler as _,
 };
 use rmcp::{
     ErrorData, RoleClient, RoleServer, ServerHandler, ServiceExt as _,
     model::{
-        CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ListToolsResult,
-        PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse,
-        ReadResourceResult, ServerCapabilities, ServerConfig, SubscriptionFilter, Tool,
+        CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Icon,
+        Implementation, ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams,
+        ReadResourceResponse, ReadResourceResult, ServerCapabilities, ServerConfig,
+        SubscriptionFilter, Tool,
     },
     service::{RequestContext, RunningService, SubscriptionContext},
     transport::{
@@ -37,9 +38,11 @@ use tokio::net::TcpListener;
 
 const UI: &str = "io.modelcontextprotocol/ui";
 const TOKEN: &str = "let-me-in";
+/// A PNG of one pixel.
+const ICON: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
-/// A server with a page, a tool for anyone, one for its own pages and one for
-/// agents.
+/// A server with two pages, a tool for anyone, one for its own pages and one
+/// for agents.
 #[derive(Clone)]
 struct Upstream;
 
@@ -50,6 +53,14 @@ impl ServerHandler for Upstream {
                 .enable_tools()
                 .enable_resources()
                 .build(),
+        )
+        .with_server_info(
+            Implementation::new("up", "1.0.0")
+                .with_title("Upstream")
+                .with_icons(vec![
+                    Icon::new("https://elsewhere.test/icon.png"),
+                    Icon::new(ICON),
+                ]),
         )
     }
 
@@ -65,6 +76,8 @@ impl ServerHandler for Upstream {
             .unwrap()
         };
         Ok(ListToolsResult::with_all_items(vec![
+            tool("filter", json!({ "ui": { "resourceUri": "ui://up/page" } })),
+            tool("issue", json!({ "ui": { "resourceUri": "ui://up/issue" } })),
             tool(
                 "echo",
                 json!({ "ui": {
@@ -263,7 +276,7 @@ fn an_agent_reaches_a_server_through_the_gateway() {
 
         let tools = agent.list_all_tools().await.unwrap();
         let names: Vec<_> = tools.iter().map(|tool| tool.name.as_ref()).collect();
-        assert_eq!(names, ["echo", "model_only"]);
+        assert_eq!(names, ["filter", "issue", "echo", "model_only"]);
         assert!(
             agent
                 .call_tool(CallToolRequestParams::new("page_only"))
@@ -357,13 +370,18 @@ fn a_call_with_a_page_is_shown_in_its_session_and_the_page_calls_its_server() {
     });
 }
 
-/// The next `apps` event `runtime` makes, within five seconds.
+/// The next answer to a call of `apps`, within five seconds.
 async fn answer(runtime: &mut Runtime) -> Event {
+    heard(runtime, |event| event.ticket().is_some()).await
+}
+
+/// The next event `wanted` takes.
+async fn heard(runtime: &mut Runtime, wanted: impl Fn(&Event) -> bool) -> Event {
     let wake = runtime.waker();
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             runtime.poll();
-            if let Some(event) = runtime.take().apps.pop() {
+            if let Some(event) = runtime.take().apps.into_iter().rev().find(&wanted) {
                 return event;
             }
             wake.notified().await;
@@ -386,15 +404,33 @@ fn an_app_opens_by_hand_and_what_it_answered_is_kept() {
         runtime.poll();
         runtime.take();
         gateway.check("up", None).await;
-        let Event::Listed(apps) = answer(&mut runtime).await else {
-            panic!("not the listing");
+        // Each page once, by the tool the user may open it with where one is.
+        let page = |tool: &str, direct| Screen {
+            tool: tool.into(),
+            title: tool.into(),
+            direct,
         };
-        let echo = App {
+        let up = |icon| App {
             server: "up".into(),
-            tool: "echo".into(),
-            title: "echo".into(),
+            title: "Upstream".into(),
+            icon,
+            pages: vec![page("echo", true), page("issue", false)],
         };
-        assert_eq!(apps, [echo]);
+        // The icon follows once it is read.
+        let icon = loop {
+            let Event::Listed(apps) =
+                heard(&mut runtime, |event| matches!(event, Event::Listed(_))).await
+            else {
+                panic!("not the listing");
+            };
+            let icon = apps[0].icon.clone();
+            assert_eq!(apps, [up(icon.clone())]);
+            if let Some(icon) = icon {
+                break icon;
+            }
+        };
+        gateway.check("up", None).await;
+        assert_eq!(gateway.apps(), [up(Some(icon))]);
 
         let mut ask = async |tool: &str, kept: bool| {
             match kept {
@@ -409,6 +445,7 @@ fn an_app_opens_by_hand_and_what_it_answered_is_kept() {
         };
         assert_eq!(ask("echo", true).await, None);
         assert_eq!(ask("page_only", false).await, None);
+        assert_eq!(ask("issue", false).await, None);
         let opened = ask("echo", false).await.unwrap();
         assert_eq!(opened.input, "{}");
         assert_eq!(ask("echo", true).await, Some(opened));
@@ -490,7 +527,8 @@ fn a_change_a_server_tells_of_reaches_agents_and_its_open_pages() {
             .unwrap();
         gateway.check("shifting", None).await;
         let changed = async |runtime: &mut Runtime| {
-            while answer(runtime).await != Event::Changed("shifting".into()) {}
+            let changed = Event::Changed("shifting".into());
+            heard(runtime, |event| *event == changed).await;
         };
         // The one it sends as it is subscribed to: nothing differs.
         let offered = gateway.offered();
@@ -533,13 +571,13 @@ fn a_guarded_server_is_reached_once_signed_in() {
         assert_eq!(gateway.check("guarded", None).await, Status::SignIn);
         assert_eq!(back("good").await, Ok(()));
         let connected = Status::Connected {
-            tools: 3,
+            tools: 5,
             signed_in: true,
         };
         assert_eq!(gateway.check("guarded", None).await, connected);
         assert_eq!(
             agent("guarded").await.list_all_tools().await.unwrap().len(),
-            2
+            4
         );
 
         #[cfg(unix)]
@@ -585,7 +623,7 @@ fn a_server_is_added_once_it_answers_and_its_headers_are_kept_apart() {
 
         server.headers.insert("X-Api-Key".into(), TOKEN.into());
         let connected = Status::Connected {
-            tools: 3,
+            tools: 5,
             signed_in: false,
         };
         assert_eq!(add(&server).await.unwrap(), connected);

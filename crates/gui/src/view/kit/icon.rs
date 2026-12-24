@@ -3,10 +3,11 @@
 use crate::model::workspace::{Member, Showing, Workspace};
 use artifact::kind::Kind;
 use bezel::{
-    gpui::App,
+    gpui::{App, Image, Img, Styled as _, img, px},
     ui::icons::{self, Icon, Icons, glyph},
 };
 use protocol::team::Team;
+use std::sync::Arc;
 
 /// What a team's icon is picked from, in sections: the glyphs a team is likely
 /// to be named after. Only these are linked into the binary.
@@ -194,6 +195,11 @@ impl TeamMark for Team {
             .and_then(|name| Icon::named_in(TEAM_ICONS, name))
             .unwrap_or(icons::account::Users.into())
     }
+}
+
+/// An MCP server's own icon, where a row's mark stands.
+pub(crate) fn picture(icon: Arc<Image>) -> Img {
+    img(icon).size(px(14.)).flex_none().rounded(px(3.))
 }
 
 /// The mark a session wears: its agent's, or a session's where the agent has

@@ -304,6 +304,33 @@ impl Cydonia {
         }
     }
 
+    /// Put `text` in the composers on session `id`, ahead of what is typed
+    /// there, or in its draft where none is.
+    pub(crate) fn begin_message(
+        &mut self,
+        id: SessionId,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let composers: Vec<_> = self
+            .leaves
+            .iter()
+            .map(|pane| pane.read(cx).composer.clone())
+            .chain(self.session_cards.get(&id).cloned())
+            .filter(|composer| composer.read(cx).session() == Some(id))
+            .collect();
+        let Some(first) = composers.first() else {
+            self.workspace
+                .update(cx, |workspace, cx| workspace.set_draft(id, text, cx));
+            return;
+        };
+        window.focus(&first.focus_handle(cx), cx);
+        for composer in composers {
+            composer.update(cx, |composer, cx| composer.restore(text.clone(), cx));
+        }
+    }
+
     /// What a press in a composer pointed at `session` asks for — the pane's
     /// and an article card's alike.
     pub(crate) fn composer_event(

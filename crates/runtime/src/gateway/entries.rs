@@ -1,6 +1,6 @@
-//! The apps the user's servers offer to open by hand, as each server last
-//! listed them, and what each answered when it was last opened. Kept on disk,
-//! so naming them connects to nothing.
+//! The apps the user's servers have, as each server last listed its pages, and
+//! what each page answered when it was last opened. Kept on disk, so naming
+//! them connects to nothing.
 
 use crate::config;
 use anyhow::Result;
@@ -14,8 +14,11 @@ const FILE: &str = "mcp-apps.json";
 
 #[derive(Default, Serialize, Deserialize)]
 struct Offered {
-    apps: Vec<App>,
-    /// What the last call that opened each app came to, by its tool.
+    app: Option<App>,
+    /// Where the app's icon was read from.
+    #[serde(default)]
+    icon_from: Option<String>,
+    /// What the last call that opened each page came to, by its tool.
     #[serde(default)]
     opened: BTreeMap<String, AppCall>,
 }
@@ -48,19 +51,49 @@ impl Entries {
         }
     }
 
-    pub(super) fn apps(&self, server: &str) -> &[App] {
-        self.0.get(server).map_or(&[], |held| &held.apps)
+    pub(super) fn app(&self, server: &str) -> Option<&App> {
+        self.0.get(server)?.app.as_ref()
     }
 
-    /// Take `apps` as all `server` offers. Answers whether that changed.
-    pub(super) fn note(&mut self, server: &str, apps: Vec<App>) -> bool {
-        if self.apps(server) == apps {
+    /// Take `app` as what `server` has now, with the icon kept for it while
+    /// `icon` still names one. Answers whether that changed.
+    pub(super) fn note(&mut self, server: &str, mut app: Option<App>, icon: Option<&str>) -> bool {
+        if let Some(app) = &mut app
+            && icon.is_some()
+        {
+            app.icon = self.app(server).and_then(|held| held.icon.clone());
+        }
+        if self.app(server) == app.as_ref() {
             return false;
         }
         let held = self.0.entry(server.to_owned()).or_default();
+        let pages = app.as_ref().map_or(&[][..], |app| &app.pages);
         held.opened
-            .retain(|tool, _| apps.iter().any(|app| app.tool == *tool));
-        held.apps = apps;
+            .retain(|tool, _| pages.iter().any(|page| page.tool == *tool));
+        if app.as_ref().is_none_or(|app| app.icon.is_none()) {
+            held.icon_from = None;
+        }
+        held.app = app;
+        self.save();
+        true
+    }
+
+    /// Where the icon kept for `server`'s app was read from.
+    pub(super) fn icon_from(&self, server: &str) -> Option<&str> {
+        self.0.get(server)?.icon_from.as_deref()
+    }
+
+    /// Keep `icon`, read from `from`, as `server`'s app's. Answers whether it
+    /// has one.
+    pub(super) fn draw(&mut self, server: &str, from: String, icon: String) -> bool {
+        let Some(held) = self.0.get_mut(server) else {
+            return false;
+        };
+        let Some(app) = &mut held.app else {
+            return false;
+        };
+        app.icon = Some(icon);
+        held.icon_from = Some(from);
         self.save();
         true
     }
@@ -70,7 +103,7 @@ impl Entries {
         self.0.get(server)?.opened.get(tool)
     }
 
-    /// Keep `call` as what opening its app last came to.
+    /// Keep `call` as what opening its page last came to.
     pub(super) fn keep(&mut self, call: &AppCall) {
         if let Some(held) = self.0.get_mut(&call.server) {
             held.opened.insert(call.tool.clone(), call.clone());

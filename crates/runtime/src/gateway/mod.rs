@@ -6,6 +6,7 @@
 //! made for the run, and none from a web page.
 
 mod entries;
+mod icon;
 mod link;
 mod login;
 mod page;
@@ -275,14 +276,14 @@ impl Gateway {
         std::mem::take(&mut self.changed.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// The apps the enabled servers offer, as each last listed them. Connects
+    /// The enabled servers that have pages, as each last listed them. Connects
     /// to none.
     pub fn apps(&self) -> Vec<App> {
         let entries = self.entries();
         self.servers()
             .iter()
             .filter(|server| server.enabled)
-            .flat_map(|server| entries.apps(&server.name).to_vec())
+            .filter_map(|server| entries.app(&server.name).cloned())
             .collect()
     }
 
@@ -309,21 +310,50 @@ impl Gateway {
         if before.is_some_and(|before| before != Some(hash)) {
             self.offered.fetch_add(1, Ordering::Release);
         }
-        let apps = tools
-            .iter()
-            .filter(|tool| Ui::from(*tool).global)
-            .map(|tool| App {
-                server: name.to_owned(),
-                tool: tool.name.to_string(),
-                title: link::title(tool),
-            })
-            .collect();
-        if self.entries().note(name, apps) {
+        let pages = page::screens(tools);
+        let info = link.info();
+        let said = info.as_ref().and_then(|info| info.server_info.as_ref());
+        let app = (!pages.is_empty()).then(|| App {
+            server: name.to_owned(),
+            title: said
+                .and_then(|said| said.title.clone())
+                .filter(|title| !title.trim().is_empty())
+                .unwrap_or_else(|| name.to_owned()),
+            icon: None,
+            pages,
+        });
+        let icon = app
+            .as_ref()
+            .and(said)
+            .and_then(|said| icon::Source::of(said, link.server.url.as_deref()));
+        let from = icon.as_ref().map(icon::Source::name);
+        let (listed, read) = {
+            let mut entries = self.entries();
+            let listed = entries.note(name, app, from.as_deref());
+            (listed, entries.icon_from(name).map(str::to_owned))
+        };
+        if listed {
             self.relisted();
+        }
+        if let Some(icon) = icon.filter(|_| read != from) {
+            let server = link.server.clone();
+            acp::runtime().spawn(async move {
+                let from = icon.name();
+                let Some(icon) = icon.read().await else {
+                    return;
+                };
+                let gateway = Gateway::get();
+                // The server may have been changed or removed meanwhile.
+                if gateway.servers().contains(&server)
+                    && gateway.entries().draw(&server.name, from, icon)
+                {
+                    gateway.relisted();
+                }
+            });
         }
     }
 
-    /// Open the app `tool` of the server named `server`, and keep what came
+    /// Open the page of `tool` of the server named `server`, and keep what came
     /// of it.
     pub(crate) async fn open_app(&self, server: &str, tool: &str) -> Result<AppCall, Unopened> {
         let link = self.link(server, None).await?;
@@ -332,11 +362,11 @@ impl Gateway {
         Ok(call)
     }
 
-    /// What opening an app last came to, while its server offers it.
+    /// What opening a page last came to, while its server has it.
     pub(crate) fn opened(&self, server: &str, tool: &str) -> Option<AppCall> {
         self.apps()
             .iter()
-            .any(|app| app.server == server && app.tool == tool)
+            .any(|app| app.server == server && app.pages.iter().any(|page| page.tool == tool))
             .then(|| self.entries().opened(server, tool).cloned())?
     }
 

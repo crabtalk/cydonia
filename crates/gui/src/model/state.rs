@@ -115,6 +115,9 @@ pub struct State {
     /// Teams whose agents the sidebar hides, by id.
     #[serde(default)]
     pub folded_teams: Vec<String>,
+    /// Apps whose pages the sidebar hides, by their server's name.
+    #[serde(default)]
+    pub folded_apps: Vec<String>,
     /// Agent identities whose sessions the sidebar lists under them, by id.
     #[serde(default)]
     pub open_agents: Vec<String>,

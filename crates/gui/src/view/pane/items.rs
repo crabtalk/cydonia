@@ -236,10 +236,10 @@ impl Tab {
         if self.app_pages.iter().any(|page| page.read(cx).app == app) {
             return;
         }
-        let Some(held) = self.workspace.read(cx).served(&app) else {
+        let Some((_, held)) = self.workspace.read(cx).app_page(&app) else {
             return;
         };
-        let (title, run) = (held.app.title.clone(), held.run.clone());
+        let (title, run) = (held.screen.title.clone(), held.run.clone());
         let page = cx.new(|cx| AppPage::new(app, title, run, cx));
         self.app_pages.push(page);
     }

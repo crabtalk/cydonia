@@ -1,17 +1,17 @@
 //! A server's `ui://` pages, and the requests they make of it.
 
 use crate::gateway::{
-    link::{Link, PAGE, Ui},
+    link::{self, Link, PAGE, Ui},
     proxy,
 };
 use artifact::session::chat::AppCall;
 use base64::{Engine as _, prelude::BASE64_STANDARD};
-use protocol::app::{Page, Reach, Unopened};
+use protocol::app::{Page, Reach, Screen, Unopened};
 use rmcp::{
     ErrorData,
     model::{
         CallToolRequest, CallToolRequestParams, CallToolResponse, CallToolResult, ClientRequest,
-        PaginatedRequestParams, ReadResourceRequestParams, ResourceContents,
+        PaginatedRequestParams, ReadResourceRequestParams, ResourceContents, Tool,
     },
     service::ServiceError,
 };
@@ -39,6 +39,29 @@ fn read<T: DeserializeOwned>(params: Value) -> Result<T, ErrorData> {
 
 fn written(answer: impl Serialize) -> Result<Value, ErrorData> {
     serde_json::to_value(answer).map_err(|why| ErrorData::internal_error(why.to_string(), None))
+}
+
+/// The pages `tools` open, each named by one tool: the first the user may open
+/// it with, else the first an agent may.
+pub(super) fn screens(tools: &[Tool]) -> Vec<Screen> {
+    let mut pages: Vec<(String, Screen)> = Vec::new();
+    for tool in tools {
+        let ui = Ui::from(tool);
+        let Some(page) = ui.page.filter(|_| ui.global || ui.model) else {
+            continue;
+        };
+        let screen = Screen {
+            tool: tool.name.to_string(),
+            title: link::title(tool),
+            direct: ui.global,
+        };
+        match pages.iter_mut().find(|(at, _)| *at == page) {
+            Some((_, held)) if screen.direct && !held.direct => *held = screen,
+            Some(_) => {}
+            None => pages.push((page, screen)),
+        }
+    }
+    pages.into_iter().map(|(_, screen)| screen).collect()
 }
 
 impl Link {

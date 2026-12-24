@@ -1,18 +1,37 @@
-//! What the `apps` service answers: the apps a machine's MCP servers offer to
-//! open, an app's page, and what its server says to the calls the page makes.
+//! What the `apps` service answers: the apps a machine's MCP servers have, an
+//! app's page, and what its server says to the calls the page makes.
 
 use artifact::session::chat::AppCall;
 use serde::{Deserialize, Serialize};
 
-/// A tool of a server's that the user may open by hand, its page a place to
-/// start from.
+/// A server that has pages.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct App {
     /// The server's name in Settings › MCP.
     pub server: String,
+    /// What the server calls itself to a person, or its name.
+    pub title: String,
+    /// The server's own icon: a small PNG, in base64.
+    pub icon: Option<String>,
+    /// In the server's order. Never empty.
+    pub pages: Vec<Screen>,
+}
+
+impl App {
+    /// The first page the user may open.
+    pub fn opens(&self) -> Option<&Screen> {
+        self.pages.iter().find(|page| page.direct)
+    }
+}
+
+/// One page of an app's, named by the tool that opens it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Screen {
     pub tool: String,
     /// What the server calls it to a person.
     pub title: String,
+    /// Whether the user may open it with no call of an agent's before it.
+    pub direct: bool,
 }
 
 /// Why an app did not open.
@@ -51,7 +70,7 @@ pub struct Reach {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Event {
-    /// All the apps the machine's servers offer, after a change to them.
+    /// All the apps the machine's servers have, after a change to them.
     Listed(Vec<App>),
     /// The server named so said its tools or pages changed.
     Changed(String),

@@ -89,7 +89,7 @@ impl Render for AppPage {
             return body.child(frame.clone());
         }
         let run = self.run.read(cx);
-        let server = run.app.server.clone();
+        let server = run.server.clone();
         let sign_in = matches!(run.stage, Stage::Failed(Unopened::SignIn));
         let (mark, title, hint, open): (Icon, String, String, _) = match &run.stage {
             Stage::Failed(Unopened::SignIn) => (

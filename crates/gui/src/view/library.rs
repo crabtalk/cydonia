@@ -15,7 +15,7 @@ use crate::{
     },
     view::{
         kit::{
-            icon::kind_icon,
+            icon::{self, kind_icon},
             labels::{LabelHost, Labels},
             menu::{self, Act, MenuHost},
             stamp,
@@ -45,7 +45,7 @@ use bezel::{
     },
 };
 use skills::{Scope, Skill};
-use std::{cell::Cell, collections::HashSet, ops::Range, rc::Rc};
+use std::{cell::Cell, collections::HashSet, ops::Range, rc::Rc, sync::Arc};
 
 mod column;
 
@@ -449,8 +449,10 @@ struct Listing {
     archived: bool,
     /// `None` where the tab shows none.
     labels: Option<Vec<String>>,
-    /// Beside an app's name — see [`ServedApp::badge`].
+    /// The name of an app's server, beside its page's.
     badge: Option<SharedString>,
+    /// The icon of an app's server.
+    picture: Option<Arc<gpui::Image>>,
     skill: Option<Skill>,
 }
 
@@ -549,10 +551,12 @@ impl Library {
             return workspace
                 .served
                 .iter()
-                .map(|held| Listing {
-                    title: held.app.title.clone().into(),
-                    badge: Some(held.app.server.clone().into()),
-                    row: Some(Row::App(held.id.clone())),
+                .flat_map(|app| app.pages.iter().map(move |page| (app, page)))
+                .map(|(app, page)| Listing {
+                    title: page.screen.title.clone().into(),
+                    badge: Some(app.server.clone().into()),
+                    picture: app.icon.clone(),
+                    row: Some(Row::App(page.id.clone())),
                     reference: None,
                     number: None,
                     project: SharedString::default(),
@@ -621,6 +625,7 @@ impl Library {
                     archived: facts.archived,
                     labels: library.tab.labelled().then_some(facts.labels),
                     badge: None,
+                    picture: None,
                     skill: None,
                 });
             }
@@ -669,6 +674,7 @@ impl Library {
                     archived: false,
                     labels: None,
                     badge: None,
+                    picture: None,
                     skill: Some(skill.clone()),
                 })
             })
@@ -1605,12 +1611,14 @@ impl Library {
                 .flex_row()
                 .items_center()
                 .gap(px(8.))
-                .child(
-                    icons::icon(tab.icon())
+                .child(match listing.picture.clone() {
+                    Some(picture) => icon::picture(picture).into_any_element(),
+                    None => icons::icon(tab.icon())
                         .size(px(14.))
                         .flex_none()
-                        .text_color(sidebar::tint(false, listing.archived, &theme)),
-                )
+                        .text_color(sidebar::tint(false, listing.archived, &theme))
+                        .into_any_element(),
+                })
                 .child(
                     div()
                         .min_w_0()

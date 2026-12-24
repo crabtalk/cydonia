@@ -1,31 +1,47 @@
-//! The apps this machine's MCP servers offer to open, and what opening each
-//! came to. An app of another machine's servers is not among them.
+//! The apps this machine's MCP servers have, and what opening each of their
+//! pages came to. An app of another machine's servers is not among them.
 
 use crate::model::{host::Host, project::Machine};
 use artifact::session::chat::AppCall;
-use bezel::gpui::{App, AppContext as _, Context, Entity, Task};
+use base64::{Engine as _, prelude::BASE64_STANDARD};
+use bezel::gpui::{App, AppContext as _, Context, Entity, Image, ImageFormat, Task};
 use protocol::{
     app::{self, Event, Unopened},
     apps::Request,
 };
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 /// Whether this build has a web view to show an app's page in.
 pub const SHOWN: bool = cfg!(not(target_os = "linux"));
 
-/// What an app's id starts with.
+/// What a page's id starts with.
 const ID: &str = "mcp:";
 
+/// An MCP server that has pages.
 pub struct ServedApp {
+    /// The server's name in Settings › MCP.
+    pub server: String,
+    pub title: String,
+    /// The server's own icon, where it has one that can be drawn.
+    pub icon: Option<Arc<Image>>,
+    /// The icon as it was announced.
+    drawn: Option<String>,
+    /// In the server's order. Never empty.
+    pub pages: Vec<ServedPage>,
+}
+
+/// One page of an app's.
+pub struct ServedPage {
     /// Names it in the spaces and the tabs kept across a launch.
     pub id: String,
-    pub app: app::App,
+    pub screen: app::Screen,
     pub run: Entity<Run>,
 }
 
-/// One app's page, as every tab on it shows it.
+/// One page, as every tab on it shows it.
 pub struct Run {
-    pub app: app::App,
+    pub server: String,
+    tool: String,
     pub stage: Stage,
     /// Whether what it shows was asked for since the launch.
     fresh: bool,
@@ -43,27 +59,59 @@ pub enum Stage {
 }
 
 impl ServedApp {
-    pub fn new(app: app::App, cx: &mut App) -> Self {
+    /// `app`, what is open of `held`, the same app as last announced, carried
+    /// over.
+    pub fn new(app: app::App, held: Option<Self>, cx: &mut App) -> Self {
+        let app::App {
+            server,
+            title,
+            icon: drawn,
+            pages,
+        } = app;
+        let (mut runs, icon) = match held {
+            Some(held) => (held.pages, (held.drawn == drawn).then_some(held.icon)),
+            None => (Vec::new(), None),
+        };
+        let icon = icon.unwrap_or_else(|| {
+            let png = BASE64_STANDARD.decode(drawn.as_ref()?).ok()?;
+            Some(Arc::new(Image::from_bytes(ImageFormat::Png, png)))
+        });
+        let pages = pages
+            .into_iter()
+            .map(|screen| {
+                let id = ServedPage::id_of(&server, &screen.tool);
+                let run = match runs.iter().position(|page| page.id == id) {
+                    Some(ix) => runs.swap_remove(ix).run,
+                    None => cx.new(|_| Run {
+                        server: server.clone(),
+                        tool: screen.tool.clone(),
+                        stage: Stage::Closed,
+                        fresh: false,
+                        outdated: false,
+                        _asked: Task::ready(()),
+                    }),
+                };
+                ServedPage { id, screen, run }
+            })
+            .collect();
         Self {
-            id: Self::id_of(&app),
-            run: cx.new(|_| Run {
-                app: app.clone(),
-                stage: Stage::Closed,
-                fresh: false,
-                outdated: false,
-                _asked: Task::ready(()),
-            }),
-            app,
+            server,
+            title,
+            icon,
+            drawn,
+            pages,
         }
     }
+}
 
-    pub fn id_of(app: &app::App) -> String {
-        format!("{ID}{}/{}", app.server, app.tool)
+impl ServedPage {
+    pub fn id_of(server: &str, tool: &str) -> String {
+        format!("{ID}{server}/{tool}")
     }
 }
 
 impl Run {
-    /// Open the app, unless it is open. Called on the user's own action alone:
+    /// Open the page, unless it is open. Called on the user's own action alone:
     /// it calls the server's tool.
     pub fn open(&mut self, cx: &mut Context<Self>) {
         if !self.fresh || self.outdated || matches!(self.stage, Stage::Failed(_)) {
@@ -83,7 +131,7 @@ impl Run {
         cx.notify();
     }
 
-    /// Open the app again where its server changed since the user opened it,
+    /// Open the page again where its server changed since the user opened it,
     /// showing what it has until that is answered. Called by a tab showing it.
     pub fn renew(&mut self, cx: &mut Context<Self>) {
         if self.fresh && self.outdated {
@@ -91,11 +139,11 @@ impl Run {
         }
     }
 
-    /// Call the app's tool, and show what it comes to.
+    /// Call the page's tool, and show what it comes to.
     fn call(&mut self, cx: &mut Context<Self>) {
         self.fresh = true;
         self.outdated = false;
-        let app::App { server, tool, .. } = self.app.clone();
+        let (server, tool) = (self.server.clone(), self.tool.clone());
         let answer = Host::ask(cx, Machine::Local, move |ticket| Request::open {
             server,
             tool,
@@ -123,7 +171,7 @@ impl Run {
         if !matches!(self.stage, Stage::Closed) {
             return;
         }
-        let app::App { server, tool, .. } = self.app.clone();
+        let (server, tool) = (self.server.clone(), self.tool.clone());
         let answer = Host::ask(cx, Machine::Local, move |ticket| Request::kept {
             server,
             tool,

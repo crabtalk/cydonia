@@ -19,7 +19,7 @@ use crate::{
     view::{
         keymap::{self, Command},
         kit::{
-            icon::TeamMark as _,
+            icon::{self, TeamMark as _},
             menu::{self, Act, MenuHost},
             new::{self, New},
             rename::Renaming,
@@ -98,7 +98,7 @@ impl Sidebar {
         };
         let entry = !matches!(
             row,
-            Row::Group(Group::Project(_)) | Row::Agent(_) | Row::Heading(_)
+            Row::Group(Group::Project(_) | Group::App(_)) | Row::Agent(_) | Row::Heading(_)
         );
         let pinned = row.pinned(self.workspace.read(cx), cx);
         let pitch = shape.pitch();
@@ -185,6 +185,7 @@ impl Sidebar {
         let theme = Theme::of(cx).clone();
         let trail = self.trail(cx);
         let workspace = self.workspace.read(cx);
+        let mut picture = None;
         #[cfg_attr(not(unix), allow(unused_mut))]
         let (name, folded, mut marks): (String, bool, (Icon, Icon)) = match &group {
             Group::Project(path) => match workspace
@@ -217,6 +218,18 @@ impl Sidebar {
                 ),
                 None => return Empty.into_any_element(),
             },
+            Group::App(server) => match workspace.served(server) {
+                Some(app) => {
+                    let mark = icon::kind_icon(artifact::kind::Kind::App);
+                    picture = app.icon.clone();
+                    (
+                        app.title.clone(),
+                        workspace.app_folded(server),
+                        (mark.clone(), mark),
+                    )
+                }
+                None => return Empty.into_any_element(),
+            },
         };
         let folded = folded && self.search.read(cx).query().is_none();
         // A space's mark is its most pressing session's, while one is not
@@ -226,7 +239,7 @@ impl Sidebar {
             Group::Space(id) => {
                 status::Mark::of_most_pressing(self.workspace.read(cx).space_sessions(id, cx))
             }
-            Group::Project(_) | Group::Team(_) => None,
+            Group::Project(_) | Group::Team(_) | Group::App(_) => None,
         };
         #[cfg_attr(not(unix), allow(unused_mut))]
         let mut said: Option<String> = None;
@@ -258,7 +271,7 @@ impl Sidebar {
                 SidebarMenu::Project(*project),
                 Some(SidebarMenu::Add(*project)),
             ),
-            Group::Space(_) | Group::Team(_) => {
+            Group::Space(_) | Group::Team(_) | Group::App(_) => {
                 (SidebarMenu::Entry(Row::Group(group.clone())), None)
             }
         };
@@ -270,7 +283,7 @@ impl Sidebar {
         let reveal = (!held).then_some("group-head");
         let renaming = self.rename.what.is_some()
             && self.rename.what == Renaming::of(&Row::Group(group.clone()));
-        let team = matches!(group, Group::Team(_));
+        let team = matches!(group, Group::Team(_) | Group::App(_));
         let label = match renaming {
             true => self.rename.field.clone().into_any_element(),
             false => div()
@@ -288,7 +301,7 @@ impl Sidebar {
                 let project = *project;
                 Rc::new(move |this, cx| this.project_rows(project, cx))
             }
-            Group::Space(_) | Group::Team(_) => {
+            Group::Space(_) | Group::Team(_) | Group::App(_) => {
                 let row = Row::Group(group.clone());
                 Rc::new(move |this, cx| this.entry_rows(&row, cx))
             }
@@ -343,15 +356,16 @@ impl Sidebar {
                     .ghost(SharedString::from(format!("group-fold-{key}")))
                     .flex_none()
                     .p(px(2.))
-                    .child(match status {
-                        Some(status) => div()
+                    .child(match (status, picture) {
+                        (_, Some(picture)) => icon::picture(picture).into_any_element(),
+                        (Some(status), None) => div()
                             .size(px(14.))
                             .flex()
                             .items_center()
                             .justify_center()
                             .child(status.draw(cx))
                             .into_any_element(),
-                        None => icons::icon(match folded {
+                        (None, None) => icons::icon(match folded {
                             false => marks.0,
                             true => marks.1,
                         })
@@ -384,30 +398,33 @@ impl Sidebar {
             })
             .children(match &group {
                 Group::Project(project) => self.label_filter_chip(*project, cx),
-                Group::Space(_) | Group::Team(_) => None,
+                Group::Space(_) | Group::Team(_) | Group::App(_) => None,
             })
             // Ahead of the `+`, which is the one that gets pressed: sorting
             // and the rest are settled once and left alone.
-            .child(
-                self.menu_button(
-                    SharedString::from(format!("group-menu-{key}")),
-                    reveal,
-                    icons::layout::Ellipsis,
-                    menu.clone(),
-                    MenuPlace::Below,
-                    menu_rows.clone(),
-                    cx,
+            // An app has no menu.
+            .when(!matches!(group, Group::App(_)), |el| {
+                el.child(
+                    self.menu_button(
+                        SharedString::from(format!("group-menu-{key}")),
+                        reveal,
+                        icons::layout::Ellipsis,
+                        menu.clone(),
+                        MenuPlace::Below,
+                        menu_rows.clone(),
+                        cx,
+                    )
+                    // On the trigger, not the row: the card pins to the bottom
+                    // left of whatever it is mounted on, and from the row it hangs
+                    // off the far side of the sidebar rather than under the `···`.
+                    // A space's is drawn by the row around it — see
+                    // [`Self::sidebar_row`].
+                    .children(match &group {
+                        Group::Project(project) => self.project_menu(*project, window, cx),
+                        Group::Space(_) | Group::Team(_) | Group::App(_) => None,
+                    }),
                 )
-                // On the trigger, not the row: the card pins to the bottom
-                // left of whatever it is mounted on, and from the row it hangs
-                // off the far side of the sidebar rather than under the `···`.
-                // A space's is drawn by the row around it — see
-                // [`Self::sidebar_row`].
-                .children(match &group {
-                    Group::Project(project) => self.project_menu(*project, window, cx),
-                    Group::Space(_) | Group::Team(_) => None,
-                }),
-            )
+            })
             .children(match &group {
                 Group::Project(project) => Some(
                     self.menu_button(
@@ -424,7 +441,7 @@ impl Sidebar {
                     )
                     .children(self.add_menu(*project, window, cx)),
                 ),
-                Group::Space(_) | Group::Team(_) => None,
+                Group::Space(_) | Group::Team(_) | Group::App(_) => None,
             })
             // A press on the copy is a press on where it came from: the list
             // goes back to the heading it is standing in for, rather than
@@ -458,7 +475,7 @@ impl Sidebar {
                         }
                     }),
                 ),
-            Group::Space(_) | Group::Team(_) => head,
+            Group::Space(_) | Group::Team(_) | Group::App(_) => head,
         };
         head.into_any_element()
     }
@@ -929,15 +946,19 @@ impl Sidebar {
             .into_any_element()
     }
 
-    /// One app: its mark, its name, and its server's. A press opens it.
+    /// One page of an app's: its name, and where the app has no other, the
+    /// server's icon and name. A press opens it.
     fn app_row(&self, entry: &Row, id: &str, lifted: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::of(cx).clone();
         let trail = self.trail(cx);
         let workspace = self.workspace.read(cx);
-        let Some(held) = workspace.served(id) else {
+        let Some((app, page)) = workspace.app_page(id) else {
             return Empty.into_any_element();
         };
-        let (label, badge) = (held.app.title.clone(), held.app.server.clone());
+        let alone = app.pages.len() == 1;
+        let label = page.screen.title.clone();
+        let badge = alone.then(|| app.server.clone());
+        let picture = app.icon.clone().filter(|_| alone);
         let light = self.lit.light(entry, workspace, cx);
         let tint = light.tint(false, &theme);
         let open = entry.clone();
@@ -950,14 +971,16 @@ impl Sidebar {
             trail,
             &theme,
         )
-        .child(
-            icons::icon(crate::view::kit::icon::kind_icon(artifact::kind::Kind::App))
+        .child(match picture {
+            Some(picture) => icon::picture(picture).into_any_element(),
+            None => icons::icon(icon::kind_icon(artifact::kind::Kind::App))
                 .size(px(14.))
                 .flex_none()
-                .text_color(tint),
-        )
+                .text_color(tint)
+                .into_any_element(),
+        })
         .child(row_label(label, tint))
-        .child(theme.badge(badge))
+        .children(badge.map(|badge| theme.badge(badge)))
         .on_click(cx.listener(move |this, _, window, cx| {
             let open = open.clone();
             this.defer_window(window, cx, move |root, window, cx| {

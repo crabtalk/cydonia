@@ -7,7 +7,7 @@
 
 use crate::{
     model::{
-        served::{self, ServedApp},
+        served::{self, ServedPage},
         workspace::Opening,
     },
     view::{
@@ -31,6 +31,7 @@ use bezel::{
         widgets::{ButtonStyle, Buttons as _, Layout as _, Scaffolding as _},
     },
 };
+use protocol::app;
 use runtime::{
     agent::{acp, mcp::McpServer},
     gateway::{Asked, Gateway, Status},
@@ -55,7 +56,7 @@ enum Step {
     Browser(String),
     Connected {
         tools: usize,
-        apps: Vec<protocol::app::App>,
+        app: Option<app::App>,
     },
 }
 
@@ -209,8 +210,9 @@ impl ConnectMcp {
             Step::SignIn => self.sign_in(window, cx),
             Step::ClientId => self.keep_client(window, cx),
             Step::Browser(url) => cx.open_url(url),
-            Step::Connected { apps, .. } => {
-                if let Some(id) = apps.first().map(ServedApp::id_of) {
+            Step::Connected { app, .. } => {
+                if let Some((app, page)) = app.as_ref().and_then(|app| Some((app, app.opens()?))) {
+                    let id = ServedPage::id_of(&app.server, &page.tool);
                     cx.defer(move |cx| {
                         menubar::workspace(cx, |root, window, cx| {
                             root.open_app(&id, Opening::Kept, window, cx)
@@ -290,9 +292,11 @@ impl ConnectMcp {
     fn stands(&mut self, status: Status, back: Step, window: &mut Window, cx: &mut Context<Self>) {
         match status {
             Status::Connected { tools, .. } => {
-                let mut apps = Gateway::get().apps();
-                apps.retain(|app| served::SHOWN && app.server == self.server);
-                self.go(Step::Connected { tools, apps }, window, cx);
+                let app = Gateway::get()
+                    .apps()
+                    .into_iter()
+                    .find(|app| served::SHOWN && app.server == self.server);
+                self.go(Step::Connected { tools, app }, window, cx);
             }
             Status::SignIn => self.go(Step::SignIn, window, cx),
             Status::Failed(why) => {
@@ -512,22 +516,26 @@ impl ConnectMcp {
                 "Waiting for you in the browser",
                 format!("Finish signing in to {name} there."),
             )],
-            Step::Connected { tools, apps } => {
+            Step::Connected { tools, app } => {
                 let brought = match tools {
                     1 => "1 tool".to_owned(),
                     tools => format!("{tools} tools"),
                 };
-                let offered = match apps.is_empty() && served::SHOWN {
-                    true => "Offered to every agent you run. This server has no apps.",
+                let offered = match app.is_none() && served::SHOWN {
+                    true => "Offered to every agent you run. This server has no app.",
                     false => "Offered to every agent you run.",
                 };
-                apps.iter()
+                app.iter()
                     .map(|app| {
+                        let (title, pages) = match &app.pages[..] {
+                            [page] => (&page.title, "Now".to_owned()),
+                            pages => (&app.title, format!("{} pages, now", pages.len())),
+                        };
                         fact(
                             theme,
                             icons::development::AppWindow,
-                            app.title.clone(),
-                            "Now under Apps in the sidebar.",
+                            title.clone(),
+                            format!("{pages} under Apps in the sidebar."),
                         )
                     })
                     .chain([fact(theme, icons::layout::LayoutGrid, brought, offered)])
@@ -550,8 +558,8 @@ impl ConnectMcp {
             ),
             Step::SignIn | Step::ClientId => (Some("Not Now"), "Sign In".into()),
             Step::Browser(_) => (Some("Cancel"), "Open Browser Again".into()),
-            Step::Connected { apps, .. } => match apps.first() {
-                Some(app) => (Some("Done"), format!("Open {}", app.title).into()),
+            Step::Connected { app, .. } => match app.as_ref().and_then(app::App::opens) {
+                Some(page) => (Some("Done"), format!("Open {}", page.title).into()),
                 None => (None, "Done".into()),
             },
         };

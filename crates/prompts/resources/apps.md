@@ -22,7 +22,13 @@ them to your session with the next message.
 ## In Cydonia
 
 - A tool's page is drawn under the call that made it, in the session.
-- A tool is listed under **Apps**, for the user to open its page in a tab, when
-  its `_meta.ui.entrypoints` holds `{ "type": "global" }` and it requires no
-  argument. It is then called with none.
+- The server is one app under **Apps**, called by its `serverInfo.title`, with
+  each of its pages listed once. A page is called by the title of the first tool
+  that opens it.
+- The user opens a page in a tab when a tool of it holds
+  `{ "type": "global" }` in `_meta.ui.entrypoints` and requires no argument. It
+  is then called with none. Any other page is opened by an agent's call: clicking
+  it starts a message asking for one.
+- `serverInfo.icons` gives the app its icon: a PNG, JPEG or WebP as a `data:`
+  URI or at an address on the server's own origin.
 - Pages are not shown on Linux.

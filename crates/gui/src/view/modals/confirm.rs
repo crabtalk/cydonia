@@ -462,37 +462,10 @@ impl Cydonia {
             .update(cx, |workspace, cx| workspace.rewind_session(id, at, cx))
             .answered_in(self, window, cx, move |this, text, window, cx| {
                 if let Some(text) = text {
-                    this.restore_rewound(id, text, window, cx);
+                    this.begin_message(id, text, window, cx);
                 }
             })
             .detach();
-    }
-
-    /// Put `text`, the message a rewind of session `id` took back, in the
-    /// composers on it, or in its draft where none is.
-    fn restore_rewound(
-        &mut self,
-        id: SessionId,
-        text: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let composers: Vec<_> = self
-            .leaves
-            .iter()
-            .map(|pane| pane.read(cx).composer.clone())
-            .chain(self.session_cards.get(&id).cloned())
-            .filter(|composer| composer.read(cx).session() == Some(id))
-            .collect();
-        let Some(first) = composers.first() else {
-            self.workspace
-                .update(cx, |workspace, cx| workspace.set_draft(id, text, cx));
-            return;
-        };
-        window.focus(&first.focus_handle(cx), cx);
-        for composer in composers {
-            composer.update(cx, |composer, cx| composer.restore(text.clone(), cx));
-        }
     }
 
     /// Where this entry lives and what to say about losing it: a path under
@@ -571,7 +544,7 @@ impl Cydonia {
                     format!("Its {rows} are dropped; other tables and the database stay. {UNDONE}"),
                 )
             }
-            Row::Group(Group::Project(_) | Group::Team(_))
+            Row::Group(Group::Project(_) | Group::Team(_) | Group::App(_))
             | Row::App(_)
             | Row::Agent(..)
             | Row::Heading(_) => (None, UNDONE.to_owned()),

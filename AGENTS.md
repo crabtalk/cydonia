@@ -415,15 +415,18 @@ Rules:
   (`Runtime::prompt`), loading the conversation; the one before is kept
   (`Held::aside`) until it has, and goes on where it cannot. An agent adds no
   server: `mcp_add` is the window's `servers` service, which raises the dialog.
-- The apps an MCP server offers to open by hand are the runtime's: noted by the
-  gateway from each listing of the server's tools, kept in `mcp-apps.json` with
-  what each last answered, and announced whole as `app::Event::Listed`. Naming
-  them connects to no server. The `Workspace` holds this machine's
-  (`Workspace::served`), each with an `Entity<Run>` its tabs observe. A server's
-  tool is called to open one (`Run::open`, `Run::reopen`) on the user's own
-  action, or for a tab showing one they opened once its server says it changed
-  (`app::Event::Changed`, `Run::renew`); a tab restored shows what was kept
-  (`Run::recall`).
+- An MCP server that has pages is an app, and which there are is the runtime's:
+  noted by the gateway from each listing of a server's tools (`page::screens`),
+  kept in `mcp-apps.json` with the server's icon (`gateway::icon`) and what each
+  page last answered, and announced whole as `app::Event::Listed`. Naming them
+  connects to no server. The `Workspace` holds this machine's
+  (`Workspace::served`), each page with an `Entity<Run>` its tabs observe. A
+  page is named by the tool that opens it. One the server marks for the user
+  (`Screen::direct`) is opened by calling that tool (`Run::open`, `Run::reopen`)
+  on the user's own action, or for a tab showing one they opened once its server
+  says it changed (`app::Event::Changed`, `Run::renew`); a tab restored shows
+  what was kept (`Run::recall`). Any other is an agent's to open, and
+  `Cydonia::ask_for_app` begins the message.
 - A view observes every entity it draws from: `cx.observe` when it is made, or
   `kit::watch::Watch` where which entity it draws can change.
 - A piece drawn inside another view from an entity that view does not observe is

@@ -8,30 +8,40 @@ An app draws a view of its own in Cydonia. It belongs to no project: it has no
 
 ## From your MCP servers
 
-An [MCP server you add](../agents/mcp.md#servers-you-add) can offer pages to
-open by hand: tools it marks with the `global` entrypoint of
-[MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview). Each is
-listed with its server's name.
+Every [MCP server you add](../agents/mcp.md#servers-you-add) that has
+[MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) pages is an
+app. One with several pages folds like a project, with its pages under it. One
+with a single page is one row, with its server's name beside it. A page is named
+after the tool that opens it.
 
-Opening one calls the tool with no arguments and shows its page in a tab, with
-no agent. **Open again** in its menu calls the tool once more. Only you open an
-app: a page, a server or an agent cannot.
+An app wears its server's own icon, where that is a PNG, JPEG or WebP the server
+sends in place or keeps at its own address.
 
-When a server says its tools or pages changed, a tab with its app open calls the
+A page opens in one of two ways, as its server says:
+
+- In a tab, with no agent, where the server marks its tool with the `global`
+  entrypoint and the tool needs no argument. Opening it calls the tool with
+  none. **Open again** in its menu calls the tool once more. Only you open a
+  page this way: a page, a server or an agent cannot.
+- By an agent, for every other page. Clicking it starts a message in the session
+  in front, or in your agent's latest one, asking to open the page. You finish
+  the message and send it, and the page is drawn in the session.
+
+When a server says its tools or pages changed, a tab with its page open calls the
 tool again and shows the new page. For a server that does not say, **Open
 again** does.
 
-After a restart, a tab shows its app with what the tool answered last, without
+After a restart, a tab shows its page with what the tool answered last, without
 calling it again; the page itself is fetched, and can call its server's tools as
 it did. Signing out of the server, changing it or removing it forgets that
-answer. An app with none kept shows an **Open** button.
+answer. A page with none kept shows an **Open** button.
 
-An app that does not open says why in its tab: its server is not connected, the
+A page that does not open says why in its tab: its server is not connected, the
 app's tool failed, or the server needs you to sign in, with a **Sign In** button.
 
-The list is what each server offered when Cydonia last asked it for its tools:
-in **Settings › MCP**, when a session starts and when an app opens. An app is
-gone from the list, and its tabs close, once its server stops offering it or is
+The list is what each server had when Cydonia last asked it for its tools: in
+**Settings › MCP**, when a session starts and when a page opens. A page is gone
+from the list, and its tabs close, once its server stops offering it or is
 turned off. Apps of a server on another machine are not listed, and none are on
 Linux.
 

@@ -215,7 +215,7 @@ impl Cydonia {
                 }
             }
             // A heading over a section, and nothing to open.
-            Row::Group(Group::Team(_)) | Row::Heading(_) => {}
+            Row::Group(Group::Team(_) | Group::App(_)) | Row::Heading(_) => {}
         }
     }
 
@@ -246,6 +246,16 @@ impl Cydonia {
         // page and a board's name in its title row opens its identity panel, so
         // neither is offered a second route here. Everywhere else the name is
         // display-only and this is the way.
+        // An agent alone opens it.
+        if let Row::App(id) = entry
+            && !self.workspace.read(cx).opens_app(id)
+        {
+            let id = id.clone();
+            return vec![menu::row::<Cydonia>(
+                Item::action("Ask an Agent to Open").with_icon(icons::glyph::MessageSquare),
+                move |this, window, cx| this.ask_for_app(&id, window, cx),
+            )];
+        }
         // An app's name is its server's, and it is not filed or pinned.
         let app = matches!(entry, Row::App(_));
         let terminal = entry.terminal_run(self.workspace.read(cx), cx);
@@ -365,8 +375,8 @@ impl Cydonia {
             Row::App(id) => self
                 .workspace
                 .read(cx)
-                .served(id)
-                .map(|held| held.run.clone()),
+                .app_page(id)
+                .map(|(_, page)| page.run.clone()),
             _ => None,
         };
         // An MCP server's apps are its own to offer.
@@ -586,7 +596,10 @@ impl Cydonia {
                 (Row::Group(Group::Space(id)), _) => workspace.delete_space_id(id, cx),
                 (Row::Entry { .. }, None)
                 | (
-                    Row::Group(Group::Project(_)) | Row::App(_) | Row::Agent(_) | Row::Heading(_),
+                    Row::Group(Group::Project(_) | Group::App(_))
+                    | Row::App(_)
+                    | Row::Agent(_)
+                    | Row::Heading(_),
                     _,
                 ) => {}
                 (Row::Group(Group::Team(id)), _) => workspace.delete_team(id, cx),

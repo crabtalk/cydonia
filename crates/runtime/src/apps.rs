@@ -20,12 +20,12 @@ impl Runtime {
         });
     }
 
-    /// The apps this machine's servers offer to open, as last listed.
+    /// The apps this machine's servers have, as last listed.
     pub fn apps(&self) -> Vec<App> {
         Gateway::get().apps()
     }
 
-    /// Put what the servers answered in the outbox, and the apps they offer
+    /// Put what the servers answered in the outbox, and the apps they have
     /// where those may have changed.
     pub(crate) fn take_apps(&mut self) {
         let listed = Gateway::get().listed();
