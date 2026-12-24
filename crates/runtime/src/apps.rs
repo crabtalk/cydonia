@@ -32,6 +32,10 @@ impl Runtime {
         if std::mem::replace(&mut self.apps_listed, listed) != listed {
             self.outbox.apps.push(Event::Listed(self.apps()));
         }
+        let changed = Gateway::get().take_changed();
+        self.outbox
+            .apps
+            .extend(changed.into_iter().map(Event::Changed));
         self.outbox.apps.extend(self.paged_apps.take());
     }
 }

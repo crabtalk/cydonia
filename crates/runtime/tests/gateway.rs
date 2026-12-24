@@ -22,9 +22,9 @@ use rmcp::{
     model::{
         CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ListToolsResult,
         PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse,
-        ReadResourceResult, ServerCapabilities, ServerConfig, Tool,
+        ReadResourceResult, ServerCapabilities, ServerConfig, SubscriptionFilter, Tool,
     },
-    service::{RequestContext, RunningService},
+    service::{RequestContext, RunningService, SubscriptionContext},
     transport::{
         StreamableHttpClientTransport, StreamableHttpServerConfig, StreamableHttpService,
         streamable_http_client::StreamableHttpClientTransportConfig,
@@ -385,7 +385,7 @@ fn an_app_opens_by_hand_and_what_it_answered_is_kept() {
             .unwrap();
         runtime.poll();
         runtime.take();
-        gateway.check("up").await;
+        gateway.check("up", None).await;
         let Event::Listed(apps) = answer(&mut runtime).await else {
             panic!("not the listing");
         };
@@ -421,6 +421,89 @@ fn an_app_opens_by_hand_and_what_it_answered_is_kept() {
     });
 }
 
+/// A server whose one tool is described anew at each change, telling whoever
+/// subscribed.
+#[derive(Clone)]
+struct Shifting(tokio::sync::watch::Sender<u32>);
+
+impl ServerHandler for Shifting {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_tool_list_changed()
+                .build(),
+        )
+    }
+
+    async fn list_tools(
+        &self,
+        _: Option<PaginatedRequestParams>,
+        _: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        let tool: Tool = serde_json::from_value(json!({
+            "name": "now",
+            "description": self.0.borrow().to_string(),
+            "inputSchema": { "type": "object" },
+        }))
+        .unwrap();
+        Ok(ListToolsResult::with_all_items(vec![tool]))
+    }
+
+    fn accepted_subscription_filter(
+        &self,
+        requested: &SubscriptionFilter,
+    ) -> Option<SubscriptionFilter> {
+        Some(requested.clone())
+    }
+
+    async fn listen(&self, context: SubscriptionContext) -> Result<(), ErrorData> {
+        let mut shifts = self.0.subscribe();
+        shifts.mark_changed();
+        while shifts.changed().await.is_ok() {
+            let _ = context.sink().notify_tool_list_changed().await;
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn a_change_a_server_tells_of_reaches_agents_and_its_open_pages() {
+    let _home = Scratch::config_home("gateway-changes");
+    acp::runtime().block_on(async {
+        let shifting = Shifting(tokio::sync::watch::channel(0).0);
+        let handler = shifting.clone();
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+        let mcp = StreamableHttpService::new(
+            move || Ok(handler.clone()),
+            Arc::new(LocalSessionManager::default()),
+            StreamableHttpServerConfig::default(),
+        );
+        let router = Router::new().route_service("/mcp", mcp);
+        tokio::spawn(async move { axum::serve(listener, router).await });
+
+        let mut runtime = Runtime::load();
+        let gateway = Gateway::get();
+        gateway
+            .put(McpServer::parse("shifting", &url).unwrap(), None)
+            .unwrap();
+        gateway.check("shifting", None).await;
+        let changed = async |runtime: &mut Runtime| {
+            while answer(runtime).await != Event::Changed("shifting".into()) {}
+        };
+        // The one it sends as it is subscribed to: nothing differs.
+        let offered = gateway.offered();
+        changed(&mut runtime).await;
+        gateway.check("shifting", None).await;
+        assert_eq!(gateway.offered(), offered);
+
+        shifting.0.send_replace(1);
+        changed(&mut runtime).await;
+        assert_ne!(gateway.offered(), offered);
+    });
+}
+
 #[test]
 fn a_guarded_server_is_reached_once_signed_in() {
     let home = Scratch::config_home("gateway-login");
@@ -430,7 +513,7 @@ fn a_guarded_server_is_reached_once_signed_in() {
         gateway
             .put(McpServer::parse("guarded", &url).unwrap(), None)
             .unwrap();
-        assert_eq!(gateway.check("guarded").await, Status::SignIn);
+        assert_eq!(gateway.check("guarded", None).await, Status::SignIn);
 
         let back = async |code: &str| {
             let Asked::Begun(sign_in) = gateway.sign_in("guarded").await.unwrap() else {
@@ -447,13 +530,13 @@ fn a_guarded_server_is_reached_once_signed_in() {
             sign_in.done.await.unwrap()
         };
         assert!(back("bad").await.is_err());
-        assert_eq!(gateway.check("guarded").await, Status::SignIn);
+        assert_eq!(gateway.check("guarded", None).await, Status::SignIn);
         assert_eq!(back("good").await, Ok(()));
         let connected = Status::Connected {
             tools: 3,
             signed_in: true,
         };
-        assert_eq!(gateway.check("guarded").await, connected);
+        assert_eq!(gateway.check("guarded", None).await, connected);
         assert_eq!(
             agent("guarded").await.list_all_tools().await.unwrap().len(),
             2
@@ -469,7 +552,7 @@ fn a_guarded_server_is_reached_once_signed_in() {
             assert_eq!(mode & 0o777, 0o600);
         }
         gateway.sign_out("guarded").unwrap();
-        assert_eq!(gateway.check("guarded").await, Status::SignIn);
+        assert_eq!(gateway.check("guarded", None).await, Status::SignIn);
     });
     drop(home);
 }
@@ -508,7 +591,7 @@ fn a_server_is_added_once_it_answers_and_its_headers_are_kept_apart() {
         assert_eq!(add(&server).await.unwrap(), connected);
         gateway.reload();
         assert_eq!(gateway.servers(), [server.clone()]);
-        assert_eq!(gateway.check("keyed").await, connected);
+        assert_eq!(gateway.check("keyed", None).await, connected);
         let listed = cydonia_runtime::config::dir().unwrap().join("mcp.toml");
         assert!(!std::fs::read_to_string(listed).unwrap().contains(TOKEN));
 

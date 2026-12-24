@@ -12,11 +12,11 @@ use rmcp::{
     model::{
         CallToolRequestParams, CallToolResponse, CallToolResult, ClientCapabilities, ClientConfig,
         ErrorData, Implementation, JsonObject, PaginatedRequestParams, ProgressNotificationParam,
-        ProgressToken, ProtocolVersion, ServerPeerInfo, ServerResult, Tool,
+        ProgressToken, ProtocolVersion, ServerPeerInfo, ServerResult, SubscriptionFilter, Tool,
     },
     service::{
         ClientInitializeError, ClientLifecycleMode, ClientServiceExt as _, NotificationContext,
-        Peer, RunningService, ServiceError,
+        Peer, RunningService, ServiceError, Subscription,
     },
     transport::{
         StreamableHttpClientTransport, TokioChildProcess,
@@ -30,10 +30,10 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     fmt,
-    path::Path,
+    path::{Path, PathBuf},
     process::Stdio,
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex, PoisonError, Weak,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -41,6 +41,7 @@ use std::{
 use tokio::{
     io::{AsyncBufReadExt as _, BufReader},
     process::{ChildStderr, Command},
+    sync::Notify,
 };
 
 /// The MCP Apps extension.
@@ -62,6 +63,8 @@ const OPENING: Duration = Duration::from_secs(90);
 /// How much of what a command wrote to its stderr is kept, for saying why it
 /// did not start.
 const STDERR_LINES: usize = 6;
+/// How long before a server is asked again for the notices it stopped sending.
+const RELISTEN: Duration = Duration::from_secs(30);
 
 /// `CREATE_NO_WINDOW` from the Win32 process creation flags.
 #[cfg(windows)]
@@ -178,6 +181,8 @@ pub(super) fn title(tool: &Tool) -> String {
 
 pub struct Link {
     pub server: McpServer,
+    /// Where a server that is a command runs, but for the home directory.
+    pub(super) project: Option<PathBuf>,
     /// Whether the connection carries a sign-in.
     pub signed_in: bool,
     pub(super) client: RunningService<RoleClient, Client>,
@@ -188,10 +193,10 @@ pub struct Link {
 }
 
 impl Link {
-    pub(super) async fn open(server: McpServer, project: Option<&Path>) -> Result<Self, Refused> {
+    pub(super) async fn open(server: McpServer, project: Option<PathBuf>) -> Result<Self, Refused> {
         let opened = tokio::time::timeout(OPENING, async {
             match (&server.command, &server.url) {
-                (Some(command), _) => Client::run(command, &server, project)
+                (Some(command), _) => Client::run(command, &server, project.as_deref())
                     .await
                     .map(|client| (client, false)),
                 (None, Some(url)) => Client::dial(url, &server).await,
@@ -207,11 +212,74 @@ impl Link {
         })?;
         Ok(Self {
             server,
+            project,
             signed_in,
             client,
             tools: Mutex::default(),
             refused: AtomicBool::new(false),
         })
+    }
+
+    /// List the tools again each time the server says they or its pages
+    /// changed, for as long as `link` is held.
+    pub(super) fn keep_listed(link: &Arc<Self>) {
+        let changes = link.client.service().changes.clone();
+        let link = Arc::downgrade(link);
+        tokio::spawn(async move {
+            let mut listening = Self::listen(&link).await;
+            loop {
+                let changed = tokio::select! {
+                    () = changes.notified() => true,
+                    said = Self::heard(&mut listening) => said,
+                };
+                if !changed {
+                    tokio::time::sleep(RELISTEN).await;
+                    listening = Self::listen(&link).await;
+                }
+                let Some(link) = link.upgrade().filter(|link| !link.is_closed()) else {
+                    return;
+                };
+                // With no subscription there may have been a change unheard.
+                let _ = link.tools().await;
+                if changed {
+                    Gateway::get().changed(&link.server.name);
+                }
+            }
+        });
+    }
+
+    /// Ask the server for its notices of changes, where it sends them to a
+    /// subscription alone, as it does from MCP 2026-07-28 on.
+    async fn listen(link: &Weak<Self>) -> Option<Subscription> {
+        let peer = {
+            let link = link.upgrade()?;
+            let info = link.info()?;
+            let subscribes = info.protocol_version >= ProtocolVersion::V_2026_07_28;
+            subscribes.then(|| (link.client.peer().clone(), info))
+        };
+        let (peer, info) = peer?;
+        let tools = info.capabilities.tools.as_ref();
+        let resources = info.capabilities.resources.as_ref();
+        let mut asked = SubscriptionFilter::new();
+        asked.tools_list_changed = tools
+            .and_then(|held| held.list_changed)
+            .filter(|says| *says);
+        asked.resources_list_changed = resources
+            .and_then(|held| held.list_changed)
+            .filter(|says| *says);
+        if asked == SubscriptionFilter::new() {
+            return None;
+        }
+        peer.listen(asked).await.ok()
+    }
+
+    /// Whether `listening` brought a notice, rather than ended. Never answers
+    /// without one.
+    async fn heard(listening: &mut Option<Subscription>) -> bool {
+        match listening {
+            Some(listening) => matches!(listening.next().await, Ok(Some(_))),
+            None => std::future::pending().await,
+        }
     }
 
     pub fn is_closed(&self) -> bool {
@@ -243,7 +311,7 @@ impl Link {
             .map(|tool| (tool.name.to_string(), tool.clone()))
             .collect();
         drop(held);
-        Gateway::get().note(&self.server.name, &tools);
+        Gateway::get().note(self, &tools);
         Ok(tools)
     }
 
@@ -275,7 +343,7 @@ impl Link {
             .await
             .map_err(|why| self.error(why))?;
         if first && listed.next_cursor.is_none() {
-            Gateway::get().note(&self.server.name, &listed.tools);
+            Gateway::get().note(self, &listed.tools);
         }
         self.tools
             .lock()
@@ -386,6 +454,13 @@ impl Link {
     }
 }
 
+impl Drop for Link {
+    /// Ends [`Self::keep_listed`].
+    fn drop(&mut self) {
+        self.client.service().changes.notify_one();
+    }
+}
+
 /// Whether a sign-in is what `why` comes down to.
 fn wants_sign_in(why: &(dyn std::error::Error + 'static)) -> bool {
     use rmcp::transport::auth::AuthError;
@@ -443,6 +518,8 @@ fn said(why: &ClientInitializeError, host: &str) -> String {
 #[derive(Clone, Default)]
 pub(super) struct Client {
     progress: Progress,
+    /// Notified when the server says its tools or pages changed.
+    changes: Arc<Notify>,
 }
 
 impl Client {
@@ -587,6 +664,14 @@ impl ClientHandler for Client {
             capabilities,
             Implementation::new("cydonia", env!("CARGO_PKG_VERSION")),
         )
+    }
+
+    async fn on_tool_list_changed(&self, _: NotificationContext<RoleClient>) {
+        self.changes.notify_one();
+    }
+
+    async fn on_resource_list_changed(&self, _: NotificationContext<RoleClient>) {
+        self.changes.notify_one();
     }
 
     async fn on_progress(

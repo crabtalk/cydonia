@@ -52,7 +52,7 @@ use bezel::{
     },
 };
 use futures::StreamExt as _;
-use protocol::{focus, window::Shown};
+use protocol::{focus, servers, window::Shown};
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 pub(crate) const SIDEBAR_WIDTH: f32 = 200.;
@@ -813,6 +813,26 @@ impl Cydonia {
         .detach();
     }
 
+    /// Answer the window's `servers` service. Called once, with the window.
+    fn take_servers(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut asks = Host::serve::<servers::Service>(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            while let Some((_, request, reply)) = asks.next().await {
+                let answer = this.update_in(cx, |this, window, cx| match request {
+                    servers::Request::suggest { name, url, by } => servers::Response::suggest(
+                        this.suggest_mcp_server(&name, &url, &by, window, cx),
+                    ),
+                    servers::Request::Snapshot => servers::Response::Snapshot(()),
+                });
+                let Ok(answer) = answer else {
+                    return;
+                };
+                let _ = reply.send(Ok(answer));
+            }
+        })
+        .detach();
+    }
+
     /// The entries of `machine`'s projects on screen, as the `focus` service
     /// answers them.
     fn shown(&self, machine: Machine, cx: &App) -> Vec<Shown> {
@@ -1273,6 +1293,7 @@ impl Cydonia {
         #[cfg(unix)]
         this.take_losses(window, cx);
         this.take_focus(cx);
+        this.take_servers(window, cx);
         // Where the caret starts. The composer is drawn only over a chat it can
         // send to, and focus on an element no frame draws is focus nowhere.
         let composer = this

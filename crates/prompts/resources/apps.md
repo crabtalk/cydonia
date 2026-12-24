@@ -14,8 +14,10 @@ open. It is built and run outside Cydonia, and belongs to no project: it has no
   [MCP Apps standard](https://modelcontextprotocol.io/extensions/apps/overview).
 - Otherwise build it on CrabTalk, starting at <https://crabtalk.ai/llms.txt>.
 
-When it is running, give the user its MCP address to add in **Settings › MCP**.
-You cannot add it.
+When it is running, suggest its MCP address with `mcp_add`: the user is asked to
+add it. Without that tool, give the user the address to add in
+**Settings › MCP**. After you change the server's tools, `mcp_refresh` brings
+them to your session with the next message.
 
 ## In Cydonia
 

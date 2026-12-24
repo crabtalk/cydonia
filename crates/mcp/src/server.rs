@@ -88,6 +88,7 @@ impl Server {
             .mount(&tools::project::TOOLS)
             .mount(&tools::session::TOOLS)
             .mount(&tools::workspace::TOOLS)
+            .mount(&tools::servers::TOOLS)
     }
 
     /// Take the write switch from whoever owns it. Without this a server is

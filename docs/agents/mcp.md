@@ -56,6 +56,7 @@ A client on MCP 2026-07-28 that supports the tasks extension (`io.modelcontextpr
 | Designs | `design_list`, `design_add`, `design_read`, `design_add_artboard`, `design_move_artboard`, `design_rename_artboard`, `design_remove_artboard` |
 | Sessions | `session_send`, `session_wait`, `session_read`, `session_search`, `session_rename` |
 | Workspace | `workspace_focus` |
+| MCP servers | `mcp_servers`, `mcp_refresh`, `mcp_add` |
 | Browser | `browser_tabs`, `browser_open`, `browser_read`, `browser_screenshot`, `browser_scroll`, `browser_console`, `browser_inspect`, `browser_evaluate`, `browser_click`, `browser_type` |
 
 A board is named by its key (`ROAD`), its name or its id; a card by its handle
@@ -128,6 +129,14 @@ and `design_move_artboard` places one at a row and column.
 
 `workspace_focus` answers the articles, boards and tables the window is showing, the focused one marked.
 
+`mcp_servers` answers how each of [your servers](#servers-you-add) stands and
+how many tools it has. `mcp_refresh` connects to them again and gives the
+session calling it their tools as they are now, from its next message on.
+`mcp_add` suggests a server: the Add MCP server dialog opens with its name and
+URL, saying which agent suggested it, and nothing is added until you press
+**Add**. An agent cannot sign in to a server, enter a key, or change, turn off
+or remove one.
+
 The browser tools drive the tabs in a project's right panel — the user's own
 browser, signed in where they are — and the web frames on a canvas and a
 design's artboards. `browser_read`, `browser_inspect`, `browser_click` and
@@ -167,6 +176,14 @@ never holds a sign-in. A server that is a URL has one connection. One that is a
 command runs once per project, in the project's directory, for all of that
 project's sessions.
 
+A session already open keeps up. When you add, change, turn on or off or remove a
+server, or a server's tools change, Cydonia starts the session's agent again
+before your next message and has it load the conversation, with the servers as
+they are now. It never does in the middle of a turn. Where the agent cannot load
+the conversation, the session says so and goes on with the servers it had; a new
+session gets the change. An agent that cannot load conversations at all gets it
+in new sessions only.
+
 Agents get a server's tools, resources, prompts and completions, and the
 progress of its calls. Its other notifications, its logs, sampling and
 elicitation are not passed on. Tools a server keeps for its own
@@ -204,8 +221,8 @@ A server that is a command, such as `npx some-server`, is added in `mcp.toml`
 alone. Settings lists it, turns it off and removes it.
 
 The list is `~/.config/cydonia/mcp.toml`, which the settings window rewrites
-whole: fields survive the round trip, comments do not. A change is offered to
-sessions started after it.
+whole: fields survive the round trip, comments do not. A change made in the file
+itself is read when a session starts, and on `mcp_refresh`.
 
 ```toml
 [[servers]]

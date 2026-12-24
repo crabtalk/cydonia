@@ -122,6 +122,8 @@ pub struct Session {
     /// True when an existing session was loaded (history replayed as
     /// queued [`Event::Update`]s) instead of a fresh one created.
     pub loaded: bool,
+    /// The [`Gateway::offered`] it was given its servers under.
+    pub offered: u64,
     built_in_mcp: bool,
     history_fork: Option<Arc<Mutex<HistoryFork>>>,
 }
@@ -133,6 +135,9 @@ pub struct Launch {
     pub cwd: PathBuf,
     /// A session to load instead of starting fresh.
     pub previous: Option<String>,
+    /// Whether a `previous` that does not load fails the launch, rather than
+    /// starting fresh.
+    pub strict: bool,
     pub history: Option<Vec<HistoryEntry>>,
     pub history_pending: bool,
     pub choices: Choices,
@@ -156,7 +161,8 @@ impl Session {
     ///
     /// With [`Launch::previous`] set and the agent capable, `session/load`
     /// replays that session's history instead of starting fresh; a failed
-    /// load (stale id, agent restart) falls back to a new session.
+    /// load (stale id, agent restart) falls back to a new session unless
+    /// [`Launch::strict`].
     pub async fn spawn(entry: &Agent, launch: Launch, tx: Sender) -> Result<Self> {
         let mut command = Command::new(path::program(&entry.command));
         command.args(&entry.args).envs(&entry.env);
@@ -183,6 +189,7 @@ impl Session {
         command.stderr(Stdio::piped());
 
         Gateway::get().reload();
+        let offered = Gateway::get().offered();
         let configured = Gateway::get().servers();
 
         let (client, events) = acp_events::channel();
@@ -193,7 +200,9 @@ impl Session {
         }
 
         let bridge = Bridge::spawn(events, tx.clone());
-        Self::open(conn, child, tx, bridge, launch, configured).await
+        let mut session = Self::open(conn, child, tx, bridge, launch, configured).await?;
+        session.offered = offered;
+        Ok(session)
     }
 
     async fn open(
@@ -240,16 +249,21 @@ impl Session {
                 }
                 other => other,
             };
-            // A failed load (stale id, agent state gone) falls through
-            // to a fresh session rather than failing the launch.
-            if let Ok(load_response) = result {
-                response = Some(NewSessionResponse {
-                    session_id: id.clone().into(),
-                    modes: load_response.modes,
-                    config_options: load_response.config_options,
-                    meta: None,
-                });
-                loaded = true;
+            match result {
+                Ok(load_response) => {
+                    response = Some(NewSessionResponse {
+                        session_id: id.clone().into(),
+                        modes: load_response.modes,
+                        config_options: load_response.config_options,
+                        meta: None,
+                    });
+                    loaded = true;
+                }
+                Err(e) if launch.strict => {
+                    return Err(anyhow!("session/load failed: {}", error_text(&e)));
+                }
+                // Stale id, or the agent's state gone.
+                Err(_) => {}
             }
         }
 
@@ -335,6 +349,7 @@ impl Session {
             response,
             cwd,
             loaded,
+            offered: 0,
             built_in_mcp,
             history_fork,
         };

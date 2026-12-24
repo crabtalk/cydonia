@@ -10,8 +10,9 @@
 
 use crate::{
     Runtime,
-    agent::{acp, serve},
+    agent::{acp, mcp::McpServer, serve},
     articles::{Articles, Written},
+    gateway::Gateway,
     identity::{Shelf, Store as _},
     sessions::Held,
     settings::{self, File, Listed, Mcp},
@@ -20,10 +21,13 @@ use crate::{
 };
 use artifact::session::mode::Mode;
 use cupola::Service;
-use mcp::rail::{self, ArticleWrite, Browse, Change, PageTarget, Request, Start, Write};
+use mcp::rail::{
+    self, ArticleWrite, Browse, Change, PageTarget, Request, Servers, ServersCall, Start,
+    Suggested, Suggestion, Write,
+};
 use protocol::{
     agent::Agent,
-    artboards, browser, editors, focus, project, projects,
+    artboards, browser, editors, focus, project, projects, servers,
     session::{Connection, Opening, Started, State},
     sessions::{self, Handler as _},
 };
@@ -133,6 +137,8 @@ impl Hand {
             | Request::Start(_)
             | Request::Send(_)
             | Request::Wait(_)
+            | Request::Servers(_)
+            | Request::Suggest(_)
             | Request::Tables(_)) => self.ask(request)?,
         }
         Ok(())
@@ -427,6 +433,8 @@ impl Runtime {
                     }
                 }
                 Request::Start(start) => self.start_asked(start),
+                Request::Servers(call) => self.answer_servers(call),
+                Request::Suggest(suggestion) => self.suggest_server(suggestion),
                 Request::Tables(call) => self.answer_table(call),
                 Request::Wait(wait) => match self.by_record(&wait.session) {
                     Some(id) => self.wait(id, wait.reply),
@@ -439,6 +447,79 @@ impl Runtime {
                 _ => {}
             }
         }
+    }
+
+    /// Answer how the user's MCP servers stand once each has been asked.
+    fn answer_servers(&mut self, call: ServersCall) {
+        let ServersCall {
+            project,
+            refresh,
+            reply,
+        } = call;
+        let reopens = refresh.is_some_and(|session| {
+            Gateway::get().reload();
+            self.by_record(&session)
+                .is_some_and(|id| self.refresh_servers(id))
+        });
+        acp::runtime().spawn(async move {
+            let servers = Gateway::get().standings(project).await;
+            let _ = reply.send(Servers { servers, reopens });
+        });
+    }
+
+    /// Have a window ask the user for the server an agent suggests, where it
+    /// is one they could add.
+    fn suggest_server(&mut self, suggestion: Suggestion) {
+        let Suggestion {
+            session,
+            name,
+            url,
+            reply,
+        } = suggestion;
+        let gateway = Gateway::get();
+        let server = McpServer::parse(&name, &url).map_err(|why| format!("{why:#}"));
+        let held = server.as_ref().ok().and_then(|server| {
+            gateway
+                .servers()
+                .into_iter()
+                .find(|held| held.url.is_some() && held.address() == server.address())
+        });
+        if let Some(McpServer { name, enabled, .. }) = held {
+            let _ = reply.send(Ok(Suggested::Held { name, enabled }));
+            return;
+        }
+        let asked = server.and_then(|server| {
+            gateway
+                .vacant(&server, None)
+                .map_err(|why| format!("{why:#}"))?;
+            let by = session
+                .and_then(|session| self.session(self.by_record(&session)?))
+                .map_or_else(
+                    || "an agent".to_owned(),
+                    |state| {
+                        state
+                            .identity
+                            .as_deref()
+                            .and_then(|identity| self.roster.identity(identity))
+                            .map_or(&state.entry.name, |identity| &identity.name)
+                            .clone()
+                    },
+                );
+            self.windows
+                .call::<servers::Service>(servers::Request::suggest {
+                    name: server.name.clone(),
+                    url: server.address(),
+                    by,
+                })
+                .map_err(|_| {
+                    "no Cydonia window can add a server on this machine; tell the user its name and address"
+                        .to_owned()
+                })
+        });
+        Hand::reply::<servers::Service, _>(asked, reply, |response| match response {
+            servers::Response::suggest(asked) => Some(asked.map(|()| Suggested::Asked)),
+            _ => None,
+        });
     }
 
     /// Send `start`'s message to the current session of the agent identity

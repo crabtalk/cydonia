@@ -7,7 +7,7 @@
 //! arrives. Files are written by the runtime's writer, in the order the calls
 //! asked for them.
 
-use crate::{Runtime, agent::acp, preferences, terminals::Terminal};
+use crate::{Runtime, agent::acp, gateway::Gateway, preferences, terminals::Terminal};
 use artifact::{
     label,
     project::{Project as _, fs::Project},
@@ -108,8 +108,15 @@ pub(crate) struct Held {
     pub(crate) state: State,
     /// Nothing while no process of the session's is running or starting.
     pub(crate) run: Option<Run>,
-    /// Moved each time a run is started or stopped.
+    /// Names `run`: no two of the session's runs have the same.
     pub(crate) generation: u64,
+    /// The last generation given.
+    runs: u64,
+    /// The run before this one and its generation, kept until this one has
+    /// opened the conversation it holds, and gone back to where it cannot.
+    aside: Option<(u64, Run)>,
+    /// Whether its agent asked to be given its MCP servers again.
+    stale: bool,
     reply: Option<Reply<RequestPermissionResponse>>,
     waiters: Vec<Waiter>,
 }
@@ -120,6 +127,9 @@ impl Held {
             state,
             run: None,
             generation: 0,
+            runs: 0,
+            aside: None,
+            stale: false,
             reply: None,
             waiters: Vec::new(),
         }
@@ -149,7 +159,24 @@ impl Held {
     /// process is its window's to end.
     pub(crate) fn stop(&mut self) {
         self.run = None;
-        self.generation += 1;
+        self.aside = None;
+        self.stale = false;
+        self.runs += 1;
+        self.generation = self.runs;
+    }
+
+    /// Whether the agent can be given its servers again and keep the
+    /// conversation.
+    fn reopens(&self) -> bool {
+        self.live()
+            .is_some_and(|live| live.init.agent_capabilities.load_session)
+    }
+
+    /// Whether the agent's servers are not those an agent starting now is
+    /// offered, or it asked for them again.
+    fn is_behind(&self) -> bool {
+        let offered = Gateway::get().offered();
+        self.reopens() && (self.stale || self.live().is_some_and(|live| live.offered != offered))
     }
 }
 
@@ -315,13 +342,22 @@ impl Runtime {
         self.drop_unhosted();
         while let Ok(input) = self.inbox.try_recv() {
             let id = input.session;
-            let current = self
-                .sessions
-                .get(&id)
+            let held = self.sessions.get_mut(&id);
+            let current = held
+                .as_ref()
                 .is_some_and(|held| held.generation == input.generation);
+            let aside = held.filter(|held| {
+                held.aside
+                    .as_ref()
+                    .is_some_and(|(generation, _)| *generation == input.generation)
+            });
             match input.kind {
                 Inbound::Unsaved(text) => self.notice(id, true, text),
                 Inbound::App { record, call } => self.app_called(&record, call),
+                Inbound::Agent(event) if let Some(held) = aside => match *event {
+                    acp::Event::Closed => held.aside = None,
+                    event => self.ingest(id, event),
+                },
                 _ if !current => {}
                 Inbound::Opened(session) => self.connected(id, *session),
                 Inbound::Unreachable { said, error } => self.unreachable(id, said, error),
@@ -546,8 +582,48 @@ impl Runtime {
         }
     }
 
+    /// Have session `id` given its MCP servers again before its next prompt.
+    /// `false` where its agent cannot be, and keep the conversation.
+    pub(crate) fn refresh_servers(&mut self, id: u64) -> bool {
+        let Some(held) = self.held(id) else {
+            return false;
+        };
+        held.stale = held.reopens();
+        held.stale
+    }
+
+    /// Open the conversation again on the servers as they are now. The agent
+    /// running it is kept until that has worked.
+    fn reopen(&mut self, id: u64) -> bool {
+        if !self.load_history(id) {
+            return false;
+        }
+        let Some(state) = self.session(id) else {
+            return false;
+        };
+        let launch = acp::Launch {
+            // An agent may keep nothing of a conversation with no turn in it.
+            strict: !state.unsaid() && state.replay.is_none(),
+            ..launch(state)
+        };
+        let Some(held) = self.held(id) else {
+            return false;
+        };
+        let aside = held.run.take().map(|run| (held.generation, run));
+        self.start(id, launch);
+        if let Some(held) = self.held(id) {
+            held.aside = aside;
+        }
+        self.emit(id, Event::Connecting);
+        true
+    }
+
     fn prompt(&mut self, id: u64, content: String) {
         self.mint_record(id);
+        if self.sessions.get(&id).is_some_and(Held::is_behind) && self.reopen(id) {
+            self.emit(id, Event::Requeued(content));
+            return;
+        }
         let Some(held) = self.sessions.get(&id) else {
             return;
         };
@@ -579,8 +655,31 @@ impl Runtime {
     }
 
     /// The agent never answered: what it said on its stderr first, then why.
+    /// Where it was to take over from one still running, that one goes on.
     fn unreachable(&mut self, id: u64, said: Vec<String>, error: String) {
         if let Some(held) = self.held(id) {
+            if let Some((
+                generation,
+                Run::Agent {
+                    live: Some(mut live),
+                    _driver,
+                },
+            )) = held.aside.take()
+            {
+                held.generation = generation;
+                held.run = Some(Run::Agent {
+                    live: None,
+                    _driver,
+                });
+                live.offered = Gateway::get().offered();
+                let text = format!(
+                    "Your MCP servers changed, but {} could not reopen this conversation with them, so it keeps the ones it had. A new session gets the change. ({error})",
+                    held.state.entry.name
+                );
+                self.notice(id, true, text);
+                self.connected(id, *live);
+                return;
+            }
             held.stop();
         }
         self.emit(id, Event::Unreachable);
@@ -596,6 +695,7 @@ impl Runtime {
         let Some(held) = self.held(id) else {
             return;
         };
+        held.aside = None;
         if !held.state.closed {
             // What this agent lets you switch, read off `session/new`. Every
             // change after this arrives as an update.
@@ -734,6 +834,22 @@ impl Runtime {
                 options,
             }),
         );
+    }
+}
+
+/// How the conversation `state` holds is opened again. Its history must be
+/// loaded.
+fn launch(state: &State) -> acp::Launch {
+    acp::Launch {
+        previous: state.agent_session.clone(),
+        history: (state.fork.is_some() || state.replay.is_some()).then(|| {
+            let end = state.replay.unwrap_or(usize::MAX).min(state.items.len());
+            acp::history(&state.items[..end])
+        }),
+        history_pending: state.replay.is_some(),
+        choices: state.preferences.clone(),
+        record: state.record.clone(),
+        ..acp::Launch::new(state.cwd.clone())
     }
 }
 
@@ -1082,17 +1198,7 @@ impl Handler for Runtime {
         let Some(state) = self.session(session) else {
             return;
         };
-        let launch = acp::Launch {
-            previous: state.agent_session.clone(),
-            history: (state.fork.is_some() || state.replay.is_some()).then(|| {
-                let end = state.replay.unwrap_or(usize::MAX).min(state.items.len());
-                acp::history(&state.items[..end])
-            }),
-            history_pending: state.replay.is_some(),
-            choices: state.preferences.clone(),
-            record: state.record.clone(),
-            ..acp::Launch::new(state.cwd.clone())
-        };
+        let launch = launch(state);
         self.start(session, launch);
         self.emit(session, Event::Connecting);
     }

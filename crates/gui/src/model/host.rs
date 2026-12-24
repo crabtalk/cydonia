@@ -286,8 +286,9 @@ pub struct Host {
     /// The agents each machine keeps, as it announced them, not yet taken by
     /// the workspace.
     agents: Vec<(Machine, Roster)>,
-    /// The apps this machine's MCP servers offer, once they change.
-    listed_apps: Option<Vec<app::App>>,
+    /// What this machine's MCP servers said of their apps, not yet taken by
+    /// the workspace.
+    apps: Vec<app::Event>,
     /// The projects' events not yet taken by the workspace.
     projects: Vec<(Machine, project::Event)>,
     /// The tables' events not yet taken by the workspace.
@@ -444,7 +445,7 @@ impl Host {
             reached: HashMap::new(),
             chats: HashMap::new(),
             agents: Vec::new(),
-            listed_apps: None,
+            apps: Vec::new(),
             projects: Vec::new(),
             tables: Vec::new(),
             articles: Vec::new(),
@@ -656,7 +657,7 @@ impl Host {
     }
 
     /// Hand an `apps` event to the call waiting on its ticket, or keep this
-    /// machine's listing for the workspace.
+    /// machine's for the workspace.
     fn take_app(&mut self, machine: Machine, event: app::Event) {
         match (event.ticket(), event) {
             (Some(ticket), event) => {
@@ -664,9 +665,7 @@ impl Host {
                     let _ = reply.send(event);
                 }
             }
-            (None, app::Event::Listed(apps)) if machine == Machine::Local => {
-                self.listed_apps = Some(apps);
-            }
+            (None, event) if machine == Machine::Local => self.apps.push(event),
             _ => {}
         }
     }
@@ -1042,10 +1041,10 @@ impl Host {
         std::mem::take(&mut cx.global_mut::<Self>().agents)
     }
 
-    /// The apps this machine's MCP servers offer, where they changed since the
-    /// last take.
-    pub fn take_listed_apps(cx: &mut App) -> Option<Vec<app::App>> {
-        cx.global_mut::<Self>().listed_apps.take()
+    /// What this machine's MCP servers said of their apps since the last take,
+    /// oldest first.
+    pub fn take_apps(cx: &mut App) -> Vec<app::Event> {
+        std::mem::take(&mut cx.global_mut::<Self>().apps)
     }
 
     /// The projects' events made since the last take, in the order they were

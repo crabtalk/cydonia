@@ -6,14 +6,27 @@
 //! names as the rest of it.
 use super::*;
 use crate::model::served::{self, ServedApp};
+use protocol::app;
 
 impl Workspace {
-    /// Take `apps` as all this machine's MCP servers offer, keeping what is
-    /// open of those still there.
-    pub(super) fn serve_apps(&mut self, apps: Vec<protocol::app::App>, cx: &mut Context<Self>) {
+    pub(super) fn apply_app(&mut self, event: app::Event, cx: &mut Context<Self>) {
         if !served::SHOWN {
             return;
         }
+        match event {
+            app::Event::Listed(apps) => self.serve_apps(apps, cx),
+            app::Event::Changed(server) => {
+                for held in self.served.iter().filter(|held| held.app.server == server) {
+                    held.run.update(cx, |run, cx| run.outdate(cx));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Take `apps` as all this machine's MCP servers offer, keeping what is
+    /// open of those still there.
+    pub(super) fn serve_apps(&mut self, apps: Vec<app::App>, cx: &mut Context<Self>) {
         let mut held = std::mem::take(&mut self.served);
         self.served = apps
             .into_iter()

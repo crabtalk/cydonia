@@ -29,6 +29,8 @@ pub struct Run {
     pub stage: Stage,
     /// Whether what it shows was asked for since the launch.
     fresh: bool,
+    /// Whether its server said its tools or pages changed since.
+    outdated: bool,
     _asked: Task<()>,
 }
 
@@ -48,6 +50,7 @@ impl ServedApp {
                 app: app.clone(),
                 stage: Stage::Closed,
                 fresh: false,
+                outdated: false,
                 _asked: Task::ready(()),
             }),
             app,
@@ -63,15 +66,35 @@ impl Run {
     /// Open the app, unless it is open. Called on the user's own action alone:
     /// it calls the server's tool.
     pub fn open(&mut self, cx: &mut Context<Self>) {
-        if !self.fresh || matches!(self.stage, Stage::Failed(_)) {
+        if !self.fresh || self.outdated || matches!(self.stage, Stage::Failed(_)) {
             self.reopen(cx);
         }
     }
 
     /// [`Self::open`], whether or not it is open.
     pub fn reopen(&mut self, cx: &mut Context<Self>) {
-        self.fresh = true;
         self.stage = Stage::Opening;
+        self.call(cx);
+    }
+
+    /// Its server said its tools or pages changed.
+    pub fn outdate(&mut self, cx: &mut Context<Self>) {
+        self.outdated = true;
+        cx.notify();
+    }
+
+    /// Open the app again where its server changed since the user opened it,
+    /// showing what it has until that is answered. Called by a tab showing it.
+    pub fn renew(&mut self, cx: &mut Context<Self>) {
+        if self.fresh && self.outdated {
+            self.call(cx);
+        }
+    }
+
+    /// Call the app's tool, and show what it comes to.
+    fn call(&mut self, cx: &mut Context<Self>) {
+        self.fresh = true;
+        self.outdated = false;
         let app::App { server, tool, .. } = self.app.clone();
         let answer = Host::ask(cx, Machine::Local, move |ticket| Request::open {
             server,

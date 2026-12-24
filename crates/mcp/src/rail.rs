@@ -72,6 +72,9 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a read of what the runtime or the window holds waits.
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How long a look at the MCP servers waits, each being connected to.
+const SERVERS_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// How long an agent's change to an article waits for the window's answer.
 const ARTICLE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -110,6 +113,8 @@ pub enum Request {
     Browse(Browse),
     Tables(TableCall),
     Article(ArticleWrite),
+    Servers(ServersCall),
+    Suggest(Suggestion),
     /// The projects open, in the order they were opened.
     Open(mpsc::Sender<Vec<PathBuf>>),
     /// The agents offered for session creation.
@@ -216,6 +221,63 @@ pub enum Write {
     Replace { old: String, new: String, all: bool },
     /// The markdown, whole.
     Rewrite(String),
+}
+
+/// A look at how the user's MCP servers stand from the project at `project`.
+pub struct ServersCall {
+    pub project: Option<PathBuf>,
+    /// The session filed so is given its servers again before its next prompt.
+    pub refresh: Option<String>,
+    pub reply: mpsc::Sender<Servers>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Servers {
+    pub servers: Vec<Server>,
+    /// Whether the session named by [`ServersCall::refresh`] will be given
+    /// them again.
+    pub reopens: bool,
+}
+
+/// One of the user's MCP servers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Server {
+    pub name: String,
+    /// Where it is, for one that is not a command.
+    pub host: Option<String>,
+    pub standing: Standing,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Standing {
+    /// Turned off by the user.
+    Off,
+    Connecting,
+    Connected {
+        tools: usize,
+    },
+    /// It takes a sign-in only the user can make.
+    SignIn,
+    Failed(String),
+}
+
+/// An MCP server for the user to add, from the session filed under `session`.
+/// Answered once the user is asked, or refused.
+pub struct Suggestion {
+    pub session: Option<String>,
+    pub name: String,
+    pub url: String,
+    pub reply: mpsc::Sender<Result<Suggested, String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Suggested {
+    Asked,
+    /// The user has it, under this name.
+    Held {
+        name: String,
+        enabled: bool,
+    },
 }
 
 /// One call of the runtime's `tables` service, with where its answer goes.
@@ -480,6 +542,41 @@ pub(crate) fn send(session: String, message: String) -> Result<(), Trouble> {
         )),
         Err(mpsc::RecvTimeoutError::Disconnected) => Err(Trouble::Refused(
             "Cydonia did not take the message".to_owned(),
+        )),
+    }
+}
+
+pub(crate) fn servers(
+    project: Option<PathBuf>,
+    refresh: Option<String>,
+) -> Result<Servers, Trouble> {
+    let (reply, answer) = mpsc::channel();
+    dispatch(Request::Servers(ServersCall {
+        project,
+        refresh,
+        reply,
+    }))?;
+    answer.recv_timeout(SERVERS_TIMEOUT).map_err(|_| {
+        Trouble::Refused("Cydonia did not say how the MCP servers stand in time".to_owned())
+    })
+}
+
+pub(crate) fn suggest(
+    session: Option<String>,
+    name: String,
+    url: String,
+) -> Result<Suggested, Trouble> {
+    let (reply, answer) = mpsc::channel();
+    dispatch(Request::Suggest(Suggestion {
+        session,
+        name,
+        url,
+        reply,
+    }))?;
+    match answer.recv_timeout(READ_TIMEOUT) {
+        Ok(asked) => asked.map_err(Trouble::Refused),
+        Err(_) => Err(Trouble::Refused(
+            "Cydonia did not ask the user in time".to_owned(),
         )),
     }
 }

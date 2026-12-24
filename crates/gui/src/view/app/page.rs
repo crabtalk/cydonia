@@ -39,7 +39,11 @@ impl AppPage {
         run: Entity<Run>,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe(&run, |this, _, cx| this.follow(cx)).detach();
+        cx.observe(&run, |this, run, cx| {
+            run.update(cx, |run, cx| run.renew(cx));
+            this.follow(cx);
+        })
+        .detach();
         run.update(cx, |run, cx| run.recall(cx));
         let mut page = Self {
             app,

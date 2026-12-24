@@ -71,7 +71,7 @@ impl SettingsWindow {
         let name = server.name.clone();
         self.servers.standing.remove(&name);
         let asked = name.clone();
-        let answer = acp::runtime().spawn(async move { Gateway::get().check(&asked).await });
+        let answer = acp::runtime().spawn(async move { Gateway::get().check(&asked, None).await });
         let landed = name.clone();
         let task = cx.spawn(async move |this, cx| {
             let status = answer

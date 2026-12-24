@@ -17,6 +17,10 @@ Opening one calls the tool with no arguments and shows its page in a tab, with
 no agent. **Open again** in its menu calls the tool once more. Only you open an
 app: a page, a server or an agent cannot.
 
+When a server says its tools or pages changed, a tab with its app open calls the
+tool again and shows the new page. For a server that does not say, **Open
+again** does.
+
 After a restart, a tab shows its app with what the tool answered last, without
 calling it again; the page itself is fetched, and can call its server's tools as
 it did. Signing out of the server, changing it or removing it forgets that
@@ -39,7 +43,8 @@ messages to.
 
 An app is an MCP server with pages, built and run outside Cydonia with any
 stack. Once it is running, add its address with the **+** on **Apps**, or in
-**Settings › MCP › Add Server**.
+**Settings › MCP › Add Server**. An agent that built it can suggest it, which
+opens the same dialog filled in for you to press **Add**.
 An address on your computer, such as `http://127.0.0.1:3000/mcp`, can be plain
 `http://`.
 

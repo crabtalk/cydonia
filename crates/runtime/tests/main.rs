@@ -28,6 +28,7 @@ mod preferences;
 mod projects;
 mod resource_context;
 mod search;
+mod servers;
 mod sessions;
 mod stderr;
 mod tables;

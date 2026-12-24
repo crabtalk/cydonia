@@ -53,6 +53,8 @@ pub struct Reach {
 pub enum Event {
     /// All the apps the machine's servers offer, after a change to them.
     Listed(Vec<App>),
+    /// The server named so said its tools or pages changed.
+    Changed(String),
     /// What opening an app came to.
     Opened {
         ticket: u64,
@@ -76,7 +78,7 @@ impl Event {
     /// The ticket of the call it answers.
     pub fn ticket(&self) -> Option<u64> {
         match self {
-            Self::Listed(_) => None,
+            Self::Listed(_) | Self::Changed(_) => None,
             Self::Opened { ticket, .. }
             | Self::Kept { ticket, .. }
             | Self::Page { ticket, .. }

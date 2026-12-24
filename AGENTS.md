@@ -375,13 +375,13 @@ Rules:
   and the exports rendered through them are the window's; the MCP tools reach
   a rendered artboard through the window's `artboards` service.
 - What only a window can do is a window service in `cydonia-protocol`
-  (`browser`, `artboards`, `terminals`, `focus`, `editors`) the window
+  (`browser`, `artboards`, `terminals`, `focus`, `editors`, `servers`) the window
   answers and the runtime calls through `runtime::windows::Windows`: the call
   goes to the attached controller serving it that was active most recently,
   and is refused where none does. The window serves one with `Host::serve`,
   to this machine's runtime and to each connected machine's
-  (`model::machines::SERVES`), and answers on its own thread with the machine
-  that called.
+  (`model::machines::SERVES`, all but `servers`), and answers on its own thread
+  with the machine that called.
 - A terminal's process runs where `model::terminal::Place` says for its
   machine: in a PTY on this computer, holding the program itself or, for a
   machine over ssh, an `ssh` through that machine's ControlMaster
@@ -409,13 +409,21 @@ Rules:
   with `Host::ask`. The gateway hands a finished call whose tool has a page to
   the session that made it as `session::Event::AppCalled`. The page is drawn by
   `kit::web::app::AppFrame`, the one place an app's HTML runs.
+- An agent running on servers or tools that have changed since
+  (`acp::Session::offered` against `Gateway::offered`), or whose session asked
+  for them again, is started again before its session's next prompt
+  (`Runtime::prompt`), loading the conversation; the one before is kept
+  (`Held::aside`) until it has, and goes on where it cannot. An agent adds no
+  server: `mcp_add` is the window's `servers` service, which raises the dialog.
 - The apps an MCP server offers to open by hand are the runtime's: noted by the
   gateway from each listing of the server's tools, kept in `mcp-apps.json` with
   what each last answered, and announced whole as `app::Event::Listed`. Naming
   them connects to no server. The `Workspace` holds this machine's
   (`Workspace::served`), each with an `Entity<Run>` its tabs observe. A server's
   tool is called to open one (`Run::open`, `Run::reopen`) on the user's own
-  action alone; a tab restored shows what was kept (`Run::recall`).
+  action, or for a tab showing one they opened once its server says it changed
+  (`app::Event::Changed`, `Run::renew`); a tab restored shows what was kept
+  (`Run::recall`).
 - A view observes every entity it draws from: `cx.observe` when it is made, or
   `kit::watch::Watch` where which entity it draws can change.
 - A piece drawn inside another view from an entity that view does not observe is

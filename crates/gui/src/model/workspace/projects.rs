@@ -147,8 +147,8 @@ impl Workspace {
         for (machine, event) in Host::take_designs(cx) {
             self.apply_design(machine, event, cx);
         }
-        if let Some(apps) = Host::take_listed_apps(cx) {
-            self.serve_apps(apps, cx);
+        for event in Host::take_apps(cx) {
+            self.apply_app(event, cx);
         }
         for (id, content) in Host::take_sent(cx) {
             self.sent(id, &content, cx);

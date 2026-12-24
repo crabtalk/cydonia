@@ -68,6 +68,8 @@ struct Header {
 pub(crate) struct ConnectMcp {
     /// The server being changed.
     replaces: Option<McpServer>,
+    /// The agent that suggested the server.
+    by: Option<String>,
     name: Entity<TextField>,
     url: Entity<TextField>,
     /// Whether the headers and the client ID are unfolded.
@@ -91,6 +93,25 @@ impl Cydonia {
         self.commit(cx);
         self.close_menu(cx);
         self.toggle_modal(window, cx, |_, cx| ConnectMcp::new(None, cx));
+    }
+
+    /// Ask for the MCP server at `url` the agent called `by` suggests, unless
+    /// something else is being asked.
+    pub(crate) fn suggest_mcp_server(
+        &mut self,
+        name: &str,
+        url: &str,
+        by: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if self.modals.read(cx).is_up() {
+            return Err(
+                "the user has another dialog open in Cydonia; suggest it again later".to_owned(),
+            );
+        }
+        self.toggle_modal(window, cx, |_, cx| ConnectMcp::suggested(name, url, by, cx));
+        Ok(())
     }
 
     /// Ask for the sign-in to the MCP server named `server`.
@@ -128,6 +149,7 @@ impl ConnectMcp {
         }
         Self {
             replaces,
+            by: None,
             name: form::field(SERVER_CONTEXT, name, "linear", cx),
             url: form::field(SERVER_CONTEXT, url, "https://example.com/mcp", cx),
             advanced,
@@ -146,6 +168,18 @@ impl ConnectMcp {
         }
     }
 
+    /// The form for a new server at `url`, suggested by the agent called `by`.
+    fn suggested(name: &str, url: &str, by: &str, cx: &mut Context<Self>) -> Self {
+        let this = Self {
+            by: Some(by.to_owned()),
+            ..Self::new(None, cx)
+        };
+        for (field, text) in [(&this.name, name), (&this.url, url)] {
+            field.update(cx, |field, cx| field.set_content(text.to_owned(), cx));
+        }
+        this
+    }
+
     /// The sign-in to the kept server named `server`.
     pub(crate) fn sign_in_to(server: String, cx: &mut Context<Self>) -> Self {
         Self {
@@ -155,8 +189,17 @@ impl ConnectMcp {
         }
     }
 
-    /// `enter` and the prominent button: what the step shown leads to.
-    fn submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
+    /// `enter`. A suggested server comes up unasked, perhaps under the user's
+    /// typing, so its form takes the key only from one of its fields.
+    fn enter(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
+        let unasked = self.by.is_some() && matches!(self.step, Step::Form);
+        if !(unasked && self.focus.is_focused(window)) {
+            self.submit(window, cx);
+        }
+    }
+
+    /// What the step shown leads to.
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &self.step {
             Step::Form => match self.replaces.clone() {
                 Some(old) => self.save(old, cx),
@@ -298,7 +341,7 @@ impl ConnectMcp {
                 })?;
                 sign_in.done.await?.map_err(anyhow::Error::msg)?;
                 let status = acp::runtime()
-                    .spawn(async move { Gateway::get().check(&name).await })
+                    .spawn(async move { Gateway::get().check(&name, None).await })
                     .await?;
                 Ok(Some(status))
             }
@@ -362,6 +405,10 @@ impl ConnectMcp {
                 .children((0..self.headers.len()).map(|ix| self.header_row(ix, theme, cx)));
             rows.push(form::labelled(theme, form::WIDE_LABEL, "Headers", headers));
             rows.push(field("Client ID", &self.client));
+        }
+        if let Some(by) = &self.by {
+            let note = format!("Suggested by {by}. Every agent you run will be offered its tools.");
+            rows.push(popover::dialog_note(theme, note).into_any_element());
         }
         rows
     }
@@ -539,9 +586,7 @@ impl ConnectMcp {
             }))
             .child(
                 DialogActions::new("mcp-server", yes).when(!reaching, |actions| {
-                    actions.on_confirm(
-                        cx.listener(|this, _, window, cx| this.submit(&Submit, window, cx)),
-                    )
+                    actions.on_confirm(cx.listener(|this, _, window, cx| this.submit(window, cx)))
                 }),
             )
             .into_any_element()
@@ -583,6 +628,7 @@ impl EventEmitter<DismissEvent> for ConnectMcp {}
 impl Focusable for ConnectMcp {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         match (&self.step, &self.error) {
+            (Step::Form, None) if self.by.is_some() => self.focus.clone(),
             (Step::Form, None) => self.name.focus_handle(cx),
             (Step::Form, Some(_)) => self.url.focus_handle(cx),
             (Step::ClientId, _) => self.client.focus_handle(cx),
@@ -624,7 +670,7 @@ impl Render for ConnectMcp {
         div()
             .track_focus(&self.focus)
             .key_context(SERVER_CONTEXT)
-            .on_action(cx.listener(Self::submit))
+            .on_action(cx.listener(Self::enter))
             .child(dialog)
     }
 }

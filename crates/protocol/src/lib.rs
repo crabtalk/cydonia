@@ -845,6 +845,21 @@ cupola::service! {
 }
 
 cupola::service! {
+    /// The MCP servers of the computer a window runs on, which its user alone
+    /// adds to. A window answers it to its own computer's runtime; the runtime
+    /// calls it.
+    pub service servers {
+        const NAME = "servers";
+        type Event = ();
+        type Snapshot = ();
+        /// Ask the user whether to add the server at `url` under `name`,
+        /// suggested by the agent called `by`. Answered once they are asked;
+        /// refused where they are being asked something else.
+        fn suggest(name: String, url: String, by: String) -> Result<(), String>;
+    }
+}
+
+cupola::service! {
     /// The controllers attached to a machine. A controller answers the
     /// window services it attached serving over the connection it attached
     /// on, and is detached when that connection ends. A window service's call

@@ -25,7 +25,10 @@ use crate::{
     },
     sessions::Input,
 };
-use ::mcp::http::{self, Caller};
+use ::mcp::{
+    http::{self, Caller},
+    rail::{self, Standing},
+};
 use anyhow::{Context as _, Result, anyhow};
 use artifact::session::chat::AppCall;
 use axum::{
@@ -36,6 +39,7 @@ use axum::{
     response::{IntoResponse as _, Response},
     routing::{any, get},
 };
+use futures::future;
 use link::Ui;
 pub use link::{Link, Refused, Status};
 pub use login::{Asked, SignIn};
@@ -47,13 +51,15 @@ use rmcp::{
     },
 };
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
+    hash::{DefaultHasher, Hash as _, Hasher as _},
     net::Ipv4Addr,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock,
         atomic::{AtomicU64, Ordering},
     },
+    time::Duration,
 };
 use tokio::{
     net::TcpListener,
@@ -66,6 +72,8 @@ const CALLBACK: &str = "/callback";
 /// The port the listener prefers. Fixed, as a client the user makes at a server
 /// is told the one address the browser comes back to.
 const PORT: u16 = 7473;
+/// How long [`Gateway::standings`] waits for a server.
+const STANDING: Duration = Duration::from_secs(20);
 
 /// A place for one connection, held while it opens so callers wait for the one
 /// under way.
@@ -77,6 +85,17 @@ type Slot = Arc<tokio::sync::Mutex<Option<Arc<Link>>>>;
 struct Key {
     name: String,
     project: Option<PathBuf>,
+}
+
+impl Key {
+    fn new(server: &McpServer, project: Option<&Path>) -> Self {
+        Self {
+            name: server.name.clone(),
+            project: project
+                .filter(|_| server.command.is_some())
+                .map(Path::to_owned),
+        }
+    }
 }
 
 pub struct Gateway {
@@ -94,6 +113,15 @@ pub struct Gateway {
     entries: Mutex<Entries>,
     /// Moved each time [`Self::apps`] may answer otherwise.
     listed: AtomicU64,
+    /// Moved each time what an agent starting now is offered differs from what
+    /// one started before was.
+    offered: AtomicU64,
+    /// What agents are offered over each connection, hashed as last listed;
+    /// `None` once an agent was refused there.
+    tools: Mutex<HashMap<Key, Option<u64>>>,
+    /// The servers that said their tools or pages changed since the last
+    /// [`Self::take_changed`].
+    changed: Mutex<BTreeSet<String>>,
 }
 
 /// A server not kept yet, connected to.
@@ -118,6 +146,9 @@ impl Gateway {
                 calls: Mutex::default(),
                 entries: Mutex::new(Entries::read()),
                 listed: AtomicU64::new(0),
+                offered: AtomicU64::new(0),
+                tools: Mutex::default(),
+                changed: Mutex::default(),
             }
         })
     }
@@ -145,9 +176,18 @@ impl Gateway {
     /// anew on its next use; one to a server gone or off is closed.
     pub fn reload(&self) {
         let servers = Self::read();
+        let held = self.servers();
+        let on = |servers: &[McpServer]| -> Vec<McpServer> {
+            servers
+                .iter()
+                .filter(|held| held.enabled)
+                .cloned()
+                .collect()
+        };
+        let differs = on(&held) != on(&servers);
         {
             let mut entries = self.entries();
-            for old in self.servers() {
+            for old in held {
                 let same = servers.iter().any(|server| {
                     let enabled = old.enabled;
                     McpServer {
@@ -168,8 +208,34 @@ impl Gateway {
                     .iter()
                     .any(|server| server.enabled && server.name == key.name)
             });
+        self.tools
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|key, _| {
+                servers
+                    .iter()
+                    .any(|server| server.enabled && server.name == key.name)
+            });
         *self.servers.write().unwrap_or_else(PoisonError::into_inner) = servers;
+        if differs {
+            self.offered.fetch_add(1, Ordering::Release);
+        }
         self.relisted();
+    }
+
+    /// An agent was refused the server named `name`, so lacks its tools.
+    fn missed(&self, name: &str, project: Option<&Path>) {
+        let servers = self.servers();
+        let Some(server) = servers
+            .iter()
+            .find(|server| server.enabled && server.name == name)
+        else {
+            return;
+        };
+        self.tools
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(Key::new(server, project), None);
     }
 
     fn entries(&self) -> MutexGuard<'_, Entries> {
@@ -189,6 +255,26 @@ impl Gateway {
         self.listed.load(Ordering::Acquire)
     }
 
+    /// Which offer an agent starting now is made. One made an earlier offer
+    /// lacks a change to the servers or to their tools.
+    pub fn offered(&self) -> u64 {
+        self.offered.load(Ordering::Acquire)
+    }
+
+    /// Have the runtime tell of the server named `name`, which said its tools
+    /// or pages changed.
+    fn changed(&self, name: &str) {
+        self.changed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(name.to_owned());
+        self.relisted();
+    }
+
+    pub(crate) fn take_changed(&self) -> BTreeSet<String> {
+        std::mem::take(&mut self.changed.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
     /// The apps the enabled servers offer, as each last listed them. Connects
     /// to none.
     pub fn apps(&self) -> Vec<App> {
@@ -200,10 +286,28 @@ impl Gateway {
             .collect()
     }
 
-    /// Take `tools` as all the server named `name` has.
-    fn note(&self, name: &str, tools: &[Tool]) {
+    /// Take `tools` as all the server at the end of `link` has.
+    fn note(&self, link: &Link, tools: &[Tool]) {
+        let name = link.server.name.as_str();
         if !self.servers().iter().any(|server| server.name == name) {
             return;
+        }
+        let mut offered: Vec<_> = tools
+            .iter()
+            .filter(|tool| Ui::from(*tool).model)
+            .filter_map(|tool| serde_json::to_string(tool).ok())
+            .collect();
+        offered.sort_unstable();
+        let mut hasher = DefaultHasher::new();
+        offered.hash(&mut hasher);
+        let hash = hasher.finish();
+        let before = self
+            .tools
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(Key::new(&link.server, link.project.as_deref()), Some(hash));
+        if before.is_some_and(|before| before != Some(hash)) {
+            self.offered.fetch_add(1, Ordering::Release);
         }
         let apps = tools
             .iter()
@@ -268,7 +372,7 @@ impl Gateway {
 
     /// Refused where a server other than the one named `replaces` has
     /// `server`'s name.
-    fn vacant(&self, server: &McpServer, replaces: Option<&str>) -> Result<()> {
+    pub(crate) fn vacant(&self, server: &McpServer, replaces: Option<&str>) -> Result<()> {
         let taken = self
             .servers()
             .iter()
@@ -291,7 +395,6 @@ impl Gateway {
     /// Keep `server` as a new one, unless what [`Self::reach`] came to is a
     /// failure, and answer how it stands.
     pub fn add(&self, server: McpServer, reached: Result<Reached, Refused>) -> Result<Status> {
-        let name = server.name.clone();
         let Reached { link, tools } = match reached {
             Ok(reached) => reached,
             Err(Refused::SignIn(_)) => {
@@ -300,22 +403,21 @@ impl Gateway {
             }
             Err(refused) => return Ok(refused.into()),
         };
-        self.put(server, None)?;
+        self.put(server.clone(), None)?;
         let stands = Status::Connected {
             tools: tools.len(),
             signed_in: link.signed_in,
         };
+        let link = Arc::new(link);
+        Link::keep_listed(&link);
+        self.note(&link, &tools);
         self.slots
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(
-                Key {
-                    name: name.clone(),
-                    project: None,
-                },
-                Arc::new(tokio::sync::Mutex::new(Some(Arc::new(link)))),
+                Key::new(&server, None),
+                Arc::new(tokio::sync::Mutex::new(Some(link))),
             );
-        self.note(&name, &tools);
         Ok(stands)
     }
 
@@ -350,17 +452,13 @@ impl Gateway {
             .into_iter()
             .find(|server| server.enabled && server.name == name)
             .ok_or_else(|| Refused::Failed(format!("there is no MCP server named {name}")))?;
-        let project = project
-            .filter(|_| server.command.is_some())
-            .map(Path::to_owned);
+        let key = Key::new(&server, project);
+        let project = key.project.clone();
         let slot = self
             .slots
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .entry(Key {
-                name: name.to_owned(),
-                project: project.clone(),
-            })
+            .entry(key)
             .or_default()
             .clone();
         let mut held = slot.lock().await;
@@ -371,17 +469,21 @@ impl Gateway {
             return Ok(link.clone());
         }
         *held = None;
-        let link = Arc::new(Link::open(server, project.as_deref()).await?);
+        let link = Arc::new(Link::open(server, project).await?);
+        Link::keep_listed(&link);
         *held = Some(link.clone());
         Ok(link)
     }
 
-    /// How the server named `name` stands, connecting to it to find out.
-    pub async fn check(&self, name: &str) -> Status {
-        let link = match self.link(name, None).await {
+    /// How the server named `name` stands, connecting to it to find out, as
+    /// [`Self::link`] does.
+    pub async fn check(&self, name: &str, project: Option<&Path>) -> Status {
+        let link = match self.link(name, project).await {
             Ok(link) => link,
             Err(refused) => return refused.into(),
         };
+        // The list as it is now, whatever time the server gave the last one.
+        link.client.clear_response_cache().await;
         match link.tools().await {
             Ok(tools) => Status::Connected {
                 tools: tools.len(),
@@ -389,6 +491,41 @@ impl Gateway {
             },
             Err(refused) => refused.into(),
         }
+    }
+
+    /// How every server stands, in `mcp.toml`'s order. One that takes longer
+    /// than [`STANDING`] goes on connecting.
+    pub(crate) async fn standings(&'static self, project: Option<PathBuf>) -> Vec<rail::Server> {
+        let standing = |server: McpServer| {
+            let project = project.clone();
+            async move {
+                let host = server.url.is_some().then(|| server.host());
+                let name = server.name;
+                if !server.enabled {
+                    return rail::Server {
+                        name,
+                        host,
+                        standing: Standing::Off,
+                    };
+                }
+                let asked = name.clone();
+                let checked = acp::runtime()
+                    .spawn(async move { self.check(&asked, project.as_deref()).await });
+                let standing = match tokio::time::timeout(STANDING, checked).await {
+                    Ok(Ok(Status::Connected { tools, .. })) => Standing::Connected { tools },
+                    Ok(Ok(Status::SignIn)) => Standing::SignIn,
+                    Ok(Ok(Status::Failed(why))) => Standing::Failed(why),
+                    Ok(Err(why)) => Standing::Failed(why.to_string()),
+                    Err(_) => Standing::Connecting,
+                };
+                rail::Server {
+                    name,
+                    host,
+                    standing,
+                }
+            }
+        };
+        future::join_all(self.servers().into_iter().map(standing)).await
     }
 
     /// Where the browser comes back to after a sign-in: the address a client
@@ -491,7 +628,10 @@ async fn serve(
     let link = match gateway.link(&name, caller.project.as_deref()).await {
         Ok(link) => link,
         // Never a 401, which would have the agent sign in to this address.
-        Err(refused) => return (StatusCode::BAD_GATEWAY, refused.to_string()).into_response(),
+        Err(refused) => {
+            gateway.missed(&name, caller.project.as_deref());
+            return (StatusCode::BAD_GATEWAY, refused.to_string()).into_response();
+        }
     };
     let calls = gateway
         .calls
