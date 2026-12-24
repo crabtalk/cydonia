@@ -10,7 +10,7 @@ use axum::{
 use cydonia_runtime::{
     Runtime,
     agent::{acp, mcp::McpServer},
-    gateway::{Gateway, Status},
+    gateway::{Asked, Gateway, Status},
 };
 use protocol::{
     app::{App, Event},
@@ -117,6 +117,20 @@ impl ServerHandler for Upstream {
 /// Serve [`Upstream`] on a free port, behind OAuth where `guarded`, and answer
 /// its address.
 async fn upstream(guarded: bool) -> String {
+    served(guarded.then_some(Guard::SignIn)).await
+}
+
+/// What a server asks of whoever calls it.
+#[derive(Clone, Copy, PartialEq)]
+enum Guard {
+    SignIn,
+    /// A sign-in, from a client the user made there.
+    OwnClient,
+    /// A header.
+    Key,
+}
+
+async fn served(guarded: Option<Guard>) -> String {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let mcp = StreamableHttpService::new(
@@ -125,13 +139,28 @@ async fn upstream(guarded: bool) -> String {
         StreamableHttpServerConfig::default(),
     );
     let mut router = Router::new().route_service("/mcp", mcp);
-    if guarded {
-        router = router
-            .layer(middleware::from_fn_with_state(origin.clone(), guard))
-            .merge(authority(&origin));
+    match guarded {
+        None => {}
+        Some(Guard::Key) => router = router.layer(middleware::from_fn(keyed)),
+        Some(guarded) => {
+            router = router
+                .layer(middleware::from_fn_with_state(origin.clone(), guard))
+                .merge(authority(&origin, guarded == Guard::SignIn));
+        }
     }
     tokio::spawn(async move { axum::serve(listener, router).await });
     format!("{origin}/mcp")
+}
+
+async fn keyed(request: Request, next: Next) -> Response {
+    match request
+        .headers()
+        .get("x-api-key")
+        .is_some_and(|key| key == TOKEN)
+    {
+        true => next.run(request).await,
+        false => StatusCode::FORBIDDEN.into_response(),
+    }
 }
 
 async fn guard(State(origin): State<String>, request: Request, next: Next) -> Response {
@@ -152,19 +181,22 @@ async fn guard(State(origin): State<String>, request: Request, next: Next) -> Re
         .into_response()
 }
 
-/// An authorization server that trades the code `good` for [`TOKEN`].
-fn authority(origin: &str) -> Router {
+/// An authorization server that trades the code `good` for [`TOKEN`], and
+/// registers clients where `registers`.
+fn authority(origin: &str, registers: bool) -> Router {
     let resource = json!({
         "resource": format!("{origin}/mcp"), "authorization_servers": [origin],
     });
-    let server = json!({
+    let mut server = json!({
         "issuer": origin,
         "authorization_endpoint": format!("{origin}/authorize"),
         "token_endpoint": format!("{origin}/token"),
-        "registration_endpoint": format!("{origin}/register"),
         "response_types_supported": ["code"],
         "code_challenge_methods_supported": ["S256"],
     });
+    if registers {
+        server["registration_endpoint"] = json!(format!("{origin}/register"));
+    }
     Router::new()
         .route(
             "/.well-known/oauth-protected-resource/mcp",
@@ -401,7 +433,9 @@ fn a_guarded_server_is_reached_once_signed_in() {
         assert_eq!(gateway.check("guarded").await, Status::SignIn);
 
         let back = async |code: &str| {
-            let sign_in = gateway.sign_in("guarded").await.unwrap();
+            let Asked::Begun(sign_in) = gateway.sign_in("guarded").await.unwrap() else {
+                panic!("asked for a client ID");
+            };
             let page = url::Url::parse(&sign_in.url).unwrap();
             let asked: HashMap<_, _> = page.query_pairs().into_owned().collect();
             let mut callback = url::Url::parse(&asked["redirect_uri"]).unwrap();
@@ -441,21 +475,77 @@ fn a_guarded_server_is_reached_once_signed_in() {
 }
 
 #[test]
-fn a_typed_server_reads_back_as_it_was_typed() {
-    let server = McpServer::parse("files", "TOKEN='a b' npx -y server '/my dir'").unwrap();
-    assert_eq!(server.command.as_deref(), Some("npx"));
-    assert_eq!(server.args, ["-y", "server", "/my dir"]);
-    assert_eq!(server.env["TOKEN"], "a b");
-    assert_eq!(
-        McpServer::parse("files", &server.address()).unwrap(),
-        server
-    );
-    for (name, address) in [
-        ("two words", "npx"),
-        ("cydonia", "npx"),
-        ("", "npx"),
+fn a_server_that_registers_no_client_asks_for_one() {
+    let _home = Scratch::config_home("gateway-client");
+    acp::runtime().block_on(async {
+        let url = served(Some(Guard::OwnClient)).await;
+        let gateway = Gateway::get();
+        let server = McpServer::parse("own", &url).unwrap();
+        gateway.put(server, None).unwrap();
+        assert!(matches!(gateway.sign_in("own").await, Ok(Asked::ClientId)));
+    });
+}
+
+#[test]
+fn a_server_is_added_once_it_answers_and_its_headers_are_kept_apart() {
+    let _home = Scratch::config_home("gateway-keys");
+    acp::runtime().block_on(async {
+        let url = served(Some(Guard::Key)).await;
+        let gateway = Gateway::get();
+        let mut server = McpServer::parse("keyed", &url).unwrap();
+        let add = async |server: &McpServer| {
+            let reached = gateway.reach(server.clone()).await;
+            gateway.add(server.clone(), reached)
+        };
+        assert!(matches!(add(&server).await, Ok(Status::Failed(_))));
+        assert_eq!(gateway.servers(), []);
+
+        server.headers.insert("X-Api-Key".into(), TOKEN.into());
+        let connected = Status::Connected {
+            tools: 3,
+            signed_in: false,
+        };
+        assert_eq!(add(&server).await.unwrap(), connected);
+        gateway.reload();
+        assert_eq!(gateway.servers(), [server.clone()]);
+        assert_eq!(gateway.check("keyed").await, connected);
+        let listed = cydonia_runtime::config::dir().unwrap().join("mcp.toml");
+        assert!(!std::fs::read_to_string(listed).unwrap().contains(TOKEN));
+
+        assert!(add(&server).await.is_ok_and(|status| status != connected));
+        gateway.remove("keyed").unwrap();
+        server.headers.clear();
+        gateway.put(server.clone(), None).unwrap();
+        assert_eq!(gateway.servers(), [server]);
+    });
+}
+
+#[test]
+fn a_typed_server_is_a_name_and_a_url() {
+    assert!(McpServer::parse("up", " https://a.test/mcp ").is_ok());
+    for (name, url) in [
+        ("two words", "https://a.test/mcp"),
+        ("cydonia", "https://a.test/mcp"),
+        ("", "https://a.test/mcp"),
         ("a", ""),
+        ("a", "npx some-server"),
+        ("a", "ftp://a.test"),
     ] {
-        assert!(McpServer::parse(name, address).is_err());
+        assert!(McpServer::parse(name, url).is_err(), "{name:?} {url:?}");
     }
+}
+
+#[test]
+fn headers_leave_this_computer_over_tls_alone() {
+    let carried = |url: &str, name: &str| {
+        let mut server = McpServer::parse("a", url).unwrap();
+        server.headers.insert(name.into(), "secret".into());
+        server.carried().is_ok()
+    };
+    assert!(carried("https://a.test/mcp", "X-Api-Key"));
+    assert!(carried("http://127.0.0.1:1/mcp", "X-Api-Key"));
+    assert!(carried("http://localhost:1/mcp", "Authorization"));
+    assert!(!carried("http://a.test/mcp", "X-Api-Key"));
+    assert!(!carried("https://a.test/mcp", "Mcp-Session-Id"));
+    assert!(!carried("https://a.test/mcp", "not a name"));
 }

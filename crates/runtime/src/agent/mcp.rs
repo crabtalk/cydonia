@@ -10,13 +10,28 @@
 
 use crate::config;
 use anyhow::{Context, Result, bail};
+use axum::http::{HeaderName, HeaderValue, header};
 use cydonia_acp::agents::mcp::{self as registry, Distribution};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::PathBuf};
-use url::Url;
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::PathBuf,
+};
+use url::{Host, Url};
 
 const BYPASS_ENV: [&str; 2] = ["NO_PROXY", "no_proxy"];
 const LOOPBACK: &str = "localhost,127.0.0.1,::1";
+/// The headers MCP over HTTP sets itself.
+const KEPT_HEADERS: [&str; 8] = [
+    "accept",
+    "content-length",
+    "content-type",
+    "host",
+    "last-event-id",
+    "mcp-method",
+    "mcp-protocol-version",
+    "mcp-session-id",
+];
 
 /// One MCP server offered to agents: either a local `command args...` over
 /// stdio, or a remote `url`, which needs the agent to advertise HTTP MCP.
@@ -33,6 +48,13 @@ pub struct McpServer {
     pub env: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// The client Cydonia signs in as, where the user made one at the server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    /// What every request to `url` carries. Secret, so [`servers`] answers none
+    /// and [`put`] writes none: the gateway keeps them.
+    #[serde(skip)]
+    pub headers: BTreeMap<String, String>,
     /// The registry id this came from, when it came from there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
@@ -43,11 +65,10 @@ const fn enabled_by_default() -> bool {
 }
 
 impl McpServer {
-    /// An enabled server from what a person types: `address` is an `http(s)`
-    /// URL, or a command line as a shell reads it, `KEY=value` words before the
-    /// program setting its environment.
-    pub fn parse(name: &str, address: &str) -> Result<Self> {
-        let (name, address) = (name.trim(), address.trim());
+    /// An enabled server from what a person types: a name and an `http(s)`
+    /// URL.
+    pub fn parse(name: &str, url: &str) -> Result<Self> {
+        let (name, url) = (name.trim(), url.trim());
         // Agents build tool names out of it, which allow no other characters.
         let plain = |ch: char| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_');
         if name.is_empty() || !name.chars().all(plain) {
@@ -56,34 +77,81 @@ impl McpServer {
         if name.eq_ignore_ascii_case(mcp::Server::NAME) {
             bail!("{name} is the name of Cydonia's own server.");
         }
-        let mut server = Self {
+        let read = Url::parse(url)
+            .ok()
+            .filter(|url| matches!(url.scheme(), "http" | "https") && url.has_host());
+        if read.is_none() {
+            bail!("Give the server's URL, starting with https:// or http://.");
+        }
+        Ok(Self {
             name: name.to_owned(),
             enabled: true,
             command: None,
             args: Vec::new(),
             env: BTreeMap::new(),
-            url: None,
+            url: Some(url.to_owned()),
+            client_id: None,
+            headers: BTreeMap::new(),
             id: None,
-        };
-        if address.starts_with("http://") || address.starts_with("https://") {
-            Url::parse(address).context("That address does not read as a URL.")?;
-            server.url = Some(address.to_owned());
-            return Ok(server);
-        }
-        let mut words = shell_words::split(address)
-            .context("That command does not read: a quote is left open.")?
-            .into_iter()
-            .peekable();
-        while let Some((key, value)) = words.peek().and_then(|word| assignment(word)) {
-            server.env.insert(key, value);
-            words.next();
-        }
-        server.command = Some(words.next().context("Give a command or a URL.")?);
-        server.args = words.collect();
-        Ok(server)
+        })
     }
 
-    /// The address or the command line, as [`Self::parse`] reads it back.
+    /// The headers its requests carry. An error where one cannot be sent, or
+    /// would be readable on the way.
+    pub fn carried(&self) -> Result<HashMap<HeaderName, HeaderValue>> {
+        if !self.headers.is_empty() && !self.is_private() {
+            bail!("Headers are sent over https:// only, or to this computer.");
+        }
+        self.headers
+            .iter()
+            .map(|(name, value)| {
+                let named = HeaderName::try_from(name)
+                    .ok()
+                    .filter(|named| !KEPT_HEADERS.contains(&named.as_str()))
+                    .with_context(|| format!("{name:?} is not a header a server can be sent."))?;
+                let mut value = HeaderValue::try_from(value)
+                    .with_context(|| format!("The value of {name} cannot be sent in a header."))?;
+                value.set_sensitive(true);
+                Ok((named, value))
+            })
+            .collect()
+    }
+
+    /// Whether what is sent to it cannot be read on the way: over TLS, or on
+    /// this computer.
+    pub fn is_private(&self) -> bool {
+        self.url
+            .as_deref()
+            .and_then(|url| Url::parse(url).ok())
+            .is_some_and(|url| {
+                url.scheme() == "https"
+                    || match url.host() {
+                        Some(Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
+                        Some(Host::Ipv4(ip)) => ip.is_loopback(),
+                        Some(Host::Ipv6(ip)) => ip.is_loopback(),
+                        None => false,
+                    }
+            })
+    }
+
+    /// Whether its headers sign Cydonia in, so no sign-in is used beside them.
+    pub fn is_keyed(&self) -> bool {
+        self.headers
+            .keys()
+            .any(|name| name.eq_ignore_ascii_case(header::AUTHORIZATION.as_str()))
+    }
+
+    /// Where its URL is, with the port where it names one.
+    pub fn host(&self) -> String {
+        self.url
+            .as_deref()
+            .and_then(|url| Url::parse(url).ok())
+            .map(|url| url.authority().rsplit('@').next().unwrap_or("").to_owned())
+            .unwrap_or_default()
+    }
+
+    /// The URL, or the command line as a shell reads it, `KEY=value` words
+    /// before the program for its environment.
     pub fn address(&self) -> String {
         match (&self.command, &self.url) {
             (Some(command), _) => self
@@ -102,17 +170,6 @@ impl McpServer {
             (None, None) => String::new(),
         }
     }
-}
-
-/// `KEY=value`, where `word` is one.
-fn assignment(word: &str) -> Option<(String, String)> {
-    let (key, value) = word.split_once('=')?;
-    let named = !key.is_empty()
-        && !key.starts_with(|ch: char| ch.is_ascii_digit())
-        && key
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_');
-    named.then(|| (key.to_owned(), value.to_owned()))
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -168,6 +225,8 @@ pub fn install(server: &registry::Server) -> Result<()> {
         args: Vec::new(),
         env: BTreeMap::new(),
         url,
+        client_id: None,
+        headers: BTreeMap::new(),
         id: Some(server.id.clone()),
     })
 }

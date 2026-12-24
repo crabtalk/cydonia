@@ -1,8 +1,8 @@
 //! The user's MCP servers, reached through Cydonia: one connection to each,
 //! which agents call at an address here.
 //!
-//! The listener is this machine's alone and on a port the system chose, so an
-//! address is good until Cydonia quits. It answers a request carrying the key
+//! The listener is this machine's alone. It is on [`PORT`], or where another
+//! program holds that, on one the system chose. It answers a request carrying the key
 //! made for the run, and none from a web page.
 
 mod entries;
@@ -10,6 +10,7 @@ mod link;
 mod login;
 mod page;
 mod proxy;
+mod vault;
 
 use crate::{
     agent::{
@@ -18,8 +19,9 @@ use crate::{
     },
     gateway::{
         entries::Entries,
-        login::{Login, Vault},
+        login::Login,
         proxy::{Calls, Proxy},
+        vault::{Kept, Vault},
     },
     sessions::Input,
 };
@@ -36,8 +38,8 @@ use axum::{
 };
 use link::Ui;
 pub use link::{Link, Refused, Status};
-pub use login::SignIn;
-use protocol::app::App;
+pub use login::{Asked, SignIn};
+use protocol::app::{App, Unopened};
 use rmcp::{
     model::Tool,
     transport::streamable_http_server::{
@@ -55,12 +57,15 @@ use std::{
 };
 use tokio::{
     net::TcpListener,
-    sync::{Notify, mpsc::UnboundedSender},
+    sync::{Notify, OnceCell, mpsc::UnboundedSender},
 };
 use url::Url;
 
 /// Where a server's sign-in page sends the browser back to.
 const CALLBACK: &str = "/callback";
+/// The port the listener prefers. Fixed, as a client the user makes at a server
+/// is told the one address the browser comes back to.
+const PORT: u16 = 7473;
 
 /// A place for one connection, held while it opens so callers wait for the one
 /// under way.
@@ -79,7 +84,7 @@ pub struct Gateway {
     servers: RwLock<Vec<McpServer>>,
     slots: Mutex<HashMap<Key, Slot>>,
     /// The listener's `http://127.0.0.1:<port>`, once open.
-    origin: Mutex<Option<Url>>,
+    origin: OnceCell<Url>,
     /// The bearer token every request carries.
     key: String,
     /// Sign-ins waiting for the browser to come back, by their OAuth `state`.
@@ -91,6 +96,12 @@ pub struct Gateway {
     listed: AtomicU64,
 }
 
+/// A server not kept yet, connected to.
+pub struct Reached {
+    link: Link,
+    tools: Vec<Tool>,
+}
+
 impl Gateway {
     pub fn get() -> &'static Self {
         static GATEWAY: OnceLock<Gateway> = OnceLock::new();
@@ -99,9 +110,9 @@ impl Gateway {
             // installed already serves as well.
             let _ = rustls::crypto::ring::default_provider().install_default();
             Self {
-                servers: RwLock::new(mcp::servers()),
+                servers: RwLock::new(Self::read()),
                 slots: Mutex::default(),
-                origin: Mutex::default(),
+                origin: OnceCell::new(),
                 key: uuid::Uuid::new_v4().simple().to_string(),
                 logins: Mutex::default(),
                 calls: Mutex::default(),
@@ -109,6 +120,20 @@ impl Gateway {
                 listed: AtomicU64::new(0),
             }
         })
+    }
+
+    /// The servers in `mcp.toml`, with the headers kept for each.
+    fn read() -> Vec<McpServer> {
+        let mut servers = mcp::servers();
+        match Kept::read() {
+            Ok(mut kept) => {
+                for server in &mut servers {
+                    server.headers = kept.headers.remove(&server.name).unwrap_or_default();
+                }
+            }
+            Err(why) => eprintln!("cydonia: the headers of MCP servers: {why:#}"),
+        }
+        servers
     }
 
     /// Hand the calls that have a page to the runtime reading `sender`.
@@ -119,7 +144,7 @@ impl Gateway {
     /// Read `mcp.toml` again. A connection to a server that changed is opened
     /// anew on its next use; one to a server gone or off is closed.
     pub fn reload(&self) {
-        let servers = mcp::servers();
+        let servers = Self::read();
         {
             let mut entries = self.entries();
             for old in self.servers() {
@@ -196,11 +221,8 @@ impl Gateway {
 
     /// Open the app `tool` of the server named `server`, and keep what came
     /// of it.
-    pub(crate) async fn open_app(&self, server: &str, tool: &str) -> Result<AppCall, String> {
-        let link = self
-            .link(server, None)
-            .await
-            .map_err(|why| why.to_string())?;
+    pub(crate) async fn open_app(&self, server: &str, tool: &str) -> Result<AppCall, Unopened> {
+        let link = self.link(server, None).await?;
         let call = link.open_app(tool).await?;
         self.entries().keep(&call);
         Ok(call)
@@ -225,13 +247,17 @@ impl Gateway {
     /// Keep `server`, in place of the one named `replaces` where that is given
     /// and otherwise as a new one, whose name no other server may have.
     pub fn put(&self, server: McpServer, replaces: Option<&str>) -> Result<()> {
-        let taken = self
-            .servers()
-            .iter()
-            .any(|held| held.name == server.name && Some(held.name.as_str()) != replaces);
-        if taken {
-            return Err(anyhow!("There is a server named {} already.", server.name));
-        }
+        self.vacant(&server, replaces)?;
+        server.carried()?;
+        Kept::change(|kept| {
+            if let Some(old) = replaces {
+                kept.headers.remove(old);
+            }
+            if !server.headers.is_empty() {
+                kept.headers
+                    .insert(server.name.clone(), server.headers.clone());
+            }
+        })?;
         if let Some(old) = replaces.filter(|old| *old != server.name) {
             mcp::remove(old)?;
         }
@@ -240,9 +266,65 @@ impl Gateway {
         Ok(())
     }
 
-    /// Forget the server named `name` and its sign-in.
+    /// Refused where a server other than the one named `replaces` has
+    /// `server`'s name.
+    fn vacant(&self, server: &McpServer, replaces: Option<&str>) -> Result<()> {
+        let taken = self
+            .servers()
+            .iter()
+            .any(|held| held.name == server.name && Some(held.name.as_str()) != replaces);
+        match taken {
+            true => Err(anyhow!("There is a server named {} already.", server.name)),
+            false => Ok(()),
+        }
+    }
+
+    /// Connect to `server`, which is not kept, for [`Self::add`].
+    pub async fn reach(&self, server: McpServer) -> Result<Reached, Refused> {
+        self.vacant(&server, None)
+            .map_err(|why| Refused::Failed(why.to_string()))?;
+        let link = Link::open(server, None).await?;
+        let tools = link.tools().await?;
+        Ok(Reached { link, tools })
+    }
+
+    /// Keep `server` as a new one, unless what [`Self::reach`] came to is a
+    /// failure, and answer how it stands.
+    pub fn add(&self, server: McpServer, reached: Result<Reached, Refused>) -> Result<Status> {
+        let name = server.name.clone();
+        let Reached { link, tools } = match reached {
+            Ok(reached) => reached,
+            Err(Refused::SignIn(_)) => {
+                self.put(server, None)?;
+                return Ok(Status::SignIn);
+            }
+            Err(refused) => return Ok(refused.into()),
+        };
+        self.put(server, None)?;
+        let stands = Status::Connected {
+            tools: tools.len(),
+            signed_in: link.signed_in,
+        };
+        self.slots
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                Key {
+                    name: name.clone(),
+                    project: None,
+                },
+                Arc::new(tokio::sync::Mutex::new(Some(Arc::new(link)))),
+            );
+        self.note(&name, &tools);
+        Ok(stands)
+    }
+
+    /// Forget the server named `name`, its headers and its sign-in.
     pub fn remove(&self, name: &str) -> Result<()> {
         self.sign_out(name)?;
+        Kept::change(|kept| {
+            kept.headers.remove(name);
+        })?;
         mcp::remove(name)?;
         self.reload();
         Ok(())
@@ -309,22 +391,44 @@ impl Gateway {
         }
     }
 
+    /// Where the browser comes back to after a sign-in: the address a client
+    /// the user makes at a server is given.
+    pub fn callback() -> String {
+        format!("http://{}:{PORT}{CALLBACK}", Ipv4Addr::LOCALHOST)
+    }
+
     /// Begin signing in to the server named `name`: the page to open in a
     /// browser, and what comes of it.
-    pub async fn sign_in(&'static self, name: &str) -> Result<SignIn> {
-        let url = self
+    pub async fn sign_in(&'static self, name: &str) -> Result<Asked> {
+        let server = self
             .servers()
             .into_iter()
             .find(|server| server.name == name)
-            .and_then(|server| server.url)
+            .with_context(|| format!("there is no MCP server named {name}"))?;
+        let url = server
+            .url
+            .as_deref()
             .with_context(|| format!("{name} is not a server that is signed in to"))?;
+        if !server.is_private() {
+            return Err(anyhow!(
+                "Signing in takes an https:// address, or one on this computer."
+            ));
+        }
         let mut callback = self.open().await?;
         callback.set_path(CALLBACK);
-        let (state, login, sign_in) = Login::begin(&url, callback).await?;
+        if server.client_id.is_some() && callback.as_str() != Self::callback() {
+            return Err(anyhow!(
+                "Another program is using port {PORT}, which {name}'s sign-in comes back to. Quit it and start Cydonia again."
+            ));
+        }
+        let begun = Login::begin(url, server.client_id.as_deref(), callback).await?;
+        let Some((state, login, sign_in)) = begun else {
+            return Ok(Asked::ClientId);
+        };
         let mut logins = self.logins.lock().unwrap_or_else(PoisonError::into_inner);
         logins.retain(|_, held| !held.is_abandoned());
         logins.insert(state, login);
-        Ok(sign_in)
+        Ok(Asked::Begun(sign_in))
     }
 
     /// Forget the sign-in to the server named `name`, and close its
@@ -332,7 +436,7 @@ impl Gateway {
     pub fn sign_out(&self, name: &str) -> Result<()> {
         let server = self.servers().into_iter().find(|held| held.name == name);
         if let Some(url) = server.and_then(|server| server.url) {
-            Vault::new(url).forget()?;
+            Vault { server: url }.forget()?;
         }
         self.close(|key| key.name == name);
         self.entries().close(name);
@@ -346,28 +450,17 @@ impl Gateway {
             .retain(|key, _| !shut(key));
     }
 
-    fn origin(&self) -> Option<Url> {
-        self.origin
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
     /// The listener's address, opening it the first time.
     async fn open(&'static self) -> Result<Url> {
-        if let Some(origin) = self.origin() {
-            return Ok(origin);
-        }
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        self.origin.get_or_try_init(|| self.listen()).await.cloned()
+    }
+
+    async fn listen(&'static self) -> Result<Url> {
+        let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, PORT)).await {
+            Ok(listener) => listener,
+            Err(_) => TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?,
+        };
         let origin = Url::parse(&format!("http://{}", listener.local_addr()?))?;
-        {
-            let mut opened = self.origin.lock().unwrap_or_else(PoisonError::into_inner);
-            // Another caller's listener opened meanwhile is the one in use.
-            if let Some(origin) = &*opened {
-                return Ok(origin.clone());
-            }
-            *opened = Some(origin.clone());
-        }
         let router = Router::new()
             .route("/{name}/mcp", any(serve))
             .route(CALLBACK, get(landed))
@@ -424,7 +517,7 @@ async fn serve(
 /// The browser back from a server's sign-in page.
 async fn landed(State(gateway): State<&'static Gateway>, RawQuery(query): RawQuery) -> Response {
     let answer = async {
-        let mut url = gateway.origin().context("no listener")?;
+        let mut url = gateway.origin.get().cloned().context("no listener")?;
         url.set_path(CALLBACK);
         url.set_query(query.as_deref());
         let state = url

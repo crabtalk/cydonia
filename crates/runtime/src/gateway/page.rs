@@ -6,7 +6,7 @@ use crate::gateway::{
 };
 use artifact::session::chat::AppCall;
 use base64::{Engine as _, prelude::BASE64_STANDARD};
-use protocol::app::{Page, Reach};
+use protocol::app::{Page, Reach, Unopened};
 use rmcp::{
     ErrorData,
     model::{
@@ -17,6 +17,7 @@ use rmcp::{
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use std::sync::atomic::Ordering;
 
 /// JSON-RPC's code for a method the receiver does not have.
 const NO_METHOD: i32 = -32601;
@@ -103,28 +104,31 @@ impl Link {
     }
 
     /// Call the tool `name` for the user to open its page.
-    pub(crate) async fn open_app(&self, name: &str) -> Result<AppCall, String> {
+    pub(crate) async fn open_app(&self, name: &str) -> Result<AppCall, Unopened> {
         // Listed again: a server deployed since names another page.
-        let tools = self.tools().await.map_err(|why| why.to_string())?;
+        let tools = self.tools().await?;
         let tool = tools
             .iter()
             .find(|tool| tool.name == name && Ui::from(*tool).global)
-            .ok_or_else(|| format!("{} no longer offers it", self.server.name))?;
+            .ok_or_else(|| Unopened::Failed(format!("{} no longer offers it", self.server.name)))?;
         let call = CallToolRequestParams::new(name.to_owned()).with_arguments(Default::default());
-        let result = self
-            .run(call)
-            .await
-            .map_err(|error| error.message.into_owned())?;
+        let result =
+            self.run(call)
+                .await
+                .map_err(|error| match self.refused.load(Ordering::Relaxed) {
+                    true => Unopened::SignIn,
+                    false => Unopened::Failed(error.message.into_owned()),
+                })?;
         self.shown(tool, None, &result).ok_or_else(|| {
             let said: Vec<_> = result
                 .content
                 .iter()
                 .filter_map(|block| Some(block.as_text()?.text.as_str()))
                 .collect();
-            match result.is_error == Some(true) && !said.is_empty() {
+            Unopened::Failed(match result.is_error == Some(true) && !said.is_empty() {
                 true => said.join("\n"),
                 false => format!("{} answered nothing a page can show", self.server.name),
-            }
+            })
         })
     }
 

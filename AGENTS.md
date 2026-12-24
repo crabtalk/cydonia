@@ -160,12 +160,14 @@ Three layers, from general to specific:
   new or kept), `confirm` (the delete question), `connect` (a remote project:
   the ssh target, ssh's password and 2FA prompts, then the folder it opens in),
   `disconnected` (a connected server the window lost, and its Reconnect),
-  `new_board`, `palette` (search and commands), `servers` (the saved servers:
-  connected to, disconnected from, added or removed), `no_agent` (a session
-  asked for with no agent installed), `session_mode` (GUI or Terminal, for a new
-  session of an agent set to choose on creation), `team` (a team's icon, name
-  and description, new or kept), `whats_new` (the latest release's notes, raised
-  once per notes version; `release.rs` holds them and the version they are for).
+  `mcp_server` (an MCP server added, changed or signed in to, over the settings
+  window as well), `new_board`, `palette` (search and commands), `servers` (the
+  saved servers: connected to, disconnected from, added or removed), `no_agent`
+  (a session asked for with no agent installed), `session_mode` (GUI or
+  Terminal, for a new session of an agent set to choose on creation), `team` (a
+  team's icon, name and description, new or kept), `whats_new` (the latest
+  release's notes, raised once per notes version; `release.rs` holds them and
+  the version they are for).
 - **`crates/gui/src/view/component/`**: feature pieces a screen hangs in itself
   (terminal, composer, transcript, browser, panels). Shared helpers do not go
   here.
@@ -399,8 +401,9 @@ Rules:
   `Runtime::set_mcp`.
 - The user's own MCP servers are the runtime's (`runtime::gateway`), read from
   its machine's `mcp.toml`: one `Link` to each, with its sign-in, shared by
-  every session and closed with the runtime. An agent that takes MCP over HTTP
-  is given an address of the gateway's, never the server's.
+  every session and closed with the runtime. Their sign-ins and headers are in
+  `mcp-tokens.json` (`gateway::vault`), never in `mcp.toml`. An agent that takes
+  MCP over HTTP is given an address of the gateway's, never the server's.
 - An MCP App's page is fetched, and its requests answered, by the runtime on the
   session's machine, behind `protocol::apps::Handler` (`runtime::apps`), asked
   with `Host::ask`. The gateway hands a finished call whose tool has a page to

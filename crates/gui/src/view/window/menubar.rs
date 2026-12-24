@@ -349,7 +349,10 @@ fn front(cx: &mut App, f: impl FnOnce(&mut Window) + 'static) {
 /// Run `f` on the workspace window, brought forward first. Looked up rather
 /// than held: ⌘W closes that window and the Dock opens another, so a handle
 /// taken at launch outlives the window it names.
-fn workspace(cx: &mut App, f: impl FnOnce(&mut Cydonia, &mut Window, &mut Context<Cydonia>)) {
+pub(crate) fn workspace(
+    cx: &mut App,
+    f: impl FnOnce(&mut Cydonia, &mut Window, &mut Context<Cydonia>),
+) {
     let Some(handle) = cx
         .windows()
         .into_iter()

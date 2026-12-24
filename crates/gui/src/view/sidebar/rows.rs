@@ -929,9 +929,7 @@ impl Sidebar {
             .into_any_element()
     }
 
-    /// One app: its mark, its name, and its server's, or that it is built on
-    /// this machine.
-    /// A press opens it.
+    /// One app: its mark, its name, and its server's. A press opens it.
     fn app_row(&self, entry: &Row, id: &str, lifted: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::of(cx).clone();
         let trail = self.trail(cx);
@@ -1175,7 +1173,17 @@ impl Sidebar {
                         .children(self.menu_here(&menu, "new-agent-menu", window, cx)),
                 )
             }
-            Heading::Spaces | Heading::Apps => None,
+            Heading::Apps => Some(
+                plus("add-mcp-server")
+                    .with_tooltip(|window, cx| Tooltip::text("Add MCP server", window, cx))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.defer_window(window, cx, |root, window, cx| {
+                            root.ask_mcp_server(window, cx)
+                        });
+                    })),
+            ),
+            Heading::Spaces => None,
         };
         // A row's frame without its washes, the label ahead of its chevron.
         row_frame(group, group, 0, trail)

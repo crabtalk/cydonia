@@ -6,17 +6,21 @@ use crate::{
         project::Machine,
         served::{Run, Stage},
     },
-    view::kit::web::app::{AppFrame, Fit, Source},
+    view::{
+        kit::web::app::{AppFrame, Fit, Source},
+        window::menubar,
+    },
 };
 use artifact::session::chat::AppCall;
 use bezel::{
     gpui::{Context, Entity, IntoElement, Render, Window, div, prelude::*},
     theme::{ControlSize, Sizing as _, Theme},
     ui::{
-        icons,
+        icons::{self, Icon},
         widgets::{ButtonStyle, Buttons as _, Content as _},
     },
 };
+use protocol::app::Unopened;
 use std::rc::Rc;
 
 pub(crate) struct AppPage {
@@ -80,21 +84,59 @@ impl Render for AppPage {
         if let Some((_, frame)) = &self.frame {
             return body.child(frame.clone());
         }
-        let (title, hint, open) = match &self.run.read(cx).stage {
-            Stage::Failed(why) => ("The app did not open", why.clone(), Some("Try again")),
-            Stage::Closed => ("Not open", self.title.clone(), Some("Open")),
-            Stage::Opening | Stage::Open(_) => ("Opening…", self.title.clone(), None),
+        let run = self.run.read(cx);
+        let server = run.app.server.clone();
+        let sign_in = matches!(run.stage, Stage::Failed(Unopened::SignIn));
+        let (mark, title, hint, open): (Icon, String, String, _) = match &run.stage {
+            Stage::Failed(Unopened::SignIn) => (
+                icons::glyph::Lock.into(),
+                format!("{server} needs you to sign in"),
+                "Your browser opens its sign-in page.".to_owned(),
+                Some("Sign In"),
+            ),
+            Stage::Failed(Unopened::Unreached(why)) => (
+                icons::development::ServerOff.into(),
+                format!("{server} is not connected"),
+                why.clone(),
+                Some("Try Again"),
+            ),
+            Stage::Failed(Unopened::Failed(why)) => (
+                icons::development::AppWindow.into(),
+                "The app did not open".to_owned(),
+                why.clone(),
+                Some("Try Again"),
+            ),
+            Stage::Closed => (
+                icons::development::AppWindow.into(),
+                "Not open".to_owned(),
+                self.title.clone(),
+                Some("Open"),
+            ),
+            Stage::Opening | Stage::Open(_) => (
+                icons::development::AppWindow.into(),
+                "Opening…".to_owned(),
+                self.title.clone(),
+                None,
+            ),
         };
         body.items_center()
             .justify_center()
-            .child(theme.empty_state(icons::development::AppWindow, title, hint))
+            .child(theme.empty_state(mark, title, hint))
             .children(open.map(|label| {
                 theme
                     .button(label, ButtonStyle::Prominent, None)
                     .control_size(ControlSize::Small)
                     .id("open-app")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.run.update(cx, |run, cx| run.reopen(cx));
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !sign_in {
+                            return this.run.update(cx, |run, cx| run.reopen(cx));
+                        }
+                        let server = server.clone();
+                        cx.defer(move |cx| {
+                            menubar::workspace(cx, |root, window, cx| {
+                                root.ask_mcp_sign_in(server, window, cx)
+                            })
+                        });
                     }))
             }))
     }

@@ -5,7 +5,8 @@ use crate::{
     model::settings::Opens,
     view::{
         component::file::external::{self, Application, Applications},
-        settings::{SettingsWindow, group, labelled},
+        kit::form,
+        settings::{SettingsWindow, group},
     },
 };
 use bezel::{
@@ -146,7 +147,7 @@ impl SettingsWindow {
             .id(("open-with", opens as usize))
             .cursor_pointer()
             .child(theme.row_icon(glyph(opens)))
-            .child(labelled(theme, title(opens), blurb(opens), true))
+            .child(form::titled(theme, title(opens), blurb(opens), true))
             .child(
                 div()
                     .flex_none()

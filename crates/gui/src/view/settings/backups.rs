@@ -6,8 +6,8 @@
 
 use crate::view::{
     component::file::external,
-    kit::text,
-    settings::{SettingsWindow, labelled},
+    kit::{form, text},
+    settings::SettingsWindow,
 };
 use artifact::backup::Backup;
 use bezel::{
@@ -69,7 +69,7 @@ impl SettingsWindow {
         if !backup.config.is_empty() {
             meta.push("settings".into());
         }
-        let text = labelled(
+        let text = form::titled(
             &theme,
             format!("cydonia {release}"),
             match asking {

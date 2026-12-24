@@ -13,7 +13,13 @@ use crate::view::kit::dialog::Dialog;
 use crate::{
     agent::Listing,
     model::{update, workspace::Workspace},
-    view::window::root::{HEADER_HEIGHT, traffic_lights},
+    view::{
+        kit::form,
+        window::{
+            modal::ModalLayer,
+            root::{HEADER_HEIGHT, traffic_lights},
+        },
+    },
 };
 #[cfg(not(target_os = "linux"))]
 use bezel::ui::popover::DialogActions;
@@ -46,7 +52,7 @@ mod general;
 mod internal;
 mod mcp;
 mod performance;
-pub(super) mod servers;
+mod servers;
 mod shortcuts;
 mod statistics;
 mod theme;
@@ -236,6 +242,7 @@ pub struct SettingsWindow {
     apps: apps::Listed,
     /// The MCP servers the user added, as they last answered.
     servers: servers::Servers,
+    modals: Entity<ModalLayer>,
     #[cfg(not(target_os = "linux"))]
     browser_data: browser::BrowserData,
     /// The field whose dialog is up — see [`SettingsWindow::field_dialog`].
@@ -374,6 +381,14 @@ impl SettingsWindow {
             Self::theme_family_picker(appearance, current, cx)
         });
         let apps = Self::list_apps(cx);
+        // The servers may have changed under the dialog that just closed.
+        let modals = cx.new(|_| ModalLayer::default());
+        cx.observe(&modals, |this, modals, cx| {
+            if !modals.read(cx).is_up() {
+                this.ask_changed(cx);
+            }
+        })
+        .detach();
         let mut this = SettingsWindow {
             drag: Default::default(),
             workspace,
@@ -398,6 +413,7 @@ impl SettingsWindow {
             dark_theme,
             apps,
             servers: Default::default(),
+            modals,
             #[cfg(not(target_os = "linux"))]
             browser_data: Default::default(),
             #[cfg(not(target_os = "linux"))]
@@ -508,7 +524,7 @@ impl SettingsWindow {
         theme
             .card_row(switch.first)
             .children(switch.glyph.map(|glyph| theme.row_icon(glyph)))
-            .child(labelled(
+            .child(form::titled(
                 &theme,
                 switch.title,
                 switch.blurb,
@@ -537,30 +553,6 @@ pub(super) fn note(theme: &Theme, copy: &'static str, first: bool) -> Div {
             .text_color(theme.text_muted)
             .child(copy),
     )
-}
-
-/// A row's title over a line of explanation, filling the row's free width.
-/// `truncate` holds the line to one.
-pub(super) fn labelled(
-    theme: &Theme,
-    title: impl Into<SharedString>,
-    blurb: impl IntoElement,
-    truncate: bool,
-) -> bezel::gpui::Div {
-    div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .child(theme.row_title(title))
-        .child(
-            div()
-                .mt(px(4.))
-                .when(truncate, |el| el.truncate())
-                .text_style(TextStyle::Subheadline)
-                .text_color(theme.text_muted)
-                .child(blurb),
-        )
 }
 
 /// A group's header over the column it heads; the caller adds its group box.
@@ -865,11 +857,10 @@ impl Render for SettingsWindow {
                     }),
             )
             .child(strip)
-            .on_action(cx.listener(Self::save_server))
             .children(self.trust_dialog(window, cx));
         #[cfg(not(target_os = "linux"))]
         let root = root.children(self.field_dialog(window, cx));
-        let root = root.children(self.server_dialog(window, cx));
+        let root = root.child(self.modals.clone());
         bezel::ui::window::frame(root, window, cx)
     }
 }

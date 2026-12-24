@@ -5,7 +5,7 @@
 use super::{Group, Heading, Place, Row, shown};
 use crate::{
     model::{
-        state,
+        served, state,
         workspace::{Showing, Workspace},
     },
     view::search::Search,
@@ -478,7 +478,9 @@ impl<'a> List<'a> {
             }
             self.unfolded(heads, &mut rows);
         }
-        if !apps.is_empty() {
+        // The apps' heading whether or not there is one: it holds the way to add
+        // a server that brings them.
+        if served::SHOWN {
             rows.push(Row::Heading(Heading::Apps));
             if !workspace.section_folded(Heading::Apps.key()) {
                 rows.extend(apps);

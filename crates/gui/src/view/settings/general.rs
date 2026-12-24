@@ -5,7 +5,8 @@ use crate::{
     assets,
     model::update::{self, Status, Updater},
     view::{
-        settings::{SettingsWindow, Switch, group, labelled},
+        kit::form,
+        settings::{SettingsWindow, Switch, group},
         window::root::WhatsNew,
     },
 };
@@ -223,7 +224,7 @@ impl SettingsWindow {
         let updater = updater.clone();
         theme
             .card_row(false)
-            .child(labelled(&theme, line, detail, true))
+            .child(form::titled(&theme, line, detail, true))
             .child(if working {
                 div()
                     .flex_none()

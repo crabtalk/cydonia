@@ -15,6 +15,17 @@ pub struct App {
     pub title: String,
 }
 
+/// Why an app did not open.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Unopened {
+    /// Its server wants the user to sign in.
+    SignIn,
+    /// Its server could not be connected to, and why.
+    Unreached(String),
+    /// Its tool was refused or failed, in the server's own words.
+    Failed(String),
+}
+
 /// A `ui://` page as its server gave it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Page {
@@ -45,7 +56,7 @@ pub enum Event {
     /// What opening an app came to.
     Opened {
         ticket: u64,
-        call: Result<AppCall, String>,
+        call: Result<AppCall, Unopened>,
     },
     /// What the app's last opening came to, where it was kept.
     Kept { ticket: u64, call: Option<AppCall> },

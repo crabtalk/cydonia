@@ -1,7 +1,10 @@
 //! The MCP section: the tool server this app answers on, and where it is
 //! listening. The servers the user adds are [`super::servers`]'s.
 
-use crate::view::settings::{SettingsWindow, Switch, labelled, note};
+use crate::view::{
+    kit::form,
+    settings::{SettingsWindow, Switch, note},
+};
 use bezel::{
     gpui::{AnyElement, ClipboardItem, Context, div, prelude::*, px},
     motion::{Fade, Painter},
@@ -117,7 +120,7 @@ impl SettingsWindow {
         Some(
             theme
                 .card_row(false)
-                .child(labelled(&theme, "Address", url, true))
+                .child(form::titled(&theme, "Address", url, true))
                 .child(
                     theme
                         .button(

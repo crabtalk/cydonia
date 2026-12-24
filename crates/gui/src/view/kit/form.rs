@@ -1,22 +1,19 @@
 //! Labelled fields, as the board dialogs ask for a name and a key and the
 //! agent modal for an identity's.
 
-#[cfg(unix)]
 use bezel::{
-    gpui::MouseButton,
+    gpui::{
+        AnyElement, App, AppContext as _, Div, Entity, MouseButton, SharedString, div, prelude::*,
+        px,
+    },
+    theme::{ControlSize, TextStyle, Theme, Typeset},
     ui::{
         icons::glyph,
-        input::Trailing,
+        input::{TextField, Trailing},
         tooltip::{Tooltip, TooltipExt as _},
         widgets::{ButtonStyle, Buttons, Scaffolding as _},
     },
 };
-use bezel::{
-    gpui::{AnyElement, App, AppContext as _, Div, Entity, SharedString, div, prelude::*, px},
-    theme::{ControlSize, TextStyle, Theme, Typeset},
-    ui::input::TextField,
-};
-#[cfg(unix)]
 use std::rc::Rc;
 
 /// How wide a field's label runs, so the fields in one form start on one edge.
@@ -60,21 +57,27 @@ pub(crate) fn row_field(
     })
 }
 
-/// A [`row_field`] whose content is drawn hidden, a password or a one-time
+/// An empty field claiming `context`, in a box where `frame`, whose content is drawn hidden, a password or a one-time
 /// code, with a button at its trailing edge that shows and hides it.
-#[cfg(unix)]
-pub(crate) fn secret(context: &'static str, cx: &mut App) -> Entity<TextField> {
+/// `tips` name it, showing first.
+pub(crate) fn secret(
+    context: &'static str,
+    frame: bool,
+    tips: [&'static str; 2],
+    cx: &mut App,
+) -> Entity<TextField> {
     let field = cx.new(|cx| {
         TextField::new(cx)
             .with_key_context(context)
             .with_secure(true)
-            .with_frame(false)
+            .with_frame(frame)
     });
     let weak = field.downgrade();
     let reveal: Trailing = Rc::new(move |field: &TextField, _, cx: &mut App| {
+        let [show, hide] = tips;
         let (mark, tip) = match field.secure() {
-            true => (glyph::Eye, "Show Password"),
-            false => (glyph::EyeOff, "Hide Password"),
+            true => (glyph::Eye, show),
+            false => (glyph::EyeOff, hide),
         };
         let line = px(TextStyle::Body.painted_line_height());
         let weak = weak.clone();
@@ -126,6 +129,30 @@ pub(crate) fn labelled(
         )
         .child(div().flex_1().min_w_0().child(field))
         .into_any_element()
+}
+
+/// A row's title over a line of explanation, filling the row's free width.
+/// `truncate` holds the line to one.
+pub(crate) fn titled(
+    theme: &Theme,
+    title: impl Into<SharedString>,
+    blurb: impl IntoElement,
+    truncate: bool,
+) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(theme.row_title(title))
+        .child(
+            div()
+                .mt(px(4.))
+                .when(truncate, |el| el.truncate())
+                .text_style(TextStyle::Subheadline)
+                .text_color(theme.text_muted)
+                .child(blurb),
+        )
 }
 
 /// What the form makes, centred over its fields.

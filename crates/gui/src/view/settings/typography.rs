@@ -3,7 +3,10 @@
 
 use crate::{
     model::{fonts, settings as config},
-    view::settings::{SettingsWindow, group, labelled},
+    view::{
+        kit::form,
+        settings::{SettingsWindow, group},
+    },
 };
 use bezel::{
     gpui::{AnyElement, App, Context, Entity, SharedString, div, prelude::*, px},
@@ -185,7 +188,7 @@ impl SettingsWindow {
                         .map(|(ix, (font, size))| {
                             theme
                                 .card_row(ix == 0)
-                                .child(labelled(
+                                .child(form::titled(
                                     &theme,
                                     font.size_title(),
                                     font.size_description(cx),
@@ -233,7 +236,7 @@ impl SettingsWindow {
                         .map(|(ix, picker)| {
                             theme
                                 .card_row(ix == 0)
-                                .child(labelled(
+                                .child(form::titled(
                                     &theme,
                                     picker.face.title(),
                                     picker.face.description(),

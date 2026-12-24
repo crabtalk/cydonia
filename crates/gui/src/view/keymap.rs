@@ -507,7 +507,7 @@ pub fn bind_all(shortcuts: &Shortcuts, cx: &mut App) {
     cx.bind_keys(super::modals::connect::bindings());
     cx.bind_keys(super::modals::agent::bindings());
     cx.bind_keys(super::modals::team::bindings());
-    cx.bind_keys(super::settings::servers::bindings());
+    cx.bind_keys(super::modals::mcp_server::bindings());
     cx.bind_keys(super::kit::rename::bindings());
     cx.bind_keys(super::window::modal::bindings());
     cx.bind_keys(info::bindings());

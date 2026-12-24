@@ -22,6 +22,9 @@ calling it again; the page itself is fetched, and can call its server's tools as
 it did. Signing out of the server, changing it or removing it forgets that
 answer. An app with none kept shows an **Open** button.
 
+An app that does not open says why in its tab: its server is not connected, the
+app's tool failed, or the server needs you to sign in, with a **Sign In** button.
+
 The list is what each server offered when Cydonia last asked it for its tools:
 in **Settings › MCP**, when a session starts and when an app opens. An app is
 gone from the list, and its tabs close, once its server stops offering it or is
@@ -35,7 +38,8 @@ messages to.
 ## Building one
 
 An app is an MCP server with pages, built and run outside Cydonia with any
-stack. Once it is running, add its address in **Settings › MCP › Add Server**.
+stack. Once it is running, add its address with the **+** on **Apps**, or in
+**Settings › MCP › Add Server**.
 An address on your computer, such as `http://127.0.0.1:3000/mcp`, can be plain
 `http://`.
 

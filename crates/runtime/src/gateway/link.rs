@@ -2,9 +2,11 @@
 
 use crate::{
     agent::{mcp::McpServer, path},
-    gateway::{Gateway, login::Vault},
+    gateway::{Gateway, vault::Vault},
 };
 use artifact::session::chat::AppCall;
+use axum::http::header;
+use protocol::app::Unopened;
 use rmcp::{
     ClientHandler, RoleClient, RoleServer,
     model::{
@@ -19,7 +21,9 @@ use rmcp::{
     transport::{
         StreamableHttpClientTransport, TokioChildProcess,
         auth::{AuthClient, AuthorizationManager},
-        streamable_http_client::{AuthRequiredError, StreamableHttpClientTransportConfig},
+        streamable_http_client::{
+            AuthRequiredError, StreamableHttpClientTransportConfig, StreamableHttpError,
+        },
     },
 };
 use serde_json::{Value, json};
@@ -83,6 +87,15 @@ impl fmt::Display for Refused {
                 "{name} needs the user to sign in: Settings › MCP in Cydonia, then Sign in"
             ),
             Self::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
+impl From<Refused> for Unopened {
+    fn from(refused: Refused) -> Self {
+        match refused {
+            Refused::SignIn(_) => Self::SignIn,
+            Refused::Failed(why) => Self::Unreached(why),
         }
     }
 }
@@ -171,7 +184,7 @@ pub struct Link {
     /// The tools as last listed, by name.
     tools: Mutex<HashMap<String, Tool>>,
     /// Set once the server refuses the sign-in it was opened with.
-    refused: AtomicBool,
+    pub(super) refused: AtomicBool,
 }
 
 impl Link {
@@ -181,7 +194,7 @@ impl Link {
                 (Some(command), _) => Client::run(command, &server, project)
                     .await
                     .map(|client| (client, false)),
-                (None, Some(url)) => Client::dial(url, &server.name).await,
+                (None, Some(url)) => Client::dial(url, &server).await,
                 (None, None) => Err(Refused::Failed("it has no command and no address".into())),
             }
         })
@@ -395,6 +408,37 @@ fn wants_sign_in(why: &(dyn std::error::Error + 'static)) -> bool {
     false
 }
 
+/// `why` as a person is told it, of the server at `host`.
+fn said(why: &ClientInitializeError, host: &str) -> String {
+    match why {
+        ClientInitializeError::LegacyFallbackFailed { fallback, .. } => said(fallback, host),
+        ClientInitializeError::TransportError { error, .. } => {
+            match error
+                .error
+                .downcast_ref::<StreamableHttpError<reqwest::Error>>()
+            {
+                Some(StreamableHttpError::Client(why)) if why.is_connect() => {
+                    format!("nothing answers at {host}")
+                }
+                // The status, then what the server said with it.
+                Some(StreamableHttpError::UnexpectedServerResponse(answer)) => {
+                    let answer = answer.trim_start_matches("HTTP ");
+                    let status = answer.split(':').next().unwrap_or(answer);
+                    format!("{host} answered {status}")
+                }
+                Some(StreamableHttpError::SessionExpired) => {
+                    format!("{host} answered 404 Not Found")
+                }
+                Some(StreamableHttpError::UnexpectedContentType(_)) => {
+                    format!("what answers at {host} is not an MCP server")
+                }
+                _ => error.error.to_string(),
+            }
+        }
+        why => why.to_string(),
+    }
+}
+
 /// Cydonia as the server's client.
 #[derive(Clone, Default)]
 pub(super) struct Client {
@@ -452,22 +496,41 @@ impl Client {
         })
     }
 
-    /// Connect to `url`, with the sign-in kept for it where there is one.
-    /// Whether one was used comes with the connection.
+    /// Connect to `server` at `url`, with its headers, and the sign-in kept for
+    /// it where there is one. Whether one was used comes with the connection.
     async fn dial(
         url: &str,
-        name: &str,
+        server: &McpServer,
     ) -> Result<(RunningService<RoleClient, Self>, bool), Refused> {
-        let refused = |why: Box<ClientInitializeError>| match why.is_authorization_required()
-            || wants_sign_in(&*why)
-        {
-            true => Refused::SignIn(name.to_owned()),
-            false => Refused::Failed(why.to_string()),
+        let refused = |why: Box<ClientInitializeError>| {
+            let sign_in = why.is_authorization_required() || wants_sign_in(&*why);
+            match sign_in {
+                true if server.is_keyed() => Refused::Failed(format!(
+                    "{} did not accept the {} header",
+                    server.host(),
+                    header::AUTHORIZATION
+                )),
+                true => Refused::SignIn(server.name.clone()),
+                false => Refused::Failed(said(&why, &server.host())),
+            }
         };
         let failed = |why: &dyn fmt::Display| Refused::Failed(why.to_string());
-        let vault = Vault::new(url.to_owned());
-        let config = StreamableHttpClientTransportConfig::with_uri(url);
-        if vault.held().map_err(|why| failed(&why))?.is_some() {
+        let vault = Vault {
+            server: url.to_owned(),
+        };
+        let mut config = StreamableHttpClientTransportConfig::with_uri(url);
+        config.custom_headers = server.carried().map_err(|why| failed(&why))?;
+        // Following a redirect would hand the token or the headers to where it
+        // leads.
+        let direct = || {
+            reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+        };
+        if !server.is_keyed()
+            && server.is_private()
+            && vault.held().map_err(|why| failed(&why))?.is_some()
+        {
             let mut manager = AuthorizationManager::new(url)
                 .await
                 .map_err(|why| failed(&why))?;
@@ -477,11 +540,7 @@ impl Client {
                 .await
                 .map_err(|why| failed(&why))?
             {
-                // Following a redirect would hand the token to where it leads.
-                let http = reqwest::Client::builder()
-                    .redirect(reqwest::redirect::Policy::none())
-                    .build()
-                    .map_err(|why| failed(&why))?;
+                let http = direct().map_err(|why| failed(&why))?;
                 let transport = StreamableHttpClientTransport::with_client(
                     AuthClient::new(http, manager),
                     config,
@@ -492,7 +551,14 @@ impl Client {
                     .map_err(refused);
             }
         }
-        Self::serve(StreamableHttpClientTransport::from_config(config))
+        let transport = match server.headers.is_empty() {
+            true => StreamableHttpClientTransport::from_config(config),
+            false => StreamableHttpClientTransport::with_client(
+                direct().map_err(|why| failed(&why))?,
+                config,
+            ),
+        };
+        Self::serve(transport)
             .await
             .map(|client| (client, false))
             .map_err(refused)

@@ -1,93 +1,17 @@
-//! Signing in to a server over OAuth, and what is kept of it.
+//! Signing in to a server over OAuth.
 
-use crate::config;
+use crate::gateway::vault::Vault;
 use anyhow::{Context as _, Result, anyhow};
-use rmcp::transport::auth::{
-    AuthError, AuthorizationManager, AuthorizationRequest, CredentialStore, OAuthState,
-    StoredCredentials,
-};
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-    sync::{Mutex, PoisonError},
-};
+use rmcp::transport::auth::{AuthError, AuthorizationManager, AuthorizationRequest, OAuthState};
 use tokio::sync::oneshot;
 use url::Url;
 
-/// Every sign-in, by the URL of its server. Readable by its owner alone.
-const FILE: &str = "mcp-tokens.json";
-
-/// Held over every read and write of [`FILE`].
-static LOCK: Mutex<()> = Mutex::new(());
-
-type Kept = BTreeMap<String, StoredCredentials>;
-
-/// What is kept of the sign-in to one server.
-#[derive(Clone)]
-pub(super) struct Vault {
-    server: String,
-}
-
-impl Vault {
-    pub(super) fn new(server: String) -> Self {
-        Self { server }
-    }
-
-    pub(super) fn held(&self) -> Result<Option<StoredCredentials>> {
-        let _held = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-        Ok(Self::read(&Self::path()?)?.remove(&self.server))
-    }
-
-    pub(super) fn forget(&self) -> Result<()> {
-        self.change(|kept| {
-            kept.remove(&self.server);
-        })
-    }
-
-    fn path() -> Result<PathBuf> {
-        Ok(config::dir()?.join(FILE))
-    }
-
-    fn read(path: &Path) -> Result<Kept> {
-        match std::fs::read(path) {
-            Ok(body) => {
-                serde_json::from_slice(&body).with_context(|| format!("reading {}", path.display()))
-            }
-            Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(Kept::new()),
-            Err(why) => Err(why.into()),
-        }
-    }
-
-    fn change(&self, change: impl FnOnce(&mut Kept)) -> Result<()> {
-        let _held = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-        let path = Self::path()?;
-        let mut kept = Self::read(&path)?;
-        change(&mut kept);
-        artifact::fs::save_private(&path, serde_json::to_vec_pretty(&kept)?)
-            .with_context(|| format!("writing {}", path.display()))
-    }
-}
-
-#[async_trait::async_trait]
-impl CredentialStore for Vault {
-    async fn load(&self) -> Result<Option<StoredCredentials>, AuthError> {
-        self.held().map_err(kept_badly)
-    }
-
-    async fn save(&self, credentials: StoredCredentials) -> Result<(), AuthError> {
-        self.change(|kept| {
-            kept.insert(self.server.clone(), credentials);
-        })
-        .map_err(kept_badly)
-    }
-
-    async fn clear(&self) -> Result<(), AuthError> {
-        self.forget().map_err(kept_badly)
-    }
-}
-
-fn kept_badly(why: anyhow::Error) -> AuthError {
-    AuthError::CredentialStoreError(format!("{why:#}"))
+/// What asking to sign in comes to.
+pub enum Asked {
+    Begun(SignIn),
+    /// The server registers no client by itself: the user makes one there and
+    /// gives its ID.
+    ClientId,
 }
 
 /// A sign-in begun.
@@ -107,21 +31,31 @@ pub(super) struct Login {
 }
 
 impl Login {
-    /// Register with `server`'s authorization server, answering the OAuth
-    /// `state` the browser will bring back to `callback`.
-    pub(super) async fn begin(server: &str, callback: Url) -> Result<(String, Self, SignIn)> {
-        let vault = Vault::new(server.to_owned());
+    /// Go to `server`'s authorization server as `client`, or registering as a
+    /// new client without one, and answer the OAuth `state` the browser will
+    /// bring back to `callback`. `None` where it registers none.
+    pub(super) async fn begin(
+        server: &str,
+        client: Option<&str>,
+        callback: Url,
+    ) -> Result<Option<(String, Self, SignIn)>> {
+        let vault = Vault {
+            server: server.to_owned(),
+        };
         let mut manager = AuthorizationManager::new(server).await?;
         manager.set_credential_store(vault.clone());
         let mut oauth = OAuthState::Unauthorized(manager);
-        oauth
-            .start_authorization(
-                AuthorizationRequest::new(callback)
-                    .with_client_name("Cydonia")
-                    .with_application_type("native")
-                    .with_initial_scope_selection(),
-            )
-            .await?;
+        let mut request = AuthorizationRequest::new(callback)
+            .with_client_name("Cydonia")
+            .with_application_type("native")
+            .with_initial_scope_selection();
+        if let Some(client) = client {
+            request = request.with_preregistered_client(client);
+        }
+        match oauth.start_authorization(request).await {
+            Err(AuthError::RegistrationFailed(_)) => return Ok(None),
+            begun => begun?,
+        }
         let url = oauth.get_authorization_url().await?;
         let state = Url::parse(&url)?
             .query_pairs()
@@ -129,11 +63,11 @@ impl Login {
             .map(|(_, value)| value.into_owned())
             .context("the server's sign-in page takes no state")?;
         let (done, landed) = oneshot::channel();
-        Ok((
+        Ok(Some((
             state,
             Self { vault, oauth, done },
             SignIn { url, done: landed },
-        ))
+        )))
     }
 
     pub(super) fn server(&self) -> &str {

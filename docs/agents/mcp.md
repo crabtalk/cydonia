@@ -142,15 +142,25 @@ resources. [What agents are told](./prompts.md) has their text, and the instruct
 ## Servers you add
 
 **Settings › MCP** lists your own MCP servers and offers each one that is on to
-the agents you run. **Add Server** takes a name and an address: a URL, or the
-command that starts the server. `KEY=value` words before a command set its
-environment, as in `API_KEY=abc npx some-mcp-server`.
+the agents you run. **Add Server** there, and the **+** on **Apps** in the
+sidebar, take a server's name and its URL. The server is added once it answers;
+one that does not leaves the form as you filled it in, with why.
+
+Where the server asks for a sign-in, the dialog opens its page in your browser
+and carries on once you are back. Under **Advanced**:
+
+- **Headers** go with every request to the server, such as an API key.
+- **Client ID** is for a server that has you create a client for each app that
+  signs in. The dialog asks for one where the server needs it. The redirect
+  address to give the server is `http://127.0.0.1:7473/callback`.
+
+Headers and sign-ins are sent over `https://` only, or to a server on this
+computer. Both are kept in `~/.config/cydonia/mcp-tokens.json`, which only your
+user account can read: a sign-in until **Sign Out** or until the server ends it,
+headers until you change them.
 
 Each row says how its server stands: how many tools it has, why it did not
-connect, or that it needs you to sign in. **Sign In** opens the server's own
-page in your browser, and the row carries on once you are back. A sign-in is
-kept until **Sign Out** or until the server ends it, in
-`~/.config/cydonia/mcp-tokens.json`, which only your user account can read.
+connect, or that it needs you to sign in.
 
 Cydonia connects to each server and agents reach it through Cydonia, so an agent
 never holds a sign-in. A server that is a URL has one connection. One that is a
@@ -190,6 +200,9 @@ is not offered the URLs. A session in a terminal is offered Cydonia's own tools
 and none of these servers. A session on another machine uses that machine's
 `mcp.toml`.
 
+A server that is a command, such as `npx some-server`, is added in `mcp.toml`
+alone. Settings lists it, turns it off and removes it.
+
 The list is `~/.config/cydonia/mcp.toml`, which the settings window rewrites
 whole: fields survive the round trip, comments do not. A change is offered to
 sessions started after it.
@@ -206,6 +219,7 @@ args = ["some-mcp-server@1.2.0"]
 name = "remote-server"
 enabled = true
 url = "https://example.com/mcp"
+# client_id = "..."
 ```
 
 A server is enabled unless the file says otherwise.

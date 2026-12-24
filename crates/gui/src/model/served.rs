@@ -5,7 +5,7 @@ use crate::model::{host::Host, project::Machine};
 use artifact::session::chat::AppCall;
 use bezel::gpui::{App, AppContext as _, Context, Entity, Task};
 use protocol::{
-    app::{self, Event},
+    app::{self, Event, Unopened},
     apps::Request,
 };
 use std::rc::Rc;
@@ -25,7 +25,7 @@ pub struct ServedApp {
 
 /// One app's page, as every tab on it shows it.
 pub struct Run {
-    app: app::App,
+    pub app: app::App,
     pub stage: Stage,
     /// Whether what it shows was asked for since the launch.
     fresh: bool,
@@ -37,7 +37,7 @@ pub enum Stage {
     Closed,
     Opening,
     Open(Rc<AppCall>),
-    Failed(String),
+    Failed(Unopened),
 }
 
 impl ServedApp {
@@ -83,7 +83,7 @@ impl Run {
                 Ok(Event::Opened { call, .. }) => {
                     call.map_or_else(Stage::Failed, |call| Stage::Open(Rc::new(call)))
                 }
-                _ => Stage::Failed("it was not answered".to_owned()),
+                _ => Stage::Failed(Unopened::Failed("it was not answered".to_owned())),
             };
             this.update(cx, |this, cx| {
                 this.stage = stage;
