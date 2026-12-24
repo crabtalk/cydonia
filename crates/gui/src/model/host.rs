@@ -31,7 +31,7 @@ use futures::{
 };
 use protocol::{
     agent::{Agent, Roster},
-    article, board, canvas,
+    app, article, board, canvas,
     choices::Offers,
     design, file, files, project,
     session::{Change, Connection, Event, Standing, State},
@@ -74,6 +74,7 @@ pub enum Reply {
     Canvas(oneshot::Sender<canvas::Event>),
     Table(oneshot::Sender<table::Event>),
     Project(oneshot::Sender<project::Event>),
+    App(oneshot::Sender<app::Event>),
 }
 
 impl Reply {
@@ -83,6 +84,7 @@ impl Reply {
             Self::Canvas(reply) => reply.is_canceled(),
             Self::Table(reply) => reply.is_canceled(),
             Self::Project(reply) => reply.is_canceled(),
+            Self::App(reply) => reply.is_canceled(),
         }
     }
 }
@@ -90,6 +92,12 @@ impl Reply {
 impl From<oneshot::Sender<file::Event>> for Reply {
     fn from(reply: oneshot::Sender<file::Event>) -> Self {
         Self::File(reply)
+    }
+}
+
+impl From<oneshot::Sender<app::Event>> for Reply {
+    fn from(reply: oneshot::Sender<app::Event>) -> Self {
+        Self::App(reply)
     }
 }
 
@@ -591,6 +599,9 @@ impl Host {
                 .into_iter()
                 .filter_map(|event| host.take_file(event))
                 .collect::<Vec<_>>();
+            for event in outbox.apps {
+                host.take_app(event);
+            }
             for event in outbox.canvases {
                 host.take_canvas(machine, event);
             }
@@ -638,6 +649,13 @@ impl Host {
                 }
             }
             None => self.canvases.push((machine, event)),
+        }
+    }
+
+    /// Hand an `apps` event to the call waiting on its ticket.
+    fn take_app(&mut self, event: app::Event) {
+        if let Some(Reply::App(reply)) = self.asked.remove(&event.ticket()) {
+            let _ = reply.send(event);
         }
     }
 
@@ -992,6 +1010,7 @@ impl Host {
                         remote::Event::Board(event) => host.boards.push((machine, event)),
                         remote::Event::Canvas(event) => host.take_canvas(machine, event),
                         remote::Event::Design(event) => host.designs.push((machine, event)),
+                        remote::Event::App(event) => host.take_app(event),
                         remote::Event::File(event) => changed.extend(host.take_file(event)),
                     },
                 }

@@ -561,6 +561,8 @@ fn rendered(item: &ChatItem, full: bool) -> Option<String> {
                 false => format!("tool: {label} — {status}"),
             }
         }
+        // The tool item before it says the same.
+        ChatItem::App(_) => return None,
         ChatItem::Notice { text, .. } => format!("notice: {text}"),
         ChatItem::Process { command, output } => {
             if !full {

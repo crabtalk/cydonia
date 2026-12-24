@@ -5,32 +5,94 @@
 //! The server's other capabilities are not passed on, nor its notifications
 //! but a call's progress.
 
-use crate::gateway::link::Link;
+use crate::{
+    gateway::link::{Link, Ui},
+    sessions::{Inbound, Input},
+};
+use artifact::session::chat::AppCall;
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
     model::{
         CallToolRequest, CallToolRequestParams, CallToolResponse, CallToolResult, ClientRequest,
         CompleteRequestParams, CompleteResult, GetPromptRequestParams, GetPromptResponse,
-        ListPromptsResult, ListResourceTemplatesResult, ListResourcesResult, ListToolsResult,
-        PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse, RequestMetaObject,
-        ServerCapabilities, ServerConfig, ServerResult,
+        JsonObject, ListPromptsResult, ListResourceTemplatesResult, ListResourcesResult,
+        ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse,
+        RequestMetaObject, ServerCapabilities, ServerConfig,
     },
     service::{PeerRequestOptions, RequestContext, ServiceError},
 };
-use serde_json::json;
 use std::sync::Arc;
+use tokio::sync::{Notify, mpsc::UnboundedSender};
 
 /// The `_meta` keys that are about one connection, which each has its own of.
 const CONNECTION: &str = "io.modelcontextprotocol/";
 const PROGRESS: &str = "progressToken";
+/// How much of a call, its arguments and result as JSON, a session keeps for
+/// its page.
+const SHOWN_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone)]
 pub(super) struct Proxy {
     pub link: Arc<Link>,
+    /// The session calling, by its record's id, and the runtime holding it.
+    pub session: Option<(String, Calls)>,
+}
+
+/// Hands the calls that have a page to the runtime.
+#[derive(Clone)]
+pub(crate) struct Calls {
+    pub sender: UnboundedSender<Input>,
+    pub wake: Arc<Notify>,
+}
+
+impl Proxy {
+    /// Hand the call of the tool `name` to the session that made it, where the
+    /// tool has a page to show it. A call that failed, or one over
+    /// [`SHOWN_BYTES`], is not handed on.
+    async fn show(&self, name: &str, input: Option<JsonObject>, result: &CallToolResult) {
+        let Some((record, calls)) = &self.session else {
+            return;
+        };
+        if result.is_error == Some(true) {
+            return;
+        }
+        let Ok(Some(tool)) = self.link.tool(name).await else {
+            return;
+        };
+        let Some(page) = Ui::from(&tool).page else {
+            return;
+        };
+        let (Ok(input), Ok(result)) = (
+            serde_json::to_string(&input.unwrap_or_default()),
+            serde_json::to_string(result),
+        ) else {
+            return;
+        };
+        if input.len() + result.len() > SHOWN_BYTES {
+            return;
+        }
+        let call = AppCall {
+            server: self.link.server.name.clone(),
+            title: tool.title.unwrap_or_else(|| name.to_owned()),
+            tool: name.to_owned(),
+            page,
+            input,
+            result,
+        };
+        let _ = calls.sender.send(Input {
+            session: 0,
+            generation: 0,
+            kind: Inbound::App {
+                record: record.clone(),
+                call: Box::new(call),
+            },
+        });
+        calls.wake.notify_one();
+    }
 }
 
 /// What `meta` says that is the server's to read.
-fn passed(meta: &RequestMetaObject) -> Option<RequestMetaObject> {
+pub(super) fn passed(meta: &RequestMetaObject) -> Option<RequestMetaObject> {
     let mut meta = meta.clone();
     meta.0
         .retain(|key, _| !key.starts_with(CONNECTION) && key != PROGRESS);
@@ -83,6 +145,7 @@ impl ServerHandler for Proxy {
             ));
         }
         call.meta = passed(&context.meta);
+        let (name, input) = (call.name.clone(), call.arguments.clone());
         let failed = |why: ServiceError| self.link.error(why);
         let mut asked = self
             .link
@@ -110,22 +173,11 @@ impl ServerHandler for Proxy {
         let answer = answer
             .unwrap_or(Err(ServiceError::TransportClosed))
             .map_err(failed)?;
-        match answer {
-            ServerResult::CallToolResult(result) => Ok(CallToolResponse::Complete(result)),
-            ServerResult::InputRequiredResult(result) => {
-                Ok(CallToolResponse::InputRequired(result))
-            }
-            // A result without the `content` it should have.
-            ServerResult::CustomResult(mut result) => {
-                if let Some(result) = result.0.as_object_mut() {
-                    result.entry("content").or_insert_with(|| json!([]));
-                }
-                serde_json::from_value::<CallToolResult>(result.0)
-                    .map(CallToolResponse::Complete)
-                    .map_err(|why| ErrorData::internal_error(why.to_string(), None))
-            }
-            _ => Err(failed(ServiceError::UnexpectedResponse)),
+        let answer = self.link.answered(answer)?;
+        if let CallToolResponse::Complete(result) = &answer {
+            self.show(&name, input, result).await;
         }
+        Ok(answer)
     }
 
     async fn list_resources(
@@ -205,7 +257,7 @@ impl ServerHandler for Proxy {
 }
 
 /// `page` without the `_meta` it came with.
-fn bare(mut page: PaginatedRequestParams) -> PaginatedRequestParams {
+pub(super) fn bare(mut page: PaginatedRequestParams) -> PaginatedRequestParams {
     page.meta = None;
     page
 }

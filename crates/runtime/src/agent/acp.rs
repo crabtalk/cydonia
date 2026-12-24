@@ -540,7 +540,7 @@ pub fn history(items: &[artifact::session::chat::ChatItem]) -> Vec<HistoryEntry>
     use artifact::session::chat::ChatItem;
     items
         .iter()
-        .map(|item| {
+        .filter_map(|item| {
             let (role, text) = match item {
                 ChatItem::User(text) => (HistoryRole::User, text.clone()),
                 ChatItem::Agent(text) => (HistoryRole::Agent, text.clone()),
@@ -550,6 +550,8 @@ pub fn history(items: &[artifact::session::chat::ChatItem]) -> Vec<HistoryEntry>
                 ChatItem::Tool { label, output, .. } => {
                     (HistoryRole::Tool, format!("{label}\n{output}"))
                 }
+                // The tool item before it holds what the agent was answered.
+                ChatItem::App(_) => return None,
                 ChatItem::Process { command, output } => {
                     (HistoryRole::Tool, format!("{command}\n{output}"))
                 }
@@ -557,10 +559,10 @@ pub fn history(items: &[artifact::session::chat::ChatItem]) -> Vec<HistoryEntry>
                     (HistoryRole::Tool, format!("Session notice: {text}"))
                 }
             };
-            HistoryEntry {
+            Some(HistoryEntry {
                 role,
                 content: vec![text.into()],
-            }
+            })
         })
         .collect()
 }

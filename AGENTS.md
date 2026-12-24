@@ -153,7 +153,8 @@ Three layers, from general to specific:
   stands in an icon slot as), `switch` (what an agent can be switched between:
   its mode and config options), `title` (the title row over a pane or the
   library: mark and name, then the view's tools), `watch` (the entities and
-  focus handles a view draws from, observed).
+  focus handles a view draws from, observed), `web` (what every web view
+  shares, and `web::app`, an MCP App's page).
 - **`crates/gui/src/view/modals/`**: what goes over the window on its
   `ModalLayer`, raised from more than one screen: `agent` (an agent identity,
   new or kept), `confirm` (the delete question), `connect` (a remote project:
@@ -405,6 +406,11 @@ Rules:
   its machine's `mcp.toml`: one `Link` to each, with its sign-in, shared by
   every session and closed with the runtime. An agent that takes MCP over HTTP
   is given an address of the gateway's, never the server's.
+- An MCP App's page is fetched, and its requests answered, by the runtime on the
+  session's machine, behind `protocol::apps::Handler` (`runtime::apps`), asked
+  with `Host::ask`. The gateway hands a finished call whose tool has a page to
+  the session that made it as `session::Event::AppCalled`. The page is drawn by
+  `kit::web::app::AppFrame`, the one place an app's HTML runs.
 - A view observes every entity it draws from: `cx.observe` when it is made, or
   `kit::watch::Watch` where which entity it draws can change.
 - A piece drawn inside another view from an entity that view does not observe is

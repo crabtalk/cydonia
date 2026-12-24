@@ -11,7 +11,13 @@ use crate::{Runtime, agent::acp, preferences, terminals::Terminal};
 use artifact::{
     label,
     project::{Project as _, fs::Project},
-    session::{chat::ChatItem, mode::Mode, number::Number, record::Record, summary::Summary},
+    session::{
+        chat::{AppCall, ChatItem},
+        mode::Mode,
+        number::Number,
+        record::Record,
+        summary::Summary,
+    },
 };
 use cydonia_acp::proto::{
     RequestPermissionRequest, RequestPermissionResponse, SessionConfigOptionValue, SessionUpdate,
@@ -66,6 +72,12 @@ pub(crate) enum Inbound {
         error: String,
     },
     Agent(Box<acp::Event>),
+    /// A call of an MCP App's tool finished in the session filed as `record`,
+    /// whichever that is: the input's own session is not it.
+    App {
+        record: String,
+        call: Box<AppCall>,
+    },
     /// A write failed, with what to say about it.
     Unsaved(String),
 }
@@ -296,6 +308,7 @@ impl Runtime {
         self.articles().write_paused();
         self.take_paged();
         self.take_files();
+        self.take_apps();
         self.take_answered();
         self.take_welcomed();
         self.take_watches();
@@ -308,6 +321,7 @@ impl Runtime {
                 .is_some_and(|held| held.generation == input.generation);
             match input.kind {
                 Inbound::Unsaved(text) => self.notice(id, true, text),
+                Inbound::App { record, call } => self.app_called(&record, call),
                 _ if !current => {}
                 Inbound::Opened(session) => self.connected(id, *session),
                 Inbound::Unreachable { said, error } => self.unreachable(id, said, error),
@@ -338,6 +352,18 @@ impl Runtime {
                 let _ = reply.send(Ok(settled));
             }
             None => held.waiters.push(reply),
+        }
+    }
+
+    /// Show `call` in the session filed as `record`, where it is held.
+    fn app_called(&mut self, record: &str, call: Box<AppCall>) {
+        let id = self
+            .sessions
+            .iter()
+            .find(|(_, held)| held.state.record.as_deref() == Some(record))
+            .map(|(id, _)| *id);
+        if let Some(id) = id {
+            self.emit(id, Event::AppCalled(call));
         }
     }
 

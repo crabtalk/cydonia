@@ -7,9 +7,9 @@ use crate::{
 use rmcp::{
     ClientHandler, RoleClient, RoleServer,
     model::{
-        CallToolRequestParams, ClientCapabilities, ClientConfig, ErrorData, Implementation,
-        JsonObject, PaginatedRequestParams, ProgressNotificationParam, ProgressToken,
-        ProtocolVersion, ServerPeerInfo, Tool,
+        CallToolRequestParams, CallToolResponse, CallToolResult, ClientCapabilities, ClientConfig,
+        ErrorData, Implementation, JsonObject, PaginatedRequestParams, ProgressNotificationParam,
+        ProgressToken, ProtocolVersion, ServerPeerInfo, ServerResult, Tool,
     },
     service::{
         ClientInitializeError, ClientLifecycleMode, ClientServiceExt as _, NotificationContext,
@@ -42,6 +42,11 @@ use tokio::{
 pub const UI: &str = "io.modelcontextprotocol/ui";
 /// The page an MCP App is.
 pub const PAGE: &str = "text/html;profile=mcp-app";
+/// What a page's address starts with.
+const PAGES: &str = "ui://";
+/// Where a tool's `_meta` names its page in servers written before the
+/// extension was settled.
+const FLAT_PAGE: &str = "ui/resourceUri";
 
 /// How long a server is given to answer that it is there. A command may be
 /// installing itself first, as `npx` does.
@@ -95,23 +100,32 @@ impl From<Refused> for Status {
     }
 }
 
-/// Whether a tool is offered to agents, and to its server's own pages.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Visibility {
+/// What a tool says of the server's pages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ui {
+    /// The `ui://` page that shows a call of it.
+    pub page: Option<String>,
+    /// Whether it is offered to agents.
     pub model: bool,
+    /// Whether the server's own pages may call it.
     pub app: bool,
 }
 
-impl From<&Tool> for Visibility {
+impl From<&Tool> for Ui {
     fn from(tool: &Tool) -> Self {
-        let listed = tool
-            .meta
-            .as_ref()
-            .and_then(|meta| meta.get("ui"))
+        let meta = tool.meta.as_ref();
+        let ui = meta.and_then(|meta| meta.get("ui"));
+        let listed = ui
             .and_then(|ui| ui.get("visibility"))
             .and_then(Value::as_array);
         let says = |who: &str| listed.is_none_or(|listed| listed.iter().any(|held| held == who));
         Self {
+            page: ui
+                .and_then(|ui| ui.get("resourceUri"))
+                .or_else(|| meta.and_then(|meta| meta.get(FLAT_PAGE)))
+                .and_then(Value::as_str)
+                .filter(|page| page.starts_with(PAGES))
+                .map(str::to_owned),
             model: says("model"),
             app: says("app"),
         }
@@ -222,7 +236,7 @@ impl Link {
                     .iter()
                     .map(|tool| (tool.name.to_string(), tool.clone())),
             );
-        listed.tools.retain(|tool| Visibility::from(tool).model);
+        listed.tools.retain(|tool| Ui::from(tool).model);
         Ok(listed)
     }
 
@@ -233,7 +247,7 @@ impl Link {
             .tool(&call.name)
             .await
             .map_err(|refused| ErrorData::internal_error(refused.to_string(), None))?;
-        Ok(tool.is_none_or(|tool| Visibility::from(&tool).model))
+        Ok(tool.is_none_or(|tool| Ui::from(&tool).model))
     }
 
     /// Send the progress of the call asked with `asked` on to `agent`, which
@@ -266,6 +280,26 @@ impl Link {
         match why {
             ServiceError::McpError(error) => error,
             why => ErrorData::internal_error(self.refusal(why).to_string(), None),
+        }
+    }
+
+    /// What the server answered a tool's call with.
+    pub(super) fn answered(&self, answer: ServerResult) -> Result<CallToolResponse, ErrorData> {
+        match answer {
+            ServerResult::CallToolResult(result) => Ok(CallToolResponse::Complete(result)),
+            ServerResult::InputRequiredResult(result) => {
+                Ok(CallToolResponse::InputRequired(result))
+            }
+            // A result without the `content` it should have.
+            ServerResult::CustomResult(mut result) => {
+                if let Some(result) = result.0.as_object_mut() {
+                    result.entry("content").or_insert_with(|| json!([]));
+                }
+                serde_json::from_value::<CallToolResult>(result.0)
+                    .map(CallToolResponse::Complete)
+                    .map_err(|why| ErrorData::internal_error(why.to_string(), None))
+            }
+            _ => Err(self.error(ServiceError::UnexpectedResponse)),
         }
     }
 

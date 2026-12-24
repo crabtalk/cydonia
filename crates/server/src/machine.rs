@@ -1,8 +1,10 @@
 //! The machine's one [`Runtime`], answering the projects, sessions, agents,
-//! tables, articles, boards, canvases, designs, files and windows services.
+//! tables, articles, boards, canvases, designs, files, apps and windows services.
 
 use cupola::{Emitter, Server, Service};
-use protocol::{agents, articles, boards, canvases, designs, files, projects, sessions, tables};
+use protocol::{
+    agents, apps, articles, boards, canvases, designs, files, projects, sessions, tables,
+};
 use runtime::{Runtime, answer::Answer};
 use std::{
     future,
@@ -23,6 +25,7 @@ pub struct Machine {
     articles: Emitter<articles::Service>,
     boards: Emitter<boards::Service>,
     files: Emitter<files::Service>,
+    apps: Emitter<apps::Service>,
     canvases: Emitter<canvases::Service>,
     designs: Emitter<designs::Service>,
 }
@@ -31,7 +34,7 @@ impl Machine {
     /// The runtime as this machine's files leave it, answering
     /// [`projects::Service`], [`sessions::Service`], [`agents::Service`], [`tables::Service`],
     /// [`articles::Service`], [`boards::Service`], [`canvases::Service`], [`designs::Service`],
-    /// [`files::Service`] and [`protocol::windows::Service`] on `server`.
+    /// [`files::Service`], [`apps::Service`] and [`protocol::windows::Service`] on `server`.
     pub fn load(server: &Server) -> Self {
         let machine = Self {
             runtime: Arc::new(Mutex::new(Runtime::load())),
@@ -42,6 +45,7 @@ impl Machine {
             articles: server.emitter(),
             boards: server.emitter(),
             files: server.emitter(),
+            apps: server.emitter(),
             canvases: server.emitter(),
             designs: server.emitter(),
         };
@@ -52,6 +56,7 @@ impl Machine {
         machine.answer::<articles::Service>(server);
         machine.answer::<boards::Service>(server);
         machine.answer::<files::Service>(server);
+        machine.answer::<apps::Service>(server);
         machine.answer::<canvases::Service>(server);
         machine.answer::<designs::Service>(server);
         machine.answer_windows(server);
@@ -101,6 +106,9 @@ impl Machine {
         }
         for event in outbox.files {
             let _ = self.files.emit(&event);
+        }
+        for event in outbox.apps {
+            let _ = self.apps.emit(&event);
         }
         out
     }

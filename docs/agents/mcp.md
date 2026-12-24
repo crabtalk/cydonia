@@ -163,6 +163,28 @@ elicitation are not passed on. Tools a server keeps for its own
 [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) pages are
 left out of what agents see.
 
+### Pages in a session
+
+A server that speaks [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)
+can give a tool a page. When an agent's call of that tool succeeds, the page is
+drawn under the call in the session, showing its arguments and result. It takes
+the app's light or dark colors and is as tall as what it holds.
+
+- A page reaches the web addresses it declares and no others. It cannot reach
+  Cydonia, your files or another server's pages.
+- It can call its own server's tools, but for those the server keeps for agents.
+- A link in it opens in your browser.
+- A message it wants to send waits under it: **Send** sends it to the agent as
+  yours, **Dismiss** drops it.
+
+A session keeps the arguments and result, so its pages are there when it is
+opened again; the page itself is fetched from the server each time. A call that
+failed, or whose arguments and result are over 1 MB together, has no page. Six
+pages of a session run at once, besides those near the part on screen; one
+scrolled far away starts again when you come back to it.
+
+There are no pages on Linux: a call shows its result alone.
+
 An agent that does not take MCP servers over HTTP starts the commands itself and
 is not offered the URLs. A session in a terminal is offered Cydonia's own tools
 and none of these servers. A session on another machine uses that machine's

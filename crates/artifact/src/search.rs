@@ -220,7 +220,7 @@ pub fn searchable(item: &ChatItem) -> Option<&str> {
         ChatItem::User(text) | ChatItem::Agent(text) => Some(text),
         ChatItem::Tool { label, .. } => Some(label),
         ChatItem::Notice { text, .. } => Some(text),
-        ChatItem::Thinking { .. } | ChatItem::Process { .. } => None,
+        ChatItem::Thinking { .. } | ChatItem::App(_) | ChatItem::Process { .. } => None,
     }
 }
 

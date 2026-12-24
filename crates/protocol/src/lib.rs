@@ -36,6 +36,7 @@ use window::{Act, Artboard, Page, Served, Shown};
 pub const VERSION: u32 = 29;
 
 pub mod agent;
+pub mod app;
 pub mod article;
 pub mod board;
 pub mod canvas;
@@ -558,6 +559,24 @@ cupola::service! {
         /// Switch `skill` on or off in its agent's own settings, on the
         /// runtime's writer. Its files are left as they are.
         fn switch_skill(skill: Skill, on: bool, ticket: u64);
+    }
+}
+
+cupola::service! {
+    /// The pages of a machine's MCP servers, and the requests they make of
+    /// their own server. Each is answered later with the [`app::Event`]
+    /// carrying its `ticket`, as its server answers. A server that is a command
+    /// is the one running in `project`.
+    pub service apps {
+        const NAME = "apps";
+        type Event = app::Event;
+        type Snapshot = ();
+        /// The page `uri` names on the server `server`.
+        fn page(server: String, project: Option<PathBuf>, uri: String, ticket: u64);
+        /// Make the page's request `method` of the server `server`, with
+        /// `params` as JSON: a call of a tool the server lets its pages call, a
+        /// read of a resource, or a listing. Any other is refused.
+        fn request(server: String, project: Option<PathBuf>, method: String, params: String, ticket: u64);
     }
 }
 

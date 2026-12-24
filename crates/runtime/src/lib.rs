@@ -11,12 +11,13 @@ use boards::Boards;
 use canvases::Canvases;
 use designs::Designs;
 use files::Files;
+use gateway::Gateway;
 use identity::{Shelf, Store as _};
 use mcp::rail;
 use preferences::OfferCache;
 use projects::Open;
 use protocol::{
-    agent::Roster, article, board, canvas, design, file, project, session::Change, table,
+    agent::Roster, app, article, board, canvas, design, file, project, session::Change, table,
 };
 use sessions::{Held, Input};
 use settings::Mcp;
@@ -39,6 +40,7 @@ use worker::{Answers, Worker};
 pub mod agent;
 pub mod agents;
 pub mod answer;
+mod apps;
 pub mod articles;
 pub mod attachment;
 pub mod boards;
@@ -79,6 +81,7 @@ pub struct Outbox {
     pub articles: Vec<article::Event>,
     pub boards: Vec<board::Event>,
     pub files: Vec<file::Event>,
+    pub apps: Vec<app::Event>,
     pub canvases: Vec<canvas::Event>,
     pub designs: Vec<design::Event>,
 }
@@ -116,6 +119,8 @@ pub struct Runtime {
     /// The welcome projects the writer wrote, to open; `None` for one it
     /// could not write.
     welcomed: Answers<Option<PathBuf>>,
+    /// What the user's MCP servers answered their pages.
+    paged_apps: Answers<app::Event>,
     /// The files thread and the directories watched.
     files: Files,
     /// The watches on the open projects' `.cydonia/`.
@@ -145,11 +150,13 @@ impl Runtime {
         let writer = Worker::start("cydonia-writer");
         let files = Files::start(wake.clone());
         let watches = Watches::start(file.watch_bounce(), wake.clone());
-        let (paged, answered, welcomed) = (
+        let (paged, answered, welcomed, paged_apps) = (
+            Answers::new(wake.clone()),
             Answers::new(wake.clone()),
             Answers::new(wake.clone()),
             Answers::new(wake.clone()),
         );
+        Gateway::get().show_in(sender.clone(), wake.clone());
         Self {
             offers: OfferCache::load(),
             projects: Vec::new(),
@@ -181,6 +188,7 @@ impl Runtime {
             paged,
             answered,
             welcomed,
+            paged_apps,
             files,
             watches,
             windows: Windows::default(),

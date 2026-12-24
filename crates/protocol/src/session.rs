@@ -12,7 +12,7 @@ use crate::{
     choices::{self, Choices, Offers},
 };
 use artifact::session::{
-    chat::{self, ChatItem, PlanStatus, ToolStatus},
+    chat::{self, AppCall, ChatItem, PlanStatus, ToolStatus},
     mode::Mode,
     number::Number,
     record::{ForkOrigin, Record},
@@ -229,6 +229,8 @@ pub enum Event {
     Asked(Prompt),
     /// The request was answered.
     Answered,
+    /// A tool call the agent made finished, and has a page to show it.
+    AppCalled(Box<AppCall>),
     /// One line the agent wrote to its stderr.
     Stderr(String),
     /// The turn settled: its stop reason, or the agent's error.
@@ -608,6 +610,10 @@ impl State {
             Event::Update(update) => self.apply_update(update),
             Event::Asked(prompt) => self.permission = Some(prompt.clone()),
             Event::Answered => self.permission = None,
+            Event::AppCalled(call) => {
+                self.finish_thinking();
+                self.items.push(ChatItem::App(call.clone()));
+            }
             Event::Stderr(line) => self.stderr(line),
             Event::TurnEnded(result) => {
                 if result.is_ok() {

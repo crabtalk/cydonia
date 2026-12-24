@@ -25,6 +25,7 @@ const PAINTED: &str = "Promise.all([...document.images]
   .then(() => document.fonts.ready)
   .then(() => true)";
 
+pub(crate) mod app;
 pub(crate) mod console;
 
 #[derive(Clone, Default)]

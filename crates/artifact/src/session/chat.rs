@@ -44,6 +44,9 @@ pub enum ChatItem {
         text: String,
         failed: bool,
     },
+    /// A tool call that has a page to show it, after the [`Self::Tool`] the
+    /// agent made it as.
+    App(Box<AppCall>),
     /// What the agent process wrote to its stderr rather than said in
     /// protocol — a warning from the runtime under it, or the reason it never
     /// got as far as speaking at all. An execution and its output, so it is
@@ -52,6 +55,22 @@ pub enum ChatItem {
         command: String,
         output: String,
     },
+}
+
+/// A finished call of an MCP App's tool.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppCall {
+    /// The server's name in Settings › MCP.
+    pub server: String,
+    pub tool: String,
+    /// What the server calls the tool to a person.
+    pub title: String,
+    /// The page's `ui://` address on the server.
+    pub page: String,
+    /// The arguments, as a JSON object.
+    pub input: String,
+    /// The `CallToolResult`, as JSON.
+    pub result: String,
 }
 
 impl ChatItem {

@@ -8,8 +8,9 @@ use futures::{
     stream::{self, BoxStream},
 };
 use protocol::{
-    agent::Roster, agents, article, articles, board, boards, canvas, canvases, design, designs,
-    file, files, project, projects, session, sessions, table, tables, window::Served, windows,
+    agent::Roster, agents, app, apps, article, articles, board, boards, canvas, canvases, design,
+    designs, file, files, project, projects, session, sessions, table, tables, window::Served,
+    windows,
 };
 use std::{future::Future, pin::pin, sync::Mutex};
 
@@ -25,6 +26,7 @@ pub struct Remote {
     pub canvases: canvases::Client,
     pub designs: designs::Client,
     pub files: files::Client,
+    pub apps: apps::Client,
     pub windows: windows::Client,
     /// The controller the client is attached as, while it is.
     controller: Mutex<Option<u64>>,
@@ -62,6 +64,7 @@ pub enum Event {
     Canvas(canvas::Event),
     Design(design::Event),
     File(file::Event),
+    App(app::Event),
 }
 
 impl Remote {
@@ -77,6 +80,7 @@ impl Remote {
             canvases: client.service::<canvases::Service>().into(),
             designs: client.service::<designs::Service>().into(),
             files: client.service::<files::Service>().into(),
+            apps: client.service::<apps::Service>().into(),
             windows: client.service::<windows::Service>().into(),
             controller: Mutex::new(None),
         }
@@ -105,6 +109,7 @@ impl Remote {
             canvases: self.canvases.clone(),
             designs: self.designs.clone(),
             files: self.files.clone(),
+            apps: self.apps.clone(),
         };
         stream::unfold(
             None::<BoxStream<'static, Result<Event, Error>>>,
@@ -178,6 +183,7 @@ struct Clients {
     canvases: canvases::Client,
     designs: designs::Client,
     files: files::Client,
+    apps: apps::Client,
 }
 
 impl Clients {
@@ -193,6 +199,7 @@ impl Clients {
         let (canvases, canvas_events) = self.canvases.follow().await?;
         let (designs, design_events) = self.designs.follow().await?;
         let (files, file_events) = self.files.follow().await?;
+        let ((), app_events) = self.apps.follow().await?;
         let events = stream::select_all([
             each(project_events, Event::Project),
             each(session_events, Event::Session),
@@ -203,6 +210,7 @@ impl Clients {
             each(canvas_events, Event::Canvas),
             each(design_events, Event::Design),
             each(file_events, Event::File),
+            each(app_events, Event::App),
         ])
         .boxed();
         let snapshot = Snapshot {

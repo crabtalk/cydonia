@@ -1,4 +1,4 @@
-use artifact::testing::Scratch;
+use artifact::{session::chat::ChatItem, testing::Scratch};
 use axum::{
     Form, Json, Router,
     extract::{Request, State},
@@ -8,14 +8,17 @@ use axum::{
     routing::{get, post},
 };
 use cydonia_runtime::{
+    Runtime,
     agent::{acp, mcp::McpServer},
     gateway::{Gateway, Status},
 };
+use protocol::{app::Event, apps, sessions::Handler as _};
 use rmcp::{
     ErrorData, RoleClient, RoleServer, ServerHandler, ServiceExt as _,
     model::{
         CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ListToolsResult,
-        PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+        PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse,
+        ReadResourceResult, ServerCapabilities, ServerConfig, Tool,
     },
     service::{RequestContext, RunningService},
     transport::{
@@ -25,19 +28,25 @@ use rmcp::{
     },
 };
 use serde_json::{Value, json};
-use std::{collections::HashMap, net::Ipv4Addr, sync::Arc};
+use std::{collections::HashMap, net::Ipv4Addr, sync::Arc, time::Duration};
 use tokio::net::TcpListener;
 
 const UI: &str = "io.modelcontextprotocol/ui";
 const TOKEN: &str = "let-me-in";
 
-/// A server with one tool for agents and one for its own pages.
+/// A server with a page, a tool for anyone, one for its own pages and one for
+/// agents.
 #[derive(Clone)]
 struct Upstream;
 
 impl ServerHandler for Upstream {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_resources()
+                .build(),
+        )
     }
 
     async fn list_tools(
@@ -54,7 +63,24 @@ impl ServerHandler for Upstream {
         Ok(ListToolsResult::with_all_items(vec![
             tool("echo", json!({ "ui": { "resourceUri": "ui://up/page" } })),
             tool("page_only", json!({ "ui": { "visibility": ["app"] } })),
+            tool("model_only", json!({ "ui": { "visibility": ["model"] } })),
         ]))
+    }
+
+    async fn read_resource(
+        &self,
+        read: ReadResourceRequestParams,
+        _: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, ErrorData> {
+        let answer: ReadResourceResult = serde_json::from_value(json!({ "contents": [{
+            "uri": read.uri, "mimeType": "text/html;profile=mcp-app", "text": "<p>hi</p>",
+            "_meta": { "ui": {
+                "prefersBorder": false,
+                "csp": { "connectDomains": ["https://a.test"] },
+            } },
+        }] }))
+        .unwrap();
+        Ok(ReadResourceResponse::Complete(answer))
     }
 
     /// Answers the arguments, the caller's `_meta` and whether it renders
@@ -163,9 +189,20 @@ fn authority(origin: &str) -> Router {
 
 /// Connect to `name` as an agent does.
 async fn agent(name: &str) -> RunningService<RoleClient, ()> {
+    agent_in(name, None).await
+}
+
+/// Connect to `name` as the agent of the session filed as `session` does.
+async fn agent_in(name: &str, session: Option<&str>) -> RunningService<RoleClient, ()> {
     let (url, (_, key)) = Gateway::get().address(name).await.unwrap();
     let mut config = StreamableHttpClientTransportConfig::with_uri(url);
     config.auth_header = key.strip_prefix("Bearer ").map(str::to_owned);
+    if let Some(session) = session {
+        config.custom_headers.insert(
+            header::HeaderName::from_static(mcp::http::SESSION),
+            session.parse().unwrap(),
+        );
+    }
     ().serve(StreamableHttpClientTransport::from_config(config))
         .await
         .unwrap()
@@ -184,7 +221,7 @@ fn an_agent_reaches_a_server_through_the_gateway() {
 
         let tools = agent.list_all_tools().await.unwrap();
         let names: Vec<_> = tools.iter().map(|tool| tool.name.as_ref()).collect();
-        assert_eq!(names, ["echo"]);
+        assert_eq!(names, ["echo", "model_only"]);
         assert!(
             agent
                 .call_tool(CallToolRequestParams::new("page_only"))
@@ -207,6 +244,90 @@ fn an_agent_reaches_a_server_through_the_gateway() {
         let unkeyed = ().serve(StreamableHttpClientTransport::from_uri(url)).await;
         assert!(unkeyed.is_err());
     });
+}
+
+#[test]
+fn a_call_with_a_page_is_shown_in_its_session_and_the_page_calls_its_server() {
+    let _home = Scratch::config_home("gateway-page");
+    let scratch = Scratch::new("gateway-page");
+    acp::runtime().block_on(async {
+        let mut runtime = Runtime::load();
+        let url = upstream(false).await;
+        Gateway::get()
+            .put(McpServer::parse("up", &url).unwrap(), None)
+            .unwrap();
+        let record = serde_json::from_value(json!({
+            "id": "shown", "agent": "test", "title": "", "name": null, "updated": 1, "items": [],
+        }))
+        .unwrap();
+        let entry = serde_json::from_value(json!({ "id": "test", "name": "", "command": "false" }));
+        let id = runtime.restore(
+            scratch.path().to_path_buf(),
+            entry.unwrap(),
+            Ok(record),
+            None,
+        );
+        let call = CallToolRequestParams::new("echo")
+            .with_arguments(json!({ "a": 1 }).as_object().unwrap().clone());
+        agent_in("up", Some("other"))
+            .await
+            .call_tool(call.clone())
+            .await
+            .unwrap();
+        agent_in("up", Some("shown"))
+            .await
+            .call_tool(call)
+            .await
+            .unwrap();
+        runtime.poll();
+        let [ChatItem::App(shown)] = runtime.session(id).unwrap().items.as_slice() else {
+            panic!("the call is not in its session alone");
+        };
+        assert_eq!((shown.server.as_str(), shown.tool.as_str()), ("up", "echo"));
+        assert_eq!(shown.input, r#"{"a":1}"#);
+        let result: Value = serde_json::from_str(&shown.result).unwrap();
+        assert_eq!(result["structuredContent"]["arguments"], json!({ "a": 1 }));
+
+        let uri = shown.page.clone();
+        apps::Handler::page(&mut runtime, "up".into(), None, uri, 1);
+        let Event::Page { ticket: 1, page } = answer(&mut runtime).await else {
+            panic!("not the page");
+        };
+        let page = page.unwrap();
+        assert_eq!(page.html, "<p>hi</p>");
+        assert_eq!(page.reach.connect, ["https://a.test"]);
+        assert_eq!(page.border, Some(false));
+
+        for (method, params, allowed) in [
+            ("tools/call", json!({ "name": "page_only" }), true),
+            ("tools/call", json!({ "name": "model_only" }), false),
+            ("tools/call", json!({ "name": "unlisted" }), false),
+            ("sampling/createMessage", json!({}), false),
+        ] {
+            let (method, params) = (method.to_owned(), params.to_string());
+            apps::Handler::request(&mut runtime, "up".into(), None, method, params.clone(), 2);
+            let Event::Answered { ticket: 2, answer } = answer(&mut runtime).await else {
+                panic!("not the answer");
+            };
+            assert_eq!(answer.is_ok(), allowed, "{params}: {answer:?}");
+        }
+    });
+}
+
+/// The next `apps` event `runtime` makes, within five seconds.
+async fn answer(runtime: &mut Runtime) -> Event {
+    let wake = runtime.waker();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            runtime.poll();
+            if let Some(event) = runtime.take().apps.pop() {
+                return event;
+            }
+            wake.notified().await;
+        }
+    })
+    .await
+    .expect("no answer")
 }
 
 #[test]
@@ -236,13 +357,13 @@ fn a_guarded_server_is_reached_once_signed_in() {
         assert_eq!(gateway.check("guarded").await, Status::SignIn);
         assert_eq!(back("good").await, Ok(()));
         let connected = Status::Connected {
-            tools: 2,
+            tools: 3,
             signed_in: true,
         };
         assert_eq!(gateway.check("guarded").await, connected);
         assert_eq!(
             agent("guarded").await.list_all_tools().await.unwrap().len(),
-            1
+            2
         );
 
         #[cfg(unix)]

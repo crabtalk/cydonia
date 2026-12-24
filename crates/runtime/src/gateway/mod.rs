@@ -7,6 +7,7 @@
 
 mod link;
 mod login;
+mod page;
 mod proxy;
 
 use crate::{
@@ -16,8 +17,9 @@ use crate::{
     },
     gateway::{
         login::{Login, Vault},
-        proxy::Proxy,
+        proxy::{Calls, Proxy},
     },
+    sessions::Input,
 };
 use ::mcp::http::{self, Caller};
 use anyhow::{Context as _, Result, anyhow};
@@ -40,7 +42,10 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock, PoisonError, RwLock},
 };
-use tokio::net::TcpListener;
+use tokio::{
+    net::TcpListener,
+    sync::{Notify, mpsc::UnboundedSender},
+};
 use url::Url;
 
 /// Where a server's sign-in page sends the browser back to.
@@ -68,6 +73,8 @@ pub struct Gateway {
     key: String,
     /// Sign-ins waiting for the browser to come back, by their OAuth `state`.
     logins: Mutex<HashMap<String, Login>>,
+    /// Where calls that have a page go: the runtime loaded last.
+    calls: Mutex<Option<Calls>>,
 }
 
 impl Gateway {
@@ -83,8 +90,14 @@ impl Gateway {
                 origin: Mutex::default(),
                 key: uuid::Uuid::new_v4().simple().to_string(),
                 logins: Mutex::default(),
+                calls: Mutex::default(),
             }
         })
+    }
+
+    /// Hand the calls that have a page to the runtime reading `sender`.
+    pub(crate) fn show_in(&self, sender: UnboundedSender<Input>, wake: Arc<Notify>) {
+        *self.calls.lock().unwrap_or_else(PoisonError::into_inner) = Some(Calls { sender, wake });
     }
 
     /// Read `mcp.toml` again. A connection to a server that changed is opened
@@ -287,7 +300,15 @@ async fn serve(
         // Never a 401, which would have the agent sign in to this address.
         Err(refused) => return (StatusCode::BAD_GATEWAY, refused.to_string()).into_response(),
     };
-    let proxy = Proxy { link };
+    let calls = gateway
+        .calls
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    let proxy = Proxy {
+        link,
+        session: caller.session.zip(calls),
+    };
     StreamableHttpService::new(
         move || Ok(proxy.clone()),
         Arc::new(NeverSessionManager::default()),

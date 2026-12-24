@@ -26,6 +26,7 @@ use crate::{
             stamp,
             text::{self, elapsed, tokens},
             watch::Watch,
+            web::app::{self, AppFrame, FrameEvent, Source},
         },
         pane::find::{self, Find, Searchable},
         window::root::{self, Cydonia},
@@ -34,7 +35,7 @@ use crate::{
 use artifact::{
     search::Query,
     session::{
-        chat::{ChatItem, ToolStatus},
+        chat::{AppCall, ChatItem, ToolStatus},
         mode::Mode,
     },
     text::{clip, one_line},
@@ -45,8 +46,8 @@ use bezel::{
     agent::orbs::engine::Frame,
     gpui::{
         AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, Empty, Entity,
-        Focusable as _, HitboxBehavior, Pixels, SharedString, Task, WeakEntity, Window, canvas,
-        div, prelude::*, px,
+        Focusable as _, HitboxBehavior, Pixels, SharedString, Subscription, Task, WeakEntity,
+        Window, canvas, div, prelude::*, px,
     },
     theme::{ControlSize, Sizing as _, TextStyle, Theme, Typeset, ink},
     ui::{
@@ -106,6 +107,9 @@ const RAIL_PAD: f32 = 64.;
 pub(crate) const MARK_READING: f32 = 0.6;
 pub(crate) const MARK_VISIBLE: f32 = 0.38;
 pub(crate) const MARK_AWAY: f32 = 0.16;
+
+/// How many of a session's app pages run at once, past those on screen.
+const LIVE_PAGES: usize = 6;
 
 /// How much of a question its mark's tooltip carries.
 const ASKED_MAX: usize = 80;
@@ -168,6 +172,8 @@ const WORKING: [&str; 40] = [
 #[derive(Default)]
 pub struct State {
     galleries: RefCell<HashMap<usize, bezel::gpui::Entity<gallery::Gallery>>>,
+    /// The pages of the calls that have one, by item index.
+    pages: RefCell<HashMap<usize, (Entity<AppFrame>, Subscription)>>,
     /// The preview agent messages open their images in, made on first use.
     preview: RefCell<Option<bezel::gpui::Entity<super::image_preview::Preview>>>,
     list: bezel::ui::list::VariableList<Row>,
@@ -224,6 +230,30 @@ impl State {
         self.list
             .state
             .set_follow_mode(bezel::gpui::FollowMode::Tail);
+    }
+
+    /// Scroll the stream by `delta`, down where it is positive, as a wheel
+    /// over it does.
+    fn scroll_by(&self, delta: Pixels) {
+        follow::wheel(&self.list.state, -delta);
+        self.list.state.scroll_by(delta);
+    }
+
+    /// Let go of the running pages past [`LIVE_PAGES`], those farthest from
+    /// `items` first and none of them.
+    fn rest_pages(&self, items: &Range<usize>, cx: &mut App) {
+        let pages = self.pages.borrow();
+        let mut live: Vec<_> = pages
+            .iter()
+            .filter(|(_, (page, _))| page.read(cx).is_live())
+            .map(|(ix, (page, _))| (*ix, page.clone()))
+            .collect();
+        let past = live.len().saturating_sub(LIVE_PAGES);
+        live.retain(|(ix, _)| !items.contains(ix));
+        live.sort_by_key(|(ix, _)| std::cmp::Reverse(ix.abs_diff(items.start)));
+        for (_, page) in live.into_iter().take(past) {
+            page.update(cx, |page, _| page.rest());
+        }
     }
 
     /// Mark `hit` as the one the reader is on, and scroll its item into view.
@@ -1102,6 +1132,7 @@ fn render(
         move |range, window, cx| {
             let items = visible_rows.items_near(range);
             let _ = visible_view.update(cx, |view, cx| {
+                view.state.rest_pages(&items, cx);
                 view.state.selection.retain(|ix| items.contains(ix));
                 view.state.galleries.borrow_mut().retain(|ix, gallery| {
                     items.contains(ix) || gallery.read(cx).is_preview_open(cx)
@@ -1572,6 +1603,7 @@ fn block(
                 .opacity(0.65)
                 .child(prose(chat, hold, ix, text, window, cx))
                 .into_any_element(),
+            ChatItem::App(call) => page(chat, hold, ix, call, window, cx),
             ChatItem::Process { command, output } => {
                 let (command, output) = (command.clone(), output.clone());
                 process(hold, ix, &command, &output, cx)
@@ -1637,6 +1669,46 @@ fn block(
         .child(drawn)
         .children(waiting.map(|waiting| div().pt(px(28.)).child(waiting)))
         .into_any_element()
+}
+
+/// The page of an app's call.
+fn page(
+    chat: &ChatSession,
+    hold: &Hold,
+    ix: usize,
+    call: &AppCall,
+    window: &mut Window,
+    cx: &mut Context<ChatSession>,
+) -> AnyElement {
+    let mut pages = hold.state.pages.borrow_mut();
+    let (frame, _) = pages.entry(ix).or_insert_with(|| {
+        let id = chat.session;
+        let frame = cx.new(|cx| {
+            let source = Source {
+                machine: id.machine,
+                project: chat.cwd.clone(),
+                call: call.clone(),
+            };
+            AppFrame::new(source, cx)
+        });
+        let (view, workspace) = (hold.view.clone(), hold.workspace.clone());
+        let heard = window.subscribe(&frame, cx, move |_, event, _, cx| match event {
+            FrameEvent::Scrolled(by) => {
+                view.update(cx, |view, cx| {
+                    view.state.scroll_by(*by);
+                    cx.notify();
+                })
+                .ok();
+            }
+            FrameEvent::Said(text) => {
+                workspace
+                    .update(cx, |workspace, cx| workspace.send(id, text.clone(), cx))
+                    .ok();
+            }
+        });
+        (frame, heard)
+    });
+    frame.clone().into_any_element()
 }
 
 /// A turn's question: the user's bubble, and the buttons under it. `turn` is
@@ -1872,7 +1944,12 @@ fn asked(
 
 /// Work rather than answer: what the agent did, as against what it said.
 fn interim(item: &ChatItem) -> bool {
-    matches!(item, ChatItem::Tool { .. } | ChatItem::Thinking { .. })
+    match item {
+        ChatItem::Tool { .. } | ChatItem::Thinking { .. } => true,
+        // Without a web view it is not drawn, and does not end the run.
+        ChatItem::App(_) => !app::SHOWN,
+        _ => false,
+    }
 }
 
 /// How much happened, and a chevron to see it. `at` is the run's first item,
