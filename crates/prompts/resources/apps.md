@@ -36,4 +36,7 @@ them to your session with the next message.
 - `ui/update-model-context` tells the agent what the page shows, with each
   message the user sends while it is open. Call it when that changes, with text
   or `structuredContent`, up to 16 KB.
+- The browser tools read, click and screenshot a page that is running:
+  `browser_tabs` lists it, and its id goes in `app`. Use them to check what you
+  built.
 - Pages are not shown on Linux.

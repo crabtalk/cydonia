@@ -427,6 +427,10 @@ Rules:
   says it changed (`app::Event::Changed`, `Run::renew`); a tab restored shows
   what was kept (`Run::recall`). Any other is an agent's to open, and
   `Cydonia::ask_for_app` begins the message.
+- The browser tools reach an app's page by its `AppFrame::id`, through the
+  window's `browser` service. A web view evaluates in its main frame alone, and
+  the app's page is a frame in it: a script goes through `app.run` in
+  `host.html` to `guest.js`, which also reports the page's console.
 - What an app's page last said it shows is its `AppFrame`'s, in the window. The
   runtime asks for it with each prompt (`focus::Request::pages`) and gives it to
   the agent as the page's words. A page's message goes to the session it is in,

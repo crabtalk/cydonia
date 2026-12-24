@@ -192,6 +192,8 @@ impl Agent {
 pub enum PageTarget {
     /// A browser tab of the project, by id; its front tab where `None`.
     Tab(Option<u64>),
+    /// An app's page, by the id the window lists it with.
+    App(u64),
     Artboard(Artboard),
 }
 

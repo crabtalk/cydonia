@@ -29,6 +29,10 @@
     const frame = document.querySelector("iframe");
     const posted = [];
     let taker = null;
+    // Resolves once the app's page is there to be run in: the frame loads
+    // after this page has.
+    let ready;
+    const there = new Promise((resolve) => (ready = resolve));
     const hand = () => {
       if (taker && posted.length) {
         const take = taker;
@@ -38,6 +42,7 @@
     };
     addEventListener("message", (event) => {
       if (event.source !== frame.contentWindow) return;
+      if (event.data?.method === "cydonia/ready") return ready();
       let message;
       try {
         message = JSON.stringify(event.data);
@@ -58,6 +63,20 @@
           }, WAIT);
         }),
       post: (message) => frame.contentWindow.postMessage(message, "*"),
+      // The value of the expression `script` in the app's page, its promise
+      // awaited.
+      run: async (script) => {
+        await there;
+        return new Promise((resolve, reject) => {
+          const { port1, port2 } = new MessageChannel();
+          port1.onmessage = ({ data }) => {
+            port1.close();
+            if ("error" in data) reject(data.error);
+            else resolve(JSON.parse(data.value));
+          };
+          frame.contentWindow.postMessage({ "cydonia/run": script }, "*", [port2]);
+        });
+      },
       paint: (scheme, background) => {
         document.documentElement.style.colorScheme = scheme;
         document.documentElement.style.background = background;

@@ -110,6 +110,15 @@ impl Hand {
                         _ => None,
                     });
                 }
+                PageTarget::App(page) => {
+                    let asked = self
+                        .windows
+                        .call::<browser::Service>(browser::Request::app { project, page, act });
+                    Self::reply::<browser::Service, _>(asked, reply, |response| match response {
+                        browser::Response::app(page) => Some(page),
+                        _ => None,
+                    });
+                }
                 PageTarget::Artboard(artboard) => {
                     let asked = self
                         .windows

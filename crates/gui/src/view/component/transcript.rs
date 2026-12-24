@@ -256,6 +256,20 @@ impl State {
         said.into_iter().map(|(_, viewed)| viewed).collect()
     }
 
+    /// The pages running, in the order of the calls they are of.
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn live_pages(&self, cx: &App) -> Vec<Entity<AppFrame>> {
+        let pages = self.pages.borrow();
+        let mut live: Vec<_> = pages
+            .iter()
+            .filter(|(_, (page, _))| page.read(cx).is_live())
+            .collect();
+        live.sort_by_key(|(ix, _)| **ix);
+        live.into_iter()
+            .map(|(_, (page, _))| page.clone())
+            .collect()
+    }
+
     /// Let go of the running pages past [`LIVE_PAGES`], those farthest from
     /// `items` first and none of them.
     fn rest_pages(&self, items: &Range<usize>, cx: &mut App) {

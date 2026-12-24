@@ -138,9 +138,10 @@ URL, saying which agent suggested it, and nothing is added until you press
 or remove one.
 
 The browser tools drive the tabs in a project's right panel — the user's own
-browser, signed in where they are — and the web frames on a canvas and a
+browser, signed in where they are — the [app pages](../working/apps.md) running
+in tabs and in the project's sessions, and the web frames on a canvas and a
 design's artboards. `browser_read`, `browser_inspect`, `browser_click` and
-`browser_type` work by element numbers from the last read of the tab.
+`browser_type` work by element numbers from the last read of the page.
 `browser_evaluate`, `browser_click` and `browser_type` are offered only with
 `agents_act`, and the rest only with `agents_read`; hosts in `agents_blocked`
 are refused. See [`[browser]`](../reference/settings.md#browser). A tab's page exists only once its panel has been on screen.

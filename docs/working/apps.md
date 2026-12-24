@@ -62,6 +62,11 @@ It is told of the app pages on screen in tabs, whichever session you write in,
 and of the latest pages in the session itself. They are given to it as the
 page's words, not yours.
 
+An agent can also see and use a page with the
+[browser tools](../agents/mcp.md): read it, click, type and take a screenshot of
+it. It reaches the pages running in tabs and in its own project's sessions. A
+message the page writes still waits for you.
+
 ## Building one
 
 An app is an MCP server with pages, built and run outside Cydonia with any

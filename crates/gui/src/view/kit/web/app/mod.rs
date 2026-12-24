@@ -2,7 +2,10 @@
 //! pages alone are in, reaching the origins it declares and nothing of
 //! Cydonia's but what [`AppFrame`] answers it.
 
-use crate::model::{host::Host, project::Machine, settings::Paint};
+use crate::{
+    model::{host::Host, project::Machine, settings::Paint},
+    view::kit::web::console::ConsoleLog,
+};
 use artifact::session::chat::AppCall;
 use bezel::{
     gpui::{
@@ -15,7 +18,9 @@ use bezel::{
         widgets::{ButtonStyle, Buttons as _},
     },
 };
-use browser::{DataStore, EvalError, LoadState, Response, WebView, WebViewEvent};
+use browser::{
+    ConsoleLevel, ConsoleMessage, DataStore, EvalError, LoadState, Response, WebView, WebViewEvent,
+};
 use protocol::{
     app::{Event, Page, Reach},
     apps,
@@ -27,6 +32,7 @@ use std::{
     cell::Cell,
     path::PathBuf,
     rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 
@@ -55,6 +61,8 @@ const TAKE: Duration = Duration::from_secs(30);
 const RETRY: Duration = Duration::from_secs(1);
 /// The least time between two links a page opens.
 const LINK_GAP: Duration = Duration::from_secs(1);
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// How tall a page is before it says, and the tallest it is drawn.
 const HEIGHT: f32 = 240.;
@@ -108,6 +116,8 @@ struct Asked {
 }
 
 pub(crate) struct AppFrame {
+    /// What the browser tools name the page by. No two frames are given one.
+    pub(crate) id: u64,
     source: Source,
     fit: Fit,
     /// The page once its server sent it, or why it did not.
@@ -123,6 +133,7 @@ pub(crate) struct AppFrame {
     asked: Option<Asked>,
     /// What it last said it shows, for the agent.
     says: Option<String>,
+    pub(crate) console: ConsoleLog,
     linked: Option<Instant>,
     _load: Task<()>,
     _posts: Task<()>,
@@ -236,6 +247,7 @@ fn address(scheme: &str, rest: &str) -> String {
 impl AppFrame {
     pub(crate) fn new(source: Source, fit: Fit, cx: &mut Context<Self>) -> Self {
         let mut frame = Self {
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             source,
             fit,
             page: None,
@@ -246,6 +258,7 @@ impl AppFrame {
             told: Value::Null,
             asked: None,
             says: None,
+            console: ConsoleLog::default(),
             linked: None,
             _load: Task::ready(()),
             _posts: Task::ready(()),
@@ -291,6 +304,19 @@ impl AppFrame {
             title: call.title.clone(),
             says: self.says.clone()?,
         })
+    }
+
+    /// The server the page is from, and what the call it shows is titled.
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn named(&self) -> (&str, &str) {
+        (&self.source.call.server, &self.source.call.title)
+    }
+
+    /// The running page's web view, whose main frame holds the app's page in
+    /// a frame of its own: `app.run` there runs an expression in it.
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn webview(&self) -> Option<Entity<WebView>> {
+        self.browser.clone()
     }
 
     /// Whether a message of the page's waits for the user.
@@ -479,6 +505,20 @@ impl AppFrame {
                 if let Some(by) = params["y"].as_f64() {
                     cx.emit(FrameEvent::Scrolled(px(by as f32)));
                 }
+            }
+            ("cydonia/console", None) => {
+                let level = match params["level"].as_str() {
+                    Some("debug") => ConsoleLevel::Debug,
+                    Some("info") => ConsoleLevel::Info,
+                    Some("warn") => ConsoleLevel::Warn,
+                    Some("error") => ConsoleLevel::Error,
+                    _ => ConsoleLevel::Log,
+                };
+                self.console.push(ConsoleMessage {
+                    level,
+                    text: params["text"].as_str().unwrap_or_default().to_owned(),
+                    source: self.source.call.page.clone(),
+                });
             }
             ("cydonia/link", None) => {
                 self.follow(&params, window, cx);

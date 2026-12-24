@@ -106,7 +106,13 @@ impl AppPage {
                     project: None,
                     call: call.as_ref().clone(),
                 };
-                let frame = cx.new(|cx| AppFrame::new(source, Fit::Pane, cx));
+                let id = self.frame.as_ref().map(|(_, frame, _)| frame.read(cx).id);
+                let frame = cx.new(|cx| {
+                    let mut frame = AppFrame::new(source, Fit::Pane, cx);
+                    // The page opened again is the same one to an agent.
+                    frame.id = id.unwrap_or(frame.id);
+                    frame
+                });
                 let heard = [
                     cx.observe(&frame, |_, _, cx| cx.notify()),
                     cx.subscribe(&frame, |this, _, event: &FrameEvent, cx| {
@@ -128,6 +134,13 @@ impl AppPage {
     /// The page, and what it last said it shows.
     pub(crate) fn viewed(&self, cx: &App) -> Option<Viewed> {
         self.frame.as_ref()?.1.read(cx).viewed()
+    }
+
+    /// The page, where it is running.
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn live(&self, cx: &App) -> Option<Entity<AppFrame>> {
+        let (_, frame, _) = self.frame.as_ref()?;
+        frame.read(cx).is_live().then(|| frame.clone())
     }
 
     /// The agents a message of the page's may go to: first the one picked, or

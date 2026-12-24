@@ -775,8 +775,8 @@ cupola::service! {
 }
 
 cupola::service! {
-    /// The browser tabs of a window's projects. A window answers it; the
-    /// runtime calls it.
+    /// The browser tabs of a window's projects, and the pages of its apps. A
+    /// window answers it; the runtime calls it.
     pub service browser {
         const NAME = "browser";
         type Event = ();
@@ -785,6 +785,9 @@ cupola::service! {
         /// project's front tab where `tab` is `None`, or a new one for
         /// [`Act::Open`].
         fn act(project: PathBuf, tab: Option<u64>, act: Act) -> Result<Page, String>;
+        /// Do `act` in the app page [`Act::Tabs`] lists as `page` for the
+        /// project at `project`.
+        fn app(project: PathBuf, page: u64, act: Act) -> Result<Page, String>;
     }
 }
 

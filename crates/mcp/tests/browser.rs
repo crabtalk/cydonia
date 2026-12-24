@@ -177,6 +177,42 @@ fn debugging_tools_reject_ambiguous_targets_and_invalid_filters() {
 }
 
 #[test]
+fn page_tools_route_an_app_page_and_exclude_other_targets() {
+    let scratch = crate::common::Scratch::new("browser-app");
+    let project = scratch.path().to_path_buf();
+    crate::common::Rail::holding(&[&project]);
+    crate::common::Rail::answering(|request| {
+        let rail::Request::Browse(request) = request else {
+            return Ok(());
+        };
+        assert_eq!(request.target, PageTarget::App(3));
+        assert_eq!(request.act, Act::Click(2));
+        request.reply.send(Ok(Page::said("app 3"))).unwrap();
+        Ok(())
+    });
+    let server = Server::new().mount(&tools::browser::TOOLS);
+    assert_eq!(
+        said(server.call(
+            "browser_click",
+            json!({"app": 3, "element": 2}),
+            Some(&project)
+        )),
+        "app 3"
+    );
+    for (name, arguments) in [
+        ("browser_read", json!({"app": 3, "tab": 42})),
+        (
+            "browser_read",
+            json!({"app": 3, "canvas": "#5", "node": "a"}),
+        ),
+        ("browser_read", json!({"app": "Linear"})),
+        ("browser_open", json!({"app": 3, "url": "https://a.test"})),
+    ] {
+        assert!(!invalid(server.call(name, arguments, Some(&project))).is_empty());
+    }
+}
+
+#[test]
 fn page_tools_route_canvas_references_and_keep_tab_targets_exclusive() {
     let scratch = crate::common::Scratch::new("browser-frame");
     let project = scratch.path().to_path_buf();

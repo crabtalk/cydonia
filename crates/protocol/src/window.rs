@@ -45,7 +45,7 @@ pub struct Viewed {
 /// What a tool asks of a page.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Act {
-    /// The project's browser tabs.
+    /// The project's browser tabs, and the app pages it reaches.
     Tabs,
     /// Load `url` in the tab named, or in a new one, and read it.
     Open(String),
