@@ -11,6 +11,7 @@
 
 use crate::{
     model::{
+        apps::served,
         session::{ChatSession, SessionId},
         terminal,
         workspace::{Member, Workspace},
@@ -26,7 +27,7 @@ use crate::{
             stamp,
             text::{self, elapsed, tokens},
             watch::Watch,
-            web::app::{self, AppFrame, FrameEvent, Source},
+            web::app::{AppFrame, Fit, FrameEvent, Source},
         },
         pane::find::{self, Find, Searchable},
         window::root::{self, Cydonia},
@@ -1686,10 +1687,10 @@ fn page(
         let frame = cx.new(|cx| {
             let source = Source {
                 machine: id.machine,
-                project: chat.cwd.clone(),
+                project: Some(chat.cwd.clone()),
                 call: call.clone(),
             };
-            AppFrame::new(source, cx)
+            AppFrame::new(source, Fit::Column, cx)
         });
         let (view, workspace) = (hold.view.clone(), hold.workspace.clone());
         let heard = window.subscribe(&frame, cx, move |_, event, _, cx| match event {
@@ -1947,7 +1948,7 @@ fn interim(item: &ChatItem) -> bool {
     match item {
         ChatItem::Tool { .. } | ChatItem::Thinking { .. } => true,
         // Without a web view it is not drawn, and does not end the run.
-        ChatItem::App(_) => !app::SHOWN,
+        ChatItem::App(_) => !served::SHOWN,
         _ => false,
     }
 }

@@ -411,6 +411,13 @@ Rules:
   with `Host::ask`. The gateway hands a finished call whose tool has a page to
   the session that made it as `session::Event::AppCalled`. The page is drawn by
   `kit::web::app::AppFrame`, the one place an app's HTML runs.
+- The apps an MCP server offers to open by hand are the runtime's: noted by the
+  gateway from each listing of the server's tools, kept in `mcp-apps.json` with
+  what each last answered, and announced whole as `app::Event::Listed`. Naming
+  them connects to no server. The `Workspace` holds this machine's
+  (`Workspace::served`), each with an `Entity<Run>` its tabs observe. A server's
+  tool is called to open one (`Run::open`, `Run::reopen`) on the user's own
+  action alone; a tab restored shows what was kept (`Run::recall`).
 - A view observes every entity it draws from: `cx.observe` when it is made, or
   `kit::watch::Watch` where which entity it draws can change.
 - A piece drawn inside another view from an entity that view does not observe is

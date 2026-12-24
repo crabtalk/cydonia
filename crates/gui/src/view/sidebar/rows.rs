@@ -929,16 +929,17 @@ impl Sidebar {
             .into_any_element()
     }
 
-    /// One app: its mark, its name, and whether it is built on this machine.
+    /// One app: its mark, its name, and its server's, or that it is built on
+    /// this machine.
     /// A press opens it.
     fn app_row(&self, entry: &Row, id: &str, lifted: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::of(cx).clone();
         let trail = self.trail(cx);
         let workspace = self.workspace.read(cx);
-        let Some(program) = workspace.program(id, cx) else {
+        let Some(label) = workspace.app_label(id, cx) else {
             return Empty.into_any_element();
         };
-        let program = program.read(cx);
+        let badge = workspace.app_badge(id, cx);
         let light = self.lit.light(entry, workspace, cx);
         let tint = light.tint(false, &theme);
         let open = entry.clone();
@@ -957,8 +958,8 @@ impl Sidebar {
                 .flex_none()
                 .text_color(tint),
         )
-        .child(row_label(program.label(), tint))
-        .children(program.local().then(|| theme.badge("Local")))
+        .child(row_label(label, tint))
+        .children(badge.map(|badge| theme.badge(badge)))
         .on_click(cx.listener(move |this, _, window, cx| {
             let open = open.clone();
             this.defer_window(window, cx, move |root, window, cx| {

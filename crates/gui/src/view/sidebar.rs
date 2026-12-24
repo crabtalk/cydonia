@@ -269,7 +269,7 @@ impl Row {
                 })
             }
             Member::App { app } => {
-                workspace.program(app, cx)?;
+                workspace.app_label(app, cx)?;
                 Some(Row::App(app.clone()))
             }
         }
@@ -325,7 +325,7 @@ impl Row {
             Some(match self {
                 Row::Group(Group::Project(project)) => workspace.project(*project)?.name.clone(),
                 Row::Heading(_) => return None,
-                Row::App(id) => workspace.program(id, cx)?.read(cx).label(),
+                Row::App(id) => workspace.app_label(id, cx)?,
                 Row::Group(Group::Space(id)) => workspace.space_by_id(id)?.label().to_owned(),
                 Row::Group(Group::Team(id)) => workspace.team(id)?.name.clone(),
                 Row::Agent(id) => workspace.identity(id)?.name.clone(),

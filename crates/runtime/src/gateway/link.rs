@@ -2,8 +2,9 @@
 
 use crate::{
     agent::{mcp::McpServer, path},
-    gateway::login::Vault,
+    gateway::{Gateway, login::Vault},
 };
+use artifact::session::chat::AppCall;
 use rmcp::{
     ClientHandler, RoleClient, RoleServer,
     model::{
@@ -47,6 +48,9 @@ const PAGES: &str = "ui://";
 /// Where a tool's `_meta` names its page in servers written before the
 /// extension was settled.
 const FLAT_PAGE: &str = "ui/resourceUri";
+
+/// How much of a call, its arguments and result as JSON, is kept for its page.
+const SHOWN_BYTES: usize = 1024 * 1024;
 
 /// How long a server is given to answer that it is there. A command may be
 /// installing itself first, as `npx` does.
@@ -109,6 +113,9 @@ pub struct Ui {
     pub model: bool,
     /// Whether the server's own pages may call it.
     pub app: bool,
+    /// Whether the user may open its page with no call of an agent's before
+    /// it.
+    pub global: bool,
 }
 
 impl From<&Tool> for Ui {
@@ -119,17 +126,41 @@ impl From<&Tool> for Ui {
             .and_then(|ui| ui.get("visibility"))
             .and_then(Value::as_array);
         let says = |who: &str| listed.is_none_or(|listed| listed.iter().any(|held| held == who));
+        let page = ui
+            .and_then(|ui| ui.get("resourceUri"))
+            .or_else(|| meta.and_then(|meta| meta.get(FLAT_PAGE)))
+            .and_then(Value::as_str)
+            .filter(|page| page.starts_with(PAGES))
+            .map(str::to_owned);
+        let marked = ui
+            .and_then(|ui| ui.get("entrypoints"))
+            .and_then(Value::as_array)
+            .is_some_and(|listed| listed.iter().any(|entry| entry["type"] == "global"));
+        // It is opened with no arguments.
+        let bare = tool
+            .input_schema
+            .get("required")
+            .and_then(Value::as_array)
+            .is_none_or(Vec::is_empty);
         Self {
-            page: ui
-                .and_then(|ui| ui.get("resourceUri"))
-                .or_else(|| meta.and_then(|meta| meta.get(FLAT_PAGE)))
-                .and_then(Value::as_str)
-                .filter(|page| page.starts_with(PAGES))
-                .map(str::to_owned),
+            global: marked && bare && page.is_some(),
+            page,
             model: says("model"),
             app: says("app"),
         }
     }
+}
+
+/// What a person is told `tool` is called.
+pub(super) fn title(tool: &Tool) -> String {
+    let annotated = tool
+        .annotations
+        .as_ref()
+        .and_then(|held| held.title.clone());
+    tool.title
+        .clone()
+        .or(annotated)
+        .unwrap_or_else(|| tool.name.to_string())
 }
 
 pub struct Link {
@@ -198,6 +229,8 @@ impl Link {
             .iter()
             .map(|tool| (tool.name.to_string(), tool.clone()))
             .collect();
+        drop(held);
+        Gateway::get().note(&self.server.name, &tools);
         Ok(tools)
     }
 
@@ -222,11 +255,15 @@ impl Link {
         &self,
         page: Option<PaginatedRequestParams>,
     ) -> Result<rmcp::model::ListToolsResult, ErrorData> {
+        let first = page.as_ref().is_none_or(|page| page.cursor.is_none());
         let mut listed = self
             .client
             .list_tools(page)
             .await
             .map_err(|why| self.error(why))?;
+        if first && listed.next_cursor.is_none() {
+            Gateway::get().note(&self.server.name, &listed.tools);
+        }
         self.tools
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -281,6 +318,30 @@ impl Link {
             ServiceError::McpError(error) => error,
             why => ErrorData::internal_error(self.refusal(why).to_string(), None),
         }
+    }
+
+    /// The call of `tool` as its page shows it. `None` for a tool without a
+    /// page, a call that failed and one over [`SHOWN_BYTES`].
+    pub(super) fn shown(
+        &self,
+        tool: &Tool,
+        input: Option<JsonObject>,
+        result: &CallToolResult,
+    ) -> Option<AppCall> {
+        if result.is_error == Some(true) {
+            return None;
+        }
+        let page = Ui::from(tool).page?;
+        let input = serde_json::to_string(&input.unwrap_or_default()).ok()?;
+        let result = serde_json::to_string(result).ok()?;
+        (input.len() + result.len() <= SHOWN_BYTES).then(|| AppCall {
+            server: self.server.name.clone(),
+            tool: tool.name.to_string(),
+            title: title(tool),
+            page,
+            input,
+            result,
+        })
     }
 
     /// What the server answered a tool's call with.

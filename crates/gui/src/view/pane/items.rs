@@ -9,7 +9,7 @@ use crate::{
         workspace::{Entry, Member},
     },
     view::{
-        app::AppView,
+        app::{AppView, page::AppPage},
         article::ArticleView,
         board::BoardView,
         canvas::CanvasView,
@@ -79,7 +79,12 @@ impl Tab {
             self.table_view(table, cx);
         }
         if let Some(app) = self.shown_app() {
-            self.app_view(app, cx);
+            match self.workspace.read(cx).served(&app).is_some() {
+                true => self.app_page(app, cx),
+                false => {
+                    self.app_view(app, cx);
+                }
+            }
         }
         if let Some(session) = self.shown_session(cx) {
             self.session_view(session, cx);
@@ -240,6 +245,29 @@ impl Tab {
         let view = cx.new(|cx| AppView::new(app, workspace, cx));
         self.apps.push(view.clone());
         view
+    }
+
+    /// Make the pane's view of the app `app` of an MCP server's, the first time
+    /// it shows it.
+    fn app_page(&mut self, app: String, cx: &mut Context<Self>) {
+        if self.app_pages.iter().any(|page| page.read(cx).app == app) {
+            return;
+        }
+        let Some(held) = self.workspace.read(cx).served(&app) else {
+            return;
+        };
+        let (title, run) = (held.app.title.clone(), held.run.clone());
+        let page = cx.new(|cx| AppPage::new(app, title, run, cx));
+        self.app_pages.push(page);
+    }
+
+    /// The page the pane draws, where it shows an app of an MCP server's.
+    pub(crate) fn page_shown(&self, cx: &App) -> Option<Entity<AppPage>> {
+        let app = self.shown_app()?;
+        self.app_pages
+            .iter()
+            .find(|page| page.read(cx).app == app)
+            .cloned()
     }
 
     /// The app view the pane draws, where it shows an app.

@@ -45,11 +45,13 @@ use std::{
     sync::Arc,
 };
 
+pub(crate) mod page;
+
 /// The corner of a layout drawn on a surface.
 const RADIUS: f32 = 8.;
 
 impl Cydonia {
-    /// Open the app `id`: the space holding it, or the pane in front.
+    /// Open the app `id` for the user: the space holding it, or the pane in front.
     pub(crate) fn open_app(
         &mut self,
         id: &str,
@@ -58,6 +60,14 @@ impl Cydonia {
         cx: &mut Context<Self>,
     ) {
         self.commit(cx);
+        if let Some(run) = self
+            .workspace
+            .read(cx)
+            .served(id)
+            .map(|held| held.run.clone())
+        {
+            run.update(cx, |run, cx| run.open(cx));
+        }
         self.enter_member(Member::app(id), opening, window, cx);
         cx.notify();
     }

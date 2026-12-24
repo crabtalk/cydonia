@@ -12,7 +12,11 @@ use cydonia_runtime::{
     agent::{acp, mcp::McpServer},
     gateway::{Gateway, Status},
 };
-use protocol::{app::Event, apps, sessions::Handler as _};
+use protocol::{
+    app::{App, Event},
+    apps,
+    sessions::Handler as _,
+};
 use rmcp::{
     ErrorData, RoleClient, RoleServer, ServerHandler, ServiceExt as _,
     model::{
@@ -61,7 +65,13 @@ impl ServerHandler for Upstream {
             .unwrap()
         };
         Ok(ListToolsResult::with_all_items(vec![
-            tool("echo", json!({ "ui": { "resourceUri": "ui://up/page" } })),
+            tool(
+                "echo",
+                json!({ "ui": {
+                    "resourceUri": "ui://up/page",
+                    "entrypoints": ["odd", { "type": "thread" }, { "type": "global" }],
+                } }),
+            ),
             tool("page_only", json!({ "ui": { "visibility": ["app"] } })),
             tool("model_only", json!({ "ui": { "visibility": ["model"] } })),
         ]))
@@ -289,6 +299,7 @@ fn a_call_with_a_page_is_shown_in_its_session_and_the_page_calls_its_server() {
         assert_eq!(result["structuredContent"]["arguments"], json!({ "a": 1 }));
 
         let uri = shown.page.clone();
+        runtime.take();
         apps::Handler::page(&mut runtime, "up".into(), None, uri, 1);
         let Event::Page { ticket: 1, page } = answer(&mut runtime).await else {
             panic!("not the page");
@@ -328,6 +339,54 @@ async fn answer(runtime: &mut Runtime) -> Event {
     })
     .await
     .expect("no answer")
+}
+
+#[test]
+fn an_app_opens_by_hand_and_what_it_answered_is_kept() {
+    let _home = Scratch::config_home("gateway-apps");
+    acp::runtime().block_on(async {
+        let mut runtime = Runtime::load();
+        let url = upstream(false).await;
+        let gateway = Gateway::get();
+        gateway
+            .put(McpServer::parse("up", &url).unwrap(), None)
+            .unwrap();
+        runtime.poll();
+        runtime.take();
+        gateway.check("up").await;
+        let Event::Listed(apps) = answer(&mut runtime).await else {
+            panic!("not the listing");
+        };
+        let echo = App {
+            server: "up".into(),
+            tool: "echo".into(),
+            title: "echo".into(),
+        };
+        assert_eq!(apps, [echo]);
+
+        let mut ask = async |tool: &str, kept: bool| {
+            match kept {
+                true => apps::Handler::kept(&mut runtime, "up".into(), tool.into(), 1),
+                false => apps::Handler::open(&mut runtime, "up".into(), tool.into(), 1),
+            }
+            match answer(&mut runtime).await {
+                Event::Opened { call, .. } => call.ok(),
+                Event::Kept { call, .. } => call,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(ask("echo", true).await, None);
+        assert_eq!(ask("page_only", false).await, None);
+        let opened = ask("echo", false).await.unwrap();
+        assert_eq!(opened.input, "{}");
+        assert_eq!(ask("echo", true).await, Some(opened));
+
+        // Whoever signs in next is not shown it.
+        gateway.sign_out("up").unwrap();
+        assert_eq!(ask("echo", true).await, None);
+        gateway.remove("up").unwrap();
+        assert_eq!(gateway.apps(), []);
+    });
 }
 
 #[test]

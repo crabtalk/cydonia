@@ -552,7 +552,9 @@ impl Workspace {
     /// or an entry an open project lists.
     pub(super) fn lists(&self, member: &Member, cx: &App) -> bool {
         match member {
-            Member::App { app } => self.apps.iter().any(|held| held.id == *app),
+            Member::App { app } => {
+                self.served(app).is_some() || self.apps.iter().any(|held| held.id == *app)
+            }
             Member::Entry(_) => self.showing_of(member, cx).is_some(),
         }
     }

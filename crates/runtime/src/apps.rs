@@ -2,7 +2,10 @@
 //! `protocol::apps`, answered through the gateway's connections.
 
 use crate::{Runtime, agent::acp, gateway::Gateway};
-use protocol::{app::Event, apps::Handler};
+use protocol::{
+    app::{App, Event},
+    apps::Handler,
+};
 use rmcp::ErrorData;
 use serde_json::Value;
 use std::path::PathBuf;
@@ -17,13 +20,35 @@ impl Runtime {
         });
     }
 
-    /// Put what the servers answered in the outbox.
+    /// The apps this machine's servers offer to open, as last listed.
+    pub fn apps(&self) -> Vec<App> {
+        Gateway::get().apps()
+    }
+
+    /// Put what the servers answered in the outbox, and the apps they offer
+    /// where those may have changed.
     pub(crate) fn take_apps(&mut self) {
+        let listed = Gateway::get().listed();
+        if std::mem::replace(&mut self.apps_listed, listed) != listed {
+            self.outbox.apps.push(Event::Listed(self.apps()));
+        }
         self.outbox.apps.extend(self.paged_apps.take());
     }
 }
 
 impl Handler for Runtime {
+    fn open(&mut self, server: String, tool: String, ticket: u64) {
+        self.answer_app(async move {
+            let call = Gateway::get().open_app(&server, &tool).await;
+            Event::Opened { ticket, call }
+        });
+    }
+
+    fn kept(&mut self, server: String, tool: String, ticket: u64) {
+        let call = Gateway::get().opened(&server, &tool);
+        self.outbox.apps.push(Event::Kept { ticket, call });
+    }
+
     fn page(&mut self, server: String, project: Option<PathBuf>, uri: String, ticket: u64) {
         self.answer_app(async move {
             let page = match Gateway::get().link(&server, project.as_deref()).await {

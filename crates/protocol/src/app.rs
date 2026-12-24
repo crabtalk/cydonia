@@ -1,7 +1,19 @@
-//! What the `apps` service answers: an MCP App's page, and what its server
-//! says to the calls the page makes.
+//! What the `apps` service answers: the apps a machine's MCP servers offer to
+//! open, an app's page, and what its server says to the calls the page makes.
 
+use artifact::session::chat::AppCall;
 use serde::{Deserialize, Serialize};
+
+/// A tool of a server's that the user may open by hand, its page a place to
+/// start from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct App {
+    /// The server's name in Settings › MCP.
+    pub server: String,
+    pub tool: String,
+    /// What the server calls it to a person.
+    pub title: String,
+}
 
 /// A `ui://` page as its server gave it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,6 +40,15 @@ pub struct Reach {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Event {
+    /// All the apps the machine's servers offer, after a change to them.
+    Listed(Vec<App>),
+    /// What opening an app came to.
+    Opened {
+        ticket: u64,
+        call: Result<AppCall, String>,
+    },
+    /// What the app's last opening came to, where it was kept.
+    Kept { ticket: u64, call: Option<AppCall> },
     Page {
         ticket: u64,
         page: Result<Page, String>,
@@ -42,9 +63,13 @@ pub enum Event {
 
 impl Event {
     /// The ticket of the call it answers.
-    pub fn ticket(&self) -> u64 {
+    pub fn ticket(&self) -> Option<u64> {
         match self {
-            Self::Page { ticket, .. } | Self::Answered { ticket, .. } => *ticket,
+            Self::Listed(_) => None,
+            Self::Opened { ticket, .. }
+            | Self::Kept { ticket, .. }
+            | Self::Page { ticket, .. }
+            | Self::Answered { ticket, .. } => Some(*ticket),
         }
     }
 }

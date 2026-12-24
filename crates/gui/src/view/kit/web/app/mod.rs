@@ -29,9 +29,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Whether this build has a web view to show a page in.
-pub(crate) const SHOWN: bool = cfg!(not(target_os = "linux"));
-
 /// The page around an app's, and the script run ahead of the app's own.
 const HOST: &str = include_str!("host.html");
 const GUEST: &str = include_str!("guest.js");
@@ -66,8 +63,19 @@ const RADIUS: f32 = 10.;
 /// What a page shows, and where its server is.
 pub(crate) struct Source {
     pub(crate) machine: Machine,
-    pub(crate) project: PathBuf,
+    /// The project a server that is a command runs in; the home directory
+    /// without one.
+    pub(crate) project: Option<PathBuf>,
     pub(crate) call: AppCall,
+}
+
+/// What a page is laid out in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Fit {
+    /// A column, as tall as the page is, in a session it may write to.
+    Column,
+    /// The whole of a pane, with no session.
+    Pane,
 }
 
 pub(crate) enum FrameEvent {
@@ -86,6 +94,7 @@ struct Asked {
 
 pub(crate) struct AppFrame {
     source: Source,
+    fit: Fit,
     /// The page once its server sent it, or why it did not.
     page: Option<Result<Page, SharedString>>,
     browser: Option<Entity<WebView>>,
@@ -196,9 +205,10 @@ fn address(scheme: &str, rest: &str) -> String {
 }
 
 impl AppFrame {
-    pub(crate) fn new(source: Source, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(source: Source, fit: Fit, cx: &mut Context<Self>) -> Self {
         let mut frame = Self {
             source,
+            fit,
             page: None,
             browser: None,
             ready: false,
@@ -220,7 +230,7 @@ impl AppFrame {
         self.rest();
         self.page = None;
         let source = &self.source;
-        let (server, project) = (source.call.server.clone(), Some(source.project.clone()));
+        let (server, project) = (source.call.server.clone(), source.project.clone());
         let uri = source.call.page.clone();
         let answer = Host::ask(cx, source.machine, move |ticket| apps::Request::page {
             server,
@@ -384,13 +394,16 @@ impl AppFrame {
         match (method.as_str(), id) {
             ("ui/initialize", Some(id)) => {
                 self.told = self.context(cx);
+                let mut capabilities = json!({
+                    "openLinks": {}, "serverTools": {}, "serverResources": {}, "logging": {},
+                });
+                if self.fit == Fit::Column {
+                    capabilities["message"] = json!({ "text": {} });
+                }
                 let answer = json!({
                     "protocolVersion": VERSION,
                     "hostInfo": { "name": "Cydonia", "version": env!("CARGO_PKG_VERSION") },
-                    "hostCapabilities": {
-                        "openLinks": {}, "serverTools": {}, "serverResources": {}, "logging": {},
-                        "message": { "text": {} },
-                    },
+                    "hostCapabilities": capabilities,
                     "hostContext": self.told,
                 });
                 self.answer(id, Ok(answer), cx);
@@ -442,14 +455,14 @@ impl AppFrame {
                     .filter_map(|part| part["text"].as_str())
                     .collect::<Vec<_>>()
                     .join("\n\n");
-                if text.trim().is_empty() || self.asked.is_some() {
+                if text.trim().is_empty() || self.asked.is_some() || self.fit == Fit::Pane {
                     return self.answer(id, Ok(json!({ "isError": true })), cx);
                 }
                 self.asked = Some(Asked { id, text });
                 cx.notify();
             }
             ("ui/request-display-mode", Some(id)) => {
-                self.answer(id, Ok(json!({ "mode": "inline" })), cx);
+                self.answer(id, Ok(json!({ "mode": self.mode() })), cx);
             }
             (_, Some(id)) => self.pass(id, method, params, cx),
             _ => {}
@@ -459,7 +472,7 @@ impl AppFrame {
     /// Pass a request to the page's server, which answers it.
     fn pass(&mut self, id: Value, method: String, params: Value, cx: &mut Context<Self>) {
         let source = &self.source;
-        let (server, project) = (source.call.server.clone(), Some(source.project.clone()));
+        let (server, project) = (source.call.server.clone(), source.project.clone());
         let answer = Host::ask(cx, source.machine, move |ticket| apps::Request::request {
             server,
             project,
@@ -530,14 +543,22 @@ impl AppFrame {
         cx.notify();
     }
 
+    /// What MCP Apps calls the way the page is drawn.
+    fn mode(&self) -> &'static str {
+        match self.fit {
+            Fit::Column => "inline",
+            Fit::Pane => "fullscreen",
+        }
+    }
+
     /// What the page is told of where it is drawn.
     fn context(&self, cx: &Context<Self>) -> Value {
         let theme = Theme::of(cx);
-        let width = f32::from(self.bounds.get().size.width);
+        let size = self.bounds.get().size;
         let mut context = json!({
             "theme": scheme(theme),
-            "displayMode": "inline",
-            "availableDisplayModes": ["inline"],
+            "displayMode": self.mode(),
+            "availableDisplayModes": [self.mode()],
             "platform": "desktop",
             "styles": { "variables": {
                 "--color-background-primary": css(theme.bg),
@@ -570,8 +591,14 @@ impl AppFrame {
                 "--border-width-regular": "1px",
             } },
         });
-        if width > 0. {
-            context["containerDimensions"] = json!({ "width": width.round() });
+        if size.width > px(0.) {
+            context["containerDimensions"] = match self.fit {
+                Fit::Column => json!({ "width": f32::from(size.width).round() }),
+                Fit::Pane => json!({
+                    "width": f32::from(size.width).round(),
+                    "height": f32::from(size.height).round(),
+                }),
+            };
         }
         context
     }
@@ -675,19 +702,22 @@ impl Render for AppFrame {
         }
         self.tell(cx);
         let theme = Theme::of(cx).clone();
-        let border = !matches!(
-            &self.page,
-            Some(Ok(Page {
-                border: Some(false),
-                ..
-            }))
-        );
+        let column = self.fit == Fit::Column;
+        let border = column
+            && !matches!(
+                &self.page,
+                Some(Ok(Page {
+                    border: Some(false),
+                    ..
+                }))
+            );
         let failed = match &self.page {
             Some(Err(why)) => Some(why.clone()),
             _ => None,
         };
         if let Some(why) = failed {
             return div()
+                .when(!column, |line| line.p(px(20.)))
                 .flex()
                 .items_center()
                 .gap(px(12.))
@@ -711,20 +741,24 @@ impl Render for AppFrame {
         let this = cx.entity().downgrade();
         div()
             .w_full()
-            .rounded(px(RADIUS))
             .overflow_hidden()
+            .when(column, |frame| frame.rounded(px(RADIUS)))
+            .when(!column, |frame| frame.h_full())
             .when(border, |frame| frame.border_1().border_color(theme.border))
             .child(
                 div()
                     .relative()
                     .w_full()
-                    .h(px(self.height))
+                    .map(|page| match column {
+                        true => page.h(px(self.height)),
+                        false => page.h_full(),
+                    })
                     .children(self.browser.clone())
                     .child(
                         canvas(
                             move |bounds, window, _| {
                                 let last = drawn.replace(bounds);
-                                if last.size.width != bounds.size.width {
+                                if last.size != bounds.size {
                                     window.on_next_frame(move |_, cx| {
                                         this.update(cx, |_, cx| cx.notify()).ok();
                                     });

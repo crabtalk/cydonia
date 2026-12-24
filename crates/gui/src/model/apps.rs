@@ -30,6 +30,7 @@ pub type Http = http::Ureq;
 
 pub mod cargo;
 pub mod oci;
+pub mod served;
 pub mod tables;
 
 mod http;

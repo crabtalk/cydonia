@@ -286,6 +286,8 @@ pub struct Host {
     /// The agents each machine keeps, as it announced them, not yet taken by
     /// the workspace.
     agents: Vec<(Machine, Roster)>,
+    /// The apps this machine's MCP servers offer, once they change.
+    listed_apps: Option<Vec<app::App>>,
     /// The projects' events not yet taken by the workspace.
     projects: Vec<(Machine, project::Event)>,
     /// The tables' events not yet taken by the workspace.
@@ -442,6 +444,7 @@ impl Host {
             reached: HashMap::new(),
             chats: HashMap::new(),
             agents: Vec::new(),
+            listed_apps: None,
             projects: Vec::new(),
             tables: Vec::new(),
             articles: Vec::new(),
@@ -600,7 +603,7 @@ impl Host {
                 .filter_map(|event| host.take_file(event))
                 .collect::<Vec<_>>();
             for event in outbox.apps {
-                host.take_app(event);
+                host.take_app(machine, event);
             }
             for event in outbox.canvases {
                 host.take_canvas(machine, event);
@@ -652,10 +655,19 @@ impl Host {
         }
     }
 
-    /// Hand an `apps` event to the call waiting on its ticket.
-    fn take_app(&mut self, event: app::Event) {
-        if let Some(Reply::App(reply)) = self.asked.remove(&event.ticket()) {
-            let _ = reply.send(event);
+    /// Hand an `apps` event to the call waiting on its ticket, or keep this
+    /// machine's listing for the workspace.
+    fn take_app(&mut self, machine: Machine, event: app::Event) {
+        match (event.ticket(), event) {
+            (Some(ticket), event) => {
+                if let Some(Reply::App(reply)) = self.asked.remove(&ticket) {
+                    let _ = reply.send(event);
+                }
+            }
+            (None, app::Event::Listed(apps)) if machine == Machine::Local => {
+                self.listed_apps = Some(apps);
+            }
+            _ => {}
         }
     }
 
@@ -1010,7 +1022,7 @@ impl Host {
                         remote::Event::Board(event) => host.boards.push((machine, event)),
                         remote::Event::Canvas(event) => host.take_canvas(machine, event),
                         remote::Event::Design(event) => host.designs.push((machine, event)),
-                        remote::Event::App(event) => host.take_app(event),
+                        remote::Event::App(event) => host.take_app(machine, event),
                         remote::Event::File(event) => changed.extend(host.take_file(event)),
                     },
                 }
@@ -1028,6 +1040,12 @@ impl Host {
     /// The agents each machine announced since the last take, oldest first.
     pub fn take_agents(cx: &mut App) -> Vec<(Machine, Roster)> {
         std::mem::take(&mut cx.global_mut::<Self>().agents)
+    }
+
+    /// The apps this machine's MCP servers offer, where they changed since the
+    /// last take.
+    pub fn take_listed_apps(cx: &mut App) -> Option<Vec<app::App>> {
+        cx.global_mut::<Self>().listed_apps.take()
     }
 
     /// The projects' events made since the last take, in the order they were

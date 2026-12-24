@@ -5,6 +5,7 @@
 //! address is good until Cydonia quits. It answers a request carrying the key
 //! made for the run, and none from a web page.
 
+mod entries;
 mod link;
 mod login;
 mod page;
@@ -16,6 +17,7 @@ use crate::{
         mcp::{self, McpServer},
     },
     gateway::{
+        entries::Entries,
         login::{Login, Vault},
         proxy::{Calls, Proxy},
     },
@@ -23,6 +25,7 @@ use crate::{
 };
 use ::mcp::http::{self, Caller};
 use anyhow::{Context as _, Result, anyhow};
+use artifact::session::chat::AppCall;
 use axum::{
     Router,
     extract::{Path as Segment, RawQuery, Request, State},
@@ -31,16 +34,24 @@ use axum::{
     response::{IntoResponse as _, Response},
     routing::{any, get},
 };
+use link::Ui;
 pub use link::{Link, Refused, Status};
 pub use login::SignIn;
-use rmcp::transport::streamable_http_server::{
-    StreamableHttpServerConfig, StreamableHttpService, session::never::NeverSessionManager,
+use protocol::app::App;
+use rmcp::{
+    model::Tool,
+    transport::streamable_http_server::{
+        StreamableHttpServerConfig, StreamableHttpService, session::never::NeverSessionManager,
+    },
 };
 use std::{
     collections::HashMap,
     net::Ipv4Addr,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock, PoisonError, RwLock},
+    sync::{
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 use tokio::{
     net::TcpListener,
@@ -75,6 +86,9 @@ pub struct Gateway {
     logins: Mutex<HashMap<String, Login>>,
     /// Where calls that have a page go: the runtime loaded last.
     calls: Mutex<Option<Calls>>,
+    entries: Mutex<Entries>,
+    /// Moved each time [`Self::apps`] may answer otherwise.
+    listed: AtomicU64,
 }
 
 impl Gateway {
@@ -91,6 +105,8 @@ impl Gateway {
                 key: uuid::Uuid::new_v4().simple().to_string(),
                 logins: Mutex::default(),
                 calls: Mutex::default(),
+                entries: Mutex::new(Entries::read()),
+                listed: AtomicU64::new(0),
             }
         })
     }
@@ -104,6 +120,21 @@ impl Gateway {
     /// anew on its next use; one to a server gone or off is closed.
     pub fn reload(&self) {
         let servers = mcp::servers();
+        {
+            let mut entries = self.entries();
+            for old in self.servers() {
+                let same = servers.iter().any(|server| {
+                    let enabled = old.enabled;
+                    McpServer {
+                        enabled,
+                        ..server.clone()
+                    } == old
+                });
+                if !same {
+                    entries.forget(&old.name);
+                }
+            }
+        }
         self.slots
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -113,6 +144,74 @@ impl Gateway {
                     .any(|server| server.enabled && server.name == key.name)
             });
         *self.servers.write().unwrap_or_else(PoisonError::into_inner) = servers;
+        self.relisted();
+    }
+
+    fn entries(&self) -> MutexGuard<'_, Entries> {
+        self.entries.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Have the runtime look at [`Self::apps`] again.
+    fn relisted(&self) {
+        self.listed.fetch_add(1, Ordering::Release);
+        let calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(calls) = &*calls {
+            calls.wake.notify_one();
+        }
+    }
+
+    pub(crate) fn listed(&self) -> u64 {
+        self.listed.load(Ordering::Acquire)
+    }
+
+    /// The apps the enabled servers offer, as each last listed them. Connects
+    /// to none.
+    pub fn apps(&self) -> Vec<App> {
+        let entries = self.entries();
+        self.servers()
+            .iter()
+            .filter(|server| server.enabled)
+            .flat_map(|server| entries.apps(&server.name).to_vec())
+            .collect()
+    }
+
+    /// Take `tools` as all the server named `name` has.
+    fn note(&self, name: &str, tools: &[Tool]) {
+        if !self.servers().iter().any(|server| server.name == name) {
+            return;
+        }
+        let apps = tools
+            .iter()
+            .filter(|tool| Ui::from(*tool).global)
+            .map(|tool| App {
+                server: name.to_owned(),
+                tool: tool.name.to_string(),
+                title: link::title(tool),
+            })
+            .collect();
+        if self.entries().note(name, apps) {
+            self.relisted();
+        }
+    }
+
+    /// Open the app `tool` of the server named `server`, and keep what came
+    /// of it.
+    pub(crate) async fn open_app(&self, server: &str, tool: &str) -> Result<AppCall, String> {
+        let link = self
+            .link(server, None)
+            .await
+            .map_err(|why| why.to_string())?;
+        let call = link.open_app(tool).await?;
+        self.entries().keep(&call);
+        Ok(call)
+    }
+
+    /// What opening an app last came to, while its server offers it.
+    pub(crate) fn opened(&self, server: &str, tool: &str) -> Option<AppCall> {
+        self.apps()
+            .iter()
+            .any(|app| app.server == server && app.tool == tool)
+            .then(|| self.entries().opened(server, tool).cloned())?
     }
 
     /// Every server in `mcp.toml`, enabled or not.
@@ -236,6 +335,7 @@ impl Gateway {
             Vault::new(url).forget()?;
         }
         self.close(|key| key.name == name);
+        self.entries().close(name);
         Ok(())
     }
 

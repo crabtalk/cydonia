@@ -1,0 +1,101 @@
+//! An app of an MCP server's in a tab of its own: its page, or how opening it
+//! stands.
+
+use crate::{
+    model::{
+        apps::served::{Run, Stage},
+        project::Machine,
+    },
+    view::kit::web::app::{AppFrame, Fit, Source},
+};
+use artifact::session::chat::AppCall;
+use bezel::{
+    gpui::{Context, Entity, IntoElement, Render, Window, div, prelude::*},
+    theme::{ControlSize, Sizing as _, Theme},
+    ui::{
+        icons,
+        widgets::{ButtonStyle, Buttons as _, Content as _},
+    },
+};
+use std::rc::Rc;
+
+pub(crate) struct AppPage {
+    /// The app's id.
+    pub(crate) app: String,
+    title: String,
+    run: Entity<Run>,
+    /// The page, and the call it was made for.
+    frame: Option<(Rc<AppCall>, Entity<AppFrame>)>,
+}
+
+impl AppPage {
+    pub(crate) fn new(
+        app: String,
+        title: String,
+        run: Entity<Run>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.observe(&run, |this, _, cx| this.follow(cx)).detach();
+        run.update(cx, |run, cx| run.recall(cx));
+        let mut page = Self {
+            app,
+            title,
+            run,
+            frame: None,
+        };
+        page.follow(cx);
+        page
+    }
+
+    /// Show the page of the call the app was last opened with.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let call = match &self.run.read(cx).stage {
+            Stage::Open(call) => Some(call.clone()),
+            _ => None,
+        };
+        let shown = self.frame.as_ref().map(|(call, _)| call);
+        let same = match (&call, shown) {
+            (Some(call), Some(shown)) => Rc::ptr_eq(call, shown),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            self.frame = call.map(|call| {
+                let source = Source {
+                    machine: Machine::Local,
+                    project: None,
+                    call: call.as_ref().clone(),
+                };
+                (call, cx.new(|cx| AppFrame::new(source, Fit::Pane, cx)))
+            });
+        }
+        cx.notify();
+    }
+}
+
+impl Render for AppPage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::of(cx).clone();
+        let body = div().size_full().flex().flex_col().bg(theme.bg);
+        if let Some((_, frame)) = &self.frame {
+            return body.child(frame.clone());
+        }
+        let (title, hint, open) = match &self.run.read(cx).stage {
+            Stage::Failed(why) => ("The app did not open", why.clone(), Some("Try again")),
+            Stage::Closed => ("Not open", self.title.clone(), Some("Open")),
+            Stage::Opening | Stage::Open(_) => ("Opening…", self.title.clone(), None),
+        };
+        body.items_center()
+            .justify_center()
+            .child(theme.empty_state(icons::development::AppWindow, title, hint))
+            .children(open.map(|label| {
+                theme
+                    .button(label, ButtonStyle::Prominent, None)
+                    .control_size(ControlSize::Small)
+                    .id("open-app")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.run.update(cx, |run, cx| run.reopen(cx));
+                    }))
+            }))
+    }
+}

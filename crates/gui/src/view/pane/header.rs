@@ -70,9 +70,8 @@ impl Cydonia {
     /// What a tab showing the app `id` puts in its title row: the app's name.
     /// An app has no number and nothing to rename.
     fn app_toolbar(&self, id: &str, cx: &App) -> Option<Toolbar> {
-        let program = self.workspace.read(cx).program(id, cx)?;
         Some(Toolbar {
-            title: program.read(cx).label(),
+            title: self.workspace.read(cx).app_label(id, cx)?,
             number: None,
             entry: None,
         })

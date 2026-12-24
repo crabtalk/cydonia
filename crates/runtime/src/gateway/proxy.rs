@@ -6,10 +6,9 @@
 //! but a call's progress.
 
 use crate::{
-    gateway::link::{Link, Ui},
+    gateway::link::Link,
     sessions::{Inbound, Input},
 };
-use artifact::session::chat::AppCall;
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
     model::{
@@ -27,9 +26,6 @@ use tokio::sync::{Notify, mpsc::UnboundedSender};
 /// The `_meta` keys that are about one connection, which each has its own of.
 const CONNECTION: &str = "io.modelcontextprotocol/";
 const PROGRESS: &str = "progressToken";
-/// How much of a call, its arguments and result as JSON, a session keeps for
-/// its page.
-const SHOWN_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone)]
 pub(super) struct Proxy {
@@ -47,37 +43,16 @@ pub(crate) struct Calls {
 
 impl Proxy {
     /// Hand the call of the tool `name` to the session that made it, where the
-    /// tool has a page to show it. A call that failed, or one over
-    /// [`SHOWN_BYTES`], is not handed on.
+    /// call has a page to show it.
     async fn show(&self, name: &str, input: Option<JsonObject>, result: &CallToolResult) {
         let Some((record, calls)) = &self.session else {
             return;
         };
-        if result.is_error == Some(true) {
-            return;
-        }
         let Ok(Some(tool)) = self.link.tool(name).await else {
             return;
         };
-        let Some(page) = Ui::from(&tool).page else {
+        let Some(call) = self.link.shown(&tool, input, result) else {
             return;
-        };
-        let (Ok(input), Ok(result)) = (
-            serde_json::to_string(&input.unwrap_or_default()),
-            serde_json::to_string(result),
-        ) else {
-            return;
-        };
-        if input.len() + result.len() > SHOWN_BYTES {
-            return;
-        }
-        let call = AppCall {
-            server: self.link.server.name.clone(),
-            title: tool.title.unwrap_or_else(|| name.to_owned()),
-            tool: name.to_owned(),
-            page,
-            input,
-            result,
         };
         let _ = calls.sender.send(Input {
             session: 0,

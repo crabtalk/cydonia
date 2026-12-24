@@ -4,12 +4,13 @@ use crate::gateway::{
     link::{Link, PAGE, Ui},
     proxy,
 };
+use artifact::session::chat::AppCall;
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use protocol::app::{Page, Reach};
 use rmcp::{
     ErrorData,
     model::{
-        CallToolRequest, CallToolRequestParams, CallToolResponse, ClientRequest,
+        CallToolRequest, CallToolRequestParams, CallToolResponse, CallToolResult, ClientRequest,
         PaginatedRequestParams, ReadResourceRequestParams, ResourceContents,
     },
     service::ServiceError,
@@ -101,6 +102,44 @@ impl Link {
         })
     }
 
+    /// Call the tool `name` for the user to open its page.
+    pub(crate) async fn open_app(&self, name: &str) -> Result<AppCall, String> {
+        // Listed again: a server deployed since names another page.
+        let tools = self.tools().await.map_err(|why| why.to_string())?;
+        let tool = tools
+            .iter()
+            .find(|tool| tool.name == name && Ui::from(*tool).global)
+            .ok_or_else(|| format!("{} no longer offers it", self.server.name))?;
+        let call = CallToolRequestParams::new(name.to_owned()).with_arguments(Default::default());
+        let result = self
+            .run(call)
+            .await
+            .map_err(|error| error.message.into_owned())?;
+        self.shown(tool, None, &result).ok_or_else(|| {
+            let said: Vec<_> = result
+                .content
+                .iter()
+                .filter_map(|block| Some(block.as_text()?.text.as_str()))
+                .collect();
+            match result.is_error == Some(true) && !said.is_empty() {
+                true => said.join("\n"),
+                false => format!("{} answered nothing a page can show", self.server.name),
+            }
+        })
+    }
+
+    async fn run(&self, call: CallToolRequestParams) -> Result<CallToolResult, ErrorData> {
+        let answer = self
+            .client
+            .send_request(ClientRequest::CallToolRequest(CallToolRequest::new(call)))
+            .await
+            .map_err(|why| self.error(why))?;
+        match self.answered(answer)? {
+            CallToolResponse::Complete(result) => Ok(result),
+            _ => Err(self.error(ServiceError::UnexpectedResponse)),
+        }
+    }
+
     /// Answer a page's request `method`, passing it to the server where it is
     /// one a page may make.
     pub(crate) async fn request(&self, method: &str, params: Value) -> Result<Value, ErrorData> {
@@ -147,15 +186,7 @@ impl Link {
             ));
         }
         call.meta = call.meta.as_ref().and_then(proxy::passed);
-        let answer = self
-            .client
-            .send_request(ClientRequest::CallToolRequest(CallToolRequest::new(call)))
-            .await
-            .map_err(|why| self.error(why))?;
-        match self.answered(answer)? {
-            CallToolResponse::Complete(result) => written(result),
-            _ => Err(self.error(ServiceError::UnexpectedResponse)),
-        }
+        written(self.run(call).await?)
     }
 }
 

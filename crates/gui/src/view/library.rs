@@ -452,8 +452,8 @@ struct Listing {
     archived: bool,
     /// `None` where the tab shows none.
     labels: Option<Vec<String>>,
-    /// An app Cydonia builds from source on this machine.
-    local: bool,
+    /// Beside an app's name — see [`Workspace::app_badge`].
+    badge: Option<SharedString>,
     skill: Option<Skill>,
 }
 
@@ -550,24 +550,22 @@ impl Library {
         let features = &workspace.settings.features;
         if library.tab == Tab::Apps {
             return workspace
-                .listed_apps(cx)
-                .map(|held| {
-                    let program = held.program.read(cx);
-                    Listing {
-                        row: Some(Row::App(held.id.clone())),
-                        title: program.label().into(),
-                        reference: None,
-                        number: None,
-                        project: SharedString::default(),
-                        agent: None,
-                        client: None,
-                        touched: 0,
-                        created: None,
-                        archived: false,
-                        labels: None,
-                        local: program.local(),
-                        skill: None,
-                    }
+                .app_ids(cx)
+                .into_iter()
+                .map(|id| Listing {
+                    title: workspace.app_label(&id, cx).unwrap_or_default().into(),
+                    badge: workspace.app_badge(&id, cx).map(SharedString::from),
+                    row: Some(Row::App(id)),
+                    reference: None,
+                    number: None,
+                    project: SharedString::default(),
+                    agent: None,
+                    client: None,
+                    touched: 0,
+                    created: None,
+                    archived: false,
+                    labels: None,
+                    skill: None,
                 })
                 .collect();
         }
@@ -625,7 +623,7 @@ impl Library {
                         .filter(|_| library.tab.fields().contains(&Field::Created)),
                     archived: facts.archived,
                     labels: library.tab.labelled().then_some(facts.labels),
-                    local: false,
+                    badge: None,
                     skill: None,
                 });
             }
@@ -673,7 +671,7 @@ impl Library {
                     created: None,
                     archived: false,
                     labels: None,
-                    local: false,
+                    badge: None,
                     skill: Some(skill.clone()),
                 })
             })
@@ -1625,7 +1623,7 @@ impl Library {
                         })
                         .child(listing.title.clone()),
                 )
-                .children(listing.local.then(|| theme.badge("Local")))
+                .children(listing.badge.clone().map(|badge| theme.badge(badge)))
                 .into_any_element()
         };
         let row = listing.row.as_ref();

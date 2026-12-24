@@ -121,6 +121,8 @@ pub struct Runtime {
     welcomed: Answers<Option<PathBuf>>,
     /// What the user's MCP servers answered their pages.
     paged_apps: Answers<app::Event>,
+    /// The gateway's count of listings the window was last told of.
+    apps_listed: u64,
     /// The files thread and the directories watched.
     files: Files,
     /// The watches on the open projects' `.cydonia/`.
@@ -189,6 +191,7 @@ impl Runtime {
             answered,
             welcomed,
             paged_apps,
+            apps_listed: Gateway::get().listed(),
             files,
             watches,
             windows: Windows::default(),

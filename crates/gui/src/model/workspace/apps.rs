@@ -5,7 +5,10 @@
 //! `use super::*`: these methods work on the same struct and reach the same
 //! names as the rest of it.
 use super::*;
-use crate::model::apps::{HeldApp, Origin, Program};
+use crate::model::apps::{
+    HeldApp, Origin, Program,
+    served::{self, ServedApp},
+};
 
 impl Workspace {
     /// Re-list the apps, keeping the program of every app still there.
@@ -39,6 +42,63 @@ impl Workspace {
         self.apps
             .iter()
             .filter(move |held| developer || !held.program.read(cx).local())
+    }
+
+    /// Take `apps` as all this machine's MCP servers offer, keeping what is
+    /// open of those still there.
+    pub(super) fn serve_apps(&mut self, apps: Vec<protocol::app::App>, cx: &mut Context<Self>) {
+        if !served::SHOWN {
+            return;
+        }
+        let mut held = std::mem::take(&mut self.served);
+        self.served = apps
+            .into_iter()
+            .map(|app| {
+                let id = ServedApp::id_of(&app);
+                match held.iter().position(|held| held.id == id) {
+                    Some(ix) => ServedApp {
+                        app,
+                        ..held.swap_remove(ix)
+                    },
+                    None => ServedApp::new(app, cx),
+                }
+            })
+            .collect();
+        if !held.is_empty() {
+            self.prune_spaces(cx);
+        }
+        cx.notify();
+    }
+
+    /// The app `id` of an MCP server's.
+    pub fn served(&self, id: &str) -> Option<&ServedApp> {
+        self.served.iter().find(|held| held.id == id)
+    }
+
+    /// What the app `id` is called, where it is listed.
+    pub fn app_label(&self, id: &str, cx: &App) -> Option<String> {
+        self.served(id)
+            .map(|held| held.app.title.clone())
+            .or_else(|| Some(self.program(id, cx)?.read(cx).label()))
+    }
+
+    /// What tells the app `id` from others of its name: the server it is of,
+    /// or that it is built on this machine.
+    pub fn app_badge(&self, id: &str, cx: &App) -> Option<String> {
+        self.served(id)
+            .map(|held| held.app.server.clone())
+            .or_else(|| {
+                let local = self.program(id, cx)?.read(cx).local();
+                local.then(|| "Local".to_owned())
+            })
+    }
+
+    /// The ids of the apps listed.
+    pub fn app_ids(&self, cx: &App) -> Vec<String> {
+        let served = self.served.iter().map(|held| held.id.clone());
+        served
+            .chain(self.listed_apps(cx).map(|held| held.id.clone()))
+            .collect()
     }
 
     /// The program of the app `id`, where it is listed.

@@ -371,6 +371,23 @@ impl Cydonia {
             ));
         }
 
+        let run = match entry {
+            Row::App(id) => self
+                .workspace
+                .read(cx)
+                .served(id)
+                .map(|held| held.run.clone()),
+            _ => None,
+        };
+        // An MCP server's apps are its own to offer.
+        let served = run.is_some();
+        if let Some(run) = run {
+            shown.push(menu::row::<Cydonia>(
+                Item::action("Open again").with_icon(icons::arrows::RefreshCw),
+                move |_, _, cx| run.update(cx, |run, cx| run.reopen(cx)),
+            ));
+        }
+
         // ── the entry itself ──
         let mut held: Vec<(Item, menu::Act)> = Vec::new();
         if named {
@@ -504,13 +521,14 @@ impl Cydonia {
             .unwrap_or_default();
 
         // Alone, so it is never the row beside the one meant.
-        let delete = vec![menu::row::<Cydonia>(
-            Item::action("Delete").with_icon(icons::files::Trash),
-            {
-                let entry = entry.clone();
-                move |this, window, cx| this.ask_delete(&entry, window, cx)
-            },
-        )];
+        let mut delete: Vec<(Item, menu::Act)> = Vec::new();
+        if !served {
+            let entry = entry.clone();
+            delete.push(menu::row::<Cydonia>(
+                Item::action("Delete").with_icon(icons::files::Trash),
+                move |this, window, cx| this.ask_delete(&entry, window, cx),
+            ));
+        }
         // ── what the open page is, at the foot: read, never chosen ──
         let mut about: Vec<(Item, menu::Act)> = Vec::new();
         if matches!(entry.showing(), Some(Showing::Article(_)))

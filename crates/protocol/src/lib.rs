@@ -566,11 +566,17 @@ cupola::service! {
     /// The pages of a machine's MCP servers, and the requests they make of
     /// their own server. Each is answered later with the [`app::Event`]
     /// carrying its `ticket`, as its server answers. A server that is a command
-    /// is the one running in `project`.
+    /// is the one running in `project`, or in the home directory without one.
     pub service apps {
         const NAME = "apps";
         type Event = app::Event;
         type Snapshot = ();
+        /// Call the tool `tool` of `server` with no arguments, for the user to
+        /// open its page. Refused unless the server marks the tool as one to
+        /// open. Made on nothing but the user's own action.
+        fn open(server: String, tool: String, ticket: u64);
+        /// What the last [`Self::open`] of the tool came to. Calls nothing.
+        fn kept(server: String, tool: String, ticket: u64);
         /// The page `uri` names on the server `server`.
         fn page(server: String, project: Option<PathBuf>, uri: String, ticket: u64);
         /// Make the page's request `method` of the server `server`, with

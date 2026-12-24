@@ -203,6 +203,8 @@ pub struct Workspace {
     parked_terminals: HashMap<SessionId, Option<protocol::agent::Interactive>>,
     /// Every app on this machine, by id — see [`apps`].
     pub apps: Vec<crate::model::apps::HeldApp>,
+    /// The apps this machine's MCP servers offer. None without a web view.
+    pub served: Vec<crate::model::apps::served::ServedApp>,
     /// The watch on the apps' records and loaded folders.
     apps_watch: Option<Watch>,
     /// What the configured agents' skills were last scanned as.
@@ -307,11 +309,14 @@ impl Workspace {
             cameras,
             parked_terminals: HashMap::new(),
             apps: Vec::new(),
+            served: Vec::new(),
             apps_watch: None,
             skills: cx.new(|_| Skills::default()),
             welcome,
         };
         this.app_recorded(cx);
+        let served = Host::local(cx, |runtime| runtime.apps());
+        this.serve_apps(served, cx);
         this.reopen(state.welcome, state.projects, cx);
         for project in &mut this.projects {
             project.expanded = !state.collapsed.contains(&project.path);
