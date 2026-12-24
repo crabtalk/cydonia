@@ -9,7 +9,7 @@ use crate::{
         workspace::{Entry, Member},
     },
     view::{
-        app::{AppView, page::AppPage},
+        app::page::AppPage,
         article::ArticleView,
         board::BoardView,
         canvas::CanvasView,
@@ -79,12 +79,7 @@ impl Tab {
             self.table_view(table, cx);
         }
         if let Some(app) = self.shown_app() {
-            match self.workspace.read(cx).served(&app).is_some() {
-                true => self.app_page(app, cx),
-                false => {
-                    self.app_view(app, cx);
-                }
-            }
+            self.app_page(app, cx);
         }
         if let Some(session) = self.shown_session(cx) {
             self.session_view(session, cx);
@@ -236,19 +231,7 @@ impl Tab {
             .cloned()
     }
 
-    /// The pane's view of the app `app`, made the first time it shows it.
-    pub(crate) fn app_view(&mut self, app: String, cx: &mut Context<Self>) -> Entity<AppView> {
-        if let Some(view) = self.apps.iter().find(|view| view.read(cx).app == app) {
-            return view.clone();
-        }
-        let workspace = self.workspace.clone();
-        let view = cx.new(|cx| AppView::new(app, workspace, cx));
-        self.apps.push(view.clone());
-        view
-    }
-
-    /// Make the pane's view of the app `app` of an MCP server's, the first time
-    /// it shows it.
+    /// Make the pane's view of the app `app`, the first time it shows it.
     fn app_page(&mut self, app: String, cx: &mut Context<Self>) {
         if self.app_pages.iter().any(|page| page.read(cx).app == app) {
             return;
@@ -261,21 +244,12 @@ impl Tab {
         self.app_pages.push(page);
     }
 
-    /// The page the pane draws, where it shows an app of an MCP server's.
+    /// The page the pane draws, where it shows an app.
     pub(crate) fn page_shown(&self, cx: &App) -> Option<Entity<AppPage>> {
         let app = self.shown_app()?;
         self.app_pages
             .iter()
             .find(|page| page.read(cx).app == app)
-            .cloned()
-    }
-
-    /// The app view the pane draws, where it shows an app.
-    pub(crate) fn app_shown(&self, cx: &App) -> Option<Entity<AppView>> {
-        let app = self.shown_app()?;
-        self.apps
-            .iter()
-            .find(|view| view.read(cx).app == app)
             .cloned()
     }
 

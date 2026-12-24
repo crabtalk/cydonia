@@ -48,10 +48,7 @@ fn a_page_adds_its_place_partner_and_founders_to_a_company() {
     assert_eq!(company.partner, "Harj Taggar");
     assert_eq!(founders.len(), 1);
     let founder = &founders[0];
-    assert_eq!(
-        (founder.company.as_str(), founder.batch.as_str()),
-        ("egress-health", "winter-2025")
-    );
+    assert_eq!(founder.company, "egress-health");
     assert_eq!(founder.bio, "Prev Microsoft & Harvard");
     assert_eq!(founder.x, "");
     assert_eq!(

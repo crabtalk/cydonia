@@ -20,7 +20,6 @@ use crate::{
         skills::Skills,
         state::{self, State},
         update,
-        watch::Watch,
     },
 };
 use artifact::board::Board;
@@ -201,12 +200,9 @@ pub struct Workspace {
     /// Terminal runs a machine asked for before the window held their
     /// session, each started once it does.
     parked_terminals: HashMap<SessionId, Option<protocol::agent::Interactive>>,
-    /// Every app on this machine, by id — see [`apps`].
-    pub apps: Vec<crate::model::apps::HeldApp>,
-    /// The apps this machine's MCP servers offer. None without a web view.
-    pub served: Vec<crate::model::apps::served::ServedApp>,
-    /// The watch on the apps' records and loaded folders.
-    apps_watch: Option<Watch>,
+    /// The apps this machine's MCP servers offer and those loaded from a
+    /// folder. None without a web view.
+    pub served: Vec<crate::model::served::ServedApp>,
     /// What the configured agents' skills were last scanned as.
     pub skills: Entity<Skills>,
     /// The welcome project asked of the runtime and not opened yet.
@@ -308,13 +304,10 @@ impl Workspace {
             release: state.release,
             cameras,
             parked_terminals: HashMap::new(),
-            apps: Vec::new(),
             served: Vec::new(),
-            apps_watch: None,
             skills: cx.new(|_| Skills::default()),
             welcome,
         };
-        this.app_recorded(cx);
         let served = Host::local(cx, |runtime| runtime.apps());
         this.serve_apps(served, cx);
         this.reopen(state.welcome, state.projects, cx);

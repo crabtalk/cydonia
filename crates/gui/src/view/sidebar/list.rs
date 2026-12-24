@@ -178,12 +178,9 @@ impl<'a> List<'a> {
     fn apps(&self) -> Vec<Row> {
         let mut apps: Vec<(String, Row)> = self
             .workspace
-            .app_ids(self.cx)
-            .into_iter()
-            .map(|id| {
-                let label = self.workspace.app_label(&id, self.cx).unwrap_or_default();
-                (label.to_lowercase(), Row::App(id))
-            })
+            .served
+            .iter()
+            .map(|held| (held.app.title.to_lowercase(), Row::App(held.id.clone())))
             .collect();
         apps.sort_by(|a, b| a.0.cmp(&b.0));
         apps.into_iter().map(|(_, row)| row).collect()

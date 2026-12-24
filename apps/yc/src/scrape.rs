@@ -1,5 +1,6 @@
 //! Reading yc-oss's JSON and a company's page on www.ycombinator.com.
 
+use berm_lang::Schema;
 use serde_json::Value;
 
 /// yc-oss's API.
@@ -8,7 +9,7 @@ pub const YC_OSS: &str = "https://yc-oss.github.io/api";
 const IMAGES: &str = "bookface-images.s3.amazonaws.com";
 
 /// A batch, as yc-oss lists it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Schema)]
 pub struct Batch {
     /// `winter-2025`.
     pub slug: String,
@@ -59,7 +60,7 @@ impl Batch {
 }
 
 /// A company: yc-oss's record, and what its YC page adds.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Schema)]
 pub struct Company {
     pub slug: String,
     pub name: String,
@@ -130,7 +131,6 @@ impl Company {
             .flatten()
             .map(|founder| Founder {
                 company: self.slug.clone(),
-                batch: self.batch.clone(),
                 name: text(&founder["full_name"]),
                 title: text(&founder["title"]),
                 bio: text(&founder["founder_bio"]),
@@ -142,12 +142,10 @@ impl Company {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Schema)]
 pub struct Founder {
     /// The company's slug.
     pub company: String,
-    /// The batch's slug.
-    pub batch: String,
     pub name: String,
     pub title: String,
     pub bio: String,

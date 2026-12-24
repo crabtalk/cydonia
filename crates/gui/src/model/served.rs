@@ -17,6 +17,9 @@ pub const SHOWN: bool = cfg!(not(target_os = "linux"));
 /// What an app's id starts with.
 const ID: &str = "mcp:";
 
+/// What marks an app built on this machine.
+const LOCAL: &str = "Local";
+
 pub struct ServedApp {
     /// Names it in the spaces and the tabs kept across a launch.
     pub id: String,
@@ -60,6 +63,15 @@ impl ServedApp {
 
     pub fn id_of(app: &app::App) -> String {
         format!("{ID}{}/{}", app.server, app.tool)
+    }
+
+    /// What tells it from others of its name: the server it is of, or that it
+    /// is built on this machine.
+    pub fn badge(&self) -> &str {
+        match self.app.local {
+            Some(_) => LOCAL,
+            None => &self.app.server,
+        }
     }
 
     /// The id of the loaded app asked by `server`.

@@ -160,14 +160,12 @@ Three layers, from general to specific:
   new or kept), `confirm` (the delete question), `connect` (a remote project:
   the ssh target, ssh's password and 2FA prompts, then the folder it opens in),
   `disconnected` (a connected server the window lost, and its Reconnect),
-  `new_board`, `install_app` (the reference an app is installed from),
-  `palette` (search and commands), `servers` (the saved servers: connected
-  to, disconnected from, added or removed), `no_agent` (a session asked for
-  with no agent installed), `session_mode` (GUI or Terminal, for a new session
-  of an agent set to choose on creation), `team` (a team's icon, name and
-  description, new or kept), `whats_new` (the latest release's notes, raised
-  once per notes version; `release.rs` holds them and the version they are
-  for).
+  `new_board`, `palette` (search and commands), `servers` (the saved servers:
+  connected to, disconnected from, added or removed), `no_agent` (a session
+  asked for with no agent installed), `session_mode` (GUI or Terminal, for a new
+  session of an agent set to choose on creation), `team` (a team's icon, name
+  and description, new or kept), `whats_new` (the latest release's notes, raised
+  once per notes version; `release.rs` holds them and the version they are for).
 - **`crates/gui/src/view/component/`**: feature pieces a screen hangs in itself
   (terminal, composer, transcript, browser, panels). Shared helpers do not go
   here.
@@ -290,33 +288,30 @@ Rules:
   heatmap is counted from what the window holds, and costs from the window's
   price list.
 - Tables are the runtime's, behind `protocol::tables::Handler`: their SQLite
-  stores, one per `artifact::table::Home` (a project, or an app's own
-  directory), every edit and their exports. A table's sheets are tables of
-  the store of their own, but for the one stored under the table's key, and
-  `_cydonia_table_sheets` holds their ids, names and order. A
-  `model::table::Table` holds the record of a table or of one of its sheets
-  and its rows read so far, from the first, at one revision. Reading further
+  stores, one per project, every edit and their exports. A table's sheets are
+  tables of the store of their own, but for the one stored under the table's
+  key, and `_cydonia_table_sheets` holds their ids, names and order. A
+  `model::table::Table` holds the record of a table or of one of its sheets and
+  its rows read so far, from the first, at one revision. Reading further
   continues from the last row at that revision, or reloads the page if the
-  revision has changed. A `HeldTable` holds the table's and one per sheet
-  stored under a key of its own, and a `TableView` shows one of them. A page
-  is read with `read_page` and continued with `read_more`, asked with
-  `Host::ask` and answered by a `Paged` or `Continued` event from the runtime's
-  tables thread. The table view's edits are `table::Write`s queued on the
-  `Table` by `Workspace::write_table` and asked one at a time with
-  `write_table`, made on the tables thread and answered by their `Written`
-  (or `Refused`), which carries the revisions the write moved the store
-  between. A queued write drawn from a revision the
-  window's own writes alone moved the store from is made at the one they
-  left; any other writer between them refuses it. The `Written` asks for
-  the rows held again, and the view carries what it drew from those
+  revision has changed. A `HeldTable` holds the table's and one per sheet stored
+  under a key of its own, and a `TableView` shows one of them. A page is read
+  with `read_page` and continued with `read_more`, asked with `Host::ask` and
+  answered by a `Paged` or `Continued` event from the runtime's tables thread.
+  The table view's edits are `table::Write`s queued on the `Table` by
+  `Workspace::write_table` and asked one at a time with `write_table`, made on
+  the tables thread and answered by their `Written` (or `Refused`), which
+  carries the revisions the write moved the store between. A queued write drawn
+  from a revision the window's own writes alone moved the store from is made at
+  the one they left; any other writer between them refuses it. The `Written`
+  asks for the rows held again, and the view carries what it drew from those
   revisions onto the page read at the last one. The cells, rows and column
-  widths a queued write puts in the table are drawn from when it is queued
-  until a page asked after its answer lands, and are dropped once it fails. Renaming and
-  archiving a table are such writes too. The `Workspace` applies the tables' other events
-  with the projects' (`Workspace::take_events`). The MCP table tools ask the
-  runtime through the rail, and their reads run on the tables thread.
-  An app's calls on its tables are answered on the window's thread by
-  `model::apps::tables::TableCalls` on the runtime, through `Host::local`.
+  widths a queued write puts in the table are drawn from when it is queued until
+  a page asked after its answer lands, and are dropped once it fails. Renaming
+  and archiving a table are such writes too. The `Workspace` applies the tables'
+  other events with the projects' (`Workspace::take_events`). The MCP table
+  tools ask the runtime through the rail, and their reads run on the tables
+  thread.
 - Boards and their cards are the runtime's, behind
   `protocol::boards::Handler`, answered by `runtime::boards::Boards`
   (`Runtime::boards`) over a `runtime::shelves::Shelves`. Every write to a

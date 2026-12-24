@@ -1,9 +1,9 @@
-//! The tables of a machine's projects and apps as the `tables` service
+//! The tables of a machine's projects as the `tables` service
 //! carries them, and the events that say one was written, removed, paged or
 //! exported.
 
 use artifact::table::{
-    ColType, ColumnFormat, Home, Table,
+    ColType, ColumnFormat, Table,
     rows::{Edit, Page, Revision, Row},
 };
 use serde::{Deserialize, Serialize};
@@ -125,28 +125,28 @@ pub struct Answer {
 /// What a `tables` call changed, or what it asked for arriving.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Event {
-    /// Table `table.key` of `home` was made or written; `table` is it as it
+    /// Table `table.key` of `project` was made or written; `table` is it as it
     /// stands after. `answer` is set where the write was asked with
     /// `write_table`.
     Written {
-        home: Home,
+        project: PathBuf,
         table: Table,
         answer: Option<Answer>,
     },
     /// The answer to `write_table` where the write failed.
     Refused {
-        home: Home,
+        project: PathBuf,
         table: String,
         ticket: u64,
         error: String,
     },
     Removed {
-        home: Home,
+        project: PathBuf,
         key: String,
     },
     /// The answer to `read`, echoing what it asked.
     Paged {
-        home: Home,
+        project: PathBuf,
         table: String,
         ticket: u64,
         offset: i64,
@@ -154,14 +154,14 @@ pub enum Event {
     },
     /// The answer to `export`.
     Exported {
-        home: Home,
+        project: PathBuf,
         table: String,
         to: PathBuf,
         result: Result<(), String>,
     },
     /// The answer to `read_more`. `Ok(None)` means the revision changed.
     Continued {
-        home: Home,
+        project: PathBuf,
         table: String,
         ticket: u64,
         rows: Result<Option<Vec<Row>>, String>,

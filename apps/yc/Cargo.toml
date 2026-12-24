@@ -1,19 +1,18 @@
 [package]
 name = "yc"
-description = "The Y Combinator directory: companies from yc-oss and their founders, in tables of its own"
-version = "0.1.0"
-edition.workspace = true
-license.workspace = true
+description = "The Y Combinator directory: companies from yc-oss and their founders"
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
 publish = false
-
-[package.metadata.cydonia]
-name = "Y Combinator"
-calls = ["tables"]
-hosts = ["yc-oss.github.io", "www.ycombinator.com", "bookface-images.s3.amazonaws.com"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-cydonia-guest = { path = "../../crates/guest" }
-serde_json.workspace = true
+berm-lang = { git = "https://github.com/crabtalk/crab", tag = "v0.2.4", features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Built by `crab` alone, apart from Cydonia's own workspace.
+[workspace]

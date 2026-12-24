@@ -3,7 +3,7 @@ use artifact::{
     kind::Kind,
     project::{Project as _, fs},
     session::record::Record,
-    table::{ColType, Column, Home},
+    table::{ColType, Column},
     testing::Scratch,
 };
 use cydonia_runtime::Runtime;
@@ -229,10 +229,10 @@ fn app_and_agent_catalog_share_article_and_table_numbers() {
         .articles()
         .create(scratch.path().to_path_buf(), String::new(), String::new())
         .unwrap();
-    let home = Home::Project(scratch.path().to_path_buf());
+    let project = scratch.path().to_path_buf();
     let table = runtime
         .create_table(
-            home.clone(),
+            project.clone(),
             "Notes".into(),
             None,
             vec![Column {
@@ -245,7 +245,7 @@ fn app_and_agent_catalog_share_article_and_table_numbers() {
     let row = json!({ "text": "hello" });
     runtime
         .insert_rows(
-            home,
+            project,
             table.key.clone(),
             vec![row.as_object().unwrap().clone()],
         )

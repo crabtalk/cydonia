@@ -1,6 +1,6 @@
 ---
 title: Apps
-description: Programs that run in a view of their own, from your MCP servers, a registry or a folder.
+description: Programs that run in a view of their own, from your MCP servers or a folder.
 ---
 
 An app draws a view of its own in Cydonia. It belongs to no project: it has no
@@ -62,19 +62,9 @@ After a restart, a tab on it shows an **Open** button, and nothing is built unti
 you open it. **Remove** in its menu takes it off the list; its folder stays, and
 so does what the local node keeps of it.
 
+[`apps/yc`](https://github.com/crabtalk/cydonia/tree/main/apps/yc) in Cydonia's
+repository is one to read or load: the Y Combinator directory, kept in tables of
+its own. Its pages take `npm install --prefix apps/yc/ui` first.
+
 Agents writing an app read the `apps` resource — see
 [What agents are told](../agents/prompts.md).
-
-## Installing
-
-The other kind of app is a program compiled to WebAssembly.
-**File › Install App…** takes one's reference in an OCI registry, such as
-`ghcr.io/owner/app:1.0.0`, and installs it. While it starts, an app shows what
-it reaches: the tables of its own it keeps, and the hosts it fetches from. Those
-hosts are the only ones it can reach.
-
-An app keeps its record and its own tables under
-`~/.local/share/cydonia/app/<id>/`.
-
-With **Developer mode** on in **Settings › General**, a folder holding a crate
-built against `cydonia-guest` in place of a `crab.toml` loads too.

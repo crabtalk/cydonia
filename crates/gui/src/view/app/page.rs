@@ -3,8 +3,8 @@
 
 use crate::{
     model::{
-        apps::served::{Run, Stage},
         project::Machine,
+        served::{Run, Stage},
     },
     view::kit::web::app::{AppFrame, Fit, Source},
 };

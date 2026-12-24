@@ -1,53 +1,14 @@
-//! The apps on this machine. An app belongs to no project: the workspace holds
-//! every one, and developer mode decides which of them are listed and opened.
+//! The apps this machine's MCP servers offer and those loaded from a folder. An
+//! app belongs to no project: the workspace holds every one.
 //!
 //! A continuation of [`Workspace`]'s one `impl`, which is why it opens on
 //! `use super::*`: these methods work on the same struct and reach the same
 //! names as the rest of it.
 use super::*;
-use crate::model::apps::{
-    HeldApp, Origin, Program,
-    served::{self, ServedApp},
-};
+use crate::model::served::{self, ServedApp};
 use protocol::apps;
 
-/// What marks an app built on this machine.
-const LOCAL: &str = "Local";
-
 impl Workspace {
-    /// Re-list the apps, keeping the program of every app still there.
-    pub fn reload_apps(&mut self, cx: &mut Context<Self>) {
-        let mut held: HashMap<String, HeldApp> = self
-            .apps
-            .drain(..)
-            .map(|held| (held.id.clone(), held))
-            .collect();
-        self.apps = Origin::list()
-            .into_iter()
-            .map(|origin| match held.remove(origin.id()) {
-                Some(kept) => {
-                    kept.program
-                        .update(cx, |program, cx| program.adopt(origin, cx));
-                    kept
-                }
-                None => HeldApp::new(origin, cx),
-            })
-            .collect();
-        if !held.is_empty() {
-            self.prune_spaces(cx);
-        }
-        cx.notify();
-    }
-
-    /// The apps listed and opened: every one, or with developer mode off,
-    /// the installed ones.
-    pub fn listed_apps(&self, cx: &App) -> impl Iterator<Item = &HeldApp> {
-        let developer = self.settings.developer_mode;
-        self.apps
-            .iter()
-            .filter(move |held| developer || !held.program.read(cx).local())
-    }
-
     /// Take `apps` as all this machine's MCP servers offer and has loaded,
     /// keeping what is open of those still there.
     pub(super) fn serve_apps(&mut self, apps: Vec<protocol::app::App>, cx: &mut Context<Self>) {
@@ -109,83 +70,7 @@ impl Workspace {
     }
 
     /// What the app `id` is called, where it is listed.
-    pub fn app_label(&self, id: &str, cx: &App) -> Option<String> {
-        self.served(id)
-            .map(|held| held.app.title.clone())
-            .or_else(|| Some(self.program(id, cx)?.read(cx).label()))
-    }
-
-    /// What tells the app `id` from others of its name: the server it is of,
-    /// or that it is built on this machine.
-    pub fn app_badge(&self, id: &str, cx: &App) -> Option<String> {
-        self.served(id)
-            .map(|held| match held.app.local {
-                Some(_) => LOCAL.to_owned(),
-                None => held.app.server.clone(),
-            })
-            .or_else(|| {
-                let local = self.program(id, cx)?.read(cx).local();
-                local.then(|| LOCAL.to_owned())
-            })
-    }
-
-    /// The ids of the apps listed.
-    pub fn app_ids(&self, cx: &App) -> Vec<String> {
-        let served = self.served.iter().map(|held| held.id.clone());
-        served
-            .chain(self.listed_apps(cx).map(|held| held.id.clone()))
-            .collect()
-    }
-
-    /// The program of the app `id`, where it is listed.
-    pub fn program(&self, id: &str, cx: &App) -> Option<&bezel::gpui::Entity<Program>> {
-        self.listed_apps(cx)
-            .find(|held| held.id == id)
-            .map(|held| &held.program)
-    }
-
-    /// Every app's program, which what lists apps observes.
-    pub fn programs(&self) -> impl Iterator<Item = &bezel::gpui::Entity<Program>> {
-        self.apps.iter().map(|held| &held.program)
-    }
-
-    /// An app was recorded: watch the apps again, so a folder loaded is
-    /// among them, and re-list them.
-    pub fn app_recorded(&mut self, cx: &mut Context<Self>) {
-        self.apps_watch = Some(Watch::apps(cx));
-        self.reload_apps(cx);
-    }
-
-    /// The apps named moved: re-list them, and build again each of the named
-    /// ones a view runs.
-    pub fn apps_changed(&mut self, ids: &[String], cx: &mut Context<Self>) {
-        self.reload_apps(cx);
-        for held in &self.apps {
-            if ids.contains(&held.id) {
-                held.program.update(cx, |program, cx| program.changed(cx));
-            }
-        }
-    }
-
-    /// Forget the app `id`: its build stops, and its record and its own
-    /// things go.
-    pub fn delete_app(&mut self, id: &str, cx: &mut Context<Self>) -> anyhow::Result<()> {
-        let Some(held) = self.apps.iter().find(|held| held.id == id) else {
-            return Ok(());
-        };
-        held.program.update(cx, |program, _| program.stop());
-        held.program.read(cx).origin.remove()?;
-        self.reload_apps(cx);
-        Ok(())
-    }
-
-    /// Switch developer mode. Loaded apps stay held either way: off, they are
-    /// not listed or opened.
-    pub fn set_developer_mode(&mut self, on: bool, cx: &mut Context<Self>) {
-        if settings::set_developer_mode(on).is_err() {
-            return;
-        }
-        self.settings.developer_mode = on;
-        cx.notify();
+    pub fn app_label(&self, id: &str) -> Option<String> {
+        Some(self.served(id)?.app.title.clone())
     }
 }

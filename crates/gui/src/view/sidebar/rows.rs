@@ -936,10 +936,10 @@ impl Sidebar {
         let theme = Theme::of(cx).clone();
         let trail = self.trail(cx);
         let workspace = self.workspace.read(cx);
-        let Some(label) = workspace.app_label(id, cx) else {
+        let Some(held) = workspace.served(id) else {
             return Empty.into_any_element();
         };
-        let badge = workspace.app_badge(id, cx);
+        let (label, badge) = (held.app.title.clone(), held.badge().to_owned());
         let light = self.lit.light(entry, workspace, cx);
         let tint = light.tint(false, &theme);
         let open = entry.clone();
@@ -959,7 +959,7 @@ impl Sidebar {
                 .text_color(tint),
         )
         .child(row_label(label, tint))
-        .children(badge.map(|badge| theme.badge(badge)))
+        .child(theme.badge(badge))
         .on_click(cx.listener(move |this, _, window, cx| {
             let open = open.clone();
             this.defer_window(window, cx, move |root, window, cx| {

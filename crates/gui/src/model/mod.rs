@@ -2,7 +2,6 @@
 //! the boards and articles beside them, and the files all of that is restored
 //! from.
 
-pub mod apps;
 pub mod article;
 pub mod canvas;
 pub mod capped;
@@ -24,6 +23,7 @@ pub mod notify;
 pub mod previews;
 pub mod prices;
 pub mod project;
+pub mod served;
 pub mod session;
 pub mod settings;
 pub mod skills;

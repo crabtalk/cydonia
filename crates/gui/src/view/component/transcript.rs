@@ -11,7 +11,7 @@
 
 use crate::{
     model::{
-        apps::served,
+        served,
         session::{ChatSession, SessionId},
         terminal,
         workspace::{Member, Workspace},

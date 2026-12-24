@@ -2522,7 +2522,6 @@ dependencies = [
  "chrono",
  "cydonia-acp",
  "cydonia-artifact",
- "cydonia-manifest",
  "dirs 6.0.0",
  "image",
  "lopdf",
@@ -2544,25 +2543,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cydonia-guest"
-version = "0.2.21"
-dependencies = [
- "base64 0.22.1",
- "cydonia-guest-macros",
- "cydonia-manifest",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "cydonia-guest-macros"
-version = "0.2.21"
-dependencies = [
- "cydonia-manifest",
- "serde_json",
-]
-
-[[package]]
 name = "cydonia-gui"
 version = "0.2.21"
 dependencies = [
@@ -2581,7 +2561,6 @@ dependencies = [
  "cydonia-acp",
  "cydonia-acp-events",
  "cydonia-artifact",
- "cydonia-guest",
  "cydonia-gui",
  "cydonia-mcp",
  "cydonia-prompts",
@@ -2598,7 +2577,6 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "portable-pty",
- "process-wrap 10.0.2",
  "pulldown-cmark",
  "raw-window-handle",
  "rusqlite",
@@ -2612,16 +2590,6 @@ dependencies = [
  "ureq",
  "url",
  "uuid",
-]
-
-[[package]]
-name = "cydonia-manifest"
-version = "0.2.21"
-dependencies = [
- "cydonia-manifest",
- "serde",
- "serde_json",
- "toml 0.8.23",
 ]
 
 [[package]]
@@ -5002,18 +4970,6 @@ dependencies = [
 
 [[package]]
 name = "nix"
-version = "0.31.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2bc81ce8148d3b4f3274da811f11cdd824ae661ee4ef732cdb229825cf5be7f7"
-dependencies = [
- "bitflags 2.13.2",
- "cfg-if",
- "cfg_aliases 0.2.2",
- "libc",
-]
-
-[[package]]
-name = "nix"
 version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
@@ -6139,17 +6095,6 @@ dependencies = [
 
 [[package]]
 name = "process-wrap"
-version = "10.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "89291549ac1d51b93677833a3de18d4ad0bc97b25cbea8a7b3dc5377c3990dab"
-dependencies = [
- "indexmap 2.14.2",
- "nix 0.31.4",
- "windows 0.62.2",
-]
-
-[[package]]
-name = "process-wrap"
 version = "11.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a09c5e166b18572c1a5a18ba88b6626bb6c869fb63f1f20da7246b173e9e140"
@@ -6711,7 +6656,7 @@ dependencies = [
  "pastey 0.2.3",
  "percent-encoding",
  "pin-project-lite",
- "process-wrap 11.1.0",
+ "process-wrap",
  "rand 0.10.4",
  "reqwest",
  "schemars 1.2.3",
@@ -10177,14 +10122,6 @@ name = "yazi"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac366ea532fa8ee6a992cec9dea525b1dc284e69702f36c2ab5fbebadc81ec86"
-
-[[package]]
-name = "yc"
-version = "0.1.0"
-dependencies = [
- "cydonia-guest",
- "serde_json",
-]
 
 [[package]]
 name = "yeslogic-fontconfig-sys"

@@ -129,7 +129,6 @@ actions!(
         NewDesign,
         ImportCanvas,
         NewTable,
-        InstallApp,
         LoadApp,
         OpenProject,
         CloseProject,

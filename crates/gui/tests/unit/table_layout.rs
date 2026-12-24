@@ -3,7 +3,7 @@ use crate::{
     view::table::{self, Cell, Sizing, TablePreview, TableView},
 };
 use artifact::{
-    table::{ColType, Column, Home, Table, rows::Page},
+    table::{ColType, Column, Table, rows::Page},
     testing::Scratch,
 };
 use bezel::{
@@ -16,21 +16,22 @@ use bezel::{
 };
 use protocol::tables::Handler as _;
 use runtime::Runtime;
+use std::path::PathBuf;
 
 const STORIES: &str = "stories";
 
 struct Directory(Scratch);
 
 impl Directory {
-    /// Run `f` on the runtime with the project's home.
-    fn run<T>(&self, cx: &mut VisualTestContext, f: impl FnOnce(&mut Runtime, Home) -> T) -> T {
-        let home = Home::Project(self.0.path().to_path_buf());
-        cx.update(|_, cx| Host::local(cx, |runtime| f(runtime, home)))
+    /// Run `f` on the runtime with the project's project.
+    fn run<T>(&self, cx: &mut VisualTestContext, f: impl FnOnce(&mut Runtime, PathBuf) -> T) -> T {
+        let project = self.0.path().to_path_buf();
+        cx.update(|_, cx| Host::local(cx, |runtime| f(runtime, project)))
     }
 
     /// The table `stories` as the runtime reads it.
     fn stories(&self, cx: &mut VisualTestContext) -> Table {
-        self.run(cx, |runtime, home| runtime.list_tables(home))
+        self.run(cx, |runtime, project| runtime.list_tables(project))
             .unwrap()
             .into_iter()
             .find(|table| table.key == STORIES)
@@ -39,8 +40,8 @@ impl Directory {
 
     /// The first `limit` rows of `stories`, in its own order.
     fn read(&self, cx: &mut VisualTestContext, limit: i64) -> Page {
-        self.run(cx, |runtime, home| {
-            runtime.page(home, STORIES.into(), None, 0, limit)
+        self.run(cx, |runtime, project| {
+            runtime.page(project, STORIES.into(), None, 0, limit)
         })
         .unwrap()
     }
@@ -79,12 +80,12 @@ fn open(
     let workspace = cx.new(|cx| Workspace::new(settings, State::default(), cx));
     cx.update(|cx| {
         Host::local(cx, |runtime| {
-            let home = Home::Project(path.clone());
+            let project = path.clone();
             let key = runtime
-                .create_table(home.clone(), "Stories".into(), None, columns)
+                .create_table(project.clone(), "Stories".into(), None, columns)
                 .unwrap()
                 .key;
-            runtime.add_rows(home, key, 20).unwrap();
+            runtime.add_rows(project, key, 20).unwrap();
         })
     });
     let (entry, source) = workspace.update(cx, |workspace, cx| {
@@ -364,9 +365,9 @@ fn select_options_are_shared_and_rename_existing_choices(cx: &mut TestAppContext
     let (directory, view, mut cx) = open(cx, 1, 600.);
     directory.write(r#"UPDATE stories SET "Field 0" = 'Open' WHERE rowid IN (1, 2)"#);
     directory
-        .run(&mut cx, |runtime, home| {
+        .run(&mut cx, |runtime, project| {
             runtime.write_column(
-                home,
+                project,
                 STORIES.into(),
                 "Field 0".into(),
                 Some(ColType::Select),
@@ -437,9 +438,9 @@ fn select_options_are_shared_and_rename_existing_choices(cx: &mut TestAppContext
 fn the_grid_selects_a_rectangle_and_pastes_and_undoes_atomically(cx: &mut TestAppContext) {
     let (directory, view, mut cx) = open(cx, 3, 600.);
     directory
-        .run(&mut cx, |runtime, home| {
+        .run(&mut cx, |runtime, project| {
             runtime.write_column(
-                home,
+                project,
                 STORIES.into(),
                 "Field 1".into(),
                 Some(ColType::Number),
@@ -547,8 +548,8 @@ fn column_formats_persist_and_preserve_cell_values(cx: &mut TestAppContext) {
     let (directory, view, mut cx) = open(cx, 3, 500.);
     for (column, kind) in [("Field 1", ColType::Number), ("Field 2", ColType::Date)] {
         directory
-            .run(&mut cx, |runtime, home| {
-                runtime.write_column(home, STORIES.into(), column.into(), Some(kind), None)
+            .run(&mut cx, |runtime, project| {
+                runtime.write_column(project, STORIES.into(), column.into(), Some(kind), None)
             })
             .unwrap();
     }
@@ -604,8 +605,8 @@ fn column_formats_persist_and_preserve_cell_values(cx: &mut TestAppContext) {
 fn table_sort_orders_every_row_read_and_can_be_cleared(cx: &mut TestAppContext) {
     let (directory, view, mut cx) = open(cx, 1, 650.);
     directory
-        .run(&mut cx, |runtime, home| {
-            runtime.add_rows(home, STORIES.into(), 182)
+        .run(&mut cx, |runtime, project| {
+            runtime.add_rows(project, STORIES.into(), 182)
         })
         .unwrap();
     directory.write(r#"UPDATE stories SET "Field 0" = 'a' WHERE rowid IN (201, 202); UPDATE stories SET "Field 0" = 'z' WHERE rowid = 1"#);
@@ -705,8 +706,8 @@ fn a_reloaded_table_does_not_apply_a_draft_to_a_replacement_row(cx: &mut TestApp
 fn table_rows_are_read_further_on_asking_and_a_new_row_opens_at_the_end(cx: &mut TestAppContext) {
     let (directory, view, mut cx) = open(cx, 2, 800.);
     directory
-        .run(&mut cx, |runtime, home| {
-            runtime.add_rows(home, STORIES.into(), 405)
+        .run(&mut cx, |runtime, project| {
+            runtime.add_rows(project, STORIES.into(), 405)
         })
         .unwrap();
     let record = directory.stories(&mut cx);
@@ -748,8 +749,8 @@ fn table_rows_are_read_further_on_asking_and_a_new_row_opens_at_the_end(cx: &mut
     });
     cx.update(|_, cx| view.update(cx, |view, cx| view.drop_cell(cx)));
     directory
-        .run(&mut cx, |runtime, home| {
-            runtime.delete_rows(home, STORIES.into(), (201..=426).collect())
+        .run(&mut cx, |runtime, project| {
+            runtime.delete_rows(project, STORIES.into(), (201..=426).collect())
         })
         .unwrap();
     let record = directory.stories(&mut cx);
@@ -767,9 +768,9 @@ fn table_rows_are_read_further_on_asking_and_a_new_row_opens_at_the_end(cx: &mut
 fn unchanged_cells_preserve_spaces_empty_strings_nulls_and_storage_types(cx: &mut TestAppContext) {
     let (directory, view, mut cx) = open(cx, 1, 600.);
     directory
-        .run(&mut cx, |runtime, home| {
+        .run(&mut cx, |runtime, project| {
             runtime.write_column(
-                home,
+                project,
                 STORIES.into(),
                 "Field 0".into(),
                 Some(ColType::Number),

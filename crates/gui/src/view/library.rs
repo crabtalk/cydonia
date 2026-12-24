@@ -326,8 +326,6 @@ pub(crate) struct Library {
     /// two do not fit beside the search.
     bar: Rc<Cell<Pixels>>,
     strip: Rc<Cell<Pixels>>,
-    /// Every app's program, whose build names its listing.
-    apps: Watch,
     canvases: Watch,
     designs: Watch,
     pub(crate) focus: FocusHandle,
@@ -423,7 +421,6 @@ impl Library {
             scroll: UniformListScrollHandle::new(),
             bar: Rc::new(Cell::new(px(0.))),
             strip: Rc::new(Cell::new(px(0.))),
-            apps: Watch::default(),
             canvases: Watch::default(),
             designs: Watch::default(),
             focus,
@@ -452,7 +449,7 @@ struct Listing {
     archived: bool,
     /// `None` where the tab shows none.
     labels: Option<Vec<String>>,
-    /// Beside an app's name — see [`Workspace::app_badge`].
+    /// Beside an app's name — see [`ServedApp::badge`].
     badge: Option<SharedString>,
     skill: Option<Skill>,
 }
@@ -550,12 +547,12 @@ impl Library {
         let features = &workspace.settings.features;
         if library.tab == Tab::Apps {
             return workspace
-                .app_ids(cx)
-                .into_iter()
-                .map(|id| Listing {
-                    title: workspace.app_label(&id, cx).unwrap_or_default().into(),
-                    badge: workspace.app_badge(&id, cx).map(SharedString::from),
-                    row: Some(Row::App(id)),
+                .served
+                .iter()
+                .map(|held| Listing {
+                    title: held.app.title.clone().into(),
+                    badge: Some(held.badge().into()),
+                    row: Some(Row::App(held.id.clone())),
                     reference: None,
                     number: None,
                     project: SharedString::default(),
@@ -1768,10 +1765,6 @@ impl Render for Library {
         let mut designs = std::mem::take(&mut self.designs);
         designs.set(&sources, cx);
         self.designs = designs;
-        let programs: Vec<_> = self.workspace.read(cx).programs().cloned().collect();
-        let mut apps = std::mem::take(&mut self.apps);
-        apps.set(&programs, cx);
-        self.apps = apps;
         self.library_view(window, cx)
     }
 }

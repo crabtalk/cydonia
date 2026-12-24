@@ -246,7 +246,7 @@ impl Cydonia {
         // page and a board's name in its title row opens its identity panel, so
         // neither is offered a second route here. Everywhere else the name is
         // display-only and this is the way.
-        // An app's name is its manifest's, and it is not filed or pinned.
+        // An app's name is its server's, and it is not filed or pinned.
         let app = matches!(entry, Row::App(_));
         let terminal = entry.terminal_run(self.workspace.read(cx), cx);
         let named = !app
@@ -358,16 +358,6 @@ impl Cydonia {
                 view,
                 true,
                 move |this, view, _, cx| this.set_board_view(&id, view, cx),
-            ));
-        }
-
-        if let Some(program) = entry
-            .program(self.workspace.read(cx), cx)
-            .filter(|program| program.read(cx).local())
-        {
-            shown.push(menu::row::<Cydonia>(
-                Item::action("Build again").with_icon(icons::arrows::RefreshCw),
-                move |_, _, cx| program.update(cx, |program, cx| program.rebuild(cx)),
             ));
         }
 
@@ -613,11 +603,11 @@ impl Cydonia {
                     Showing::Session(_) => {}
                 },
                 (Row::Group(Group::Space(id)), _) => workspace.delete_space_id(id, cx),
-                (Row::App(id), _) => {
-                    let _ = workspace.delete_app(id, cx);
-                }
                 (Row::Entry { .. }, None)
-                | (Row::Group(Group::Project(_)) | Row::Agent(_) | Row::Heading(_), _) => {}
+                | (
+                    Row::Group(Group::Project(_)) | Row::App(_) | Row::Agent(_) | Row::Heading(_),
+                    _,
+                ) => {}
                 (Row::Group(Group::Team(id)), _) => workspace.delete_team(id, cx),
             }
         });

@@ -11,10 +11,7 @@ use crate::{
         workspace::{Entry, Showing},
     },
     view::{
-        kit::{
-            dialog::Dialog,
-            text::{self, ShownPath as _},
-        },
+        kit::{dialog::Dialog, text},
         sidebar::{Group, Row},
         window::root::Cydonia,
     },
@@ -574,18 +571,10 @@ impl Cydonia {
                     format!("Its {rows} are dropped; other tables and the database stay. {UNDONE}"),
                 )
             }
-            Row::App(id) => (
-                workspace
-                    .program(id, cx)
-                    .and_then(|program| program.read(cx).origin.dir().ok())
-                    .map(|dir| dir.shown()),
-                format!(
-                    "Its builds and its own tables go with it; a loaded crate's folder stays. {UNDONE}"
-                ),
-            ),
-            Row::Group(Group::Project(_) | Group::Team(_)) | Row::Agent(..) | Row::Heading(_) => {
-                (None, UNDONE.to_owned())
-            }
+            Row::Group(Group::Project(_) | Group::Team(_))
+            | Row::App(_)
+            | Row::Agent(..)
+            | Row::Heading(_) => (None, UNDONE.to_owned()),
         }
     }
 }

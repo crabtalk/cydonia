@@ -71,7 +71,7 @@ impl Cydonia {
     /// An app has no number and nothing to rename.
     fn app_toolbar(&self, id: &str, cx: &App) -> Option<Toolbar> {
         Some(Toolbar {
-            title: self.workspace.read(cx).app_label(id, cx)?,
+            title: self.workspace.read(cx).app_label(id)?,
             number: None,
             entry: None,
         })

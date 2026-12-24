@@ -4,7 +4,7 @@
 //! A table's `key` is its SQL identifier; its `name` is display text.
 
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::PathBuf};
+use std::collections::BTreeMap;
 
 mod range;
 pub mod rows;
@@ -14,14 +14,6 @@ pub mod store;
 pub use range::{NotARange, Range};
 
 pub const MAX_DECIMAL_PLACES: u8 = 6;
-
-/// Where a table database is: a project's `.cydonia/`, or an app's own
-/// directory.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum Home {
-    Project(PathBuf),
-    App(PathBuf),
-}
 
 /// The declared type is stored in the SQLite catalog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

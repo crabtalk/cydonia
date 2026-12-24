@@ -548,13 +548,11 @@ impl Workspace {
         self.project_ix(*member.project()?)
     }
 
-    /// Whether what `member` names is here to show: an app that is installed,
+    /// Whether what `member` names is here to show: an app that is listed,
     /// or an entry an open project lists.
     pub(super) fn lists(&self, member: &Member, cx: &App) -> bool {
         match member {
-            Member::App { app } => {
-                self.served(app).is_some() || self.apps.iter().any(|held| held.id == *app)
-            }
+            Member::App { app } => self.served(app).is_some(),
             Member::Entry(_) => self.showing_of(member, cx).is_some(),
         }
     }

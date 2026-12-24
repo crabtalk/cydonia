@@ -20,7 +20,7 @@ use artifact::{
     project::{Project as _, fs},
     reference::{Span, Within},
     session::number::Number,
-    table::{ColType, Column, Home},
+    table::{ColType, Column},
     testing::Scratch,
 };
 use bezel::gpui::{self, AppContext as _};
@@ -105,12 +105,7 @@ fn a_table_mention_resolves_to_its_entry(cx: &mut gpui::TestAppContext) {
         };
         let workspace = cx.new(|cx| Workspace::new(Settings::default(), State::default(), cx));
         let table = Host::local(cx, |runtime| {
-            runtime.create_table(
-                Home::Project(dir.clone()),
-                "Prices".into(),
-                None,
-                vec![column],
-            )
+            runtime.create_table(dir.clone(), "Prices".into(), None, vec![column])
         })
         .unwrap();
         let number = table.number.unwrap();

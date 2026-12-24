@@ -1,5 +1,6 @@
 [workspace]
-members = ["acp/*", "apps/*", "crates/*", "cupola/*"]
+members = ["acp/*", "crates/*", "cupola/*"]
+exclude = ["apps/*"]
 resolver = "3"
 
 [workspace.package]
@@ -36,18 +37,14 @@ csv = "1.4"
 dirs = "6"
 editor = { version = "0.3.4", package = "bezel-editor" }
 futures = "0.3"
-guest = { version = "0.2.0", path = "crates/guest", package = "cydonia-guest" }
-guest-macros = { version = "0.2.0", path = "crates/guest-macros", package = "cydonia-guest-macros" }
 gui = { version = "0.2.0", path = "crates/gui", package = "cydonia-gui", default-features = false }
 global-hotkey = "0.8"
 image = "0.25"
 lopdf = { git = "https://github.com/crabtalk/lopdf", branch = "main", default-features = false }
-manifest = { version = "0.2.0", path = "crates/manifest", package = "cydonia-manifest" }
 markdown = { version = "0.3.4", package = "bezel-markdown", default-features = false }
 mcp = { version = "0.2.0", path = "crates/mcp", package = "cydonia-mcp", default-features = false }
 notify = "8"
 portable-pty = "0.9"
-process-wrap = { version = "10", default-features = false, features = ["std", "process-group", "job-object"] }
 postcard = { version = "1", default-features = false, features = ["use-std"] }
 pulldown-cmark = { version = "0.13", default-features = false }
 regex = "1"

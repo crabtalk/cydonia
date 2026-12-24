@@ -8,7 +8,7 @@ use crate::{
 use artifact::{
     kind::Kind,
     reference,
-    table::{ColType, Column, Home, Sheet, Table, rows::Edit},
+    table::{ColType, Column, Sheet, Table, rows::Edit},
 };
 use protocol::{
     table::Sort,
@@ -16,6 +16,7 @@ use protocol::{
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
+use std::path::PathBuf;
 
 const MAX_ROWS: i64 = 1000;
 /// What a table or a page carries for a window, left out of the answers.
@@ -302,7 +303,7 @@ type Part = (Option<String>, Option<String>);
 
 /// The project a call is in, the table it names, and the sheet and the range
 /// its reference names.
-fn home(args: &Args<'_>) -> Result<(Home, Option<String>, Part), Trouble> {
+fn at(args: &Args<'_>) -> Result<(PathBuf, Option<String>, Part), Trouble> {
     if let Some(named) = args.maybe(TABLE)
         && reference::parse(named).is_some()
     {
@@ -319,32 +320,32 @@ fn home(args: &Args<'_>) -> Result<(Home, Option<String>, Part), Trouble> {
             ),
             _ => (None, None),
         };
-        return Ok((Home::Project(project), Some(entry.id), part));
+        return Ok((project, Some(entry.id), part));
     }
     Ok((
-        Home::Project(tools::root(args)?.to_path_buf()),
+        tools::root(args)?.to_path_buf(),
         args.maybe(TABLE).map(str::to_owned),
         (None, None),
     ))
 }
 
 /// The project and the table a call names.
-fn named(args: &Args<'_>) -> Result<(Home, String), Trouble> {
-    let (home, table, _) = home(args)?;
+fn named(args: &Args<'_>) -> Result<(PathBuf, String), Trouble> {
+    let (project, table, _) = at(args)?;
     let table = table.ok_or_else(|| Trouble::Invalid("table is required".into()))?;
-    Ok((home, table))
+    Ok((project, table))
 }
 
 /// The table a call names as it stands, the sheet it names: by `sheet`, by
 /// its reference, or the first; and the range it names: by `range`, or by its
 /// reference.
-fn sheeted(args: &Args<'_>) -> Result<(Home, Table, Sheet, Option<String>), Trouble> {
-    let (home, table, (within, range)) = home(args)?;
+fn sheeted(args: &Args<'_>) -> Result<(PathBuf, Table, Sheet, Option<String>), Trouble> {
+    let (project, table, (within, range)) = at(args)?;
     let range = args.maybe(RANGE).map(str::to_owned).or(range);
     let table = table.ok_or_else(|| Trouble::Invalid("table is required".into()))?;
     let record = ask(
         Request::read_table {
-            home: home.clone(),
+            project: project.clone(),
             table: table.clone(),
         },
         |response| match response {
@@ -359,13 +360,13 @@ fn sheeted(args: &Args<'_>) -> Result<(Home, Table, Sheet, Option<String>), Trou
             sheet.unwrap_or_default()
         ))
     })?;
-    Ok((home, record, held, range))
+    Ok((project, record, held, range))
 }
 
 /// The project and the key the sheet a call names is stored under.
-fn stored(args: &Args<'_>) -> Result<(Home, String), Trouble> {
-    let (home, _, sheet, _) = sheeted(args)?;
-    Ok((home, sheet.key))
+fn stored(args: &Args<'_>) -> Result<(PathBuf, String), Trouble> {
+    let (project, _, sheet, _) = sheeted(args)?;
+    Ok((project, sheet.key))
 }
 
 /// Each sheet of `table` as an answer lists it.
@@ -378,9 +379,9 @@ fn sheets(table: &Table) -> Value {
 }
 
 fn list(args: Args<'_>) -> Outcome {
-    let (home, _, _) = home(&args)?;
+    let (project, _, _) = at(&args)?;
     answer(ask(
-        Request::list_tables { home },
+        Request::list_tables { project },
         |response| match response {
             Response::list_tables(tables) => Some(tables),
             _ => None,
@@ -391,9 +392,9 @@ fn list(args: Args<'_>) -> Outcome {
 fn create(args: Args<'_>) -> Outcome {
     let name = args.text(NAME)?.to_owned();
     let columns: Vec<Column> = decode(&args, COLUMNS)?;
-    let (home, _, _) = home(&args)?;
+    let (project, _, _) = at(&args)?;
     let request = Request::create_table {
-        home,
+        project,
         name,
         key: args.maybe(KEY).map(str::to_owned),
         columns,
@@ -421,11 +422,11 @@ fn read(args: Args<'_>) -> Outcome {
         ));
     }
     let descending = args.boolean(DESC, false)?;
-    let (home, record, sheet, range) = sheeted(&args)?;
+    let (project, record, sheet, range) = sheeted(&args)?;
     let page = match range {
         Some(range) => ask(
             Request::read_range {
-                home,
+                project,
                 table: sheet.key.clone(),
                 range,
                 limit: MAX_ROWS,
@@ -437,7 +438,7 @@ fn read(args: Args<'_>) -> Outcome {
         )?,
         None => ask(
             Request::page {
-                home,
+                project,
                 table: sheet.key.clone(),
                 sort: args.maybe(SORT).map(|column| Sort {
                     column: column.to_owned(),
@@ -461,9 +462,9 @@ fn read(args: Args<'_>) -> Outcome {
 
 fn query(args: Args<'_>) -> Outcome {
     let sql = args.text(SQL)?.trim().trim_end_matches(';');
-    let (home, _, _) = home(&args)?;
+    let (project, _, _) = at(&args)?;
     let request = Request::query {
-        home,
+        project,
         sql: format!("SELECT * FROM ({sql}) LIMIT {MAX_ROWS}"),
     };
     answer(ask(request, |response| match response {
@@ -473,9 +474,13 @@ fn query(args: Args<'_>) -> Outcome {
 }
 
 fn rename(args: Args<'_>) -> Outcome {
-    let (home, table) = named(&args)?;
+    let (project, table) = named(&args)?;
     let name = args.text(NAME)?.to_owned();
-    let request = Request::rename_table { home, table, name };
+    let request = Request::rename_table {
+        project,
+        table,
+        name,
+    };
     answer(ask(request, |response| match response {
         Response::rename_table(table) => Some(table),
         _ => None,
@@ -484,9 +489,9 @@ fn rename(args: Args<'_>) -> Outcome {
 
 fn write_column(args: Args<'_>) -> Outcome {
     let kind: Option<ColType> = args.value(TYPE).map(|_| decode(&args, TYPE)).transpose()?;
-    let (home, table) = stored(&args)?;
+    let (project, table) = stored(&args)?;
     let request = Request::write_column {
-        home,
+        project,
         table,
         column: args.text(COLUMN)?.to_owned(),
         kind,
@@ -500,9 +505,13 @@ fn write_column(args: Args<'_>) -> Outcome {
 
 fn insert(args: Args<'_>) -> Outcome {
     let rows: Vec<Map<String, Value>> = decode(&args, ROWS)?;
-    let (home, table) = stored(&args)?;
+    let (project, table) = stored(&args)?;
     let ids = ask(
-        Request::insert_rows { home, table, rows },
+        Request::insert_rows {
+            project,
+            table,
+            rows,
+        },
         |response| match response {
             Response::insert_rows(ids) => Some(ids),
             _ => None,
@@ -512,12 +521,12 @@ fn insert(args: Args<'_>) -> Outcome {
 }
 
 fn write_cells(args: Args<'_>) -> Outcome {
-    let (home, _, sheet, range) = sheeted(&args)?;
+    let (project, _, sheet, range) = sheeted(&args)?;
     if let Some(range) = range {
         let values: Vec<Vec<Value>> = decode(&args, VALUES)?;
         let updated = values.iter().map(Vec::len).sum::<usize>();
         let request = Request::write_range {
-            home,
+            project,
             table: sheet.key,
             range,
             values,
@@ -532,7 +541,7 @@ fn write_cells(args: Args<'_>) -> Outcome {
     let updated = edits.len();
     let table = sheet.key;
     let request = Request::write_cells {
-        home,
+        project,
         table,
         edits,
         revision: None,
@@ -547,9 +556,9 @@ fn write_cells(args: Args<'_>) -> Outcome {
 fn delete_rows(args: Args<'_>) -> Outcome {
     let rowids: Vec<i64> = decode(&args, ROWIDS)?;
     let deleted = rowids.len();
-    let (home, table) = stored(&args)?;
+    let (project, table) = stored(&args)?;
     let request = Request::delete_rows {
-        home,
+        project,
         table,
         rowids,
     };
@@ -561,9 +570,9 @@ fn delete_rows(args: Args<'_>) -> Outcome {
 }
 
 fn delete_column(args: Args<'_>) -> Outcome {
-    let (home, table) = stored(&args)?;
+    let (project, table) = stored(&args)?;
     let request = Request::delete_column {
-        home,
+        project,
         table,
         column: args.text(COLUMN)?.to_owned(),
     };
@@ -574,9 +583,9 @@ fn delete_column(args: Args<'_>) -> Outcome {
 }
 
 fn remove(args: Args<'_>) -> Outcome {
-    let (home, table) = named(&args)?;
+    let (project, table) = named(&args)?;
     let key = ask(
-        Request::remove_table { home, table },
+        Request::remove_table { project, table },
         |response| match response {
             Response::remove_table(key) => Some(key),
             _ => None,
@@ -586,9 +595,9 @@ fn remove(args: Args<'_>) -> Outcome {
 }
 
 fn add_sheet(args: Args<'_>) -> Outcome {
-    let (home, table) = named(&args)?;
+    let (project, table) = named(&args)?;
     let request = Request::add_sheet {
-        home,
+        project,
         table,
         name: args.maybe(SHEET_NAME).map(str::to_owned),
     };
@@ -599,9 +608,9 @@ fn add_sheet(args: Args<'_>) -> Outcome {
 }
 
 fn rename_sheet(args: Args<'_>) -> Outcome {
-    let (home, record, sheet, _) = sheeted(&args)?;
+    let (project, record, sheet, _) = sheeted(&args)?;
     let request = Request::rename_sheet {
-        home,
+        project,
         table: record.key,
         sheet: sheet.id.to_string(),
         name: args.text(NAME)?.to_owned(),
@@ -613,9 +622,9 @@ fn rename_sheet(args: Args<'_>) -> Outcome {
 }
 
 fn delete_sheet(args: Args<'_>) -> Outcome {
-    let (home, record, sheet, _) = sheeted(&args)?;
+    let (project, record, sheet, _) = sheeted(&args)?;
     let request = Request::delete_sheet {
-        home,
+        project,
         table: record.key,
         sheet: sheet.id.to_string(),
     };

@@ -6,7 +6,7 @@ use crate::model::{
 };
 use artifact::{
     kind::Kind,
-    table::{ColType, Column, Home},
+    table::{ColType, Column},
 };
 use bezel::gpui::{App, Context, Entity, Task};
 use futures::channel::oneshot;
@@ -50,7 +50,7 @@ impl Workspace {
             project.id,
             project.machine,
             tables::Request::create_table {
-                home: Home::Project(project.path.clone()),
+                project: project.path.clone(),
                 name,
                 key: None,
                 columns: vec![Column {
@@ -75,7 +75,7 @@ impl Workspace {
             return Task::ready(false);
         };
         let list = tables::Request::list_tables {
-            home: Home::Project(open.path.clone()),
+            project: open.path.clone(),
         };
         Host::call(cx, open.machine, list).answered(self, cx, move |this, listed, cx| {
             let tables::Response::list_tables(listed) = listed else {
@@ -111,7 +111,7 @@ impl Workspace {
             return;
         };
         let remove = tables::Request::remove_table {
-            home: Home::Project(open.path.clone()),
+            project: open.path.clone(),
             table: held.key.clone(),
         };
         self.call(open.machine, remove, cx)
@@ -202,13 +202,13 @@ impl Workspace {
             return;
         };
         let table = source.read(cx);
-        let (machine, home, key) = (
+        let (machine, project, key) = (
             table.machine,
-            Home::Project(table.project.clone()),
+            table.project.clone(),
             table.record.key.clone(),
         );
         let answer = Host::ask(cx, machine, move |ticket| tables::Request::write_table {
-            home,
+            project,
             table: key,
             write,
             ticket,
@@ -218,13 +218,13 @@ impl Workspace {
             let _ = this.update(cx, |workspace, cx| {
                 let (result, written) = match event {
                     Ok(Event::Written {
-                        home,
+                        project,
                         table,
                         answer: Some(answer),
                     }) => (
                         Ok(answer),
                         Some(Event::Written {
-                            home,
+                            project,
                             table,
                             answer: None,
                         }),
@@ -292,13 +292,13 @@ impl Workspace {
             });
             return;
         }
-        let (home, key, sort): (Home, String, Option<Sort>) = (
-            Home::Project(table.project.clone()),
+        let (project, key, sort): (PathBuf, String, Option<Sort>) = (
+            table.project.clone(),
             table.record.key.clone(),
             table.sort.clone(),
         );
         let export = tables::Request::export_table {
-            home,
+            project,
             table: key,
             sort,
             to,
@@ -309,10 +309,8 @@ impl Workspace {
     /// Apply what a `tables` call made, or what it asked for arriving.
     pub(super) fn apply_table(&mut self, machine: Machine, event: Event, cx: &mut Context<Self>) {
         match event {
-            Event::Written { home, .. } | Event::Removed { home, .. } => {
-                if let Home::Project(project) = home
-                    && let Some(open) = self.open_at(machine, &project)
-                {
+            Event::Written { project, .. } | Event::Removed { project, .. } => {
+                if let Some(open) = self.open_at(machine, &project) {
                     let project = self.projects[open].id;
                     self.reload_tables(project, cx).detach();
                     cx.notify();

@@ -269,7 +269,7 @@ impl Row {
                 })
             }
             Member::App { app } => {
-                workspace.app_label(app, cx)?;
+                workspace.app_label(app)?;
                 Some(Row::App(app.clone()))
             }
         }
@@ -325,7 +325,7 @@ impl Row {
             Some(match self {
                 Row::Group(Group::Project(project)) => workspace.project(*project)?.name.clone(),
                 Row::Heading(_) => return None,
-                Row::App(id) => workspace.app_label(id, cx)?,
+                Row::App(id) => workspace.app_label(id)?,
                 Row::Group(Group::Space(id)) => workspace.space_by_id(id)?.label().to_owned(),
                 Row::Group(Group::Team(id)) => workspace.team(id)?.name.clone(),
                 Row::Agent(id) => workspace.identity(id)?.name.clone(),
@@ -363,18 +363,6 @@ impl Row {
         workspace
             .project_ix(*project)
             .is_some_and(|project| workspace.is_pinned(project, showing.clone(), cx))
-    }
-
-    /// The program an app's row names.
-    pub(crate) fn program(
-        &self,
-        workspace: &Workspace,
-        cx: &App,
-    ) -> Option<Entity<crate::model::apps::Program>> {
-        let Row::App(id) = self else {
-            return None;
-        };
-        workspace.program(id, cx).cloned()
     }
 
     /// Where an entry row is on this machine's disk. Nothing for one of a
@@ -721,8 +709,6 @@ pub(crate) struct Sidebar {
     /// Redraws the extended rows every [`TICK`] while they are on.
     tick: Option<Task<()>>,
     boards: Watch,
-    /// Every app's program, whose build names its row.
-    apps: Watch,
     canvases: Watch,
     designs: Watch,
     /// What each session's row showed when it was last drawn.
@@ -783,7 +769,6 @@ impl Sidebar {
             measured: Vec::new(),
             tick: None,
             boards: Watch::default(),
-            apps: Watch::default(),
             canvases: Watch::default(),
             designs: Watch::default(),
             listed: HashMap::new(),
@@ -1441,11 +1426,6 @@ impl Render for Sidebar {
         let mut designs = std::mem::take(&mut self.designs);
         designs.set_in(&sources, window, cx, |this, _, _, cx| this.relisted(cx));
         self.designs = designs;
-        let programs: Vec<_> = self.workspace.read(cx).programs().cloned().collect();
-        let mut apps = std::mem::take(&mut self.apps);
-        // A build names an app's row, and the apps are listed by name.
-        apps.set_in(&programs, window, cx, |this, _, _, cx| this.relisted(cx));
-        self.apps = apps;
         let extended = self.extended(cx);
         if extended {
             self.watch_boards(window, cx);

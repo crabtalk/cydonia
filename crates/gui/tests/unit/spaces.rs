@@ -1048,42 +1048,6 @@ fn archiving_an_entry_takes_it_out_of_its_space(cx: &mut gpui::TestAppContext) {
     });
 }
 
-/// An app is held by the workspace, not by a project: developer mode off
-/// stops listing a loaded one, and its place in a space stays.
-#[gpui::test]
-fn a_loaded_app_keeps_its_place_with_developer_mode_off(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::config_home("app");
-    // SAFETY: as for the config directory above.
-    unsafe { std::env::set_var("XDG_DATA_HOME", scratch.path().join("data")) };
-    artifact::app::Loaded {
-        id: "hello".into(),
-        path: scratch.project("hello"),
-    }
-    .save()
-    .unwrap();
-    cx.update(|cx| bezel::theme::Theme::install(bezel::theme::Appearance::Light, cx));
-    let settings = Settings {
-        developer_mode: true,
-        ..Settings::default()
-    };
-    let workspace = cx.new(|cx| Workspace::new(settings, state::State::default(), cx));
-    workspace.update(cx, |workspace, cx| {
-        workspace.open_project(scratch.project("one"), cx);
-        workspace.new_board(0, "First".into(), "ONE", cx).detach();
-        let board = workspace.board_member(0, 0).expect("a member");
-        let app = Member::app("hello");
-        assert_eq!(workspace.listed_apps(cx).count(), 1);
-        assert_eq!(workspace.arrange(&board, &app, Side::Right, cx), Some(0));
-
-        workspace.set_developer_mode(false, cx);
-        workspace.reload_apps(cx);
-        workspace.prune_spaces(cx);
-        assert_eq!(workspace.listed_apps(cx).count(), 0);
-        assert!(workspace.program("hello", cx).is_none());
-        assert!(workspace.active_space().expect("open").contains(&app));
-    });
-}
-
 // ── the window's strip ──────────────────────────────────────────
 
 /// Opened as a preview, an entry takes the preview tab's place; kept, it lands

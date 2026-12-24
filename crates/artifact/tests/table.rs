@@ -1,5 +1,5 @@
 use cydonia_artifact::{
-    table::{ColType, Column, Home, rows::Edit, store::Data},
+    table::{ColType, Column, rows::Edit, store::Data},
     testing::Scratch,
 };
 
@@ -7,7 +7,7 @@ use cydonia_artifact::{
 fn manual_order_survives_schema_changes_and_does_not_follow_reused_row_ids() {
     let scratch = Scratch::new("row-order");
     let path = scratch.path().to_path_buf();
-    let mut data = Data::open(&Home::App(path.clone())).unwrap();
+    let mut data = Data::open(&path.clone()).unwrap();
     let column = Column {
         name: "Name".into(),
         kind: ColType::Text,
@@ -54,8 +54,8 @@ fn manual_order_survives_schema_changes_and_does_not_follow_reused_row_ids() {
 #[test]
 fn a_table_page_continues_in_the_same_order_and_revision() {
     let scratch = Scratch::new("continue-table-page");
-    let home = Home::App(scratch.path().to_path_buf());
-    let mut data = Data::open(&home).unwrap();
+    let project = scratch.path().to_path_buf();
+    let mut data = Data::open(&project).unwrap();
     let columns = [Column {
         name: "Name".into(),
         kind: ColType::Text,
@@ -84,7 +84,7 @@ fn a_table_page_continues_in_the_same_order_and_revision() {
     }
 
     let page = data.read(&key, None, false, 2, 0).unwrap();
-    let mut other = Data::open(&home).unwrap();
+    let mut other = Data::open(&project).unwrap();
     other.write("DELETE FROM tasks WHERE rowid = 2").unwrap();
     assert!(
         data.read_more(&key, None, false, 2, page.continuation().unwrap())
@@ -97,8 +97,8 @@ fn a_table_page_continues_in_the_same_order_and_revision() {
 fn an_external_table_can_be_archived_without_metadata() {
     let scratch = Scratch::new("external-table");
     let path = scratch.path().to_path_buf();
-    let mut data = Data::open(&Home::App(path.clone())).unwrap();
-    let connection = rusqlite::Connection::open(path.join("data.db")).unwrap();
+    let mut data = Data::open(&path.clone()).unwrap();
+    let connection = rusqlite::Connection::open(path.join(".cydonia/data.db")).unwrap();
     connection
         .execute_batch("CREATE TABLE external (name TEXT)")
         .unwrap();
@@ -113,7 +113,7 @@ fn an_external_table_can_be_archived_without_metadata() {
 fn writing_a_missing_row_rejects_the_whole_batch() {
     let scratch = Scratch::new("missing-row");
     let path = scratch.path().to_path_buf();
-    let mut data = Data::open(&Home::App(path.clone())).unwrap();
+    let mut data = Data::open(&path.clone()).unwrap();
     let key = data
         .create(
             "Tasks",
@@ -152,7 +152,7 @@ fn writing_a_missing_row_rejects_the_whole_batch() {
 fn retyping_preserves_tables_with_the_scratch_name() {
     let path_scratch = Scratch::new("rebuild");
     let path = path_scratch.path().to_path_buf();
-    let mut data = Data::open(&Home::App(path.clone())).unwrap();
+    let mut data = Data::open(&path.clone()).unwrap();
     let columns = [Column {
         name: "Name".into(),
         kind: ColType::Text,
@@ -185,8 +185,8 @@ fn retyping_preserves_tables_with_the_scratch_name() {
 fn retyping_preserves_external_schema_and_rolls_back_failures() {
     let scratch = Scratch::new("schema");
     let path = scratch.path().to_path_buf();
-    let mut data = Data::open(&Home::App(path.clone())).unwrap();
-    let connection = rusqlite::Connection::open(path.join("data.db")).unwrap();
+    let mut data = Data::open(&path.clone()).unwrap();
+    let connection = rusqlite::Connection::open(path.join(".cydonia/data.db")).unwrap();
     connection.execute_batch("CREATE TABLE external (name TEXT NOT NULL UNIQUE DEFAULT 'kept', amount TEXT CHECK(amount <> 'bad'), calculated TEXT GENERATED ALWAYS AS (name || amount) VIRTUAL); CREATE INDEX external_amount ON external(amount); CREATE TABLE audit(value TEXT); CREATE TRIGGER external_changed AFTER UPDATE ON external BEGIN INSERT INTO audit VALUES(new.name); END; INSERT INTO external(name, amount) VALUES('first', '12')").unwrap();
     data.write_column("external", "amount", Some(ColType::Number), None)
         .unwrap();
@@ -253,8 +253,8 @@ fn retyping_preserves_external_schema_and_rolls_back_failures() {
 fn failed_retyping_preserves_schema_data_and_column_name() {
     let scratch = Scratch::new("schema-rollback");
     let path = scratch.path().to_path_buf();
-    let mut data = Data::open(&Home::App(path.clone())).unwrap();
-    let connection = rusqlite::Connection::open(path.join("data.db")).unwrap();
+    let mut data = Data::open(&path.clone()).unwrap();
+    let connection = rusqlite::Connection::open(path.join(".cydonia/data.db")).unwrap();
     connection.execute_batch("CREATE TABLE external (name TEXT UNIQUE); INSERT INTO external VALUES('01'), ('1'); CREATE INDEX external_name ON external(name)").unwrap();
     assert!(
         data.write_column("external", "name", Some(ColType::Number), Some("Renamed"))
@@ -280,8 +280,8 @@ fn failed_retyping_preserves_schema_data_and_column_name() {
 fn checked_edits_reject_reused_ids_after_raw_writes_and_reopening() {
     let scratch = Scratch::new("row-conflict");
     let path = scratch.path().to_path_buf();
-    let home = Home::App(path.clone());
-    let mut data = Data::open(&home).unwrap();
+    let project = path.clone();
+    let mut data = Data::open(&project).unwrap();
     data.create(
         "Tasks",
         None,
@@ -297,7 +297,7 @@ fn checked_edits_reject_reused_ids_after_raw_writes_and_reopening() {
         let page = data.read("tasks", None, false, 10, 0).unwrap();
         let sql = "DELETE FROM tasks; INSERT INTO tasks(Name) VALUES('replacement')";
         if external {
-            Data::open(&home).unwrap().write(sql).unwrap();
+            Data::open(&project).unwrap().write(sql).unwrap();
         } else {
             data.write(sql).unwrap();
         }
@@ -339,7 +339,7 @@ fn checked_edits_reject_reused_ids_after_raw_writes_and_reopening() {
 fn rowid_named_columns_keep_reads_edits_deletes_and_retyping_usable() {
     let scratch = Scratch::new("rowid-alias");
     let path = scratch.path().to_path_buf();
-    let mut data = Data::open(&Home::App(path.clone())).unwrap();
+    let mut data = Data::open(&path.clone()).unwrap();
     for alias in ["rowid", "_rowid_", "OID"] {
         let key = data
             .create(
@@ -390,7 +390,7 @@ fn rowid_named_columns_keep_reads_edits_deletes_and_retyping_usable() {
 fn schema_changes_cannot_shadow_every_row_identifier() {
     let scratch = Scratch::new("rowid-guard");
     let path = scratch.path().to_path_buf();
-    let mut data = Data::open(&Home::App(path.clone())).unwrap();
+    let mut data = Data::open(&path.clone()).unwrap();
     let columns: Vec<_> = ["rowid", "_rowid_", "Name"]
         .into_iter()
         .map(|name| Column {
@@ -420,7 +420,7 @@ fn schema_changes_cannot_shadow_every_row_identifier() {
     assert_eq!(page.rows[0].rowid, id);
     assert_eq!(page.columns[2].name, "Name");
     assert_eq!(page.columns[2].kind, ColType::Text);
-    let connection = rusqlite::Connection::open(path.join("data.db")).unwrap();
+    let connection = rusqlite::Connection::open(path.join(".cydonia/data.db")).unwrap();
     connection.execute_batch("CREATE TABLE generated (value TEXT, rowid TEXT GENERATED ALWAYS AS (value) VIRTUAL, _rowid_ TEXT); INSERT INTO generated(value) VALUES('kept')").unwrap();
     assert!(
         data.write_column("generated", "value", None, Some("oid"))
@@ -443,7 +443,7 @@ fn a_table_exports_as_a_typed_workbook() {
     use std::io::Read as _;
     let scratch = Scratch::new("xlsx");
     let path = scratch.path().to_path_buf();
-    let mut data = Data::open(&Home::App(path.clone())).unwrap();
+    let mut data = Data::open(&path.clone()).unwrap();
     let column = |name: &str, kind| Column {
         name: name.into(),
         kind,
@@ -515,7 +515,7 @@ fn a_table_exports_as_a_typed_workbook() {
 fn a_select_column_offers_the_values_its_cells_hold() {
     let scratch = Scratch::new("select");
     let path = scratch.path().to_path_buf();
-    let mut data = Data::open(&Home::App(path.clone())).unwrap();
+    let mut data = Data::open(&path.clone()).unwrap();
     let key = data
         .create(
             "Atlas",
@@ -557,8 +557,8 @@ fn a_select_column_offers_the_values_its_cells_hold() {
 fn table_reference_survives_key_changes_and_is_retired_on_delete() {
     let scratch = Scratch::new("table-entry");
     let path = scratch.path().to_path_buf();
-    let home = Home::Project(path.clone());
-    let mut data = Data::open(&home).unwrap();
+    let project = path.clone();
+    let mut data = Data::open(&project).unwrap();
     let columns = [Column {
         name: "text".into(),
         kind: ColType::Text,
@@ -570,7 +570,7 @@ fn table_reference_survives_key_changes_and_is_retired_on_delete() {
         .unwrap();
     assert_eq!(first.number, renamed.number);
     drop(data);
-    let mut data = Data::open(&home).unwrap();
+    let mut data = Data::open(&project).unwrap();
     assert_eq!(data.list().unwrap()[0].number, first.number);
     assert!(data.read(&reference, None, false, 200, 0).is_ok());
     data.remove(&reference).unwrap();
@@ -586,7 +586,7 @@ fn table_reference_survives_key_changes_and_is_retired_on_delete() {
 fn an_article_column_keeps_its_type_and_holds_the_reference_as_text() {
     let scratch = Scratch::new("article");
     let path = scratch.path().to_path_buf();
-    let mut data = Data::open(&Home::App(path.clone())).unwrap();
+    let mut data = Data::open(&path.clone()).unwrap();
     let key = data
         .create(
             "Roadmap",
@@ -605,7 +605,7 @@ fn an_article_column_keeps_its_type_and_holds_the_reference_as_text() {
         .clone();
     data.insert(&key, &[row]).unwrap();
 
-    let reopened = Data::open(&Home::App(path)).unwrap();
+    let reopened = Data::open(&path).unwrap();
     assert_eq!(
         reopened.table(&key).unwrap().columns[0].kind,
         ColType::Article
@@ -617,7 +617,7 @@ fn an_article_column_keeps_its_type_and_holds_the_reference_as_text() {
 #[test]
 fn text_written_to_a_typed_column_is_read_as_its_type_or_refused() {
     let scratch = Scratch::new("typed");
-    let mut data = Data::open(&Home::App(scratch.path().to_path_buf())).unwrap();
+    let mut data = Data::open(scratch.path()).unwrap();
     let column = |name: &str, kind| Column {
         name: name.into(),
         kind,
