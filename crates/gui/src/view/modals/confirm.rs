@@ -2,11 +2,11 @@
 //! from a card's, so it lives beside neither.
 
 #[cfg(unix)]
-use crate::model::project::Machine;
+use crate::model::machines;
 use crate::{
     model::{
         host::Answered as _,
-        machines,
+        project::Machine,
         session::SessionId,
         workspace::{Entry, Showing},
     },
