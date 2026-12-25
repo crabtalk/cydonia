@@ -92,10 +92,7 @@ opens the same dialog filled in for you to press **Add**.
 An address on your computer, such as `http://127.0.0.1:3000/mcp`, can be plain
 `http://`.
 
-[CrabTalk](https://crabtalk.ai) hosts MCP Apps, and
-[`apps/yc`](https://github.com/crabtalk/cydonia/tree/main/apps/yc) in Cydonia's
-repository is one made for it: the Y Combinator directory, kept in tables of its
-own.
+[CrabTalk](https://crabtalk.ai) hosts MCP Apps.
 
 Agents building an app read the `apps` resource — see
 [What agents are told](../agents/prompts.md).

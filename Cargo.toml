@@ -1,6 +1,5 @@
 [workspace]
 members = ["acp/*", "crates/*", "cupola/*"]
-exclude = ["apps/*"]
 resolver = "3"
 
 [workspace.package]
