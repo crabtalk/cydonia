@@ -1,7 +1,7 @@
 //! The window's hold on the machines it works on: this machine's [`Runtime`],
 //! embedded, and each connected machine through its [`Remote`]. It calls
 //! them, hands each session's change to the session showing it, keeps the
-//! projects', tables', articles', boards', canvases' and designs' events, each
+//! agents each machine announces, the projects', tables', articles', boards', canvases' and designs' events, each
 //! connected machine's snapshots and what was sent to each session for the
 //! workspace, hands each answer to a call made with a ticket to whoever asked
 //! and each watched directory's change to its [`Directory`], polls the
@@ -10,6 +10,7 @@
 
 use crate::model::{
     mirror::Mirror,
+    previews::Previews,
     project::Machine,
     session::{ChatSession, SessionId},
     watch::directory::Directory,
@@ -29,11 +30,11 @@ use futures::{
     stream,
 };
 use protocol::{
-    agent::{Agent, Identity},
-    article, board, canvas,
+    agent::{Agent, Roster},
+    app, article, board, canvas,
     choices::Offers,
     design, file, files, project,
-    session::{Change, Connection, Event, State},
+    session::{Change, Connection, Event, Standing, State},
     sessions, table,
 };
 use runtime::{
@@ -73,6 +74,7 @@ pub enum Reply {
     Canvas(oneshot::Sender<canvas::Event>),
     Table(oneshot::Sender<table::Event>),
     Project(oneshot::Sender<project::Event>),
+    App(oneshot::Sender<app::Event>),
 }
 
 impl Reply {
@@ -82,6 +84,7 @@ impl Reply {
             Self::Canvas(reply) => reply.is_canceled(),
             Self::Table(reply) => reply.is_canceled(),
             Self::Project(reply) => reply.is_canceled(),
+            Self::App(reply) => reply.is_canceled(),
         }
     }
 }
@@ -89,6 +92,12 @@ impl Reply {
 impl From<oneshot::Sender<file::Event>> for Reply {
     fn from(reply: oneshot::Sender<file::Event>) -> Self {
         Self::File(reply)
+    }
+}
+
+impl From<oneshot::Sender<app::Event>> for Reply {
+    fn from(reply: oneshot::Sender<app::Event>) -> Self {
+        Self::App(reply)
     }
 }
 
@@ -274,6 +283,12 @@ pub struct Host {
     reached: HashMap<HostId, Reached>,
     /// The session showing each session.
     chats: HashMap<SessionId, WeakEntity<ChatSession>>,
+    /// The agents each machine keeps, as it announced them, not yet taken by
+    /// the workspace.
+    agents: Vec<(Machine, Roster)>,
+    /// What this machine's MCP servers said of their apps, not yet taken by
+    /// the workspace.
+    apps: Vec<app::Event>,
     /// The projects' events not yet taken by the workspace.
     projects: Vec<(Machine, project::Event)>,
     /// The tables' events not yet taken by the workspace.
@@ -295,8 +310,8 @@ pub struct Host {
     /// The sessions their machines let go of, not yet taken by the
     /// workspace.
     released: Vec<SessionId>,
-    /// Whether a machine connected or lost its connection, or what it keeps
-    /// beside its projects changed, since the workspace last took the events.
+    /// Whether a machine connected or lost its connection, or answered what an
+    /// agent offers, since the workspace last took the events.
     reach_changed: bool,
     /// The machines forgotten, not yet taken by the workspace.
     dropped: Vec<HostId>,
@@ -333,8 +348,6 @@ struct Reached {
     offers: HashMap<(PathBuf, String), Offers>,
     /// The offers asked of the machine since its last snapshot.
     asked_offers: RefCell<HashSet<(PathBuf, String)>>,
-    /// Its agent identities, as last read.
-    identities: Vec<Identity>,
 }
 
 /// One following of a saved machine, from a connection until it is let go.
@@ -419,8 +432,11 @@ impl Host {
             }
         });
         Mirror::install(cx);
+        Previews::install(cx);
         let quit = cx.on_app_quit(|cx| {
-            cx.global::<Self>().runtime.settle_writes();
+            let runtime = &mut cx.global_mut::<Self>().runtime;
+            runtime.attach_terminals();
+            runtime.settle_writes();
             async {}
         });
         cx.set_global(Self {
@@ -428,6 +444,8 @@ impl Host {
             controller,
             reached: HashMap::new(),
             chats: HashMap::new(),
+            agents: Vec::new(),
+            apps: Vec::new(),
             projects: Vec::new(),
             tables: Vec::new(),
             articles: Vec::new(),
@@ -568,6 +586,8 @@ impl Host {
             let value = f(&mut host.runtime);
             let outbox = host.runtime.take();
             let machine = Machine::Local;
+            host.agents
+                .extend(outbox.agents.map(|roster| (machine, roster)));
             for event in outbox.projects {
                 host.take_project(machine, event);
             }
@@ -583,6 +603,9 @@ impl Host {
                 .into_iter()
                 .filter_map(|event| host.take_file(event))
                 .collect::<Vec<_>>();
+            for event in outbox.apps {
+                host.take_app(machine, event);
+            }
             for event in outbox.canvases {
                 host.take_canvas(machine, event);
             }
@@ -630,6 +653,20 @@ impl Host {
                 }
             }
             None => self.canvases.push((machine, event)),
+        }
+    }
+
+    /// Hand an `apps` event to the call waiting on its ticket, or keep this
+    /// machine's for the workspace.
+    fn take_app(&mut self, machine: Machine, event: app::Event) {
+        match (event.ticket(), event) {
+            (Some(ticket), event) => {
+                if let Some(Reply::App(reply)) = self.asked.remove(&ticket) {
+                    let _ = reply.send(event);
+                }
+            }
+            (None, event) if machine == Machine::Local => self.apps.push(event),
+            _ => {}
         }
     }
 
@@ -848,7 +885,6 @@ impl Host {
                 states: HashMap::new(),
                 offers: HashMap::new(),
                 asked_offers: RefCell::new(HashSet::new()),
-                identities: Vec::new(),
             });
         reached.answers.link(sender);
         reached.link = Some(Link {
@@ -910,6 +946,20 @@ impl Host {
                 chat.reached = connected;
                 cx.notify();
             });
+            // Its machine let go of the run with the connection it ran over.
+            let chat = chat.read(cx);
+            let session = chat.session;
+            let standing = chat
+                .terminal
+                .as_ref()
+                .and_then(|buffer| buffer.read(cx).state.standing());
+            if connected && standing == Some(Standing::Running) {
+                let report = sessions::Request::terminal {
+                    session: session.id,
+                    standing: Standing::Running,
+                };
+                Self::call(cx, session.machine, report).detach();
+            }
         }
         cx.global_mut::<Self>().reach_changed = true;
         Self::hand_on(cx);
@@ -957,12 +1007,7 @@ impl Host {
                         snapshotted = true;
                     }
                     Followed::Event(event) => match *event {
-                        remote::Event::Identities(identities) => {
-                            if let Some(reached) = host.reached.get_mut(&id) {
-                                reached.identities = identities;
-                            }
-                            host.reach_changed = true;
-                        }
+                        remote::Event::Agents(roster) => host.agents.push((machine, roster)),
                         remote::Event::Session(change) => {
                             if let Some(reached) = host.reached.get_mut(&id) {
                                 reached.apply(&change);
@@ -976,6 +1021,7 @@ impl Host {
                         remote::Event::Board(event) => host.boards.push((machine, event)),
                         remote::Event::Canvas(event) => host.take_canvas(machine, event),
                         remote::Event::Design(event) => host.designs.push((machine, event)),
+                        remote::Event::App(event) => host.take_app(machine, event),
                         remote::Event::File(event) => changed.extend(host.take_file(event)),
                     },
                 }
@@ -987,21 +1033,18 @@ impl Host {
             Mirror::snapshot(cx, id, tracked);
         }
         Self::changed(machine, changed, cx);
-        if snapshotted {
-            Self::call(cx, machine, sessions::Request::identities {})
-                .answered_in_app(cx, move |identities, cx| {
-                    let sessions::Response::identities(identities) = identities else {
-                        return;
-                    };
-                    if let Some(reached) = cx.global_mut::<Self>().reached.get_mut(&id) {
-                        reached.identities = identities;
-                    }
-                    cx.global_mut::<Self>().reach_changed = true;
-                    Self::hand_on(cx);
-                })
-                .detach();
-        }
         Self::hand_on(cx);
+    }
+
+    /// The agents each machine announced since the last take, oldest first.
+    pub fn take_agents(cx: &mut App) -> Vec<(Machine, Roster)> {
+        std::mem::take(&mut cx.global_mut::<Self>().agents)
+    }
+
+    /// What this machine's MCP servers said of their apps since the last take,
+    /// oldest first.
+    pub fn take_apps(cx: &mut App) -> Vec<app::Event> {
+        std::mem::take(&mut cx.global_mut::<Self>().apps)
     }
 
     /// The projects' events made since the last take, in the order they were
@@ -1062,15 +1105,16 @@ impl Host {
         std::mem::take(&mut cx.global_mut::<Self>().dropped)
     }
 
-    /// Whether a machine connected or lost its connection, or what it keeps
-    /// beside its projects changed, since the last take.
+    /// Whether a machine connected or lost its connection, or answered what an
+    /// agent offers, since the last take.
     pub fn take_reach_changed(cx: &mut App) -> bool {
         std::mem::take(&mut cx.global_mut::<Self>().reach_changed)
     }
 
     /// Whether events wait for the workspace.
     fn waiting(&self) -> bool {
-        !(self.projects.is_empty()
+        !(self.agents.is_empty()
+            && self.projects.is_empty()
             && self.tables.is_empty()
             && self.articles.is_empty()
             && self.boards.is_empty()
@@ -1097,29 +1141,6 @@ impl Host {
                     .collect()
             })
             .unwrap_or_default()
-    }
-
-    /// What the identities every connected machine keeps run on, each named
-    /// once: a registry id, or a hand-written entry's name.
-    pub fn machine_agents(cx: &App) -> Vec<String> {
-        let mut agents: Vec<String> = cx
-            .global::<Self>()
-            .reached
-            .values()
-            .flat_map(|reached| &reached.identities)
-            .map(|identity| identity.acp.clone())
-            .collect();
-        agents.sort();
-        agents.dedup();
-        agents
-    }
-
-    /// The agent identities `machine` keeps.
-    pub fn identities(cx: &App, id: HostId) -> &[Identity] {
-        cx.global::<Self>()
-            .reached
-            .get(&id)
-            .map_or(&[], |reached| &reached.identities)
     }
 
     /// What `agent` last offered in the project at `cwd` on `machine`. On a

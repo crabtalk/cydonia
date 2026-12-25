@@ -2,7 +2,7 @@
 //! the state and events they carry. Builds without the runtime, a store or an
 //! async runtime, so any client of a machine can link it.
 
-use agent::{Agent, Identity, Interactive};
+use agent::{Agent, Identity, Interactive, Roster};
 use article::Cover;
 use artifact::{
     article::{comments::Comments, properties::CommentDisplay},
@@ -12,7 +12,7 @@ use artifact::{
     kind::Kind,
     session::{mode::Mode as SessionMode, record::Record, summary::Summary},
     table::{
-        ColType, Column, ColumnFormat, Home, Table,
+        ColType, Column, ColumnFormat, Table,
         rows::{self, Edit, Revision, Rows},
     },
     web::Viewport,
@@ -23,18 +23,20 @@ use cydonia_acp_proto::SessionConfigOptionValue;
 use file::Change;
 use project::Project;
 use serde_json::{Map, Value};
-use session::{Opening, Settled, State};
+use session::{Opening, Settled, Standing, State};
 use skills::{Harness, Skill};
 use std::path::PathBuf;
 use table::{Listing, Sort};
-use window::{Act, Artboard, Page, Served, Shown};
+use team::Team;
+use window::{Act, Artboard, Page, Served, Shown, Viewed};
 
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 28;
+pub const VERSION: u32 = 29;
 
 pub mod agent;
+pub mod app;
 pub mod article;
 pub mod board;
 pub mod canvas;
@@ -44,13 +46,14 @@ pub mod file;
 pub mod project;
 pub mod session;
 pub mod table;
+pub mod team;
 pub mod window;
 
 cupola::service! {
     /// The sessions a machine runs and the agents they talk to.
     pub service sessions {
         const NAME = "sessions";
-        type Event = session::Pushed;
+        type Event = session::Change;
         type Snapshot = Vec<State>;
         /// Open a session; answers its id. One shown in the transcript is
         /// filed and gets an agent at once; a terminal run is started through
@@ -78,8 +81,9 @@ cupola::service! {
         /// Let a session go and delete its file and its choices, after every
         /// write already asked for.
         fn delete(session: u64);
-        /// Run the session as `identity`, with its choices.
-        fn adopt(session: u64, identity: String, preferences: Choices);
+        /// Run the session as the identity `identity`, with its choices where
+        /// it runs its program, and its own otherwise.
+        fn adopt(session: u64, identity: String);
         /// Read the transcript back off disk; `false` where it would not read.
         fn load_history(session: u64) -> bool;
         /// Leave an archived session's transcript on disk, where what is on
@@ -119,19 +123,14 @@ cupola::service! {
         fn offered(session: u64) -> Offers;
         /// What `agent` last offered in the project at `cwd`.
         fn offers(cwd: PathBuf, agent: Agent) -> Offers;
-        /// Switch the agent's mode; answers whether the agent offers it.
-        /// `default` keeps an offered mode as the project's default for the
-        /// session's agent too.
-        fn set_mode(session: u64, mode: String, default: bool) -> bool;
-        /// Set a config option; answers whether the agent offers it.
-        /// `default` keeps an offered value as the project's default for the
-        /// session's agent too.
-        fn set_config(
-            session: u64,
-            config: String,
-            value: SessionConfigOptionValue,
-            default: bool
-        ) -> bool;
+        /// Switch the agent's mode; answers whether the agent offers it. An
+        /// offered mode is kept as the choice of the identity the session
+        /// runs as, where it runs that identity's program, and as the
+        /// project's default for its program otherwise.
+        fn set_mode(session: u64, mode: String) -> bool;
+        /// Set a config option; answers whether the agent offers it. An
+        /// offered value is kept as [`Self::set_mode`] keeps a mode.
+        fn set_config(session: u64, config: String, value: SessionConfigOptionValue) -> bool;
         /// Say something in the session's transcript.
         fn notice(session: u64, failed: bool, text: String);
         /// Answer the pending permission request with this option.
@@ -147,10 +146,58 @@ cupola::service! {
         fn label(session: u64, labels: Vec<String>);
         /// Point the session at the program it runs now.
         fn set_entry(session: u64, entry: Agent);
-        /// Whether a terminal run's process failed.
-        fn terminal(session: u64, failed: bool);
-        /// The agent identities the machine keeps, in no order.
-        fn identities() -> Vec<Identity>;
+        /// How a terminal run's process stands, from the window running it.
+        /// One that exited archives the session; one that failed leaves it
+        /// where it is, to be resumed.
+        fn terminal(session: u64, standing: Standing);
+    }
+}
+
+cupola::service! {
+    /// The agent identities a machine keeps, and their teams. A change to an
+    /// identity renumbers its sessions by its handle, and gives those on its
+    /// program its choices.
+    pub service agents {
+        const NAME = "agents";
+        type Event = Roster;
+        type Snapshot = Roster;
+        /// Keep a new identity, under its handle, or with none one made from
+        /// its name, suffixed clear of those taken; answers it as kept.
+        /// Refused, in words, where its handle is taken or it would not
+        /// write.
+        fn create(identity: Identity) -> Result<Identity, String>;
+        /// Write `identity` over the one with its id, its former handles
+        /// aside; with no handle, under the one its name makes. Refused, in
+        /// words and changing nothing, where the identity is gone, its handle
+        /// is another's or it would not write.
+        fn update(identity: Identity) -> Result<(), String>;
+        /// Give the identity this display name. Its handle stays. `false`
+        /// where it is gone or would not write.
+        fn rename(identity: String, name: String) -> bool;
+        /// Remove the identity, its directory with it, and take it out of its
+        /// team. Its sessions stay in their projects, orphaned. `false` where
+        /// it is already gone.
+        fn remove(identity: String) -> bool;
+        /// Keep a new team after the last one, holding nothing, called
+        /// [`Roster::free_team_name`] where its name is blank; answers it as
+        /// kept. Refused, in words, where it would not write.
+        fn create_team(team: Team) -> Result<Team, String>;
+        /// Give the team with `team`'s id its name, description and icon; a
+        /// blank name leaves its name as it was, and its identities stay.
+        /// Refused, in words and changing nothing, where the team is gone or
+        /// it would not write.
+        fn update_team(team: Team) -> Result<(), String>;
+        /// Delete the team. Its identities are then in none. `false`,
+        /// changing nothing, where it is gone or would not write.
+        fn delete_team(team: String) -> bool;
+        /// Move the team to place `to` among the teams, the last where it is
+        /// past them. `false` as [`Self::delete_team`] answers it.
+        fn move_team(team: String, to: usize) -> bool;
+        /// Put the identity at place `to` in `team`, the last where it is
+        /// past its identities, taking it out of the team it was in; in no
+        /// team for `None`. `false`, changing nothing, where either is gone
+        /// or it would not write.
+        fn place(identity: String, team: Option<String>, to: usize) -> bool;
     }
 }
 
@@ -202,15 +249,14 @@ cupola::service! {
 }
 
 cupola::service! {
-    /// The tables of a machine's projects and of its apps: their stores,
-    /// their pages, every edit to them and their exports. A store is named
-    /// by its [`Home`]; a table by its key, its display name or, in a
-    /// project, its reference (`#12`). A call on rows or columns names a
+    /// The tables of a machine's projects: their stores, their pages, every
+    /// edit to them and their exports. A project is named by its path; a table
+    /// by its key, its display name or its reference (`#12`). A call on rows or columns names a
     /// sheet by the key it is stored under; the table's own key names the
     /// sheet stored under it. Every write but `write_table` answers
     /// after it is committed and puts [`table::Event::Written`] in the
-    /// outbox, or [`table::Event::Removed`] for `remove_table`. A home with no table
-    /// database lists no tables and refuses every other call but
+    /// outbox, or [`table::Event::Removed`] for `remove_table`. A project with
+    /// no table database lists no tables and refuses every other call but
     /// `create_table`, which makes the database. The snapshot lists the open
     /// projects' tables alone.
     pub service tables {
@@ -218,13 +264,13 @@ cupola::service! {
         type Event = table::Event;
         type Snapshot = Vec<Listing>;
         /// The tables, last written first.
-        fn list_tables(home: Home) -> Result<Vec<Table>, String>;
+        fn list_tables(project: PathBuf) -> Result<Vec<Table>, String>;
         /// One table as it stands; named by a sheet's key, the table it is a
         /// sheet of.
-        fn read_table(home: Home, table: String) -> Result<Table, String>;
+        fn read_table(project: PathBuf, table: String) -> Result<Table, String>;
         /// Make a table. `key` is derived from `name` where it is `None`.
         fn create_table(
-            home: Home,
+            project: PathBuf,
             name: String,
             key: Option<String>,
             columns: Vec<Column>
@@ -234,7 +280,7 @@ cupola::service! {
         /// [`table::Event::Paged`] carrying `ticket`; pages are read in the
         /// order they were asked for.
         fn read_page(
-            home: Home,
+            project: PathBuf,
             table: String,
             sort: Option<Sort>,
             offset: i64,
@@ -243,7 +289,7 @@ cupola::service! {
         );
         /// A page of rows, read now.
         fn page(
-            home: Home,
+            project: PathBuf,
             table: String,
             sort: Option<Sort>,
             offset: i64,
@@ -253,7 +299,7 @@ cupola::service! {
         /// `table`, at most `limit` of them from its first, holding only its
         /// columns, in the sheet's own order.
         fn read_range(
-            home: Home,
+            project: PathBuf,
             table: String,
             range: String,
             limit: i64
@@ -261,52 +307,52 @@ cupola::service! {
         /// Write `values`, rows of values in `range`'s shape, into the cells
         /// it names on the sheet `table`, in one transaction.
         fn write_range(
-            home: Home,
+            project: PathBuf,
             table: String,
             range: String,
             values: Vec<Vec<Value>>
         ) -> Result<(), String>;
         /// Run one read-only `SELECT`.
-        fn query(home: Home, sql: String) -> Result<Rows, String>;
+        fn query(project: PathBuf, sql: String) -> Result<Rows, String>;
         /// Give the table another display name; its key stays.
-        fn rename_table(home: Home, table: String, name: String) -> Result<Table, String>;
+        fn rename_table(project: PathBuf, table: String, name: String) -> Result<Table, String>;
         /// Add a sheet, last, named `name` or `Sheet` and its number;
         /// answers the table after.
-        fn add_sheet(home: Home, table: String, name: Option<String>) -> Result<Table, String>;
+        fn add_sheet(project: PathBuf, table: String, name: Option<String>) -> Result<Table, String>;
         /// Rename the sheet `sheet`, by its id or its name; answers the
         /// table after.
         fn rename_sheet(
-            home: Home,
+            project: PathBuf,
             table: String,
             sheet: String,
             name: String
         ) -> Result<Table, String>;
         /// Delete the sheet `sheet`, by its id or its name, and its rows;
         /// never the table's last. Answers the table after.
-        fn delete_sheet(home: Home, table: String, sheet: String) -> Result<Table, String>;
-        fn archive_table(home: Home, table: String, archived: bool) -> Result<(), String>;
+        fn delete_sheet(project: PathBuf, table: String, sheet: String) -> Result<Table, String>;
+        fn archive_table(project: PathBuf, table: String, archived: bool) -> Result<(), String>;
         /// Delete the table and its rows; answers the key it had.
-        fn remove_table(home: Home, table: String) -> Result<String, String>;
+        fn remove_table(project: PathBuf, table: String) -> Result<String, String>;
         /// Write cells in one transaction. A `revision` other than the
         /// table's now refuses the whole batch.
         fn write_cells(
-            home: Home,
+            project: PathBuf,
             table: String,
             edits: Vec<Edit>,
             revision: Option<Revision>
         ) -> Result<(), String>;
         /// Append rows by column name; answers their row ids in order.
         fn insert_rows(
-            home: Home,
+            project: PathBuf,
             table: String,
             rows: Vec<Map<String, Value>>
         ) -> Result<Vec<i64>, String>;
         /// Append `count` empty rows; answers their row ids in order.
-        fn add_rows(home: Home, table: String, count: i64) -> Result<Vec<i64>, String>;
-        fn delete_rows(home: Home, table: String, rowids: Vec<i64>) -> Result<(), String>;
+        fn add_rows(project: PathBuf, table: String, count: i64) -> Result<Vec<i64>, String>;
+        fn delete_rows(project: PathBuf, table: String, rowids: Vec<i64>) -> Result<(), String>;
         /// Delete every row whose `column` holds `value`.
         fn delete_where(
-            home: Home,
+            project: PathBuf,
             table: String,
             column: String,
             value: Value
@@ -314,7 +360,7 @@ cupola::service! {
         /// Put `row` after `after` or before `before`. A `revision` other
         /// than the table's now refuses it.
         fn move_row(
-            home: Home,
+            project: PathBuf,
             table: String,
             row: i64,
             after: Option<i64>,
@@ -324,33 +370,33 @@ cupola::service! {
         /// Add `column` holding `kind`, or rename or retype the column it
         /// names; answers the columns after.
         fn write_column(
-            home: Home,
+            project: PathBuf,
             table: String,
             column: String,
             kind: Option<ColType>,
             rename: Option<String>
         ) -> Result<Vec<Column>, String>;
         /// Delete a column and its values; answers the columns after.
-        fn delete_column(home: Home, table: String, column: String) -> Result<Vec<Column>, String>;
+        fn delete_column(project: PathBuf, table: String, column: String) -> Result<Vec<Column>, String>;
         /// Add an option to a select column, or rename `previous` and every
         /// cell holding it.
         fn write_option(
-            home: Home,
+            project: PathBuf,
             table: String,
             column: String,
             previous: Option<String>,
             name: String
         ) -> Result<(), String>;
-        fn set_column_width(home: Home, table: String, column: String, width: u32) -> Result<(), String>;
+        fn set_column_width(project: PathBuf, table: String, column: String, width: u32) -> Result<(), String>;
         fn set_column_format(
-            home: Home,
+            project: PathBuf,
             table: String,
             column: String,
             format: ColumnFormat
         ) -> Result<(), String>;
         /// Put `column` after `after` or before `before`.
         fn move_column(
-            home: Home,
+            project: PathBuf,
             table: String,
             column: String,
             after: Option<String>,
@@ -359,13 +405,13 @@ cupola::service! {
         /// Make `write` on the tables thread, after every read and write asked
         /// before it. Answered later with [`table::Event::Written`] carrying
         /// `ticket` in its answer, or [`table::Event::Refused`].
-        fn write_table(home: Home, table: String, write: table::Write, ticket: u64);
+        fn write_table(project: PathBuf, table: String, write: table::Write, ticket: u64);
         /// Write the table as an `.xlsx` at `to`, ordered on `sort`.
         /// Answered later with [`table::Event::Exported`].
-        fn export_table(home: Home, table: String, sort: Option<Sort>, to: PathBuf);
+        fn export_table(project: PathBuf, table: String, sort: Option<Sort>, to: PathBuf);
         /// Continue a page at its revision. Answered with [`table::Event::Continued`].
         fn read_more(
-            home: Home,
+            project: PathBuf,
             table: String,
             sort: Option<Sort>,
             after: rows::Continuation,
@@ -512,6 +558,39 @@ cupola::service! {
         /// Switch `skill` on or off in its agent's own settings, on the
         /// runtime's writer. Its files are left as they are.
         fn switch_skill(skill: Skill, on: bool, ticket: u64);
+    }
+}
+
+cupola::service! {
+    /// The pages of a machine's MCP servers, and the requests they make of
+    /// their own server. Each is answered later with the [`app::Event`]
+    /// carrying its `ticket`, as its server answers. A server that is a command
+    /// is the one running in `project`, or in the home directory without one.
+    pub service apps {
+        const NAME = "apps";
+        type Event = app::Event;
+        type Snapshot = ();
+        /// Call the tool `tool` of `server` with no arguments, for the user to
+        /// open its page. Refused unless the server marks the tool as one to
+        /// open. Made on nothing but the user's own action. Unless `again`,
+        /// what [`Self::kept`] has answers instead of a call, where its page
+        /// saved its place.
+        fn open(server: String, tool: String, again: bool, ticket: u64);
+        /// What the last [`Self::open`] of the tool came to. Calls nothing.
+        fn kept(server: String, tool: String, ticket: u64);
+        /// The page `uri` names on the server `server`.
+        fn page(server: String, project: Option<PathBuf>, uri: String, ticket: u64);
+        /// What the page of call `call` of `server` saved of its place: a call
+        /// in session `session`, or one a tab shows.
+        fn placed(session: Option<u64>, server: String, call: String, ticket: u64);
+        /// Keep `state`, as JSON, as that page's place, or drop what it saved.
+        /// It goes with the call: with its session, or once a tab's page is
+        /// opened again.
+        fn save_place(session: Option<u64>, server: String, call: String, state: Option<String>, ticket: u64);
+        /// Make the page's request `method` of the server `server`, with
+        /// `params` as JSON: a call of a tool the server lets its pages call, a
+        /// read of a resource, or a listing. Any other is refused.
+        fn request(server: String, project: Option<PathBuf>, method: String, params: String, ticket: u64);
     }
 }
 
@@ -705,8 +784,8 @@ cupola::service! {
 }
 
 cupola::service! {
-    /// The browser tabs of a window's projects. A window answers it; the
-    /// runtime calls it.
+    /// The browser tabs of a window's projects, and the pages of its apps. A
+    /// window answers it; the runtime calls it.
     pub service browser {
         const NAME = "browser";
         type Event = ();
@@ -715,6 +794,9 @@ cupola::service! {
         /// project's front tab where `tab` is `None`, or a new one for
         /// [`Act::Open`].
         fn act(project: PathBuf, tab: Option<u64>, act: Act) -> Result<Page, String>;
+        /// Do `act` in the app page [`Act::Tabs`] lists as `page` for the
+        /// project at `project`.
+        fn app(project: PathBuf, page: u64, act: Act) -> Result<Page, String>;
     }
 }
 
@@ -751,8 +833,9 @@ cupola::service! {
         type Event = ();
         type Snapshot = ();
         /// Run terminal session `session` in the session's directory, as
-        /// `launch` says. Whether its process fails comes back through
-        /// [`sessions`]' `terminal`.
+        /// `launch` says. How its process stands comes back through
+        /// [`sessions`]' `terminal`. The window ends the process when the
+        /// session is archived or let go.
         fn start(session: u64, launch: Option<Interactive>);
     }
 }
@@ -767,9 +850,28 @@ cupola::service! {
         /// The entries on screen, in the order the window lays them out.
         /// Empty when the window is on a chat, or has nothing open.
         fn shown() -> Vec<Shown>;
+        /// The app pages a prompt of session `session` is sent with, of those
+        /// that said what they show: the ones on screen in a tab of their own,
+        /// and the latest in the session.
+        fn pages(session: u64) -> Vec<Viewed>;
         /// Bring the project at `project` to the front, opening it where it
         /// is not open.
         fn front(project: PathBuf);
+    }
+}
+
+cupola::service! {
+    /// The MCP servers of the computer a window runs on, which its user alone
+    /// adds to. A window answers it to its own computer's runtime; the runtime
+    /// calls it.
+    pub service servers {
+        const NAME = "servers";
+        type Event = ();
+        type Snapshot = ();
+        /// Ask the user whether to add the server at `url` under `name`,
+        /// suggested by the agent called `by`. Answered once they are asked;
+        /// refused where they are being asked something else.
+        fn suggest(name: String, url: String, by: String) -> Result<(), String>;
     }
 }
 

@@ -9,7 +9,7 @@ impl Machine {
     /// connection serves the runtime the window services it names, through
     /// `server`'s client, until that connection ends.
     pub(crate) fn answer_windows(&self, server: &Server) {
-        let windows = self.with(|runtime| runtime.windows.clone());
+        let (windows, waker) = self.with(|runtime| (runtime.windows.clone(), runtime.waker()));
         let spawner = server.spawner();
         let browser = server.service::<browser::Service>();
         let artboards = server.service::<artboards::Service>();
@@ -34,10 +34,11 @@ impl Machine {
                         }
                     }
                     let ended = attachment.ended();
-                    let detaching = windows.clone();
+                    let (detaching, waker) = (windows.clone(), waker.clone());
                     spawner.spawn(async move {
                         ended.await;
                         detaching.detach(controller);
+                        waker.notify_one();
                     });
                     windows::Response::attach(controller.0)
                 }
@@ -47,6 +48,7 @@ impl Machine {
                 }
                 windows::Request::detach { controller } => {
                     windows.detach(Controller(controller));
+                    waker.notify_one();
                     windows::Response::detach(())
                 }
                 windows::Request::Snapshot => windows::Response::Snapshot(()),

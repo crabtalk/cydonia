@@ -1,0 +1,88 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta
+  http-equiv="Content-Security-Policy"
+  content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src {origin}"
+/>
+<style>
+  html,
+  body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+  iframe {
+    display: block;
+    border: 0;
+    width: 100%;
+    height: 100%;
+  }
+</style>
+<body>
+  <iframe sandbox="allow-scripts allow-same-origin allow-forms"></iframe>
+  <script>
+    // What the window reaches the app's page through. `take` resolves with the
+    // messages the page posted since the last call, waiting for one where there
+    // is none and resolving empty once `WAIT` passes.
+    const WAIT = 20000;
+    const frame = document.querySelector("iframe");
+    const posted = [];
+    let taker = null;
+    // Resolves once the app's page is there to be run in: the frame loads
+    // after this page has.
+    let ready;
+    const there = new Promise((resolve) => (ready = resolve));
+    const hand = () => {
+      if (taker && posted.length) {
+        const take = taker;
+        taker = null;
+        take(posted.splice(0));
+      }
+    };
+    addEventListener("message", (event) => {
+      if (event.source !== frame.contentWindow) return;
+      if (event.data?.method === "cydonia/ready") return ready();
+      let message;
+      try {
+        message = JSON.stringify(event.data);
+      } catch {}
+      if (message === undefined) return;
+      posted.push(message);
+      hand();
+    });
+    window.app = {
+      take: () =>
+        new Promise((resolve) => {
+          taker = resolve;
+          hand();
+          setTimeout(() => {
+            if (taker !== resolve) return;
+            taker = null;
+            resolve([]);
+          }, WAIT);
+        }),
+      post: (message) => frame.contentWindow.postMessage(message, "*"),
+      // The value of the expression `script` in the app's page, its promise
+      // awaited.
+      run: async (script) => {
+        await there;
+        return new Promise((resolve, reject) => {
+          const { port1, port2 } = new MessageChannel();
+          port1.onmessage = ({ data }) => {
+            port1.close();
+            if ("error" in data) reject(data.error);
+            else resolve(JSON.parse(data.value));
+          };
+          frame.contentWindow.postMessage({ "cydonia/run": script }, "*", [port2]);
+        });
+      },
+      paint: (scheme, background) => {
+        document.documentElement.style.colorScheme = scheme;
+        document.documentElement.style.background = background;
+      },
+    };
+    app.paint("{scheme}", "{background}");
+    frame.src = "{page}";
+  </script>
+</body>

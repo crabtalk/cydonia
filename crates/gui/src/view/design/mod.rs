@@ -3,11 +3,12 @@ use crate::{
         host::Answered as _,
         media::Png,
         mirror::{Mirror, Tracked},
+        previews::{Previews, Saved, Slot, WIDTH},
         workspace::{Entry, Workspace},
     },
     view::{
         design::{
-            preview::{LiveArtboard, Preview, Revision, THUMBNAIL_WIDTH},
+            preview::{LiveArtboard, Preview, Revision, Widths},
             toolbar::ViewportButton,
         },
         kit::{
@@ -30,8 +31,8 @@ use artifact::{
 use bezel::{
     gpui::{
         self, App, Bounds, Context, Entity, FocusHandle, Focusable, KeyBinding, PathPromptOptions,
-        Render, Size, Subscription, Task, WeakEntity, Window, actions, div, point, prelude::*, px,
-        size,
+        Render, RenderImage, Size, Subscription, Task, WeakEntity, Window, actions, div, point,
+        prelude::*, px, size,
     },
     theme::{TextStyle, Theme, Typeset as _},
     ui::{
@@ -46,6 +47,7 @@ use canvas::{CONTEXT as CANVAS, CanvasView as Surface, Document, Opening, keys};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 
@@ -61,6 +63,9 @@ const ZOOM_SETTLE: Duration = Duration::from_millis(150);
 const MAGNIFICATION_STEP: f32 = 2.;
 /// The scales the zoom menu offers by name.
 const MAX_MAGNIFICATION: f32 = 8.;
+/// How far past the view's edges artboards have their pictures read, as a
+/// share of its size.
+const NEAR: f32 = 0.5;
 const PAN_EVAL: Duration = Duration::from_secs(1);
 
 actions!(design_view, [Back, SelectTool, HandTool]);
@@ -101,8 +106,14 @@ pub(crate) struct DesignView {
     viewport_button: Entity<ViewportButton>,
     hover: Option<(Revision, LiveArtboard, Subscription)>,
     available: Size<gpui::Pixels>,
-    thumbnails: HashMap<Revision, Result<Preview, String>>,
-    details: HashMap<Revision, Detail>,
+    /// The pictures of the artboards on screen and near it.
+    pictures: HashMap<Revision, Picture>,
+    /// Why an artboard's page has no picture.
+    failed: HashMap<Revision, String>,
+    /// The pictures rendered and not yet written.
+    saving: HashSet<Revision>,
+    /// The artboards to be rendered again over the picture kept of them.
+    reloading: HashSet<Revision>,
     zoom_settle: Option<Task<()>>,
     loading: Option<Capture>,
     /// The page an export is rendering, hosted while it does.
@@ -121,7 +132,10 @@ pub(crate) struct DesignView {
     surface_events: Option<Subscription>,
     /// The design's directory as the mirror tracks it, for a design on
     /// another machine.
-    _tracked: Option<(Entity<Tracked>, Subscription)>,
+    tracked: Option<(Entity<Tracked>, Subscription)>,
+    /// What names the content of each artboard's files, by its id, for a
+    /// design on another machine: only those whose files have all landed.
+    landed: HashMap<String, String>,
 }
 
 /// What a press on the design does.
@@ -152,9 +166,12 @@ pub(crate) enum Rendered {
     Pdf,
 }
 
-struct Detail {
-    requested_width: u32,
-    preview: Option<Preview>,
+/// An artboard's picture as it is drawn.
+struct Picture {
+    /// The width last asked for, which the picture may be narrower than.
+    asked: u32,
+    /// `None` until the first is read.
+    image: Option<Arc<RenderImage>>,
 }
 
 /// A page an export is rendering, drawn again as it changes — see
@@ -238,31 +255,26 @@ impl DesignView {
         );
         let owner = cx.entity().downgrade();
         let viewport_button = cx.new(|cx| ViewportButton::new(owner, source.clone(), cx));
-        // Files of another machine land after the revision naming them: the
-        // pages and pictures made before are made again once all have.
         let tracked = folder
             .as_deref()
             .and_then(|folder| Mirror::track(cx, folder))
             .map(|tracked| {
-                let mut made = 0;
-                let watch = cx.observe(&tracked, move |this: &mut Self, tracked, cx| {
-                    let tracked = tracked.read(cx);
-                    if tracked.ready && tracked.landed != made {
-                        made = tracked.landed;
-                        this.live = None;
-                        this.hover = None;
-                        this.thumbnails.clear();
-                        for detail in std::mem::take(&mut this.details).into_values() {
-                            if let Some(preview) = detail.preview {
-                                cx.drop_image(preview.image, None);
-                            }
-                        }
-                    }
+                let watch = cx.observe(&tracked, |this: &mut Self, _, cx| {
+                    this.read_landed(cx);
                     cx.notify();
                 });
                 (tracked, watch)
             });
-        Self {
+        cx.observe(&source, |this: &mut Self, _, cx| this.read_landed(cx))
+            .detach();
+        cx.on_release(|this: &mut Self, cx| {
+            for image in this.pictures.drain().filter_map(|(_, held)| held.image) {
+                cx.drop_image(image, None);
+            }
+        })
+        .detach();
+        cx.global_mut::<Previews>().load();
+        let mut view = Self {
             entry,
             source,
             folder,
@@ -275,8 +287,10 @@ impl DesignView {
             viewport_button,
             hover: None,
             available: size(px(0.), px(0.)),
-            thumbnails: HashMap::new(),
-            details: HashMap::new(),
+            pictures: HashMap::new(),
+            failed: HashMap::new(),
+            saving: HashSet::new(),
+            reloading: HashSet::new(),
             zoom_settle: None,
             loading: None,
             printing: None,
@@ -289,8 +303,48 @@ impl DesignView {
             error: None,
             grid: surface::Grid::default(),
             surface_events: None,
-            _tracked: tracked,
+            tracked,
+            landed: HashMap::new(),
+        };
+        view.read_landed(cx);
+        view
+    }
+
+    /// Read what names the content of each artboard's files, for a design on
+    /// another machine. One whose files are landing keeps its last.
+    fn read_landed(&mut self, cx: &App) {
+        let (Some(_), Some(folder)) = (&self.tracked, &self.folder) else {
+            return;
+        };
+        for artboard in &self.source.read(cx).artboards {
+            if let Some(version) = Mirror::version(cx, &folder.join(&artboard.id)) {
+                self.landed.insert(artboard.id.clone(), version);
+            }
         }
+    }
+
+    /// `artboard` as its files are now; `None` where it has no page, or its
+    /// files have not landed.
+    fn revision(&self, artboard: &Artboard, viewport: Viewport) -> Option<Revision> {
+        let reported = artboard.revision.as_ref()?;
+        let version = match self.tracked {
+            Some(_) => self.landed.get(&artboard.id)?,
+            None => reported,
+        };
+        Some(Revision::new(artboard, version.clone(), viewport))
+    }
+
+    /// The picture kept of `key`, as it is or as it was before its files
+    /// last changed.
+    fn kept<'a>(&self, key: &Revision, cx: &'a App) -> Option<&'a Saved> {
+        let slot = key.slot(self.folder.as_deref()?);
+        cx.global::<Previews>().saved(&slot)
+    }
+
+    /// The picture kept of `key` as its files are now.
+    fn saved<'a>(&self, key: &Revision, cx: &'a App) -> Option<&'a Saved> {
+        self.kept(key, cx)
+            .filter(|saved| saved.revision == key.version)
     }
 
     fn expand(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -328,7 +382,10 @@ impl DesignView {
         };
         let key = DesignMenu::Artboard(id.clone());
         let folder = self.folder.as_ref().map(|folder| folder.join(&id));
-        let pictured = self.preview_of(&id, cx).is_some();
+        let revision = self.revision_of(&id, cx);
+        let pictured = revision
+            .as_ref()
+            .is_some_and(|key| self.saved(key, cx).is_some());
         let (expanded, browsed, renamed, copied) = (id.clone(), id.clone(), id.clone(), id.clone());
         let (clipped, duplicated) = (id.clone(), id.clone());
         let mut rows: Vec<(Item, Act<Self>)> = vec![
@@ -386,6 +443,19 @@ impl DesignView {
                     .with_icon(icons::files::Image)
                     .disabled(!pictured),
                 move |this: &mut Self, _, cx| this.copy_image(&copied, cx),
+            ),
+            menu::row(
+                Item::action("Reload preview")
+                    .with_icon(icons::arrows::RefreshCw)
+                    .disabled(revision.is_none()),
+                move |this: &mut Self, _, cx| {
+                    if let Some(key) = revision.clone() {
+                        this.failed.remove(&key);
+                        this.error = None;
+                        this.reloading.insert(key);
+                        cx.notify();
+                    }
+                },
             ),
             self.export_menu(Some(id.clone())),
             menu::row(Item::Separator, |_: &mut Self, _, _| {}),
@@ -460,28 +530,51 @@ impl DesignView {
         )
     }
 
-    /// The sharpest picture of artboard `id` on hand: its detail, or its
-    /// thumbnail.
-    fn preview_of(&self, id: &str, cx: &App) -> Option<&Preview> {
+    /// Artboard `id` as its files are now.
+    fn revision_of(&self, id: &str, cx: &App) -> Option<Revision> {
         let record = self.source.read(cx);
         let artboard = record.artboards.iter().find(|artboard| artboard.id == id)?;
-        let key = Revision::new(artboard, record.viewport)?;
-        self.details
-            .get(&key)
-            .and_then(|detail| detail.preview.as_ref())
-            .or_else(|| self.thumbnails.get(&key)?.as_ref().ok())
+        self.revision(artboard, record.viewport)
     }
 
-    /// Put artboard `id`'s picture on the clipboard as a PNG.
-    fn copy_image(&self, id: &str, cx: &mut App) {
-        let Some(bytes) = self
-            .preview_of(id, cx)
-            .and_then(|preview| preview.image.png().ok())
+    /// Put artboard `id`'s picture on the clipboard as a PNG: the one drawn
+    /// where it is the sharper, or the one kept.
+    fn copy_image(&self, id: &str, cx: &mut Context<Self>) {
+        let Some(key) = self.revision_of(id, cx) else {
+            return;
+        };
+        let Some((slot, saved)) = self
+            .folder
+            .as_deref()
+            .map(|folder| key.slot(folder))
+            .zip(self.saved(&key, cx).cloned())
         else {
             return;
         };
-        let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes);
-        cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image));
+        let kept = Widths {
+            viewport: self.source.read(cx).viewport,
+            height: saved.height,
+        }
+        .kept();
+        let drawn = self
+            .pictures
+            .get(&key)
+            .and_then(|held| held.image.clone())
+            .filter(|image| image.size(0).width.0 as u32 > kept);
+        let path = cx.global::<Previews>().path(&slot, &saved);
+        let read = cx.background_spawn(async move {
+            match drawn {
+                Some(image) => image.png().ok(),
+                None => std::fs::read(path).ok(),
+            }
+        });
+        cx.spawn(async move |_, cx| {
+            if let Some(bytes) = read.await {
+                let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes);
+                cx.update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image)));
+            }
+        })
+        .detach();
     }
 
     /// The URL of artboard `id`'s page.
@@ -692,7 +785,7 @@ impl DesignView {
             .artboards
             .iter()
             .find(|held| held.id == artboard)?;
-        (Some(held) == Revision::new(artboard, viewport).as_ref())
+        (Some(held) == self.revision(artboard, viewport).as_ref())
             .then_some(live.as_ref().ok()?)
             .cloned()
     }
@@ -801,6 +894,19 @@ impl DesignView {
         });
     }
 
+    /// Let go of every picture whose artboard `keep` refuses.
+    fn free(&mut self, window: &mut Window, keep: impl Fn(&Revision) -> bool) {
+        self.pictures.retain(|key, held| {
+            let kept = keep(key);
+            if !kept && let Some(image) = held.image.take() {
+                let _ = window.drop_image(image);
+            }
+            kept
+        });
+    }
+
+    /// Read the pictures of the artboards on screen and near it, let go of
+    /// the others, and render the next page that has none.
     fn advance_preview(
         &mut self,
         record: &Design,
@@ -808,73 +914,135 @@ impl DesignView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let artboards: Vec<(&Artboard, Revision)> = record
+            .artboards
+            .iter()
+            .filter_map(|artboard| Some((artboard, self.revision(artboard, record.viewport)?)))
+            .collect();
+        let settled = self.zoom_settle.is_none();
+        let scale_factor = window.scale_factor();
+        let editor = self.surface.read(cx).editor();
+        let zoom = editor.zoom();
+        let view = editor
+            .visible()
+            .map(|(x, y, width, height)| Bounds::new(point(x, y), size(width, height)));
+        let within = |area: Option<Bounds<f32>>| -> HashSet<Revision> {
+            artboards
+                .iter()
+                .filter(|(artboard, _)| {
+                    area.zip(editor.painted().node(&artboard.id))
+                        .is_some_and(|(area, node)| {
+                            let bounds = Bounds::new(
+                                point(node.x as f32, node.y as f32),
+                                size(node.width as f32, node.height as f32),
+                            );
+                            !area.intersect(&bounds).is_empty()
+                        })
+                })
+                .map(|(_, key)| key.clone())
+                .collect()
+        };
+        let visible = within(view);
+        let near = within(view.map(|view| {
+            let (x, y) = (view.size.width * NEAR, view.size.height * NEAR);
+            Bounds::new(
+                point(view.origin.x - x, view.origin.y - y),
+                size(view.size.width + 2. * x, view.size.height + 2. * y),
+            )
+        }));
+        if settled {
+            self.free(window, |key| near.contains(key));
+        }
+
+        let mut sharper = None;
+        for (artboard, key) in artboards.iter().filter(|(_, key)| near.contains(key)) {
+            let Some(height) = self.saved(key, cx).map(|saved| saved.height) else {
+                continue;
+            };
+            let widths = Widths {
+                viewport: record.viewport,
+                height,
+            };
+            let (drawn, kept) = (widths.drawn(zoom, scale_factor), widths.kept());
+            let wanted = drawn.min(kept);
+            let read = match self.pictures.get(key) {
+                None => true,
+                Some(held) => settled && (held.asked < wanted || held.asked / 2 > drawn),
+            };
+            if read {
+                self.read_picture(key.clone(), key.slot(folder), wanted, cx);
+            } else if settled
+                && drawn > kept
+                && sharper.is_none()
+                && visible.contains(key)
+                && self
+                    .pictures
+                    .get(key)
+                    .is_some_and(|held| held.image.is_some() && held.asked < drawn)
+            {
+                sharper = Some((*artboard, key.clone(), drawn));
+            }
+        }
+
         if self.loading.is_some() {
             return;
         }
-        let artboards = || {
-            record.artboards.iter().filter_map(|artboard| {
-                Revision::new(artboard, record.viewport).map(|key| (artboard, key))
-            })
+        let missing = |key: &Revision| {
+            !self.saving.contains(key)
+                && !self.failed.contains_key(key)
+                && (self.reloading.contains(key) || self.saved(key, cx).is_none())
         };
-        if let Some((artboard, key)) =
-            artboards().find(|(_, key)| !self.thumbnails.contains_key(key))
-        {
-            self.capture(artboard, key, record.viewport, None, folder, window, cx);
-            return;
-        }
-        if self.zoom_settle.is_some() {
-            return;
-        }
-
-        let editor = self.surface.read(cx).editor();
-        let Some((x, y, width, height)) = editor.visible() else {
-            return;
-        };
-        let visible = Bounds::new(point(x, y), size(width, height));
-        let zoom = editor.zoom();
-        let scale_factor = window.scale_factor();
-        let visible_artboard = |id: &str| {
-            editor.painted().node(id).is_some_and(|node| {
-                let bounds = Bounds::new(
-                    point(node.x as f32, node.y as f32),
-                    size(node.width as f32, node.height as f32),
-                );
-                !visible.intersect(&bounds).is_empty()
-            })
-        };
-        self.details.retain(|key, detail| {
-            if visible_artboard(&key.artboard) {
-                return true;
-            }
-            if let Some(preview) = detail.preview.take() {
-                let _ = window.drop_image(preview.image);
-            }
-            false
-        });
-        let candidate = artboards().find_map(|(artboard, key)| {
-            let thumbnail = self.thumbnails.get(&key)?.as_ref().ok()?;
-            let width = thumbnail.detail_width(record.viewport, zoom, scale_factor);
-            (width > thumbnail.image.size(0).width.0 as u32
-                && visible_artboard(&artboard.id)
-                && self
-                    .details
-                    .get(&key)
-                    .is_none_or(|detail| width > detail.requested_width))
-            .then_some((artboard, key, width))
-        });
-        if let Some((artboard, key, width)) = candidate {
-            self.capture(
-                artboard,
-                key,
-                record.viewport,
-                Some(width),
-                folder,
-                window,
-                cx,
-            );
+        let next = artboards
+            .iter()
+            .filter(|(_, key)| missing(key))
+            .min_by_key(|(_, key)| !visible.contains(key))
+            .map(|(artboard, key)| (*artboard, key.clone(), None))
+            .or_else(|| sharper.map(|(artboard, key, width)| (artboard, key, Some(width))));
+        if let Some((artboard, key, detail)) = next {
+            self.capture(artboard, key, record.viewport, detail, folder, window, cx);
         }
     }
 
+    /// Read the picture kept of `key` at `width`, and draw it in place of the
+    /// one held.
+    fn read_picture(&mut self, key: Revision, slot: Slot, width: u32, cx: &mut Context<Self>) {
+        self.pictures
+            .entry(key.clone())
+            .or_insert(Picture {
+                asked: width,
+                image: None,
+            })
+            .asked = width;
+        let read = Previews::read(cx, slot, width);
+        cx.spawn(async move |this, cx| {
+            let image = read.await;
+            let _ = this.update(cx, |this, cx| {
+                match image {
+                    Some(image) => this.hold(&key, width, image, cx),
+                    None => {
+                        if let Some(old) = this.pictures.remove(&key).and_then(|held| held.image) {
+                            cx.drop_image(old, None);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Draw `image` for `key` where it is still wanted at the `asked` width.
+    fn hold(&mut self, key: &Revision, asked: u32, image: Arc<RenderImage>, cx: &mut App) {
+        if let Some(held) = self.pictures.get_mut(key)
+            && held.asked == asked
+            && let Some(old) = held.image.replace(image)
+        {
+            cx.drop_image(old, None);
+        }
+    }
+
+    /// Render `artboard`'s page: to the picture kept of it, or `detail` wide
+    /// for what is drawn alone.
     #[allow(clippy::too_many_arguments)]
     fn capture(
         &mut self,
@@ -891,12 +1059,12 @@ impl DesignView {
                 let browser = live.browser.clone();
                 let captured = key.clone();
                 let task = cx.spawn(async move |this, cx| {
-                    let width = detail.unwrap_or_else(|| viewport.width.min(THUMBNAIL_WIDTH));
+                    let width = detail.unwrap_or(WIDTH.min(viewport.width));
                     let image = live.preview(viewport, width, cx).await;
                     let _ = this.update(cx, |this, cx| {
                         if this.loading.as_ref().is_some_and(|job| job.key == captured) {
                             this.loading = None;
-                            this.preview_captured(captured, detail, image, cx);
+                            this.captured(captured, detail, image, cx);
                             cx.notify();
                         }
                     });
@@ -909,37 +1077,71 @@ impl DesignView {
                 });
             }
             Err(error) => {
-                self.preview_captured(key, detail, Err(error), cx);
+                self.captured(key, detail, Err(error), cx);
                 cx.notify();
             }
         }
     }
 
-    fn preview_captured(
+    fn captured(
         &mut self,
         key: Revision,
         detail: Option<u32>,
-        image: Result<Preview, String>,
-        cx: &mut App,
+        preview: Result<Preview, String>,
+        cx: &mut Context<Self>,
     ) {
-        if let Some(requested_width) = detail {
-            let detail = self.details.entry(key).or_insert(Detail {
-                requested_width,
-                preview: None,
-            });
-            detail.requested_width = requested_width;
-            if let Ok(image) = image
-                && detail
-                    .preview
-                    .as_ref()
-                    .is_none_or(|old| image.image.size(0).width > old.image.size(0).width)
-                && let Some(old) = detail.preview.replace(image)
-            {
-                cx.drop_image(old.image, None);
+        if let Some(width) = detail {
+            // One that failed is not tried again at this width.
+            if let Some(held) = self.pictures.get_mut(&key) {
+                held.asked = width;
             }
-        } else {
-            self.thumbnails.insert(key, image);
+            if let Ok(preview) = preview {
+                self.hold(&key, width, preview.image, cx);
+            }
+            return;
         }
+        self.reloading.remove(&key);
+        let (preview, folder) = match (preview, self.folder.as_deref()) {
+            (Ok(preview), Some(folder)) => (preview, folder),
+            (preview, _) => {
+                let error = preview.err().unwrap_or_default();
+                // Said over the design where the artboard still has a picture.
+                if self.saved(&key, cx).is_some() {
+                    self.error = Some(error.clone());
+                }
+                self.failed.insert(key, error);
+                return;
+            }
+        };
+        let saved = Saved {
+            revision: key.version.clone(),
+            height: preview.height,
+        };
+        let pinned = self
+            .source
+            .read(cx)
+            .artboards
+            .iter()
+            .filter_map(|artboard| self.revision(artboard, self.source.read(cx).viewport))
+            .map(|key| key.slot(folder))
+            .collect();
+        let saving = Previews::save(cx, key.slot(folder), saved, preview.image, pinned);
+        self.saving.insert(key.clone());
+        cx.spawn(async move |this, cx| {
+            let result = saving.await;
+            let _ = this.update(cx, |this, cx| {
+                this.saving.remove(&key);
+                if let Err(error) = result {
+                    this.failed
+                        .insert(key, format!("Cannot keep the preview: {error}"));
+                } else if let Some(held) = this.pictures.get_mut(&key) {
+                    // A picture drawn before the page was rendered again.
+                    held.asked = 0;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn park(&mut self) {
@@ -1025,18 +1227,11 @@ impl Render for DesignView {
         let revisions: Vec<_> = record
             .artboards
             .iter()
-            .filter_map(|artboard| Revision::new(artboard, record.viewport))
+            .filter_map(|artboard| self.revision(artboard, record.viewport))
             .collect();
-        self.thumbnails.retain(|key, _| revisions.contains(key));
-        self.details.retain(|key, detail| {
-            if revisions.contains(key) {
-                return true;
-            }
-            if let Some(preview) = detail.preview.take() {
-                let _ = window.drop_image(preview.image);
-            }
-            false
-        });
+        self.free(window, |key| revisions.contains(key));
+        self.failed.retain(|key, _| revisions.contains(key));
+        self.reloading.retain(|key| revisions.contains(key));
         if self
             .loading
             .as_ref()
@@ -1065,7 +1260,7 @@ impl Render for DesignView {
         .absolute()
         .inset_0();
         let body = if let Some(artboard) = shown_key {
-            let key = Revision::new(artboard, record.viewport);
+            let key = self.revision(artboard, record.viewport);
             if let Some(key) = key
                 && self.live.as_ref().is_none_or(|(held, _)| held != &key)
             {

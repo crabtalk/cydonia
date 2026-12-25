@@ -3,7 +3,7 @@ use crate::model::{
     workspace::Workspace,
 };
 use artifact::{
-    table::{ColType, Column, Home},
+    table::{ColType, Column},
     testing::Scratch,
 };
 use bezel::gpui::{self, AppContext as _};
@@ -16,10 +16,10 @@ use std::path::Path;
 fn table(cx: &mut gpui::TestAppContext, path: &Path, name: &str) -> String {
     cx.update(|cx| {
         Host::local(cx, |runtime| {
-            let home = Home::Project(path.to_path_buf());
+            let project = path.to_path_buf();
             let key = runtime
                 .create_table(
-                    home.clone(),
+                    project.clone(),
                     name.into(),
                     None,
                     vec![Column {
@@ -29,7 +29,7 @@ fn table(cx: &mut gpui::TestAppContext, path: &Path, name: &str) -> String {
                 )
                 .unwrap()
                 .key;
-            runtime.add_rows(home, key.clone(), 1).unwrap();
+            runtime.add_rows(project, key.clone(), 1).unwrap();
             key
         })
     })
@@ -58,8 +58,14 @@ fn table_pages_survive_selecting_another_table(cx: &mut gpui::TestAppContext) {
         let held = |key: &str| project.tables[project.table_ix(key).unwrap()].table.clone();
         (held(&first), held(&second))
     });
-    cx.update(|cx| cx.global::<Host>().runtime.settle_tables());
-    cx.run_until_parked();
+    // Taking the writes above asks for each page again.
+    for _ in 0..10 {
+        cx.update(|cx| cx.global::<Host>().runtime.settle_tables());
+        cx.run_until_parked();
+        if !cx.update(|cx| first.read(cx).reading() || second.read(cx).reading()) {
+            break;
+        }
+    }
     cx.update(|cx| {
         assert!(
             first.read(cx).window().is_some(),

@@ -153,20 +153,21 @@ Three layers, from general to specific:
   stands in an icon slot as), `switch` (what an agent can be switched between:
   its mode and config options), `title` (the title row over a pane or the
   library: mark and name, then the view's tools), `watch` (the entities and
-  focus handles a view draws from, observed).
+  focus handles a view draws from, observed), `web` (what every web view
+  shares, and `web::app`, an MCP App's page).
 - **`crates/gui/src/view/modals/`**: what goes over the window on its
   `ModalLayer`, raised from more than one screen: `agent` (an agent identity,
   new or kept), `confirm` (the delete question), `connect` (a remote project:
   the ssh target, ssh's password and 2FA prompts, then the folder it opens in),
   `disconnected` (a connected server the window lost, and its Reconnect),
-  `new_board`, `install_app` (the reference an app is installed from),
-  `palette` (search and commands), `servers` (the saved servers: connected
-  to, disconnected from, added or removed), `no_agent` (a session asked for
-  with no agent installed), `session_mode` (GUI or Terminal, for a new session
-  of an agent set to choose on creation), `team` (a team's icon, name and
-  description, new or kept), `whats_new` (the latest release's notes, raised
-  once per notes version; `release.rs` holds them and the version they are
-  for).
+  `mcp_server` (an MCP server added, changed or signed in to, over the settings
+  window as well), `new_board`, `palette` (search and commands), `servers` (the
+  saved servers: connected to, disconnected from, added or removed), `no_agent`
+  (a session asked for with no agent installed), `session_mode` (GUI or
+  Terminal, for a new session of an agent set to choose on creation), `team` (a
+  team's icon, name and description, new or kept), `whats_new` (the latest
+  release's notes, raised once per notes version; `release.rs` holds them and
+  the version they are for).
 - **`crates/gui/src/view/component/`**: feature pieces a screen hangs in itself
   (terminal, composer, transcript, browser, panels). Shared helpers do not go
   here.
@@ -232,8 +233,18 @@ Rules:
   its own thread, and `Host` polls it when its `waker` is notified. A
   session's record and its preferences are the runtime's: `delete` removes
   both. So are the project's defaults for an agent, which `set_mode` and
-  `set_config` keep when the window asks; a choice an agent identity owns is
-  the window's to write to the identity.
+  `set_config` keep for a session that takes no identity's choices.
+- Agent identities are the runtime's (`runtime::agents`), behind
+  `protocol::agents::Handler`: held in memory, written to their machine's
+  config directory, and announced whole as a `Roster`, with the programs they
+  can run on. A change to one renumbers its sessions by its handle and puts its
+  choices on those running its program; a mode or config option picked in one
+  of those is the identity's. Their teams are the runtime's too, held in
+  memory, written to `teams.toml` and announced in the `Roster`; an identity
+  removed leaves its team there. The `Workspace` holds each machine's `Roster`
+  as last announced (`Workspace::roster`) and changes an identity or a team
+  only through `Workspace::call`. Which teams are folded, and the order of the
+  identities in none, are the window's.
 - Every call the window makes on the runtime is a request of one of its
   services, made with `Host::call` (`Workspace::call` where the workspace
   applies the events it made) or, for one answered later with a ticket,
@@ -279,33 +290,30 @@ Rules:
   heatmap is counted from what the window holds, and costs from the window's
   price list.
 - Tables are the runtime's, behind `protocol::tables::Handler`: their SQLite
-  stores, one per `artifact::table::Home` (a project, or an app's own
-  directory), every edit and their exports. A table's sheets are tables of
-  the store of their own, but for the one stored under the table's key, and
-  `_cydonia_table_sheets` holds their ids, names and order. A
-  `model::table::Table` holds the record of a table or of one of its sheets
-  and its rows read so far, from the first, at one revision. Reading further
+  stores, one per project, every edit and their exports. A table's sheets are
+  tables of the store of their own, but for the one stored under the table's
+  key, and `_cydonia_table_sheets` holds their ids, names and order. A
+  `model::table::Table` holds the record of a table or of one of its sheets and
+  its rows read so far, from the first, at one revision. Reading further
   continues from the last row at that revision, or reloads the page if the
-  revision has changed. A `HeldTable` holds the table's and one per sheet
-  stored under a key of its own, and a `TableView` shows one of them. A page
-  is read with `read_page` and continued with `read_more`, asked with
-  `Host::ask` and answered by a `Paged` or `Continued` event from the runtime's
-  tables thread. The table view's edits are `table::Write`s queued on the
-  `Table` by `Workspace::write_table` and asked one at a time with
-  `write_table`, made on the tables thread and answered by their `Written`
-  (or `Refused`), which carries the revisions the write moved the store
-  between. A queued write drawn from a revision the
-  window's own writes alone moved the store from is made at the one they
-  left; any other writer between them refuses it. The `Written` asks for
-  the rows held again, and the view carries what it drew from those
+  revision has changed. A `HeldTable` holds the table's and one per sheet stored
+  under a key of its own, and a `TableView` shows one of them. A page is read
+  with `read_page` and continued with `read_more`, asked with `Host::ask` and
+  answered by a `Paged` or `Continued` event from the runtime's tables thread.
+  The table view's edits are `table::Write`s queued on the `Table` by
+  `Workspace::write_table` and asked one at a time with `write_table`, made on
+  the tables thread and answered by their `Written` (or `Refused`), which
+  carries the revisions the write moved the store between. A queued write drawn
+  from a revision the window's own writes alone moved the store from is made at
+  the one they left; any other writer between them refuses it. The `Written`
+  asks for the rows held again, and the view carries what it drew from those
   revisions onto the page read at the last one. The cells, rows and column
-  widths a queued write puts in the table are drawn from when it is queued
-  until a page asked after its answer lands, and are dropped once it fails. Renaming and
-  archiving a table are such writes too. The `Workspace` applies the tables' other events
-  with the projects' (`Workspace::take_events`). The MCP table tools ask the
-  runtime through the rail, and their reads run on the tables thread.
-  An app's calls on its tables are answered on the window's thread by
-  `model::apps::tables::TableCalls` on the runtime, through `Host::local`.
+  widths a queued write puts in the table are drawn from when it is queued until
+  a page asked after its answer lands, and are dropped once it fails. Renaming
+  and archiving a table are such writes too. The `Workspace` applies the tables'
+  other events with the projects' (`Workspace::take_events`). The MCP table
+  tools ask the runtime through the rail, and their reads run on the tables
+  thread.
 - Boards and their cards are the runtime's, behind
   `protocol::boards::Handler`, answered by `runtime::boards::Boards`
   (`Runtime::boards`) over a `runtime::shelves::Shelves`. Every write to a
@@ -367,17 +375,21 @@ Rules:
   and the exports rendered through them are the window's; the MCP tools reach
   a rendered artboard through the window's `artboards` service.
 - What only a window can do is a window service in `cydonia-protocol`
-  (`browser`, `artboards`, `terminals`, `focus`, `editors`) the window
+  (`browser`, `artboards`, `terminals`, `focus`, `editors`, `servers`) the window
   answers and the runtime calls through `runtime::windows::Windows`: the call
   goes to the attached controller serving it that was active most recently,
   and is refused where none does. The window serves one with `Host::serve`,
   to this machine's runtime and to each connected machine's
-  (`model::machines::SERVES`), and answers on its own thread with the machine
-  that called.
+  (`model::machines::SERVES`, all but `servers`), and answers on its own thread
+  with the machine that called.
 - A terminal's process runs where `model::terminal::Place` says for its
   machine: in a PTY on this computer, holding the program itself or, for a
   machine over ssh, an `ssh` through that machine's ControlMaster
   (`cupola::client::ssh::Control`).
+- What a session runs in, an agent process or a window's terminal, is the
+  runtime's `sessions::Run`. The window running a terminal says how its process
+  stands (`session::Standing`) and never archives or deletes the session for it;
+  the runtime decides what that does (`Runtime::terminal_stands`).
 - The MCP tools reach the runtime through the one `mcp::rail` hand
   `Runtime::serve_tools` installs, on the desktop and on `cydonia-server`
   alike; the article, board, canvas and design tools work the runtime's
@@ -387,6 +399,48 @@ Rules:
   the agents' switches in `[browser]`) are the runtime's, read from its
   machine's `settings.toml`; the settings screen changes them with
   `Runtime::set_mcp`.
+- The user's own MCP servers are the runtime's (`runtime::gateway`), read from
+  its machine's `mcp.toml`: one `Link` to each, with its sign-in, shared by
+  every session and closed with the runtime. Their sign-ins and headers are in
+  `mcp-tokens.json` (`gateway::vault`), never in `mcp.toml`. An agent that takes
+  MCP over HTTP is given an address of the gateway's, never the server's.
+- An MCP App's page is fetched, and its requests answered, by the runtime on the
+  session's machine, behind `protocol::apps::Handler` (`runtime::apps`), asked
+  with `Host::ask`. The gateway hands a finished call whose tool has a page to
+  the session that made it as `session::Event::AppCalled`. The page is drawn by
+  `kit::web::app::AppFrame`, the one place an app's HTML runs.
+- An agent running on servers or tools that have changed since
+  (`acp::Session::offered` against `Gateway::offered`), or whose session asked
+  for them again, is started again before its session's next prompt
+  (`Runtime::prompt`), loading the conversation; the one before is kept
+  (`Held::aside`) until it has, and goes on where it cannot. An agent adds no
+  server: `mcp_add` is the window's `servers` service, which raises the dialog.
+- An MCP server that has pages is an app, and which there are is the runtime's:
+  noted by the gateway from each listing of a server's tools (`page::screens`),
+  kept in `mcp-apps.json` with the server's icon (`gateway::icon`) and what each
+  page last answered, and announced whole as `app::Event::Listed`. Naming them
+  connects to no server. The `Workspace` holds this machine's
+  (`Workspace::served`), each page with an `Entity<Run>` its tabs observe. A
+  page is named by the tool that opens it. One the server marks for the user
+  (`Screen::direct`) is opened by calling that tool (`Run::open`, `Run::reopen`)
+  on the user's own action, or for a tab showing one they opened once its server
+  says it changed (`app::Event::Changed`, `Run::renew`); a tab restored shows
+  what was kept (`Run::recall`). Any other is an agent's to open, and
+  `Cydonia::ask_for_app` begins the message.
+- What an app's page saves of its place (`ui/set-view-state`) is the runtime's
+  (`gateway::Place`): a file for each call under `app-places/`, by the call's
+  session, or for a tab's page by the call it shows. It goes with the session,
+  the server or the next opening of the page, and is given to that page alone:
+  never to an agent or the server. The `AppFrame` makes one save at a time.
+- The browser tools reach an app's page by its `AppFrame::id`, through the
+  window's `browser` service. A web view evaluates in its main frame alone, and
+  the app's page is a frame in it: a script goes through `app.run` in
+  `host.html` to `guest.js`, which also reports the page's console.
+- What an app's page last said it shows is its `AppFrame`'s, in the window. The
+  runtime asks for it with each prompt (`focus::Request::pages`) and gives it to
+  the agent as the page's words. A page's message goes to the session it is in,
+  or from a tab to the agent picked there (`Workspace::message`), once the user
+  sends it.
 - A view observes every entity it draws from: `cx.observe` when it is made, or
   `kit::watch::Watch` where which entity it draws can change.
 - A piece drawn inside another view from an entity that view does not observe is

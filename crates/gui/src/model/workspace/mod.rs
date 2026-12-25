@@ -20,7 +20,6 @@ use crate::{
         skills::Skills,
         state::{self, State},
         update,
-        watch::Watch,
     },
 };
 use artifact::board::Board;
@@ -34,13 +33,8 @@ use cydonia_acp::proto::SessionConfigOptionValue;
 use editor::AppExt as _;
 use futures::StreamExt as _;
 use markdown::AppExt as _;
-use protocol::agent::Agent;
-use runtime::{
-    Runtime,
-    identity::{self, Identity},
-    settings::Mcp,
-    watch,
-};
+use protocol::agent::{Agent, Roster};
+use runtime::{Runtime, settings::Mcp, watch};
 use skills::Harness;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -175,9 +169,9 @@ pub struct Workspace {
     /// project's: a space can hold panes from several — see [`spaces`]. Which
     /// one is shown is the strip's `front`.
     pub spaces: Vec<Space>,
-    /// Every agent identity on this machine, read at launch — see
-    /// [`runtime::identity`].
-    pub identities: Vec<Identity>,
+    /// The agents and teams this machine and each connected one keep, as
+    /// their runtimes last announced them.
+    rosters: HashMap<Machine, Roster>,
     /// The window's tabs, and which is in front — see [`tabs`].
     strip: Vec<Slot>,
     front: Option<Slot>,
@@ -187,9 +181,9 @@ pub struct Workspace {
     /// Spaces whose members the sidebar hides, by id.
     folded_spaces: std::collections::HashSet<String>,
     agent_order: Vec<String>,
-    /// The sidebar's teams of agent identities, in its order.
-    teams: runtime::team::Teams,
     folded_teams: std::collections::HashSet<String>,
+    /// Apps whose pages the sidebar hides, by their server's name.
+    folded_apps: std::collections::HashSet<String>,
     /// Identities whose sessions the sidebar lists under them, by id.
     open_agents: std::collections::HashSet<String>,
     /// The order the sidebar lists each space's members in, by space id.
@@ -208,10 +202,9 @@ pub struct Workspace {
     /// Terminal runs a machine asked for before the window held their
     /// session, each started once it does.
     parked_terminals: HashMap<SessionId, Option<protocol::agent::Interactive>>,
-    /// Every app on this machine, by id — see [`apps`].
-    pub apps: Vec<crate::model::apps::HeldApp>,
-    /// The watch on the apps' records and loaded folders.
-    apps_watch: Option<Watch>,
+    /// The apps this machine's MCP servers offer and those loaded from a
+    /// folder. None without a web view.
+    pub served: Vec<crate::model::served::ServedApp>,
     /// What the configured agents' skills were last scanned as.
     pub skills: Entity<Skills>,
     /// The welcome project asked of the runtime and not opened yet.
@@ -298,14 +291,14 @@ impl Workspace {
             sort,
             window: state.window,
             spaces,
-            identities: <identity::Shelf as identity::Store>::all(),
+            rosters: HashMap::from([(Machine::Local, Host::local(cx, |runtime| runtime.roster()))]),
             strip: Vec::new(),
             front: None,
             preview: None,
             folded_spaces: state.folded_spaces.iter().cloned().collect(),
             agent_order: state.agent_order,
-            teams: runtime::team::Teams::load(),
             folded_teams: state.folded_teams.into_iter().collect(),
+            folded_apps: state.folded_apps.into_iter().collect(),
             open_agents: state.open_agents.into_iter().collect(),
             space_order,
             folded_sections: state.folded_sections.iter().cloned().collect(),
@@ -314,12 +307,12 @@ impl Workspace {
             release: state.release,
             cameras,
             parked_terminals: HashMap::new(),
-            apps: Vec::new(),
-            apps_watch: None,
+            served: Vec::new(),
             skills: cx.new(|_| Skills::default()),
             welcome,
         };
-        this.app_recorded(cx);
+        let served = Host::local(cx, |runtime| runtime.apps());
+        this.serve_apps(served, cx);
         this.reopen(state.welcome, state.projects, cx);
         for project in &mut this.projects {
             project.expanded = !state.collapsed.contains(&project.path);
@@ -383,13 +376,19 @@ impl Workspace {
                 .collect(),
             agent_order: self.agent_order.clone(),
             folded_teams: self
-                .teams
-                .teams
+                .teams()
                 .iter()
                 .filter(|team| self.folded_teams.contains(&team.id))
                 .map(|team| team.id.clone())
                 .collect(),
+            folded_apps: self
+                .served
+                .iter()
+                .filter(|app| self.folded_apps.contains(&app.server))
+                .map(|app| app.server.clone())
+                .collect(),
             open_agents: self
+                .roster(Machine::Local)
                 .identities
                 .iter()
                 .filter(|identity| self.open_agents.contains(&identity.id))
@@ -619,9 +618,13 @@ impl Workspace {
         else {
             return;
         };
-        let ids: Vec<String> = Host::machine_agents(cx)
-            .into_iter()
-            .filter(|id| self.registry_asked.insert(id.clone()))
+        let ids: Vec<String> = self
+            .rosters
+            .iter()
+            .filter(|(machine, _)| **machine != Machine::Local)
+            .flat_map(|(_, roster)| &roster.identities)
+            .filter(|identity| self.registry_asked.insert(identity.acp.clone()))
+            .map(|identity| identity.acp.clone())
             .collect();
         if ids.is_empty() {
             return;
@@ -667,12 +670,7 @@ impl Workspace {
         self.settings
             .agents
             .iter()
-            .find(|agent| {
-                agent
-                    .program()
-                    .and_then(|program| Harness::try_from(program).ok())
-                    == Some(harness)
-            })
+            .find(|agent| agent.program().map(Harness::from) == Some(harness))
             .map(|agent| agent.name.as_str())
     }
 
@@ -711,6 +709,7 @@ impl Workspace {
         std::fs::write(path, listed).unwrap();
         self.settings.agents = agents;
         Host::local(cx, Runtime::reload_agents);
+        self.take_events(cx);
     }
 
     /// Re-read `settings.toml`. Installing an agent writes that file, and
@@ -721,6 +720,7 @@ impl Workspace {
             self.settings = settings;
             cx.set_global(self.settings.browser.clone());
             Host::local(cx, Runtime::reload_agents);
+            self.take_events(cx);
             self.readopt_agents(cx);
             self.load_agent_icons(cx);
         }

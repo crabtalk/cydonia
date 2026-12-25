@@ -5,17 +5,13 @@
 //! names as the rest of it.
 use super::*;
 use crate::model::{
-    host::Host,
-    project::HeldSession,
-    session::SessionId,
-    terminal::{Exited, Titled},
-    workspace::Member,
+    host::Host, project::HeldSession, session::SessionId, terminal::Titled, workspace::Member,
 };
 use artifact::{kind::Kind, session::mode::Mode};
 use bezel::gpui::{ClipboardItem, Entity};
 use protocol::{
     agent::{Agent, Interactive},
-    session::Opening,
+    session::{Opening, Standing},
     sessions,
 };
 
@@ -156,8 +152,9 @@ impl Workspace {
     }
 
     /// Run terminal session `session` as `launch` says, in this window, on
-    /// its machine: once the window holds it, where it holds it not yet. Its
-    /// row goes when its process exits.
+    /// its machine: once the window holds it, where it holds it not yet. The
+    /// session's machine is told how its process stands whenever that
+    /// changes.
     pub(super) fn run_terminal(
         &mut self,
         session: SessionId,
@@ -169,31 +166,20 @@ impl Workspace {
             return;
         };
         chat.update(cx, |chat, cx| chat.start_terminal(launch.as_ref(), cx));
-        let failed = chat
-            .read(cx)
-            .terminal
-            .as_ref()
-            .is_some_and(|buffer| buffer.read(cx).state.failed());
-        Host::call(
-            cx,
-            session.machine,
-            sessions::Request::terminal {
-                session: session.id,
-                failed,
-            },
-        )
-        .detach();
         if let Some(buffer) = chat.read(cx).terminal.clone() {
-            cx.subscribe(&buffer, move |_, _, _: &Exited, cx| {
-                let workspace = cx.weak_entity();
-                cx.defer(move |cx| {
-                    let _ = workspace.update(cx, |workspace, cx| {
-                        if let Some(member) = workspace.member_of_session(session, cx) {
-                            workspace.drop_from_spaces(&member, cx);
-                        }
-                        workspace.close_session(session, cx);
-                    });
-                });
+            let mut told = buffer.read(cx).state.standing();
+            if let Some(standing) = told {
+                self.report_terminal(session, standing, cx);
+            }
+            cx.observe(&buffer, move |this, buffer, cx| {
+                let standing = buffer.read(cx).state.standing();
+                if standing == told {
+                    return;
+                }
+                told = standing;
+                if let Some(standing) = standing {
+                    this.report_terminal(session, standing, cx);
+                }
             })
             .detach();
             cx.subscribe(&buffer, move |_, buffer, _: &Titled, cx| {
@@ -207,6 +193,45 @@ impl Workspace {
             })
             .detach();
         }
+    }
+
+    /// Tell session `session`'s machine how its terminal's process stands,
+    /// and put the session away where that archived it.
+    fn report_terminal(&mut self, session: SessionId, standing: Standing, cx: &mut Context<Self>) {
+        let report = sessions::Request::terminal {
+            session: session.id,
+            standing,
+        };
+        Host::call(cx, session.machine, report)
+            .answered(self, cx, move |this, _, cx| {
+                if !this.session(session, cx).is_some_and(|chat| chat.closed) {
+                    return;
+                }
+                if let Some(ix) = this.project_of(session)
+                    && this.projects[ix].active == Some(session.id)
+                {
+                    this.projects[ix].active = None;
+                }
+                this.prune_archived(cx);
+                cx.notify();
+            })
+            .detach();
+    }
+
+    /// Run terminal session `id` again after its process ended, bringing it
+    /// back into use where it is archived.
+    pub fn restart_terminal(&mut self, id: SessionId, cx: &mut Context<Self>) {
+        if !self.settings.features.sessions {
+            return;
+        }
+        let Some(chat) = self.session_entity(id).cloned() else {
+            return;
+        };
+        if chat.read(cx).closed {
+            let unarchive = sessions::Request::unarchive { session: id.id };
+            Host::call(cx, id.machine, unarchive).detach();
+        }
+        Host::call(cx, id.machine, sessions::Request::resume { session: id.id }).detach();
     }
 
     /// The member that names a session wherever it is open — what finds the
@@ -510,14 +535,9 @@ impl Workspace {
         }
     }
 
-    /// Close the connection and keep the transcript. The row stays where it
-    /// was, readable, and typing into it opens an agent again.
     /// Put a session away, or bring it back. Closing tears the agent down and
     /// keeps the transcript; opening it again is what reconnects.
     pub fn archive_session(&mut self, id: SessionId, archived: bool, cx: &mut Context<Self>) {
-        if archived && let Some(chat) = self.session_entity(id).cloned() {
-            chat.update(cx, |chat, cx| chat.stop_terminal(cx));
-        }
         let request = match archived {
             true => sessions::Request::close { session: id.id },
             false => sessions::Request::unarchive { session: id.id },
@@ -627,67 +647,28 @@ impl Workspace {
     }
 
     /// Switch a session's mode — what the composer's mode picker reports.
-    /// See [`runtime::Runtime::set_mode`]. A pick in a session an identity owns
-    /// becomes the identity's; one in any other session, the project's
-    /// default for its agent.
-    pub fn set_session_mode(&mut self, id: SessionId, mode_id: String, cx: &mut Context<Self>) {
-        let owner = self.session_owner(id, cx);
+    pub fn set_session_mode(&mut self, id: SessionId, mode: String, cx: &mut Context<Self>) {
         let set = sessions::Request::set_mode {
             session: id.id,
-            mode: mode_id.clone(),
-            default: owner.is_none(),
+            mode,
         };
-        Host::call(cx, id.machine, set)
-            .answered(self, cx, move |this, taken, cx| {
-                let taken = matches!(taken, sessions::Response::set_mode(true));
-                if let Some(identity) = owner.filter(|_| taken) {
-                    this.edit_identity(
-                        &identity,
-                        |identity| identity.choices.mode = Some(mode_id),
-                        cx,
-                    );
-                }
-            })
-            .detach();
+        self.call(id.machine, set, cx).detach();
     }
 
     /// The same for a config option, which is where the model lives.
     pub fn set_session_config(
         &mut self,
         id: SessionId,
-        config_id: String,
+        config: String,
         value: SessionConfigOptionValue,
         cx: &mut Context<Self>,
     ) {
-        let owner = self.session_owner(id, cx);
         let set = sessions::Request::set_config {
             session: id.id,
-            config: config_id.clone(),
-            value: value.clone(),
-            default: owner.is_none(),
+            config,
+            value,
         };
-        Host::call(cx, id.machine, set)
-            .answered(self, cx, move |this, taken, cx| {
-                let taken = matches!(taken, sessions::Response::set_config(true));
-                if let Some(identity) = owner.filter(|_| taken) {
-                    this.edit_identity(
-                        &identity,
-                        |identity| {
-                            identity.choices.config.insert(config_id, value);
-                        },
-                        cx,
-                    );
-                }
-            })
-            .detach();
-    }
-
-    /// The kept agent identity whose choices session `id` takes, if any: the
-    /// one it runs as, while it runs that identity's program.
-    fn session_owner(&self, id: SessionId, cx: &App) -> Option<String> {
-        let session = self.session(id, cx)?;
-        let identity = self.identity(session.identity.as_deref()?)?;
-        identity.runs(&session.entry).then(|| identity.id.clone())
+        self.call(id.machine, set, cx).detach();
     }
 
     /// The session the chat pane would show. Gated, and it is the gate that

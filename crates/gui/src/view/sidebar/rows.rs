@@ -14,12 +14,12 @@ use crate::{
         project::{Machine, ProjectId},
         session::{SessionId, Status},
         state,
-        workspace::{Opening, Showing},
+        workspace::{Opening, Showing, Workspace},
     },
     view::{
         keymap::{self, Command},
         kit::{
-            icon::TeamMark as _,
+            icon::{self, TeamMark as _},
             menu::{self, Act, MenuHost},
             new::{self, New},
             rename::Renaming,
@@ -54,7 +54,7 @@ use bezel::{
 };
 #[cfg(unix)]
 use cupola::client::{host::HostId, session::Status as Connection};
-use runtime::identity::launch::Creation;
+use protocol::agent::Creation;
 use std::{rc::Rc, time::Duration};
 
 /// What a busy agent's blob is drawn on, claimed while its row is drawn — see
@@ -98,7 +98,7 @@ impl Sidebar {
         };
         let entry = !matches!(
             row,
-            Row::Group(Group::Project(_)) | Row::Agent(_) | Row::Heading(_)
+            Row::Group(Group::Project(_) | Group::App(_)) | Row::Agent(_) | Row::Heading(_)
         );
         let pinned = row.pinned(self.workspace.read(cx), cx);
         let pitch = shape.pitch();
@@ -185,6 +185,7 @@ impl Sidebar {
         let theme = Theme::of(cx).clone();
         let trail = self.trail(cx);
         let workspace = self.workspace.read(cx);
+        let mut picture = None;
         #[cfg_attr(not(unix), allow(unused_mut))]
         let (name, folded, mut marks): (String, bool, (Icon, Icon)) = match &group {
             Group::Project(path) => match workspace
@@ -217,6 +218,18 @@ impl Sidebar {
                 ),
                 None => return Empty.into_any_element(),
             },
+            Group::App(server) => match workspace.served(server) {
+                Some(app) => {
+                    let mark = icon::kind_icon(artifact::kind::Kind::App);
+                    picture = app.icon.clone();
+                    (
+                        app.title.clone(),
+                        workspace.app_folded(server),
+                        (mark.clone(), mark),
+                    )
+                }
+                None => return Empty.into_any_element(),
+            },
         };
         let folded = folded && self.search.read(cx).query().is_none();
         // A space's mark is its most pressing session's, while one is not
@@ -226,7 +239,7 @@ impl Sidebar {
             Group::Space(id) => {
                 status::Mark::of_most_pressing(self.workspace.read(cx).space_sessions(id, cx))
             }
-            Group::Project(_) | Group::Team(_) => None,
+            Group::Project(_) | Group::Team(_) | Group::App(_) => None,
         };
         #[cfg_attr(not(unix), allow(unused_mut))]
         let mut said: Option<String> = None;
@@ -258,7 +271,7 @@ impl Sidebar {
                 SidebarMenu::Project(*project),
                 Some(SidebarMenu::Add(*project)),
             ),
-            Group::Space(_) | Group::Team(_) => {
+            Group::Space(_) | Group::Team(_) | Group::App(_) => {
                 (SidebarMenu::Entry(Row::Group(group.clone())), None)
             }
         };
@@ -270,7 +283,7 @@ impl Sidebar {
         let reveal = (!held).then_some("group-head");
         let renaming = self.rename.what.is_some()
             && self.rename.what == Renaming::of(&Row::Group(group.clone()));
-        let team = matches!(group, Group::Team(_));
+        let team = matches!(group, Group::Team(_) | Group::App(_));
         let label = match renaming {
             true => self.rename.field.clone().into_any_element(),
             false => div()
@@ -288,7 +301,7 @@ impl Sidebar {
                 let project = *project;
                 Rc::new(move |this, cx| this.project_rows(project, cx))
             }
-            Group::Space(_) | Group::Team(_) => {
+            Group::Space(_) | Group::Team(_) | Group::App(_) => {
                 let row = Row::Group(group.clone());
                 Rc::new(move |this, cx| this.entry_rows(&row, cx))
             }
@@ -343,15 +356,16 @@ impl Sidebar {
                     .ghost(SharedString::from(format!("group-fold-{key}")))
                     .flex_none()
                     .p(px(2.))
-                    .child(match status {
-                        Some(status) => div()
+                    .child(match (status, picture) {
+                        (_, Some(picture)) => icon::picture(picture).into_any_element(),
+                        (Some(status), None) => div()
                             .size(px(14.))
                             .flex()
                             .items_center()
                             .justify_center()
                             .child(status.draw(cx))
                             .into_any_element(),
-                        None => icons::icon(match folded {
+                        (None, None) => icons::icon(match folded {
                             false => marks.0,
                             true => marks.1,
                         })
@@ -384,30 +398,33 @@ impl Sidebar {
             })
             .children(match &group {
                 Group::Project(project) => self.label_filter_chip(*project, cx),
-                Group::Space(_) | Group::Team(_) => None,
+                Group::Space(_) | Group::Team(_) | Group::App(_) => None,
             })
             // Ahead of the `+`, which is the one that gets pressed: sorting
             // and the rest are settled once and left alone.
-            .child(
-                self.menu_button(
-                    SharedString::from(format!("group-menu-{key}")),
-                    reveal,
-                    icons::layout::Ellipsis,
-                    menu.clone(),
-                    MenuPlace::Below,
-                    menu_rows.clone(),
-                    cx,
+            // An app has no menu.
+            .when(!matches!(group, Group::App(_)), |el| {
+                el.child(
+                    self.menu_button(
+                        SharedString::from(format!("group-menu-{key}")),
+                        reveal,
+                        icons::layout::Ellipsis,
+                        menu.clone(),
+                        MenuPlace::Below,
+                        menu_rows.clone(),
+                        cx,
+                    )
+                    // On the trigger, not the row: the card pins to the bottom
+                    // left of whatever it is mounted on, and from the row it hangs
+                    // off the far side of the sidebar rather than under the `···`.
+                    // A space's is drawn by the row around it — see
+                    // [`Self::sidebar_row`].
+                    .children(match &group {
+                        Group::Project(project) => self.project_menu(*project, window, cx),
+                        Group::Space(_) | Group::Team(_) | Group::App(_) => None,
+                    }),
                 )
-                // On the trigger, not the row: the card pins to the bottom
-                // left of whatever it is mounted on, and from the row it hangs
-                // off the far side of the sidebar rather than under the `···`.
-                // A space's is drawn by the row around it — see
-                // [`Self::sidebar_row`].
-                .children(match &group {
-                    Group::Project(project) => self.project_menu(*project, window, cx),
-                    Group::Space(_) | Group::Team(_) => None,
-                }),
-            )
+            })
             .children(match &group {
                 Group::Project(project) => Some(
                     self.menu_button(
@@ -424,7 +441,7 @@ impl Sidebar {
                     )
                     .children(self.add_menu(*project, window, cx)),
                 ),
-                Group::Space(_) | Group::Team(_) => None,
+                Group::Space(_) | Group::Team(_) | Group::App(_) => None,
             })
             // A press on the copy is a press on where it came from: the list
             // goes back to the heading it is standing in for, rather than
@@ -458,7 +475,7 @@ impl Sidebar {
                         }
                     }),
                 ),
-            Group::Space(_) | Group::Team(_) => head,
+            Group::Space(_) | Group::Team(_) | Group::App(_) => head,
         };
         head.into_any_element()
     }
@@ -482,7 +499,7 @@ impl Sidebar {
         let title = matches!(shape, Shape::Extended { detail: true })
             .then(|| workspace.latest_title(id, cx))
             .flatten();
-        let Some(identity) = workspace.identity_on(Machine::Local, id, cx) else {
+        let Some(identity) = workspace.identity(id) else {
             return Empty.into_any_element();
         };
         let sessions = workspace.identity_sessions(id, cx);
@@ -491,7 +508,7 @@ impl Sidebar {
             .filter(|chat| matches!(chat.status(), Status::Working | Status::Asking))
             .map(|chat| chat.elapsed().unwrap_or_default())
             .max();
-        let face = Face::from(identity.avatar).motion(match busy {
+        let face = Face::from(identity.avatar.0).motion(match busy {
             Some(_) => Motion::BUSY,
             None => Motion::ALIVE,
         });
@@ -667,7 +684,7 @@ impl Sidebar {
         let row = frame.on_click(cx.listener(move |this, _, window, cx| {
             let open = open.clone();
             this.defer_window(window, cx, move |root, window, cx| {
-                root.open_agent(&open, window, cx)
+                root.open_agent(Machine::Local, &open, window, cx)
             });
         }));
         let id = id.to_owned();
@@ -929,16 +946,19 @@ impl Sidebar {
             .into_any_element()
     }
 
-    /// One app: its mark, its name, and whether it is built on this machine.
-    /// A press opens it.
+    /// One page of an app's: its name, and where the app has no other, the
+    /// server's icon and name. A press opens it.
     fn app_row(&self, entry: &Row, id: &str, lifted: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::of(cx).clone();
         let trail = self.trail(cx);
         let workspace = self.workspace.read(cx);
-        let Some(program) = workspace.program(id, cx) else {
+        let Some((app, page)) = workspace.app_page(id) else {
             return Empty.into_any_element();
         };
-        let program = program.read(cx);
+        let alone = app.pages.len() == 1;
+        let label = page.screen.title.clone();
+        let badge = alone.then(|| app.server.clone());
+        let picture = app.icon.clone().filter(|_| alone);
         let light = self.lit.light(entry, workspace, cx);
         let tint = light.tint(false, &theme);
         let open = entry.clone();
@@ -951,14 +971,16 @@ impl Sidebar {
             trail,
             &theme,
         )
-        .child(
-            icons::icon(crate::view::kit::icon::kind_icon(artifact::kind::Kind::App))
+        .child(match picture {
+            Some(picture) => icon::picture(picture).into_any_element(),
+            None => icons::icon(icon::kind_icon(artifact::kind::Kind::App))
                 .size(px(14.))
                 .flex_none()
-                .text_color(tint),
-        )
-        .child(row_label(program.label(), tint))
-        .children(program.local().then(|| theme.badge("Local")))
+                .text_color(tint)
+                .into_any_element(),
+        })
+        .child(row_label(label, tint))
+        .children(badge.map(|badge| theme.badge(badge)))
         .on_click(cx.listener(move |this, _, window, cx| {
             let open = open.clone();
             this.defer_window(window, cx, move |root, window, cx| {
@@ -1062,11 +1084,7 @@ impl Sidebar {
                 cx.stop_propagation();
                 let entry = entry.clone();
                 this.defer_window(window, cx, move |root, window, cx| {
-                    if terminal {
-                        root.delete_entry(&entry, window, cx);
-                    } else {
-                        root.archive_entry(&entry, !archived, window, cx);
-                    }
+                    root.archive_entry(&entry, !archived, window, cx);
                 });
             }))
     }
@@ -1178,7 +1196,17 @@ impl Sidebar {
                         .children(self.menu_here(&menu, "new-agent-menu", window, cx)),
                 )
             }
-            Heading::Spaces | Heading::Apps => None,
+            Heading::Apps => Some(
+                plus("add-mcp-server")
+                    .with_tooltip(|window, cx| Tooltip::text("Add MCP server", window, cx))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.defer_window(window, cx, |root, window, cx| {
+                            root.ask_mcp_server(window, cx)
+                        });
+                    })),
+            ),
+            Heading::Spaces => None,
         };
         // A row's frame without its washes, the label ahead of its chevron.
         row_frame(group, group, 0, trail)
@@ -1220,13 +1248,13 @@ impl Sidebar {
             workspace.projects[ix].path.clone(),
             workspace.projects[ix].machine,
         );
-        let mut offered = new::offered(workspace, machine, Some(&home), cx);
+        let mut offered = new::offered(workspace, machine, Some(&home));
         offered.agents.retain(|(id, ..)| {
             workspace
-                .identity_on(machine, id, cx)
+                .identity_on(machine, id)
                 .is_some_and(|identity| identity.workspace == home)
         });
-        let agentless = offered.sessions && offered.agents.is_empty() && machine == Machine::Local;
+        let agentless = offered.sessions && offered.agents.is_empty();
         offered.sessions &= !agentless;
         // A lone agent is a plain "New session" row, which names none.
         let lone = match offered.agents.as_slice() {
@@ -1250,6 +1278,7 @@ impl Sidebar {
         });
         if agentless {
             let new = EditAgent {
+                machine,
                 id: None,
                 from: None,
                 workspace: Some(home),
@@ -1369,6 +1398,9 @@ impl Sidebar {
         if workspace.machine_of(project) == Machine::Local {
             rows.extend(menu::on_disk(workspace.path_of(project).to_path_buf()));
         }
+        if workspace.machine_of(project) != Machine::Local && workspace.settings.features.sessions {
+            rows.push(Self::agents_menu(workspace, project));
+        }
         #[cfg(unix)]
         if let Machine::Saved(id) = workspace.machine_of(project) {
             rows.extend(Self::connection_rows(id, cx));
@@ -1380,6 +1412,47 @@ impl Sidebar {
         rows
     }
 
+    /// A remote project's agents, each opening its editor, and a new one: the
+    /// Agents section lists this machine's alone.
+    fn agents_menu(workspace: &Workspace, project: ProjectId) -> (Item, Act) {
+        let (machine, home) = (workspace.machine_of(project), workspace.path_of(project));
+        let edit = |id: Option<String>| {
+            let edit = EditAgent {
+                machine,
+                id,
+                from: None,
+                workspace: Some(home.to_path_buf()),
+                team: None,
+            };
+            move |root: &mut Cydonia, window: &mut Window, cx: &mut Context<Cydonia>| {
+                root.edit_agent_action(&edit, window, cx)
+            }
+        };
+        let held = workspace
+            .listed_on(machine)
+            .into_iter()
+            .filter(|identity| identity.workspace == home)
+            .map(|identity| {
+                let icon = workspace
+                    .identity_icon(machine, identity)
+                    .unwrap_or_else(|| icons::development::Bot.into());
+                menu::row::<Cydonia>(
+                    Item::action(format!("Edit {}…", identity.name)).with_icon(icon),
+                    edit(Some(identity.id.clone())),
+                )
+            })
+            .collect();
+        let new = vec![menu::row::<Cydonia>(
+            Item::action("New agent…").with_icon(icons::math::Plus),
+            edit(None),
+        )];
+        menu::submenu(
+            "Agents",
+            icons::development::Bot,
+            menu::sections([held, new]),
+        )
+    }
+
     /// What the `+` on the Agents heading makes: an agent, in no team, or a
     /// team, whose name field opens on its row.
     fn new_rows() -> Vec<(Item, Act<Cydonia>)> {
@@ -1388,6 +1461,7 @@ impl Sidebar {
                 Item::action("New agent…").with_icon(icons::development::Bot),
                 |root, window, cx| {
                     let new = EditAgent {
+                        machine: Machine::Local,
                         id: None,
                         from: None,
                         workspace: None,
@@ -1411,6 +1485,7 @@ impl Sidebar {
                 Item::action("New agent…").with_icon(icons::development::Bot),
                 move |root, window, cx| {
                     let edit = EditAgent {
+                        machine: Machine::Local,
                         id: None,
                         from: None,
                         workspace: None,
@@ -1486,6 +1561,7 @@ impl Sidebar {
                 Item::action("Edit agent…").with_icon(icons::development::Bot),
                 move |root, window, cx| {
                     let edit = EditAgent {
+                        machine: Machine::Local,
                         id: Some(edit.clone()),
                         from: None,
                         workspace: None,
@@ -1513,7 +1589,7 @@ impl Sidebar {
         let remove = vec![menu::row::<Cydonia>(
             Item::action("Remove").with_icon(icons::files::Trash),
             move |root, window, cx| {
-                root.ask_delete_identity(remove.clone(), name.clone(), window, cx)
+                root.ask_delete_identity(Machine::Local, remove.clone(), name.clone(), window, cx)
             },
         )];
         menu::sections([vec![sessions], held, remove])

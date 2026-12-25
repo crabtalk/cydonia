@@ -29,7 +29,15 @@ impl Registry {
                 number INTEGER NOT NULL,
                 id TEXT UNIQUE,
                 PRIMARY KEY (handle, number)
-            )",
+            );
+            CREATE TABLE IF NOT EXISTS former_agent_sessions (
+                handle TEXT NOT NULL,
+                number INTEGER NOT NULL,
+                id TEXT,
+                PRIMARY KEY (handle, number)
+            );
+            CREATE INDEX IF NOT EXISTS former_agent_sessions_id
+                ON former_agent_sessions (id)",
         )?;
         Ok(Self(connection))
     }
@@ -113,11 +121,7 @@ impl Registry {
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let n: i64 = tx.query_row(
-            "SELECT COALESCE(MAX(number), 0) + 1 FROM agent_sessions WHERE handle = ?1",
-            [handle],
-            |row| row.get(0),
-        )?;
+        let n = next_session(&tx, handle)?;
         tx.execute(
             "INSERT INTO agent_sessions (handle, number, id) VALUES (?1, ?2, ?3)",
             params![handle, n, id],
@@ -126,8 +130,85 @@ impl Registry {
         Ok(Number::agent(handle, n as u64))
     }
 
-    /// The session `number` was issued to, or `None` for one never issued or
-    /// retired.
+    /// Move session `id` among the agent `handle`'s: under the number it had
+    /// there before, else its own where `handle` never issued it, else the
+    /// next. The number it leaves still resolves to it, and is never issued
+    /// again. A session with no agent number is left as it is.
+    pub fn move_agent_session(&mut self, handle: &str, id: &str) -> Result<Option<Number>> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let held: Option<(String, i64)> = tx
+            .query_row(
+                "SELECT handle, number FROM agent_sessions WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((from, left)) = held else {
+            return Ok(None);
+        };
+        if from == handle {
+            return Ok(Some(Number::agent(from, left as u64)));
+        }
+        let before: Option<i64> = tx
+            .query_row(
+                "DELETE FROM former_agent_sessions WHERE handle = ?1 AND id = ?2 RETURNING number",
+                [handle, id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let issued: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM agent_sessions WHERE handle = ?1 AND number = ?2)",
+            params![handle, left],
+            |row| row.get(0),
+        )?;
+        let n = match before {
+            Some(n) => {
+                tx.execute(
+                    "DELETE FROM agent_sessions WHERE handle = ?1 AND number = ?2",
+                    params![handle, n],
+                )?;
+                n
+            }
+            None if issued => next_session(&tx, handle)?,
+            None => left,
+        };
+        tx.execute(
+            "UPDATE agent_sessions SET handle = ?1, number = ?2 WHERE id = ?3",
+            params![handle, n, id],
+        )?;
+        // Builds up to 0.2.21 read the numbers issued from this table alone.
+        tx.execute(
+            "INSERT INTO agent_sessions (handle, number, id) VALUES (?1, ?2, NULL)",
+            params![from, left],
+        )?;
+        tx.execute(
+            "INSERT INTO former_agent_sessions (handle, number, id) VALUES (?1, ?2, ?3)",
+            params![from, left, id],
+        )?;
+        tx.commit()?;
+        Ok(Some(Number::agent(handle, n as u64)))
+    }
+
+    /// The numbers session `id` had under other handles.
+    pub fn former_sessions(&self, id: &str) -> Result<Vec<Number>> {
+        let mut query = self
+            .0
+            .prepare_cached("SELECT handle, number FROM former_agent_sessions WHERE id = ?1")?;
+        let numbers = query
+            .query_map([id], |row| {
+                Ok(Number::agent(
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)? as u64,
+                ))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(numbers)
+    }
+
+    /// The session `number` was issued to, by the number it has or one it had,
+    /// or `None` for one never issued or retired.
     pub fn resolve_session(&self, number: &Number) -> Result<Option<String>> {
         let Some(handle) = &number.agent else {
             return self.resolve(Kind::Session, number.n);
@@ -135,7 +216,11 @@ impl Registry {
         Ok(self
             .0
             .query_row(
-                "SELECT id FROM agent_sessions WHERE handle = ?1 AND number = ?2 AND id IS NOT NULL",
+                "SELECT id FROM agent_sessions
+                    WHERE handle = ?1 AND number = ?2 AND id IS NOT NULL
+                UNION ALL
+                SELECT id FROM former_agent_sessions
+                    WHERE handle = ?1 AND number = ?2 AND id IS NOT NULL",
                 params![handle, i64::try_from(number.n)?],
                 |row| row.get(0),
             )
@@ -170,9 +255,23 @@ impl Registry {
         if kind == Kind::Session {
             self.0
                 .execute("UPDATE agent_sessions SET id = NULL WHERE id = ?1", [id])?;
+            self.0.execute(
+                "UPDATE former_agent_sessions SET id = NULL WHERE id = ?1",
+                [id],
+            )?;
         }
         Ok(())
     }
+}
+
+/// One past the highest session number the agent `handle` ever issued, retired
+/// and moved ones included.
+fn next_session(db: &Connection, handle: &str) -> rusqlite::Result<i64> {
+    db.query_row(
+        "SELECT COALESCE(MAX(number), 0) + 1 FROM agent_sessions WHERE handle = ?1",
+        [handle],
+        |row| row.get(0),
+    )
 }
 
 pub fn number(project: &Path, kind: Kind, id: &str) -> Result<u64> {

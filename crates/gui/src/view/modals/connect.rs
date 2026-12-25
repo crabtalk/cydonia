@@ -217,7 +217,12 @@ impl Connect {
     fn answer_field(prompt: &Prompt, cx: &mut App) -> Entity<TextField> {
         match prompt.text.contains("yes/no") {
             true => form::row_field(CONNECT_CONTEXT, "", cx),
-            false => form::secret(CONNECT_CONTEXT, cx),
+            false => form::secret(
+                CONNECT_CONTEXT,
+                false,
+                ["Show Password", "Hide Password"],
+                cx,
+            ),
         }
     }
 

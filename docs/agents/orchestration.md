@@ -26,6 +26,21 @@ first.
 - The session picked is written down on each card as the one that last held it, the way a session that made a card or tagged it busy is.
 - The board stays up. A card spins an orb while an agent has it busy; clicking the orb follows the work into the transcript.
 
+## Agents messaging each other
+
+An agent in a session can message another with
+[`session_send`](./mcp.md#tools):
+
+- `@claude#3` is exactly that session. A terminal run is refused, since its
+  messages are typed in its terminal.
+- `@claude` is the agent's current session: the latest one that is not archived
+  and not a terminal run. An agent with none gets a new session.
+- `foo@claude` is an agent in another open project, `foo`.
+
+The message waits behind a turn in flight. The sender gets the answer by waiting
+on that session, or by the other agent messaging it back; nothing is sent back
+on its own.
+
 ## Watching them
 
 | What | Chord |

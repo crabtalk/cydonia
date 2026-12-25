@@ -210,9 +210,11 @@ fn headers_agree(headers: &HeaderMap, request: &Request) -> Result<(), proto::Er
     Ok(())
 }
 
-struct Caller {
-    project: Option<PathBuf>,
-    session: Option<String>,
+/// Who a request says it is from, read off its [`PROJECT`] and [`SESSION`]
+/// headers.
+pub struct Caller {
+    pub project: Option<PathBuf>,
+    pub session: Option<String>,
 }
 
 impl From<&HeaderMap> for Caller {
@@ -230,7 +232,8 @@ impl From<&HeaderMap> for Caller {
     }
 }
 
-async fn local_process(request: HttpRequest, next: Next) -> Response {
+/// Refuse a request a web page made: one with an `Origin` header.
+pub async fn local_process(request: HttpRequest, next: Next) -> Response {
     if request.headers().contains_key(header::ORIGIN) {
         return (StatusCode::FORBIDDEN, "this server is not for a browser").into_response();
     }

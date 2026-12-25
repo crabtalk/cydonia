@@ -10,18 +10,24 @@
 
 use crate::{
     Runtime,
-    agent::{acp, serve},
+    agent::{acp, mcp::McpServer, serve},
     articles::{Articles, Written},
+    gateway::Gateway,
     identity::{Shelf, Store as _},
+    sessions::Held,
     settings::{self, File, Listed, Mcp},
+    team,
     windows::{Answer, Windows},
 };
 use artifact::session::mode::Mode;
 use cupola::Service;
-use mcp::rail::{self, ArticleWrite, Browse, Change, PageTarget, Request, Start, Write};
+use mcp::rail::{
+    self, Address, Addressed, ArticleWrite, Browse, Change, PageTarget, Request, Servers,
+    ServersCall, Start, Suggested, Suggestion, Write,
+};
 use protocol::{
     agent::Agent,
-    artboards, browser, editors, focus, project, projects,
+    artboards, browser, editors, focus, project, projects, servers,
     session::{Connection, Opening, Started, State},
     sessions::{self, Handler as _},
 };
@@ -104,6 +110,15 @@ impl Hand {
                         _ => None,
                     });
                 }
+                PageTarget::App(page) => {
+                    let asked = self
+                        .windows
+                        .call::<browser::Service>(browser::Request::app { project, page, act });
+                    Self::reply::<browser::Service, _>(asked, reply, |response| match response {
+                        browser::Response::app(page) => Some(page),
+                        _ => None,
+                    });
+                }
                 PageTarget::Artboard(artboard) => {
                     let asked = self
                         .windows
@@ -131,6 +146,9 @@ impl Hand {
             | Request::Start(_)
             | Request::Send(_)
             | Request::Wait(_)
+            | Request::Address(_)
+            | Request::Servers(_)
+            | Request::Suggest(_)
             | Request::Tables(_)) => self.ask(request)?,
         }
         Ok(())
@@ -319,16 +337,27 @@ impl Runtime {
         self.reload_mcp();
     }
 
-    /// Read the agents the tools offer again: every identity, and the agents
-    /// `settings.toml` lists.
+    /// Read the agent identities, their teams and the agents `settings.toml`
+    /// lists again,
+    /// off disk.
     pub fn reload_agents(&mut self) {
-        let identities = Shelf::all();
-        self.outbox.identities = Some(identities.iter().map(Into::into).collect());
-        self.listed = settings::agents(Listed::read().agents);
-        let agents = identities
+        self.roster.identities = Shelf::all();
+        self.roster.teams = team::File::read().teams;
+        self.roster.programs = settings::agents(Listed::read().agents);
+        self.announce_agents();
+    }
+
+    /// Offer the agents held to the tools and to the windows, the sessions of
+    /// an identity whose handle changed numbered by the one it has.
+    pub(crate) fn announce_agents(&mut self) {
+        self.renumber();
+        self.outbox.agents = Some(self.roster());
+        let agents = self
+            .roster
+            .identities
             .iter()
             .map(rail::Agent::from)
-            .chain(self.listed.iter().map(|agent| rail::Agent {
+            .chain(self.roster.programs.iter().map(|agent| rail::Agent {
                 name: agent.name.clone(),
                 id: agent.id.clone(),
                 workspace: None,
@@ -414,6 +443,16 @@ impl Runtime {
                     }
                 }
                 Request::Start(start) => self.start_asked(start),
+                Request::Address(address) => {
+                    let Address {
+                        project,
+                        handle,
+                        reply,
+                    } = address;
+                    let _ = reply.send(self.addressed(&project, &handle));
+                }
+                Request::Servers(call) => self.answer_servers(call),
+                Request::Suggest(suggestion) => self.suggest_server(suggestion),
                 Request::Tables(call) => self.answer_table(call),
                 Request::Wait(wait) => match self.by_record(&wait.session) {
                     Some(id) => self.wait(id, wait.reply),
@@ -426,6 +465,79 @@ impl Runtime {
                 _ => {}
             }
         }
+    }
+
+    /// Answer how the user's MCP servers stand once each has been asked.
+    fn answer_servers(&mut self, call: ServersCall) {
+        let ServersCall {
+            project,
+            refresh,
+            reply,
+        } = call;
+        let reopens = refresh.is_some_and(|session| {
+            Gateway::get().reload();
+            self.by_record(&session)
+                .is_some_and(|id| self.refresh_servers(id))
+        });
+        acp::runtime().spawn(async move {
+            let servers = Gateway::get().standings(project).await;
+            let _ = reply.send(Servers { servers, reopens });
+        });
+    }
+
+    /// Have a window ask the user for the server an agent suggests, where it
+    /// is one they could add.
+    fn suggest_server(&mut self, suggestion: Suggestion) {
+        let Suggestion {
+            session,
+            name,
+            url,
+            reply,
+        } = suggestion;
+        let gateway = Gateway::get();
+        let server = McpServer::parse(&name, &url).map_err(|why| format!("{why:#}"));
+        let held = server.as_ref().ok().and_then(|server| {
+            gateway
+                .servers()
+                .into_iter()
+                .find(|held| held.url.is_some() && held.address() == server.address())
+        });
+        if let Some(McpServer { name, enabled, .. }) = held {
+            let _ = reply.send(Ok(Suggested::Held { name, enabled }));
+            return;
+        }
+        let asked = server.and_then(|server| {
+            gateway
+                .vacant(&server, None)
+                .map_err(|why| format!("{why:#}"))?;
+            let by = session
+                .and_then(|session| self.session(self.by_record(&session)?))
+                .map_or_else(
+                    || "an agent".to_owned(),
+                    |state| {
+                        state
+                            .identity
+                            .as_deref()
+                            .and_then(|identity| self.roster.identity(identity))
+                            .map_or(&state.entry.name, |identity| &identity.name)
+                            .clone()
+                    },
+                );
+            self.windows
+                .call::<servers::Service>(servers::Request::suggest {
+                    name: server.name.clone(),
+                    url: server.address(),
+                    by,
+                })
+                .map_err(|_| {
+                    "no Cydonia window can add a server on this machine; tell the user its name and address"
+                        .to_owned()
+                })
+        });
+        Hand::reply::<servers::Service, _>(asked, reply, |response| match response {
+            servers::Response::suggest(asked) => Some(asked.map(|()| Suggested::Asked)),
+            _ => None,
+        });
     }
 
     /// Send `start`'s message to the current session of the agent identity
@@ -471,8 +583,8 @@ impl Runtime {
         if state.mode == Mode::Terminal {
             if state.connection == Connection::Lost {
                 let _ = reply.send(Err(format!("could not start a terminal run on {agent}")));
-            } else if let Some(held) = self.held(id) {
-                held.starter = Some(reply);
+            } else if let Some(terminal) = self.held(id).and_then(Held::terminal) {
+                terminal.starter = Some(reply);
             }
             return;
         }
@@ -492,11 +604,34 @@ impl Runtime {
         let _ = reply.send(started);
     }
 
+    /// The agent identity `handle` names in the open project at `project`,
+    /// with its current session.
+    fn addressed(&self, project: &Path, handle: &str) -> Result<Addressed, String> {
+        let ix = self
+            .open_ix(project)
+            .ok_or_else(|| "the project is not open in Cydonia".to_owned())?;
+        let identity = self
+            .roster
+            .named(handle, |identity| {
+                self.open_ix(&identity.workspace) == Some(ix)
+            })
+            .ok_or_else(|| format!("no agent @{handle} works in this project"))?;
+        let session = self
+            .current_of(project, &identity.id)
+            .and_then(|id| self.session(id))
+            .and_then(|state| Some((state.filed()?.to_owned(), state.number.clone()?)));
+        Ok(Addressed {
+            id: identity.id.clone(),
+            name: identity.name.clone(),
+            session,
+        })
+    }
+
     /// The current session of the agent identity whose id is `agent`, where
     /// that identity works in the open project at `project` — see
     /// [`State::current`].
     fn current_of(&self, project: &Path, agent: &str) -> Option<u64> {
-        let identity = Shelf::all().into_iter().find(|held| held.id == agent)?;
+        let identity = self.roster.identity(agent)?;
         let ix = self.open_ix(project)?;
         if self.open_ix(&identity.workspace) != Some(ix) {
             return None;
@@ -522,11 +657,11 @@ impl Runtime {
             return Err("sessions are off — turn them on in Settings › Features".to_owned());
         }
         let cwd = self.projects[ix].project.path.clone();
-        if let Some(identity) = Shelf::all().into_iter().find(|held| held.id == agent) {
+        if let Some(identity) = self.roster.identity(agent).cloned() {
             if self.open_ix(&identity.workspace) != Some(ix) {
                 return Err("the agent belongs to a different project".to_owned());
             }
-            let entry = Agent::named(&self.listed, Some(&identity.acp), &identity.acp)
+            let entry = Agent::named(&self.roster.programs, Some(&identity.acp), &identity.acp)
                 .cloned()
                 .ok_or_else(|| format!("no agent named {}", identity.acp))?;
             let opening = Opening {
@@ -539,7 +674,7 @@ impl Runtime {
             };
             return Ok((cwd, opening));
         }
-        let entry = Agent::named(&self.listed, Some(agent), agent)
+        let entry = Agent::named(&self.roster.programs, Some(agent), agent)
             .cloned()
             .ok_or_else(|| format!("no agent named {agent}"))?;
         let opening = Opening {

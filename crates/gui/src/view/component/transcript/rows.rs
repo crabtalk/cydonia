@@ -11,8 +11,8 @@ use std::ops::Range;
 pub(super) enum Row {
     /// The question a turn opens on.
     Asked(usize),
-    /// An item drawn where it falls in its turn: prose, a notice, the agent
-    /// process.
+    /// An item drawn where it falls in its turn: prose, a notice, an app's
+    /// page, the agent process.
     Said(usize),
     /// The header of the run of work starting at this item.
     Work(usize),
@@ -77,7 +77,8 @@ impl Rows {
                     .get(live);
                 rows.push(Row::Work(span.start), span.clone(), at);
                 if open {
-                    for ix in span {
+                    let shown = |ix: &usize| !matches!(chat.items[*ix], ChatItem::App(_));
+                    for ix in span.filter(shown) {
                         rows.push(Row::Step(ix), ix..ix + 1, at);
                     }
                 }

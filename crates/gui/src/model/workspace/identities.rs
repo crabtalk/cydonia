@@ -1,36 +1,57 @@
-//! The agent identities the workspace holds, and the sessions started as one.
+//! The agent identities each machine keeps, as the workspace shows them, and the sessions started as one.
 
 use super::*;
 use artifact::session::mode::Mode;
-use protocol::{projects, session::State, sessions};
-use runtime::{Runtime, identity::Store as _};
+use protocol::{
+    agent::{Identity, Roster},
+    agents, projects,
+    session::State,
+    sessions,
+};
 
 impl Workspace {
-    /// The identity with this id. Nothing for an id no identity holds: an
-    /// orphaned session's.
+    /// The agents `machine` keeps; none for one not connected yet.
+    pub fn roster(&self, machine: Machine) -> &Roster {
+        static NONE: Roster = Roster {
+            identities: Vec::new(),
+            programs: Vec::new(),
+            teams: Vec::new(),
+        };
+        self.rosters.get(&machine).unwrap_or(&NONE)
+    }
+
+    /// Hold `roster` as what `machine` keeps.
+    pub(super) fn apply_roster(
+        &mut self,
+        machine: Machine,
+        roster: Roster,
+        cx: &mut Context<Self>,
+    ) {
+        self.rosters.insert(machine, roster);
+        self.load_registry_icons(cx);
+        cx.notify();
+    }
+
+    /// The identity with this id this machine keeps. Nothing for an id no
+    /// identity holds: an orphaned session's.
     pub fn identity(&self, id: &str) -> Option<&Identity> {
-        self.identities.iter().find(|identity| identity.id == id)
+        self.identity_on(Machine::Local, id)
     }
 
     /// The identity with this id `machine` keeps.
-    pub fn identity_on(
-        &self,
-        machine: Machine,
-        id: &str,
-        cx: &App,
-    ) -> Option<protocol::agent::Identity> {
-        match machine {
-            Machine::Local => self.identity(id).map(Into::into),
-            Machine::Saved(host) => Host::identities(cx, host)
-                .iter()
-                .find(|identity| identity.id == id)
-                .cloned(),
-        }
+    pub fn identity_on(&self, machine: Machine, id: &str) -> Option<&Identity> {
+        self.roster(machine).identity(id)
     }
 
-    /// Saved identities first, then unranked identities by name.
+    /// The identities this machine keeps, as [`Self::listed_on`] lists them.
     pub fn listed_identities(&self) -> Vec<&Identity> {
-        let mut identities: Vec<_> = self.identities.iter().collect();
+        self.listed_on(Machine::Local)
+    }
+
+    /// The identities `machine` keeps: those the sidebar ranks first, then the
+    /// rest by name.
+    pub fn listed_on(&self, machine: Machine) -> Vec<&Identity> {
+        let mut identities: Vec<_> = self.roster(machine).identities.iter().collect();
         identities.sort_by_cached_key(|identity| {
             match self.agent_order.iter().position(|id| *id == identity.id) {
                 Some(rank) => (rank, String::new()),
@@ -38,6 +59,28 @@ impl Workspace {
             }
         });
         identities
+    }
+
+    /// Every identity held, each with its machine: this one's as listed, then
+    /// the connected ones' by name.
+    pub fn every_identity(&self) -> Vec<(Machine, &Identity)> {
+        let mut there: Vec<_> = self
+            .rosters
+            .iter()
+            .filter(|(machine, _)| **machine != Machine::Local)
+            .flat_map(|(machine, roster)| {
+                roster
+                    .identities
+                    .iter()
+                    .map(|identity| (*machine, identity))
+            })
+            .collect();
+        there.sort_by_cached_key(|(_, identity)| identity.name.to_lowercase());
+        self.listed_identities()
+            .into_iter()
+            .map(|identity| (Machine::Local, identity))
+            .chain(there)
+            .collect()
     }
 
     /// The agent a new session starts as: the agent of the session in front,
@@ -76,25 +119,32 @@ impl Workspace {
             .or_else(|| self.session_identity(cx))
     }
 
-    /// The open projects no agent works in, in the sidebar's order.
-    pub fn agentless_projects(&self) -> Vec<PathBuf> {
+    /// The open projects no agent of their machine works in, in the sidebar's
+    /// order.
+    pub fn agentless_projects(&self) -> Vec<(Machine, PathBuf)> {
         self.projects
             .iter()
-            .map(|project| &project.path)
-            .filter(|path| {
+            .filter(|open| {
                 !self
+                    .roster(open.machine)
                     .identities
                     .iter()
-                    .any(|identity| identity.workspace == **path)
+                    .any(|identity| identity.workspace == open.path)
             })
-            .cloned()
+            .map(|open| (open.machine, open.path.clone()))
             .collect()
     }
 
-    /// The registry's mark for the program `identity` runs.
-    pub fn identity_icon(&self, identity: &Identity) -> Option<Icon> {
-        Agent::named(&self.settings.agents, Some(&identity.acp), &identity.acp)
-            .and_then(|entry| self.agent_icon(&entry.name))
+    /// The registry's mark for the program `identity`, which `machine` keeps,
+    /// runs.
+    pub fn identity_icon(&self, machine: Machine, identity: &Identity) -> Option<Icon> {
+        match machine {
+            Machine::Local => self
+                .roster(machine)
+                .program(&identity.acp)
+                .and_then(|entry| self.agent_icon(&entry.name)),
+            Machine::Saved(_) => self.registry_icon(&identity.acp),
+        }
     }
 
     /// Start a session as the identity with this id on `machine`, in front
@@ -113,15 +163,9 @@ impl Workspace {
         if !self.settings.features.sessions {
             return Task::ready(None);
         }
-        let workspace = match machine {
-            Machine::Local => self
-                .identity(identity)
-                .map(|identity| identity.workspace.clone()),
-            Machine::Saved(id) => Host::identities(cx, id)
-                .iter()
-                .find(|held| held.id == identity)
-                .map(|identity| identity.workspace.clone()),
-        };
+        let workspace = self
+            .identity_on(machine, identity)
+            .map(|identity| identity.workspace.clone());
         let Some(workspace) = workspace else {
             return Task::ready(None);
         };
@@ -161,90 +205,81 @@ impl Workspace {
         })
     }
 
-    /// Keep a new identity. Answers its id; nothing where it could not be
-    /// written.
+    /// Have `machine` keep a new identity. Answers its id, or why it could not
+    /// be kept.
     pub fn create_identity(
         &mut self,
+        machine: Machine,
         identity: Identity,
         cx: &mut Context<Self>,
-    ) -> Option<String> {
-        let identity = identity::Shelf::create(identity)?;
-        let id = identity.id.clone();
-        self.identities.push(identity);
-        Host::local(cx, Runtime::reload_agents);
-        cx.notify();
-        Some(id)
+    ) -> Task<Result<String, String>> {
+        self.call(machine, agents::Request::create { identity }, cx)
+            .answered(self, cx, |_, made, _| match made {
+                agents::Response::create(made) => made.map(|identity| identity.id),
+                _ => unreachable!("another operation"),
+            })
     }
 
-    /// Write `identity` over the one with its id, under the handle that one
-    /// has.
-    pub fn update_identity(&mut self, identity: Identity, cx: &mut Context<Self>) {
-        let id = identity.id.clone();
-        self.edit_identity(
-            &id,
-            |held| {
-                *held = Identity {
-                    handle: std::mem::take(&mut held.handle),
-                    ..identity
-                }
-            },
-            cx,
-        );
-        cx.notify();
+    /// Have `machine` write `identity` over the one with its id. Answers why
+    /// it could not.
+    pub fn update_identity(
+        &mut self,
+        machine: Machine,
+        identity: Identity,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), String>> {
+        self.call(machine, agents::Request::update { identity }, cx)
+            .answered(self, cx, |_, updated, _| match updated {
+                agents::Response::update(updated) => updated,
+                _ => unreachable!("another operation"),
+            })
     }
 
-    /// Remove the identity with this id, its directory with it. Its sessions
-    /// stay in their projects, orphaned.
-    pub fn remove_identity(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(at) = self
-            .identities
-            .iter()
-            .position(|identity| identity.id == id)
-        else {
-            return;
+    /// Have `machine` remove the identity with this id. Its sessions stay in
+    /// their projects, orphaned.
+    pub fn remove_identity(&mut self, machine: Machine, id: &str, cx: &mut Context<Self>) {
+        let remove = agents::Request::remove {
+            identity: id.to_owned(),
         };
-        let identity = self.identities.remove(at);
-        identity::Shelf::remove(&identity.handle);
-        self.forget_agent(id);
-        self.save();
-        Host::local(cx, Runtime::reload_agents);
-        cx.notify();
+        let id = id.to_owned();
+        self.call(machine, remove, cx)
+            .answered(self, cx, move |this, removed, cx| {
+                if machine == Machine::Local && matches!(removed, agents::Response::remove(true)) {
+                    this.agent_order.retain(|agent| *agent != id);
+                    this.open_agents.remove(&id);
+                    this.save();
+                    cx.notify();
+                }
+            })
+            .detach();
     }
 
-    /// Give the identity with this id the display name `name`. Its handle
-    /// stays.
+    /// Give the identity with this id this machine keeps the display name
+    /// `name`. Its handle stays.
     pub fn rename_identity(&mut self, id: &str, name: String, cx: &mut Context<Self>) {
         let name = name.trim().to_owned();
         if name.is_empty() {
             return;
         }
-        self.edit_identity(id, |identity| identity.name = name, cx);
-        cx.notify();
+        let rename = agents::Request::rename {
+            identity: id.to_owned(),
+            name,
+        };
+        self.call(Machine::Local, rename, cx).detach();
     }
 
-    /// Make session `session` the identity's with this id: it is filed as it,
-    /// and takes its choices where it runs its program.
+    /// Make session `session` the identity's with this id its machine keeps:
+    /// it is filed as it, and takes its choices where it runs its program.
     pub fn give_session(&mut self, session: SessionId, identity: &str, cx: &mut Context<Self>) {
-        let Some(identity) = self.identity(identity).cloned() else {
-            return;
-        };
-        let Some(chat) = self.session(session, cx) else {
-            return;
-        };
-        let preferences = match identity.runs(&chat.entry) {
-            true => identity.choices.clone(),
-            false => chat.preferences.clone(),
-        };
         let adopt = sessions::Request::adopt {
             session: session.id,
-            identity: identity.id,
-            preferences,
+            identity: identity.to_owned(),
         };
-        Host::call(cx, session.machine, adopt).detach();
+        self.call(session.machine, adopt, cx).detach();
         let flush = sessions::Request::flush {
             session: session.id,
         };
-        Host::call(cx, session.machine, flush).detach();
+        self.call(session.machine, flush, cx).detach();
         cx.notify();
     }
 
@@ -278,6 +313,30 @@ impl Workspace {
             .map(|chat| chat.session)
     }
 
+    /// The session a message to the identity lands in, where it has one — see
+    /// [`State::current`].
+    pub fn current_session(&self, id: &str, cx: &App) -> Option<SessionId> {
+        let sessions = self.identity_sessions(id, cx);
+        let current = State::current(sessions.iter().map(|chat| &***chat), id)?;
+        sessions
+            .into_iter()
+            .find(|chat| std::ptr::eq(&***chat, current))
+            .map(|chat| chat.session)
+    }
+
+    /// Send `text` to the identity as the user: in its current session, or
+    /// where it has none, in a new one behind what is in front.
+    pub fn message(&mut self, id: &str, text: String, cx: &mut Context<Self>) {
+        match self.current_session(id, cx) {
+            Some(session) => self.send(session, text, cx),
+            None => {
+                let gui = Some(Mode::Gui);
+                self.new_session_as(Machine::Local, id, Some(text), gui, false, cx)
+                    .detach();
+            }
+        }
+    }
+
     /// The title of the identity's latest session, where it has one with a
     /// title.
     pub fn latest_title(&self, id: &str, cx: &App) -> Option<String> {
@@ -292,45 +351,5 @@ impl Workspace {
             .into_iter()
             .filter(|chat| !chat.closed)
             .collect()
-    }
-
-    /// Change the identity with this id and write it back. Every session held
-    /// as it on its program takes its choices from then on.
-    pub(super) fn edit_identity(
-        &mut self,
-        id: &str,
-        change: impl FnOnce(&mut Identity),
-        cx: &mut Context<Self>,
-    ) {
-        let Some(identity) = self
-            .identities
-            .iter_mut()
-            .find(|identity| identity.id == id)
-        else {
-            return;
-        };
-        change(identity);
-        identity::Shelf::save(identity);
-        let identity = identity.clone();
-        Host::local(cx, Runtime::reload_agents);
-        for project in self
-            .projects
-            .iter()
-            .filter(|open| open.machine == Machine::Local)
-        {
-            for held in &project.sessions {
-                let chat = held.chat.read(cx);
-                if chat.identity.as_deref() == Some(identity.id.as_str())
-                    && identity.runs(&chat.entry)
-                {
-                    let adopt = sessions::Request::adopt {
-                        session: held.id.id,
-                        identity: identity.id.clone(),
-                        preferences: identity.choices.clone(),
-                    };
-                    Host::call(cx, Machine::Local, adopt).detach();
-                }
-            }
-        }
     }
 }

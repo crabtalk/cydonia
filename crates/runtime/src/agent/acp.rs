@@ -5,6 +5,8 @@
 use crate::{
     agent::{context, mcp, path, serve},
     attachment,
+    gateway::Gateway,
+    windows::Answer,
 };
 use ::mcp::Server;
 use anyhow::{Result, anyhow};
@@ -26,6 +28,7 @@ use cydonia_acp_events::{self as acp_events, Reply};
 use protocol::{
     agent::Agent,
     choices::{self, Choices},
+    focus,
 };
 use std::{
     path::PathBuf,
@@ -56,6 +59,8 @@ const DEBUG: &str = "CYDONIA_DEBUG";
 /// cydonia-acp's read loop holds a `Peer` of its own, so the write loop that owns
 /// stdin outlives every handle this side can drop.
 const SHUTDOWN_GRACE: Duration = Duration::from_millis(250);
+/// How long a window is given to say which app pages the user has open.
+const PAGES: Duration = Duration::from_secs(2);
 
 // A GPUI (or any multi-threaded) frontend holds `Session` in its UI state
 // and moves `Event` — reply included — across executor threads.
@@ -121,6 +126,8 @@ pub struct Session {
     /// True when an existing session was loaded (history replayed as
     /// queued [`Event::Update`]s) instead of a fresh one created.
     pub loaded: bool,
+    /// The [`Gateway::offered`] it was given its servers under.
+    pub offered: u64,
     built_in_mcp: bool,
     history_fork: Option<Arc<Mutex<HistoryFork>>>,
 }
@@ -132,6 +139,9 @@ pub struct Launch {
     pub cwd: PathBuf,
     /// A session to load instead of starting fresh.
     pub previous: Option<String>,
+    /// Whether a `previous` that does not load fails the launch, rather than
+    /// starting fresh.
+    pub strict: bool,
     pub history: Option<Vec<HistoryEntry>>,
     pub history_pending: bool,
     pub choices: Choices,
@@ -155,7 +165,8 @@ impl Session {
     ///
     /// With [`Launch::previous`] set and the agent capable, `session/load`
     /// replays that session's history instead of starting fresh; a failed
-    /// load (stale id, agent restart) falls back to a new session.
+    /// load (stale id, agent restart) falls back to a new session unless
+    /// [`Launch::strict`].
     pub async fn spawn(entry: &Agent, launch: Launch, tx: Sender) -> Result<Self> {
         let mut command = Command::new(path::program(&entry.command));
         command.args(&entry.args).envs(&entry.env);
@@ -181,7 +192,9 @@ impl Session {
         // the protocol tap, still echoes the lines where a developer looks.
         command.stderr(Stdio::piped());
 
-        let configured = mcp::servers();
+        Gateway::get().reload();
+        let offered = Gateway::get().offered();
+        let configured = Gateway::get().servers();
 
         let (client, events) = acp_events::channel();
         let (conn, mut child) = cydonia_acp::spawn(&mut command, client, debug_tap())
@@ -191,7 +204,9 @@ impl Session {
         }
 
         let bridge = Bridge::spawn(events, tx.clone());
-        Self::open(conn, child, tx, bridge, launch, configured).await
+        let mut session = Self::open(conn, child, tx, bridge, launch, configured).await?;
+        session.offered = offered;
+        Ok(session)
     }
 
     async fn open(
@@ -218,7 +233,7 @@ impl Session {
         // Only now are the agent's MCP capabilities known, so remote
         // servers can be dropped for agents that can't reach them.
         let (mcp_servers, built_in_mcp) =
-            acp_mcp_servers(&configured, &init, &cwd, launch.record.as_deref());
+            acp_mcp_servers(&configured, &init, &cwd, launch.record.as_deref()).await;
 
         let mut loaded = false;
         let mut response = None;
@@ -238,16 +253,21 @@ impl Session {
                 }
                 other => other,
             };
-            // A failed load (stale id, agent state gone) falls through
-            // to a fresh session rather than failing the launch.
-            if let Ok(load_response) = result {
-                response = Some(NewSessionResponse {
-                    session_id: id.clone().into(),
-                    modes: load_response.modes,
-                    config_options: load_response.config_options,
-                    meta: None,
-                });
-                loaded = true;
+            match result {
+                Ok(load_response) => {
+                    response = Some(NewSessionResponse {
+                        session_id: id.clone().into(),
+                        modes: load_response.modes,
+                        config_options: load_response.config_options,
+                        meta: None,
+                    });
+                    loaded = true;
+                }
+                Err(e) if launch.strict => {
+                    return Err(anyhow!("session/load failed: {}", error_text(&e)));
+                }
+                // Stale id, or the agent's state gone.
+                Err(_) => {}
             }
         }
 
@@ -333,6 +353,7 @@ impl Session {
             response,
             cwd,
             loaded,
+            offered: 0,
             built_in_mcp,
             history_fork,
         };
@@ -428,8 +449,16 @@ impl Session {
     /// Pictures the message points at go along as image blocks when the agent
     /// takes them, read and encoded off the UI thread. An agent that does not
     /// still has their paths in the text.
-    /// `number` is what the session is called by, named in the app's context.
-    pub fn prompt(&self, content: &str, number: Option<Number>) {
+    /// `number` is what the session is called by, named in the app's context,
+    /// `team` what that says of its agent's team, and `pages` a window's answer
+    /// of the app pages the user has open.
+    pub fn prompt(
+        &self,
+        content: &str,
+        number: Option<Number>,
+        team: Option<String>,
+        pages: Option<Answer<focus::Service>>,
+    ) {
         let capabilities = &self.init.agent_capabilities.prompt_capabilities;
         let pictures = match capabilities.image {
             true => attachment::attached(content),
@@ -447,10 +476,25 @@ impl Session {
         let history_fork = self.history_fork.clone();
         let bridge = self.bridge.clone();
         runtime().spawn(async move {
+            let pages = match pages {
+                Some(pages) => match tokio::time::timeout(PAGES, pages).await {
+                    Ok(Ok(focus::Response::pages(pages))) => pages,
+                    _ => Vec::new(),
+                },
+                None => Vec::new(),
+            };
             // The context asks a window what it shows, which may answer on
             // the thread this was called from.
             let mut blocks = tokio::task::spawn_blocking(move || {
-                context::prompt(&cwd, number.as_ref(), built_in_mcp, embedded, vec![message])
+                context::prompt(
+                    &cwd,
+                    number.as_ref(),
+                    team.as_deref(),
+                    &pages,
+                    built_in_mcp,
+                    embedded,
+                    vec![message],
+                )
             })
             .await
             .unwrap_or_default();
@@ -530,7 +574,7 @@ pub fn history(items: &[artifact::session::chat::ChatItem]) -> Vec<HistoryEntry>
     use artifact::session::chat::ChatItem;
     items
         .iter()
-        .map(|item| {
+        .filter_map(|item| {
             let (role, text) = match item {
                 ChatItem::User(text) => (HistoryRole::User, text.clone()),
                 ChatItem::Agent(text) => (HistoryRole::Agent, text.clone()),
@@ -540,6 +584,8 @@ pub fn history(items: &[artifact::session::chat::ChatItem]) -> Vec<HistoryEntry>
                 ChatItem::Tool { label, output, .. } => {
                     (HistoryRole::Tool, format!("{label}\n{output}"))
                 }
+                // The tool item before it holds what the agent was answered.
+                ChatItem::App(_) => return None,
                 ChatItem::Process { command, output } => {
                     (HistoryRole::Tool, format!("{command}\n{output}"))
                 }
@@ -547,10 +593,10 @@ pub fn history(items: &[artifact::session::chat::ChatItem]) -> Vec<HistoryEntry>
                     (HistoryRole::Tool, format!("Session notice: {text}"))
                 }
             };
-            HistoryEntry {
+            Some(HistoryEntry {
                 role,
                 content: vec![text.into()],
-            }
+            })
         })
         .collect()
 }
@@ -633,72 +679,73 @@ impl Drop for Session {
     }
 }
 
-/// The enabled servers an agent can actually reach, in ACP's shape.
-/// Remote servers are dropped for agents that don't advertise HTTP MCP
-/// rather than being sent and failing.
+/// Cydonia's own server and the enabled ones of the user's, in ACP's shape.
 ///
-/// Cydonia's own door goes first, when the agent can reach it. It is not in
-/// `mcp.toml` and must not be — that file is the servers the user added, and
-/// this one is not the user's to remove.
-fn acp_mcp_servers(
+/// An agent that takes MCP over HTTP reaches the user's servers through the
+/// [`Gateway`]. Any other starts the ones that are commands itself and is
+/// offered none that is an address.
+async fn acp_mcp_servers(
     configured: &[mcp::McpServer],
     init: &InitializeResponse,
     cwd: &std::path::Path,
     record: Option<&str>,
 ) -> (Vec<McpServer>, bool) {
     let http = init.agent_capabilities.mcp_capabilities.http;
-    let ours = http.then(serve::url).flatten().map(|url| {
-        McpServer::Http(McpServerHttp {
+    // Which project this session is, and which session. Cydonia's tools then
+    // take no directory, and a user's command runs in the project.
+    let caller: Vec<HttpHeader> = std::iter::once(serve::project(cwd))
+        .chain(record.map(serve::session))
+        .map(header)
+        .collect();
+    let mut servers = Vec::new();
+    if let Some(url) = http.then(serve::url).flatten() {
+        servers.push(McpServer::Http(McpServerHttp {
             name: Server::NAME.to_owned(),
             url,
-            // Which project this session is. The tools then take no directory
-            // at all — one a session's model had to supply is one it could
-            // supply wrongly, about something already known here.
-            headers: std::iter::once(serve::project(cwd))
-                .chain(record.map(serve::session))
-                .map(|(name, value)| HttpHeader {
-                    name: name.to_owned(),
-                    value,
-                    meta: None,
-                })
-                .collect(),
+            headers: caller.clone(),
             meta: None,
-        })
-    });
-    let available = ours.is_some();
-    let servers = ours
-        .into_iter()
-        .chain(
-            configured
-                .iter()
-                .filter(|server| server.enabled)
-                .filter_map(|server| match (&server.command, &server.url) {
-                    (Some(command), _) => Some(McpServer::Stdio(McpServerStdio {
-                        name: server.name.clone(),
-                        command: command.into(),
-                        args: server.args.clone(),
-                        env: server
-                            .env
-                            .iter()
-                            .map(|(name, value)| EnvVariable {
-                                name: name.clone(),
-                                value: value.clone(),
-                                meta: None,
-                            })
-                            .collect(),
+        }));
+    }
+    let available = !servers.is_empty();
+    for server in configured.iter().filter(|server| server.enabled) {
+        let address = match http {
+            true => Gateway::get().address(&server.name).await,
+            false => None,
+        };
+        if let Some((url, key)) = address {
+            servers.push(McpServer::Http(McpServerHttp {
+                name: server.name.clone(),
+                url,
+                headers: caller.iter().cloned().chain([header(key)]).collect(),
+                meta: None,
+            }));
+        } else if let Some(command) = &server.command {
+            servers.push(McpServer::Stdio(McpServerStdio {
+                name: server.name.clone(),
+                command: command.into(),
+                args: server.args.clone(),
+                env: server
+                    .env
+                    .iter()
+                    .map(|(name, value)| EnvVariable {
+                        name: name.clone(),
+                        value: value.clone(),
                         meta: None,
-                    })),
-                    (None, Some(url)) if http => Some(McpServer::Http(McpServerHttp {
-                        name: server.name.clone(),
-                        url: url.clone(),
-                        headers: Vec::new(),
-                        meta: None,
-                    })),
-                    _ => None,
-                }),
-        )
-        .collect();
+                    })
+                    .collect(),
+                meta: None,
+            }));
+        }
+    }
     (servers, available)
+}
+
+fn header((name, value): (&str, String)) -> HttpHeader {
+    HttpHeader {
+        name: name.to_owned(),
+        value,
+        meta: None,
+    }
 }
 
 /// Try each advertised auth method in order. Non-interactive methods

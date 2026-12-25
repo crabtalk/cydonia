@@ -9,6 +9,7 @@
 use super::*;
 use crate::{
     model::{
+        project::Machine,
         settings::Settings,
         state,
         workspace::{Opening, Showing, Slot, Workspace},
@@ -23,7 +24,12 @@ use bezel::{
     gpui,
     ui::surface::{Backdrop, BackdropKind},
 };
-use runtime::identity::Identity;
+use protocol::agent::Identity;
+
+/// The id of an agent this machine was asked to keep.
+fn kept(made: gpui::Task<Result<String, String>>) -> String {
+    made.now_or_never().expect("answered at once").unwrap()
+}
 
 #[gpui::test]
 fn a_selected_light_sidebar_row_paints_its_fill_inside_the_row(cx: &mut gpui::TestAppContext) {
@@ -313,7 +319,7 @@ fn starting_a_session_inside_a_space_lands_in_the_focused_pane(cx: &mut gpui::Te
                     "test-acp",
                     Default::default(),
                 );
-                workspace.create_identity(identity, cx).expect("kept");
+                kept(workspace.create_identity(Machine::Local, identity, cx));
                 workspace.new_board(0, "First".into(), "ONE", cx).detach();
                 workspace.new_board(0, "Second".into(), "TWO", cx).detach();
                 (
@@ -521,7 +527,7 @@ fn an_agent_lands_as_a_session_started_as_it(cx: &mut gpui::TestAppContext) {
                 );
                 let identity =
                     Identity::new("Alice", project.clone(), "test-acp", Default::default());
-                workspace.create_identity(identity, cx).expect("kept")
+                kept(workspace.create_identity(Machine::Local, identity, cx))
             });
             let sessions = |cx: &App| root.workspace.read(cx).identity_sessions(&id, cx).len();
             assert_eq!(sessions(cx), 0, "nothing before the drop");
@@ -683,18 +689,16 @@ fn a_new_session_starts_as_the_front_projects_agent(cx: &mut gpui::TestAppContex
                 workspace.settings.features.sessions = true;
                 workspace.open_project(one.clone(), cx);
                 workspace.open_project(two.clone(), cx);
-                let alice = workspace
-                    .create_identity(
-                        Identity::new("Alice", one, "test-acp", Default::default()),
-                        cx,
-                    )
-                    .expect("kept");
-                let bob = workspace
-                    .create_identity(
-                        Identity::new("Bob", two, "test-acp", Default::default()),
-                        cx,
-                    )
-                    .expect("kept");
+                let alice = kept(workspace.create_identity(
+                    Machine::Local,
+                    Identity::new("Alice", one, "test-acp", Default::default()),
+                    cx,
+                ));
+                let bob = kept(workspace.create_identity(
+                    Machine::Local,
+                    Identity::new("Bob", two, "test-acp", Default::default()),
+                    cx,
+                ));
                 let starts = |workspace: &Workspace| {
                     workspace
                         .session_identity(cx)
@@ -724,15 +728,49 @@ fn a_project_is_agentless_until_an_agent_works_in_it(cx: &mut gpui::TestAppConte
             root.workspace.update(cx, |workspace, cx| {
                 workspace.open_project(one.clone(), cx);
                 workspace.open_project(two.clone(), cx);
-                assert_eq!(workspace.agentless_projects(), [one.clone(), two.clone()]);
-                workspace
-                    .create_identity(
-                        Identity::new("Alice", one, "test-acp", Default::default()),
-                        cx,
-                    )
-                    .expect("kept");
-                assert_eq!(workspace.agentless_projects(), [two]);
+                assert_eq!(
+                    workspace.agentless_projects(),
+                    [(Machine::Local, one.clone()), (Machine::Local, two.clone())]
+                );
+                kept(workspace.create_identity(
+                    Machine::Local,
+                    Identity::new("Alice", one, "test-acp", Default::default()),
+                    cx,
+                ));
+                assert_eq!(workspace.agentless_projects(), [(Machine::Local, two)]);
             });
+        })
+        .unwrap();
+}
+
+#[gpui::test]
+fn a_deleted_teams_agents_follow_the_ones_in_no_team(cx: &mut gpui::TestAppContext) {
+    let scratch = Scratch::config_home("team-order");
+    cx.update(|cx| Theme::install(bezel::theme::Appearance::Light, cx));
+    let window = cx.add_window(|window, cx| {
+        Cydonia::new(Settings::default(), state::State::default(), window, cx)
+    });
+    window
+        .update(cx, |root, _, cx| {
+            root.workspace.update(cx, |workspace, cx| {
+                let [alice, bob, carol] = ["Alice", "Bob", "Carol"].map(|name| {
+                    let identity =
+                        Identity::new(name, scratch.project("one"), "test-acp", Default::default());
+                    kept(workspace.create_identity(Machine::Local, identity, cx))
+                });
+                let team = protocol::team::Team::new("Reviewers");
+                let team = kept(workspace.create_team(team, cx));
+                workspace.place_agent(&alice, Some(&team), 0, cx);
+                workspace.place_agent(&carol, None, 0, cx);
+                let teamless = |workspace: &Workspace| -> Vec<String> {
+                    let identities = workspace.teamless_identities();
+                    identities.iter().map(|held| held.id.clone()).collect()
+                };
+                assert_eq!(teamless(workspace), [carol.clone(), bob.clone()]);
+                workspace.delete_team(&team, cx);
+                assert!(workspace.teams().is_empty());
+                assert_eq!(teamless(workspace), [carol, bob, alice]);
+            })
         })
         .unwrap();
 }

@@ -26,6 +26,25 @@ pub fn save(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
     save_checked(path, contents, || Ok(()))
 }
 
+/// [`save`], readable and writable by its owner alone, on Unix from before
+/// anything is in it.
+pub fn save_private(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(path)?
+            .set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    save(path, contents)
+}
+
 /// [`save`], with `check` run after the temporary is written and before the
 /// rename; an error from it leaves `path` as it was. A file already at `path`
 /// keeps its permissions.

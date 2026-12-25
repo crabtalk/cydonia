@@ -72,6 +72,10 @@ impl ModalLayer {
         self.active.as_ref()?.view.clone().downcast::<V>().ok()
     }
 
+    pub(crate) fn is_up(&self) -> bool {
+        self.active.is_some()
+    }
+
     /// Take the modal down. Whether there was one.
     pub(crate) fn hide(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(active) = self.active.take() else {

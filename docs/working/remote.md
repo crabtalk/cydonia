@@ -76,7 +76,14 @@ here.
 A remote project holds its sessions, articles, boards, tables, canvases and
 designs, as a project on this computer does. Its **+** offers the agents kept
 on its server, each with its program's mark where the agent registry lists the
-program, and a session started as one runs there.
+program, and a session started as one runs there. Where no agent works in the
+project yet, the **+** makes one.
+
+**Agents**, in the project's `···`, edits the agents working in it, or makes a
+new one. They are kept on the server, and the editor offers the projects open
+there and the programs installed there. Changing one's handle, mode or model
+does on the server what it does on [this computer](../agents/sessions.md). The
+sidebar's Agents section lists this computer's agents alone.
 
 ## Pictures and designs on a machine
 

@@ -41,19 +41,18 @@ fn two_boards(
 }
 
 #[gpui::test]
-fn terminal_run_tabs_are_filed_and_go_when_their_process_exits(cx: &mut gpui::TestAppContext) {
+fn a_terminal_run_is_archived_and_its_tab_closed_when_its_process_exits(
+    cx: &mut gpui::TestAppContext,
+) {
     let scratch = Scratch::config_home("terminal-run");
     let (workspace, _, _) = two_boards(&scratch, cx);
     let (id, member, identity_id) = workspace.update(cx, |workspace, cx| {
-        let identity = <runtime::identity::Shelf as runtime::identity::Store>::create(
-            runtime::identity::Identity::new(
-                "Terminal",
-                workspace.projects[0].path.clone(),
-                "custom",
-                Default::default(),
-            ),
-        )
-        .unwrap();
+        let identity = protocol::agent::Identity::new(
+            "Terminal",
+            workspace.projects[0].path.clone(),
+            "custom",
+            Default::default(),
+        );
         workspace.settings.features.sessions = true;
         workspace.install_agents(
             vec![protocol::agent::Agent {
@@ -65,8 +64,11 @@ fn terminal_run_tabs_are_filed_and_go_when_their_process_exits(cx: &mut gpui::Te
             }],
             cx,
         );
-        let identity_id = identity.id.clone();
-        workspace.identities.push(identity);
+        let identity_id = workspace
+            .create_identity(crate::model::project::Machine::Local, identity, cx)
+            .now_or_never()
+            .unwrap()
+            .unwrap();
         let id = workspace
             .new_session_as(
                 crate::model::project::Machine::Local,
@@ -110,16 +112,72 @@ fn terminal_run_tabs_are_filed_and_go_when_their_process_exits(cx: &mut gpui::Te
         cx.emit(crate::model::terminal::Exited);
         cx.notify();
     });
+    cx.run_until_parked();
     workspace.read_with(cx, |workspace, cx| {
-        assert!(workspace.session(id, cx).is_none());
+        assert!(workspace.session(id, cx).unwrap().closed);
         assert!(!workspace.tab_strip().contains(&member));
-        assert!(
-            workspace
-                .identities
-                .iter()
-                .any(|identity| identity.id == identity_id)
-        );
+        assert!(workspace.identity(&identity_id).is_some());
     });
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn a_terminal_run_outlives_the_app_quitting(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    let scratch = Scratch::config_home("terminal-quit");
+    let (workspace, _, _) = two_boards(&scratch, cx);
+    let (id, path) = workspace.update(cx, |workspace, cx| {
+        let path = workspace.projects[0].path.clone();
+        let mut identity =
+            protocol::agent::Identity::new("Terminal", path.clone(), "custom", Default::default());
+        identity.terminal = Some(protocol::agent::Interactive {
+            command: "/bin/sleep".into(),
+            args: vec!["30".into()],
+            env: Default::default(),
+        });
+        workspace.settings.features.sessions = true;
+        workspace.install_agents(
+            vec![protocol::agent::Agent {
+                name: "custom".into(),
+                id: None,
+                command: "".into(),
+                args: Vec::new(),
+                env: Default::default(),
+            }],
+            cx,
+        );
+        let identity_id = workspace
+            .create_identity(crate::model::project::Machine::Local, identity, cx)
+            .now_or_never()
+            .unwrap()
+            .unwrap();
+        let id = workspace
+            .new_session_as(
+                crate::model::project::Machine::Local,
+                &identity_id,
+                None,
+                Some(artifact::session::mode::Mode::Terminal),
+                true,
+                cx,
+            )
+            .now_or_never()
+            .flatten()
+            .unwrap();
+        (id, path)
+    });
+    cx.run_until_parked();
+    workspace.read_with(cx, |workspace, cx| {
+        let chat = workspace.session(id, cx).unwrap();
+        assert_eq!(
+            chat.terminal.as_ref().unwrap().read(cx).state,
+            crate::model::terminal::State::Running
+        );
+        assert!(chat.live());
+    });
+    cx.quit();
+    let filed = artifact::project::fs::Project::new(&path).sessions();
+    assert_eq!(filed.len(), 1);
+    assert!(!filed[0].closed);
 }
 
 /// The first drag mints the space over the pane that was already there, and
@@ -987,42 +1045,6 @@ fn archiving_an_entry_takes_it_out_of_its_space(cx: &mut gpui::TestAppContext) {
             "one pane left is no arrangement"
         );
         assert_eq!(workspace.space_holding(&a), None);
-    });
-}
-
-/// An app is held by the workspace, not by a project: developer mode off
-/// stops listing a loaded one, and its place in a space stays.
-#[gpui::test]
-fn a_loaded_app_keeps_its_place_with_developer_mode_off(cx: &mut gpui::TestAppContext) {
-    let scratch = Scratch::config_home("app");
-    // SAFETY: as for the config directory above.
-    unsafe { std::env::set_var("XDG_DATA_HOME", scratch.path().join("data")) };
-    artifact::app::Loaded {
-        id: "hello".into(),
-        path: scratch.project("hello"),
-    }
-    .save()
-    .unwrap();
-    cx.update(|cx| bezel::theme::Theme::install(bezel::theme::Appearance::Light, cx));
-    let settings = Settings {
-        developer_mode: true,
-        ..Settings::default()
-    };
-    let workspace = cx.new(|cx| Workspace::new(settings, state::State::default(), cx));
-    workspace.update(cx, |workspace, cx| {
-        workspace.open_project(scratch.project("one"), cx);
-        workspace.new_board(0, "First".into(), "ONE", cx).detach();
-        let board = workspace.board_member(0, 0).expect("a member");
-        let app = Member::app("hello");
-        assert_eq!(workspace.listed_apps(cx).count(), 1);
-        assert_eq!(workspace.arrange(&board, &app, Side::Right, cx), Some(0));
-
-        workspace.set_developer_mode(false, cx);
-        workspace.reload_apps(cx);
-        workspace.prune_spaces(cx);
-        assert_eq!(workspace.listed_apps(cx).count(), 0);
-        assert!(workspace.program("hello", cx).is_none());
-        assert!(workspace.active_space().expect("open").contains(&app));
     });
 }
 

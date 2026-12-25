@@ -137,7 +137,7 @@ impl Cydonia {
                 })
                 .detach();
         };
-        self.with_session_mode(identity, start, window, cx);
+        self.with_session_mode(machine, identity, start, window, cx);
     }
 
     /// What the window is showing, as the sidebar's rows light against it.
@@ -215,7 +215,7 @@ impl Cydonia {
                 }
             }
             // A heading over a section, and nothing to open.
-            Row::Group(Group::Team(_)) | Row::Heading(_) => {}
+            Row::Group(Group::Team(_) | Group::App(_)) | Row::Heading(_) => {}
         }
     }
 
@@ -246,7 +246,17 @@ impl Cydonia {
         // page and a board's name in its title row opens its identity panel, so
         // neither is offered a second route here. Everywhere else the name is
         // display-only and this is the way.
-        // An app's name is its manifest's, and it is not filed or pinned.
+        // An agent alone opens it.
+        if let Row::App(id) = entry
+            && !self.workspace.read(cx).opens_app(id)
+        {
+            let id = id.clone();
+            return vec![menu::row::<Cydonia>(
+                Item::action("Ask an Agent to Open").with_icon(icons::glyph::MessageSquare),
+                move |this, window, cx| this.ask_for_app(&id, window, cx),
+            )];
+        }
+        // An app's name is its server's, and it is not filed or pinned.
         let app = matches!(entry, Row::App(_));
         let terminal = entry.terminal_run(self.workspace.read(cx), cx);
         let named = !app
@@ -361,13 +371,20 @@ impl Cydonia {
             ));
         }
 
-        if let Some(program) = entry
-            .program(self.workspace.read(cx), cx)
-            .filter(|program| program.read(cx).local())
-        {
+        let run = match entry {
+            Row::App(id) => self
+                .workspace
+                .read(cx)
+                .app_page(id)
+                .map(|(_, page)| page.run.clone()),
+            _ => None,
+        };
+        // An MCP server's apps are its own to offer.
+        let served = run.is_some();
+        if let Some(run) = run {
             shown.push(menu::row::<Cydonia>(
-                Item::action("Build again").with_icon(icons::arrows::RefreshCw),
-                move |_, _, cx| program.update(cx, |program, cx| program.rebuild(cx)),
+                Item::action("Open again").with_icon(icons::arrows::RefreshCw),
+                move |_, _, cx| run.update(cx, |run, cx| run.reopen(cx)),
             ));
         }
 
@@ -397,6 +414,7 @@ impl Cydonia {
                 Item::action("Make agent from this…").with_icon(icons::development::Bot),
                 move |this, window, cx| {
                     let edit = EditAgent {
+                        machine: Machine::Local,
                         id: None,
                         from: Some(from),
                         workspace: None,
@@ -461,11 +479,7 @@ impl Cydonia {
             held.push(menu::row::<Cydonia>(put, {
                 let entry = entry.clone();
                 move |this, window, cx| {
-                    if terminal {
-                        this.delete_entry(&entry, window, cx);
-                    } else {
-                        this.archive_entry(&entry, !archived, window, cx);
-                    }
+                    this.archive_entry(&entry, !archived, window, cx);
                 }
             }));
         }
@@ -507,17 +521,14 @@ impl Cydonia {
             .unwrap_or_default();
 
         // Alone, so it is never the row beside the one meant.
-        let delete = if terminal {
-            Vec::new()
-        } else {
-            vec![menu::row::<Cydonia>(
+        let mut delete: Vec<(Item, menu::Act)> = Vec::new();
+        if !served {
+            let entry = entry.clone();
+            delete.push(menu::row::<Cydonia>(
                 Item::action("Delete").with_icon(icons::files::Trash),
-                {
-                    let entry = entry.clone();
-                    move |this, window, cx| this.ask_delete(&entry, window, cx)
-                },
-            )]
-        };
+                move |this, window, cx| this.ask_delete(&entry, window, cx),
+            ));
+        }
         // ── what the open page is, at the foot: read, never chosen ──
         let mut about: Vec<(Item, menu::Act)> = Vec::new();
         if matches!(entry.showing(), Some(Showing::Article(_)))
@@ -583,11 +594,14 @@ impl Cydonia {
                     Showing::Session(_) => {}
                 },
                 (Row::Group(Group::Space(id)), _) => workspace.delete_space_id(id, cx),
-                (Row::App(id), _) => {
-                    let _ = workspace.delete_app(id, cx);
-                }
                 (Row::Entry { .. }, None)
-                | (Row::Group(Group::Project(_)) | Row::Agent(_) | Row::Heading(_), _) => {}
+                | (
+                    Row::Group(Group::Project(_) | Group::App(_))
+                    | Row::App(_)
+                    | Row::Agent(_)
+                    | Row::Heading(_),
+                    _,
+                ) => {}
                 (Row::Group(Group::Team(id)), _) => workspace.delete_team(id, cx),
             }
         });

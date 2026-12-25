@@ -1,6 +1,9 @@
 use cydonia_acp::proto::SessionConfigOptionValue;
-use cydonia_runtime::identity::{Avatar, Identity, Shelf, Store as _};
-use protocol::choices::Choices;
+use cydonia_runtime::identity::{Shelf, Store as _};
+use protocol::{
+    agent::{Avatar, Identity},
+    choices::Choices,
+};
 use std::path::PathBuf;
 
 fn choices() -> Choices {
@@ -82,7 +85,7 @@ fn a_chosen_handle_is_kept_apart_from_the_name() {
 
 #[test]
 fn renaming_moves_the_identity_and_keeps_its_id() {
-    let alice = Shelf::create(Identity::new(
+    let mut alice = Shelf::create(Identity::new(
         "Alice",
         PathBuf::from("/repos/a"),
         "claude-acp",
@@ -96,14 +99,19 @@ fn renaming_moves_the_identity_and_keeps_its_id() {
         choices(),
     ))
     .unwrap();
-    assert!(!Shelf::rename("alice", "bob"));
-    assert!(Shelf::rename("alice", "ally"));
+    assert!(!Shelf::rename(&mut alice, "bob"));
+    assert_eq!(alice.handle, "alice");
+    assert!(Shelf::rename(&mut alice, "ally"));
     assert!(!Shelf::holds("alice"));
     let moved = Shelf::all()
         .into_iter()
         .find(|identity| identity.handle == "ally")
         .unwrap();
-    assert_eq!(moved.id, alice.id);
+    assert_eq!(moved, alice);
+    assert_eq!(moved.former, ["alice"]);
+
+    assert!(Shelf::rename(&mut alice, "alice"));
+    assert_eq!(alice.former, ["ally"]);
 }
 
 #[test]

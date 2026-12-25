@@ -4,7 +4,8 @@ use crate::{
     model::{settings::Paint, themes, workspace::Workspace},
     view::{
         kit,
-        settings::{self, SettingsWindow, Switch, group, labelled},
+        kit::form,
+        settings::{self, SettingsWindow, Switch, group},
     },
 };
 use artifact::board::View;
@@ -79,7 +80,7 @@ impl SettingsWindow {
         let current = cx.appearance_mode();
         theme
             .card_row(true)
-            .child(labelled(
+            .child(form::titled(
                 &theme,
                 "Theme",
                 "Follow the system, or pick one.",
@@ -267,7 +268,7 @@ impl SettingsWindow {
                     .child(
                         theme
                             .card_row(true)
-                            .child(labelled(
+                            .child(form::titled(
                                 &theme,
                                 "Layout",
                                 "Flush with the window, or on a card over it.",
@@ -533,7 +534,7 @@ impl SettingsWindow {
         theme
             .card_row(false)
             .child(
-                labelled(&theme, "Comments", "Notes beside an article's lines, or a mark to open each one, for an article without its own choice. A narrow pane shows marks.", false),
+                form::titled(&theme, "Comments", "Notes beside an article's lines, or a mark to open each one, for an article without its own choice. A narrow pane shows marks.", false),
             )
             .child(
                 theme
@@ -1113,7 +1114,7 @@ impl SettingsWindow {
         let theme = Theme::of(cx).clone();
         theme
             .card_row(first)
-            .child(labelled(&theme, title, note, false))
+            .child(form::titled(&theme, title, note, false))
             .child(
                 div()
                     .id(id)

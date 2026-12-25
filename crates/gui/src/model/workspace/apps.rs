@@ -1,95 +1,92 @@
-//! The apps on this machine. An app belongs to no project: the workspace holds
-//! every one, and developer mode decides which of them are listed and opened.
+//! The apps this machine's MCP servers have. An app belongs to no project: the
+//! workspace holds every one.
 //!
 //! A continuation of [`Workspace`]'s one `impl`, which is why it opens on
 //! `use super::*`: these methods work on the same struct and reach the same
 //! names as the rest of it.
 use super::*;
-use crate::model::apps::{HeldApp, Origin, Program};
+use crate::model::served::{self, ServedApp, ServedPage};
+use protocol::app;
 
 impl Workspace {
-    /// Re-list the apps, keeping the program of every app still there.
-    pub fn reload_apps(&mut self, cx: &mut Context<Self>) {
-        let mut held: HashMap<String, HeldApp> = self
-            .apps
-            .drain(..)
-            .map(|held| (held.id.clone(), held))
-            .collect();
-        self.apps = Origin::list()
-            .into_iter()
-            .map(|origin| match held.remove(origin.id()) {
-                Some(kept) => {
-                    kept.program
-                        .update(cx, |program, cx| program.adopt(origin, cx));
-                    kept
+    pub(super) fn apply_app(&mut self, event: app::Event, cx: &mut Context<Self>) {
+        if !served::SHOWN {
+            return;
+        }
+        match event {
+            app::Event::Listed(apps) => self.serve_apps(apps, cx),
+            app::Event::Changed(server) => {
+                let held = self.served.iter().filter(|app| app.server == server);
+                for page in held.flat_map(|app| &app.pages) {
+                    page.run.update(cx, |run, cx| run.outdate(cx));
                 }
-                None => HeldApp::new(origin, cx),
+            }
+            _ => {}
+        }
+    }
+
+    /// Take `apps` as all this machine's MCP servers have, keeping what is open
+    /// of those still there.
+    pub(super) fn serve_apps(&mut self, apps: Vec<app::App>, cx: &mut Context<Self>) {
+        let mut held = std::mem::take(&mut self.served);
+        let opened = |served: &[ServedApp]| -> Vec<String> {
+            served
+                .iter()
+                .flat_map(|app| &app.pages)
+                .filter(|page| page.screen.direct)
+                .map(|page| page.id.clone())
+                .collect()
+        };
+        let before = opened(&held);
+        self.served = apps
+            .into_iter()
+            .map(|app| {
+                let at = held.iter().position(|held| held.server == app.server);
+                ServedApp::new(app, at.map(|ix| held.swap_remove(ix)), cx)
             })
             .collect();
-        if !held.is_empty() {
+        let now = opened(&self.served);
+        if before.iter().any(|id| !now.contains(id)) {
             self.prune_spaces(cx);
         }
         cx.notify();
     }
 
-    /// The apps listed and opened: every one, or with developer mode off,
-    /// the installed ones.
-    pub fn listed_apps(&self, cx: &App) -> impl Iterator<Item = &HeldApp> {
-        let developer = self.settings.developer_mode;
-        self.apps
-            .iter()
-            .filter(move |held| developer || !held.program.read(cx).local())
+    /// The app of the MCP server named `server`.
+    pub fn served(&self, server: &str) -> Option<&ServedApp> {
+        self.served.iter().find(|app| app.server == server)
     }
 
-    /// The program of the app `id`, where it is listed.
-    pub fn program(&self, id: &str, cx: &App) -> Option<&bezel::gpui::Entity<Program>> {
-        self.listed_apps(cx)
-            .find(|held| held.id == id)
-            .map(|held| &held.program)
+    /// The page `id`, and the app it is of.
+    pub fn app_page(&self, id: &str) -> Option<(&ServedApp, &ServedPage)> {
+        self.served.iter().find_map(|app| {
+            let page = app.pages.iter().find(|page| page.id == id)?;
+            Some((app, page))
+        })
     }
 
-    /// Every app's program, which what lists apps observes.
-    pub fn programs(&self) -> impl Iterator<Item = &bezel::gpui::Entity<Program>> {
-        self.apps.iter().map(|held| &held.program)
+    /// Whether the user may open the page `id` in a tab.
+    pub fn opens_app(&self, id: &str) -> bool {
+        self.app_page(id)
+            .is_some_and(|(_, page)| page.screen.direct)
     }
 
-    /// An app was recorded: watch the apps again, so a folder loaded is
-    /// among them, and re-list them.
-    pub fn app_recorded(&mut self, cx: &mut Context<Self>) {
-        self.apps_watch = Some(Watch::apps(cx));
-        self.reload_apps(cx);
+    /// What the page `id` is called, where it is listed.
+    pub fn app_label(&self, id: &str) -> Option<String> {
+        Some(self.app_page(id)?.1.screen.title.clone())
     }
 
-    /// The apps named moved: re-list them, and build again each of the named
-    /// ones a view runs.
-    pub fn apps_changed(&mut self, ids: &[String], cx: &mut Context<Self>) {
-        self.reload_apps(cx);
-        for held in &self.apps {
-            if ids.contains(&held.id) {
-                held.program.update(cx, |program, cx| program.changed(cx));
-            }
+    /// Whether the sidebar hides the pages of `server`'s app.
+    pub fn app_folded(&self, server: &str) -> bool {
+        self.folded_apps.contains(server)
+    }
+
+    /// Hide the pages of `server`'s app in the sidebar, or show them again.
+    pub fn toggle_app(&mut self, server: &str, cx: &mut Context<Self>) {
+        if !self.folded_apps.remove(server) {
+            self.folded_apps.insert(server.to_owned());
         }
-    }
-
-    /// Forget the app `id`: its build stops, and its record and its own
-    /// things go.
-    pub fn delete_app(&mut self, id: &str, cx: &mut Context<Self>) -> anyhow::Result<()> {
-        let Some(held) = self.apps.iter().find(|held| held.id == id) else {
-            return Ok(());
-        };
-        held.program.update(cx, |program, _| program.stop());
-        held.program.read(cx).origin.remove()?;
-        self.reload_apps(cx);
-        Ok(())
-    }
-
-    /// Switch developer mode. Loaded apps stay held either way: off, they are
-    /// not listed or opened.
-    pub fn set_developer_mode(&mut self, on: bool, cx: &mut Context<Self>) {
-        if settings::set_developer_mode(on).is_err() {
-            return;
-        }
-        self.settings.developer_mode = on;
+        self.save();
         cx.notify();
     }
 }

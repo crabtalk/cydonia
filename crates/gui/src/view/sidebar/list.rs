@@ -5,7 +5,7 @@
 use super::{Group, Heading, Place, Row, shown};
 use crate::{
     model::{
-        state,
+        served, state,
         workspace::{Showing, Workspace},
     },
     view::search::Search,
@@ -174,20 +174,33 @@ impl<'a> List<'a> {
         self.ungrouped(rows)
     }
 
-    /// The apps listed, by name, for the Apps heading.
-    fn apps(&self) -> Vec<Row> {
+    /// The heads of the Apps section, by name: an app's one page, or a row for
+    /// the app where it has several.
+    fn app_heads(&self) -> Vec<Row> {
         let mut apps: Vec<(String, Row)> = self
             .workspace
-            .listed_apps(self.cx)
-            .map(|held| {
-                (
-                    held.program.read(self.cx).label().to_lowercase(),
-                    Row::App(held.id.clone()),
-                )
+            .served
+            .iter()
+            .map(|app| match &app.pages[..] {
+                [page] => (page.screen.title.to_lowercase(), Row::App(page.id.clone())),
+                _ => (
+                    app.title.to_lowercase(),
+                    Row::Group(Group::App(app.server.clone())),
+                ),
             })
             .collect();
         apps.sort_by(|a, b| a.0.cmp(&b.0));
         apps.into_iter().map(|(_, row)| row).collect()
+    }
+
+    /// Whether `row` is a page listed under its app's row.
+    pub(super) fn grouped(&self, row: &Row) -> bool {
+        let Row::App(id) = row else {
+            return false;
+        };
+        self.workspace
+            .app_page(id)
+            .is_some_and(|(app, _)| app.pages.len() > 1)
     }
 
     /// Drop the rows a space holds while the spaces are listed: they are
@@ -238,6 +251,13 @@ impl<'a> List<'a> {
                     rows.extend(self.open_sessions(&identity.id));
                     rows
                 })
+                .collect(),
+            Group::App(server) => self
+                .workspace
+                .served(server)
+                .into_iter()
+                .flat_map(|app| &app.pages)
+                .map(|page| Row::App(page.id.clone()))
                 .collect(),
         }
     }
@@ -350,6 +370,7 @@ impl<'a> List<'a> {
                 .is_some_and(|ix| !workspace.projects[ix].expanded),
             Group::Space(id) => workspace.space_folded(id),
             Group::Team(id) => workspace.team_folded(id),
+            Group::App(server) => workspace.app_folded(server),
         }
     }
 
@@ -364,10 +385,10 @@ impl<'a> List<'a> {
             // A space is not inside a project — it can hold panes from
             // several — so its row starts at the column's edge, where the
             // project headings are.
-            Row::Group(Group::Space(_) | Group::Team(_))
+            Row::Group(Group::Space(_) | Group::Team(_) | Group::App(_))
             | Row::Agent(..)
-            | Row::Heading(_)
-            | Row::App(_) => 0,
+            | Row::Heading(_) => 0,
+            Row::App(_) if !self.grouped(row) => 0,
             _ => u8::from(self.workspace.indent_project_rows),
         }
     }
@@ -454,7 +475,6 @@ impl<'a> List<'a> {
         if self.lists_spaces() {
             sections.push((Heading::Spaces, spaces.collect()));
         }
-        let apps = self.apps();
         let mut rows = Vec::new();
         if let Some(matches) = self.search.rows(self.cx) {
             for (heading, heads) in sections {
@@ -465,8 +485,13 @@ impl<'a> List<'a> {
                     rows.pop();
                 }
             }
-            let apps: Vec<Row> = apps
+            let apps: Vec<Row> = self
+                .app_heads()
                 .into_iter()
+                .flat_map(|head| match &head {
+                    Row::Group(group) => self.members(group),
+                    _ => vec![head],
+                })
                 .filter(|row| matches.contains(row))
                 .collect();
             if !apps.is_empty() {
@@ -482,10 +507,12 @@ impl<'a> List<'a> {
             }
             self.unfolded(heads, &mut rows);
         }
-        if !apps.is_empty() {
+        // The apps' heading whether or not there is one: it holds the way to add
+        // a server that brings them.
+        if served::SHOWN {
             rows.push(Row::Heading(Heading::Apps));
             if !workspace.section_folded(Heading::Apps.key()) {
-                rows.extend(apps);
+                self.unfolded(self.app_heads(), &mut rows);
             }
         }
         rows
@@ -523,7 +550,7 @@ impl<'a> List<'a> {
                     Row::Group(Group::Space(_)) => "spaces".into(),
                     Row::Group(Group::Team(_)) => "teams".into(),
                     Row::Agent(_) => "agents".into(),
-                    Row::App(_) => "apps".into(),
+                    Row::App(_) | Row::Group(Group::App(_)) => "apps".into(),
                     Row::Entry { project, .. } => match under {
                         Some(Row::Group(Group::Space(id))) => format!("space-{id}").into(),
                         Some(Row::Agent(id)) => format!("agent-{id}").into(),

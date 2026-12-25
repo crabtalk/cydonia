@@ -5,14 +5,14 @@ use crate::{
     kind::Kind,
     project::fs,
     reference, stamp,
-    table::{self, ColType, Column, Home, Table},
+    table::{self, ColType, Column, Table},
 };
 use anyhow::{Result, anyhow, bail};
 use rusqlite::{Connection, OpenFlags, Row as SqlRow, types::ValueRef};
 use serde_json::Value;
 use std::{
     collections::HashSet,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS _cydonia_table_sheets (
 
 pub struct Data {
     identity: u64,
-    home: Home,
+    project: PathBuf,
     writer: Connection,
     /// Opened `SQLITE_OPEN_READ_ONLY`, and that is the point: a `SELECT` an
     /// agent wrote runs on a connection that cannot write, whatever the
@@ -82,36 +82,28 @@ impl Data {
         "_cydonia_table_sheets",
     ];
 
-    /// Open the store at `home`: the writer, and a read-only handle beside
+    /// Open the store at `project`: the writer, and a read-only handle beside
     /// it.
     ///
     /// Order is load-bearing. The reader cannot create the file, and on a WAL
     /// database it needs the shared-memory sidecar an open writer has already
     /// made — so opening it first fails on a store nobody has written yet.
-    pub fn open(home: &Home) -> Result<Self> {
-        let path = match home {
-            Home::Project(project) => fs::Project::new(project).init()?.join(fs::DATA),
-            Home::App(dir) => {
-                std::fs::create_dir_all(dir)?;
-                dir.join(fs::DATA)
-            }
-        };
+    pub fn open(project: &Path) -> Result<Self> {
+        let path = fs::Project::new(project).init()?.join(fs::DATA);
 
         let writer = Connection::open(&path)?;
         writer.busy_timeout(BUSY)?;
         writer.execute_batch("PRAGMA journal_mode = WAL")?;
         writer.execute_batch(DDL)?;
         // Table key changes and their numeric references commit together.
-        if let Home::Project(project) = home {
-            entry::Registry::open(project)?;
-            writer.execute(
-                "ATTACH DATABASE ?1 AS entry_registry",
-                [fs::Project::new(project)
-                    .state()?
-                    .to_string_lossy()
-                    .as_ref()],
-            )?;
-        }
+        entry::Registry::open(project)?;
+        writer.execute(
+            "ATTACH DATABASE ?1 AS entry_registry",
+            [fs::Project::new(project)
+                .state()?
+                .to_string_lossy()
+                .as_ref()],
+        )?;
         // A `_tables` written before a column existed. SQLite has no ADD COLUMN
         // IF NOT EXISTS, and the file is the only record of which shape this
         // one is.
@@ -132,7 +124,7 @@ impl Data {
         reader.busy_timeout(BUSY)?;
         Ok(Self {
             identity: CONNECTION.fetch_add(1, Ordering::Relaxed),
-            home: home.clone(),
+            project: project.to_path_buf(),
             writer,
             reader,
         })
@@ -140,22 +132,11 @@ impl Data {
 
     /// The store as it already is, or nothing. Browsing a project must not
     /// write a database into it — [`Data::open`] is what creates one.
-    pub fn attach(home: &Home) -> Option<Self> {
-        let path = match home {
-            Home::Project(project) => fs::Project::new(project).cydonia().join(fs::DATA),
-            Home::App(dir) => dir.join(fs::DATA),
-        };
+    pub fn attach(project: &Path) -> Option<Self> {
+        let path = fs::Project::new(project).cydonia().join(fs::DATA);
         match path.exists() {
-            true => Self::open(home).ok(),
+            true => Self::open(project).ok(),
             false => None,
-        }
-    }
-
-    /// The project its tables are entries of. `None` for an app's own store.
-    fn project(&self) -> Option<&PathBuf> {
-        match &self.home {
-            Home::Project(project) => Some(project),
-            Home::App(_) => None,
         }
     }
 
@@ -220,10 +201,10 @@ impl Data {
         let columns = columns_of(&self.reader, key)?;
         let sheet = sheets::stored(&self.reader)?.contains(key);
         Ok(Table {
-            number: self
-                .project()
-                .filter(|_| !sheet)
-                .and_then(|project| entry::number(project, Kind::Table, key).ok()),
+            number: match sheet {
+                true => None,
+                false => entry::number(&self.project, Kind::Table, key).ok(),
+            },
             sheets: match sheet {
                 true => Vec::new(),
                 false => self.sheets(key)?,
@@ -334,7 +315,6 @@ impl Data {
                 if self.exists(&next)? {
                     bail!("{next} is taken");
                 }
-                let numbered = self.project().is_some();
                 let tx = self.writer.transaction()?;
                 row_order::drop_tracking(&tx, &current)?;
                 tx.execute_batch(&format!(
@@ -363,13 +343,11 @@ impl Data {
                     [&current, &next],
                 )?;
                 row_order::track_if_ordered(&tx, &next)?;
-                if numbered {
-                    tx.execute(
-                        "UPDATE entry_registry.entries SET id = ?2 \
-                         WHERE kind = 'table' AND id = ?1",
-                        [&current, &next],
-                    )?;
-                }
+                tx.execute(
+                    "UPDATE entry_registry.entries SET id = ?2 \
+                     WHERE kind = 'table' AND id = ?1",
+                    [&current, &next],
+                )?;
                 tx.commit()?;
                 current = next;
             }
@@ -396,7 +374,6 @@ impl Data {
             .into_iter()
             .map(|sheet| sheet.key)
             .collect();
-        let numbered = self.project().is_some();
         let tx = self.writer.transaction()?;
         for sheet in &stored {
             sheets::drop_storage(&tx, sheet)?;
@@ -406,12 +383,10 @@ impl Data {
             "DELETE FROM _cydonia_table_sheets WHERE table_key = ?1",
             [&key],
         )?;
-        if numbered {
-            tx.execute(
-                "UPDATE entry_registry.entries SET id = NULL WHERE kind = 'table' AND id = ?1",
-                [&key],
-            )?;
-        }
+        tx.execute(
+            "UPDATE entry_registry.entries SET id = NULL WHERE kind = 'table' AND id = ?1",
+            [&key],
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -422,17 +397,16 @@ impl Data {
     pub fn resolve(&self, ident: &str) -> Result<String> {
         let ident = ident.trim();
         let resolved;
-        let ident = if let Some(project) = self.project()
-            && let Some(reference::Reference {
-                project: None,
-                target:
-                    reference::Target::Entry {
-                        number,
-                        within: None,
-                    },
-            }) = reference::parse(ident)
+        let ident = if let Some(reference::Reference {
+            project: None,
+            target:
+                reference::Target::Entry {
+                    number,
+                    within: None,
+                },
+        }) = reference::parse(ident)
         {
-            resolved = entry::Registry::open(project)?
+            resolved = entry::Registry::open(&self.project)?
                 .resolve(Kind::Table, number)?
                 .ok_or_else(|| anyhow!("no table {ident}"))?;
             resolved.as_str()

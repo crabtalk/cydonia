@@ -1,12 +1,10 @@
 use crate::agent::mcp as agent_mcp;
-use artifact::session::mode::Mode;
 use cydonia_acp::{agents::program::Program, proto::SessionConfigOptionValue};
 use mcp::{Server, http};
 use protocol::{
     agent::{Agent, Interactive},
     choices::Choices,
 };
-use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
 
 const MODEL_OPTION: &str = "model";
@@ -15,6 +13,8 @@ const MODEL_ARGUMENT: &str = "--model";
 const MODEL_SHORT_ARGUMENT: &str = "-m";
 const CONFIG_ARGUMENT: &str = "--config";
 const ACP_ARGUMENTS: [&str; 3] = ["acp", "--acp", "--experimental-acp"];
+/// What the registry gives Antigravity's `acp` besides.
+const ANTIGRAVITY_ACP_ARGUMENT: &str = "--process-per-session";
 const MCP_CONFIG_ARGUMENT: &str = "--mcp-config";
 const INTERACTIVE_PROMPT_ARGUMENT: &str = "--prompt-interactive";
 const INTERACTIVE_SHORT_PROMPT_ARGUMENT: &str = "-i";
@@ -28,36 +28,6 @@ const CONVERSATION_ARGUMENT: &str = "--conversation";
 /// What every OpenCode session id starts with; it refuses any other.
 const OPENCODE_SESSION_PREFIX: &str = "ses_";
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Creation {
-    #[default]
-    Gui,
-    Terminal,
-    Choose,
-}
-
-impl Creation {
-    pub const ALL: [Self; 3] = [Self::Gui, Self::Terminal, Self::Choose];
-
-    pub fn resolve(self, explicit: Option<Mode>) -> Mode {
-        explicit.unwrap_or(match self {
-            Self::Gui | Self::Choose => Mode::Gui,
-            Self::Terminal => Mode::Terminal,
-        })
-    }
-}
-
-impl std::fmt::Display for Creation {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Gui => "GUI",
-            Self::Terminal => "Terminal",
-            Self::Choose => "Choose on creation",
-        })
-    }
-}
-
 /// How a terminal run's [`Interactive`] is made and given what it is offered.
 pub trait Launch: Sized {
     fn attach_mcp(&mut self, program: Program, url: &str, project: &Path);
@@ -69,6 +39,10 @@ pub trait Launch: Sized {
 
     /// Go on with session `id` of `program`.
     fn resume_session(&mut self, program: Program, id: &str);
+
+    /// Open on `program`'s own list of its sessions in the directory, where
+    /// it has one.
+    fn pick_session(&mut self, program: Program);
 
     fn resolve(agent: &Agent, choices: &Choices, overrides: Option<&Self>) -> Option<Self>;
 }
@@ -111,7 +85,7 @@ impl Launch for Interactive {
 
     fn start_session(&mut self, program: Program, id: &str) {
         let flag = match program {
-            Program::Claude | Program::Pi => SESSION_ID_ARGUMENT,
+            Program::Claude | Program::Pi | Program::Grok => SESSION_ID_ARGUMENT,
             Program::OpenCode => SESSION_ARGUMENT,
             _ => return,
         };
@@ -120,8 +94,10 @@ impl Launch for Interactive {
 
     fn resume_session(&mut self, program: Program, id: &str) {
         let flag = match program {
-            Program::Claude => RESUME_ARGUMENT,
-            Program::Pi | Program::OpenCode => SESSION_ARGUMENT,
+            Program::Claude | Program::Grok => RESUME_ARGUMENT,
+            // Pi starts the session where it has not written it down.
+            Program::Pi => SESSION_ID_ARGUMENT,
+            Program::OpenCode => SESSION_ARGUMENT,
             Program::Antigravity => CONVERSATION_ARGUMENT,
             // A subcommand, ahead of the options.
             Program::Codex => {
@@ -132,6 +108,12 @@ impl Launch for Interactive {
             _ => return,
         };
         self.args.extend([flag.to_owned(), id.to_owned()]);
+    }
+
+    fn pick_session(&mut self, program: Program) {
+        if program == Program::Codex {
+            self.args.insert(0, RESUME_COMMAND.to_owned());
+        }
     }
 
     fn prompt(&mut self, program: Option<Program>, prompt: String) {
@@ -148,7 +130,7 @@ impl Launch for Interactive {
         let program = agent.program();
         let native = (matches!(
             program,
-            Some(Program::Gemini | Program::Cursor | Program::OpenCode)
+            Some(Program::Gemini | Program::Cursor | Program::OpenCode | Program::Grok)
         ) || program
             .is_some_and(|program| program.recognizes_command(Path::new(&agent.command))))
             && !overrides.is_some_and(|launch| !launch.command.trim().is_empty());
@@ -164,13 +146,21 @@ impl Launch for Interactive {
                     }
                 })
             })?;
+        let acp = program
+            .and_then(Program::native)
+            .map_or(&[][..], |(_, args)| args);
         let mut launch = Self {
             command: command.to_owned(),
             args: if native {
                 agent
                     .args
                     .iter()
-                    .filter(|arg| !ACP_ARGUMENTS.contains(&arg.as_str()))
+                    .filter(|arg| {
+                        let arg = arg.as_str();
+                        !ACP_ARGUMENTS.contains(&arg)
+                            && !acp.contains(&arg)
+                            && arg != ANTIGRAVITY_ACP_ARGUMENT
+                    })
                     .cloned()
                     .collect()
             } else {
@@ -224,12 +214,12 @@ impl Launch for Interactive {
 }
 
 /// An id for a new session of `program`, where its CLI takes one to start
-/// on: Claude Code and Pi start a session under any id they are given, and
-/// OpenCode under one in its own form.
+/// on: Claude Code and Pi start a session under any id they are given, Grok
+/// under any UUID, and OpenCode under one in its own form.
 pub fn new_session(program: Program) -> Option<String> {
     let id = uuid::Uuid::now_v7();
     match program {
-        Program::Claude | Program::Pi => Some(id.to_string()),
+        Program::Claude | Program::Pi | Program::Grok => Some(id.to_string()),
         Program::OpenCode => Some(format!("{OPENCODE_SESSION_PREFIX}{}", id.simple())),
         _ => None,
     }

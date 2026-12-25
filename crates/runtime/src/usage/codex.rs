@@ -19,6 +19,9 @@ use std::{
 /// kept to the second.
 const START_SLACK: Duration = Duration::from_secs(2);
 
+/// The `source` of a thread begun in Codex's terminal interface.
+const TERMINAL_SOURCE: &str = "cli";
+
 /// Where a thread's log has been read to, kept between reads.
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Thread {
@@ -115,22 +118,22 @@ impl Total {
     }
 }
 
-/// The thread Codex began in `cwd` at `since` or after, other than those in
-/// `taken`: the earliest, by the time its first line gives. Reads the first
-/// line of each log under `sessions` written since then, in the folders of
-/// the days from the day before `since` on.
-pub(super) fn thread_since(
+/// The threads Codex's own interface began in `cwd` at `since` or after, other
+/// than those in `taken`. Reads the first line of each log under `sessions`
+/// written since then, in the folders of the days from the day before `since`
+/// on.
+pub(super) fn threads_since(
     sessions: &Path,
     cwd: &Path,
     since: SystemTime,
     taken: &[&str],
-) -> Option<String> {
+) -> Vec<String> {
     let since = since.checked_sub(START_SLACK).unwrap_or(since);
     let from: chrono::DateTime<chrono::Local> = since.into();
     let cwd = settled(cwd);
     let mut days = from.date_naive() - chrono::Duration::days(1);
     let today = chrono::Local::now().date_naive();
-    let mut found: Option<(chrono::DateTime<chrono::Utc>, String)> = None;
+    let mut found = Vec::new();
     while days <= today {
         let folder = sessions.join(days.format("%Y/%m/%d").to_string());
         days += chrono::Duration::days(1);
@@ -148,18 +151,18 @@ pub(super) fn thread_since(
             if settled(&at) != cwd
                 || SystemTime::from(began) < since
                 || taken.contains(&id.as_str())
-                || found.as_ref().is_some_and(|(first, _)| *first <= began)
             {
                 continue;
             }
-            found = Some((began, id));
+            found.push(id);
         }
     }
-    found.map(|(_, id)| id)
+    found
 }
 
 /// A log's thread: its id, when it began and its working directory, from
-/// its first line.
+/// its first line. Nothing for one begun over `codex exec`, by an app or as a
+/// subagent: those name a `source` other than [`TERMINAL_SOURCE`].
 fn begun(log: &Path) -> Option<(String, chrono::DateTime<chrono::Utc>, PathBuf)> {
     let mut line = String::new();
     BufReader::new(fs::File::open(log).ok()?)
@@ -170,6 +173,12 @@ fn begun(log: &Path) -> Option<(String, chrono::DateTime<chrono::Utc>, PathBuf)>
         return None;
     }
     let payload = value.get("payload")?;
+    if payload
+        .get("source")
+        .is_some_and(|source| source.as_str() != Some(TERMINAL_SOURCE))
+    {
+        return None;
+    }
     Some((
         payload.get("id")?.as_str()?.to_owned(),
         payload.get("timestamp")?.as_str()?.parse().ok()?,

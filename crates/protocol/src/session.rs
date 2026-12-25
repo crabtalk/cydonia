@@ -8,11 +8,11 @@
 //! nothing but the state and the event.
 
 use crate::{
-    agent::{Agent, Identity},
+    agent::Agent,
     choices::{self, Choices, Offers},
 };
 use artifact::session::{
-    chat::{self, ChatItem, PlanStatus, ToolStatus},
+    chat::{self, AppCall, ChatItem, PlanStatus, ToolStatus},
     mode::Mode,
     number::Number,
     record::{ForkOrigin, Record},
@@ -137,6 +137,9 @@ pub struct State {
     pub id: u64,
     /// What it is called by, `#43` or `@claude#3`, once it has a file.
     pub number: Option<Number>,
+    /// The numbers it had before its agent's handle changed, which still name
+    /// it.
+    pub former: Vec<Number>,
     /// The program it runs.
     pub entry: Agent,
     /// The directory the agent runs in, which is its project's.
@@ -192,6 +195,16 @@ pub struct State {
     pub queue: VecDeque<String>,
 }
 
+/// How a terminal run's process stands, as the window running it says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Standing {
+    Running,
+    /// It ended by itself, without failing.
+    Exited,
+    /// It did not start, ended with an error, or lost its connection.
+    Failed,
+}
+
 /// A change to a session, as the runtime made it.
 #[derive(Clone, Serialize, Deserialize)]
 pub enum Event {
@@ -207,13 +220,17 @@ pub enum Event {
     Attached(String),
     /// The connection did not open, or a terminal run failed.
     Unreachable,
-    /// A terminal run's process is running, or ended without failing.
+    /// A terminal run's process is running in a window.
+    Running,
+    /// The window a terminal run was running in is gone.
     Idle,
     Update(Box<SessionUpdate>),
     /// The agent asks to run a tool call. Replaces any request before it.
     Asked(Prompt),
     /// The request was answered.
     Answered,
+    /// A tool call the agent made finished, and has a page to show it.
+    AppCalled(Box<AppCall>),
     /// One line the agent wrote to its stderr.
     Stderr(String),
     /// The turn settled: its stop reason, or the agent's error.
@@ -282,14 +299,6 @@ pub struct Change {
     pub event: Event,
 }
 
-/// What the `sessions` service pushes: a change to one session, or the agent
-/// identities the machine keeps, whole, whenever they change.
-#[derive(Clone, Serialize, Deserialize)]
-pub enum Pushed {
-    Change(Change),
-    Identities(Vec<Identity>),
-}
-
 /// How a session is opened.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Opening {
@@ -311,6 +320,7 @@ impl State {
         Self {
             id,
             number: None,
+            former: Vec::new(),
             entry,
             cwd,
             connection: Connection::Idle,
@@ -521,7 +531,7 @@ impl State {
     /// while live, else `stored`, what it last offered in the project, with
     /// the session's choices on.
     pub fn offering(&self, stored: &Offers) -> Offers {
-        match self.live() {
+        match self.live() && self.mode == Mode::Gui {
             true => Offers {
                 modes: self.modes.clone(),
                 config: self.config.clone(),
@@ -595,10 +605,15 @@ impl State {
             }
             Event::Attached(agent_session) => self.agent_session = Some(agent_session.clone()),
             Event::Unreachable => self.connection = Connection::Lost,
+            Event::Running => self.connection = Connection::Live,
             Event::Idle => self.connection = Connection::Idle,
             Event::Update(update) => self.apply_update(update),
             Event::Asked(prompt) => self.permission = Some(prompt.clone()),
             Event::Answered => self.permission = None,
+            Event::AppCalled(call) => {
+                self.finish_thinking();
+                self.items.push(ChatItem::App(call.clone()));
+            }
             Event::Stderr(line) => self.stderr(line),
             Event::TurnEnded(result) => {
                 if result.is_ok() {
@@ -668,7 +683,10 @@ impl State {
             }
             Event::Chose(choices) => self.preferences = choices.clone(),
             Event::Filed(record) => self.record = Some(record.clone()),
-            Event::Numbered(number) => self.number = Some(number.clone()),
+            Event::Numbered(number) => {
+                self.former.extend(self.number.replace(number.clone()));
+                self.former.retain(|former| former != number);
+            }
             Event::Written => self.written = true,
             Event::Rewound(at) => {
                 self.items.truncate(*at);

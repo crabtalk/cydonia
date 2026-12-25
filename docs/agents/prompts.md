@@ -17,7 +17,7 @@ Each prompt you send a session carries a context block, `cydonia://session/conte
 | Part | Covers | Source |
 | --- | --- | --- |
 | Workspace introduction | What Cydonia is, and reading resources before Cydonia formats | [`workspace.md`](https://github.com/crabtalk/cydonia/blob/main/crates/prompts/instructions/workspace.md) |
-| Artifact rules | Entries and how to name them, files under `.cydonia/`, where to check out git worktrees, cards you work on | [`artifacts.md`](https://github.com/crabtalk/cydonia/blob/main/crates/prompts/instructions/artifacts.md) |
+| Artifact rules | Entries and how to name them, files under `.cydonia/`, where to check out git worktrees, messaging agents, cards you work on | [`artifacts.md`](https://github.com/crabtalk/cydonia/blob/main/crates/prompts/instructions/artifacts.md) |
 
 ## As MCP server instructions
 
@@ -35,4 +35,4 @@ Each one is also a skill of one file under the MCP skills extension (`io.modelco
 | `skill://browser/SKILL.md` | Driving the in-app browser | [`browser.md`](https://github.com/crabtalk/cydonia/blob/main/crates/prompts/resources/browser.md) |
 | `skill://canvas/SKILL.md` | Canvas nodes and edges, and editing them | [`canvas.md`](https://github.com/crabtalk/cydonia/blob/main/crates/prompts/resources/canvas.md) |
 | `skill://design/SKILL.md` | Creating, checking and revising design artboards | [`design.md`](https://github.com/crabtalk/cydonia/blob/main/crates/prompts/resources/design.md) |
-| `skill://apps/SKILL.md` | Writing a Cydonia app | [`apps.md`](https://github.com/crabtalk/cydonia/blob/main/crates/prompts/resources/apps.md) |
+| `skill://apps/SKILL.md` | Building an MCP App and adding it to Cydonia | [`apps.md`](https://github.com/crabtalk/cydonia/blob/main/crates/prompts/resources/apps.md) |

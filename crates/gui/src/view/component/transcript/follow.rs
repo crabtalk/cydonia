@@ -1,18 +1,13 @@
-use bezel::gpui::{Div, FollowMode, IntoElement, ListState, canvas, prelude::*, px};
+use bezel::gpui::{Div, FollowMode, IntoElement, ListState, Pixels, canvas, prelude::*, px};
 
 /// Upward input releases following even inside GPUI's one-pixel bottom tolerance.
 pub(super) fn viewport(state: &ListState, content: Div) -> impl IntoElement {
-    let wheel = state.clone();
+    let scrolled = state.clone();
     let drag = state.clone();
     content
         .id("transcript-scroll")
         .on_scroll(move |event, _, _| {
-            let delta = event.delta.pixel_delta(px(20.)).y;
-            if delta > px(0.) && wheel.max_offset_for_scrollbar().y > px(0.) {
-                wheel.set_follow_mode(FollowMode::Normal);
-            } else if delta < px(0.) && at_end(&wheel) && !wheel.is_following_tail() {
-                wheel.set_follow_mode(FollowMode::Tail);
-            }
+            wheel(&scrolled, event.delta.pixel_delta(px(20.)).y);
         })
         .child(
             canvas(
@@ -27,6 +22,16 @@ pub(super) fn viewport(state: &ListState, content: Div) -> impl IntoElement {
             .absolute()
             .size_full(),
         )
+}
+
+/// Release or take up following for a wheel of `delta`, up where it is
+/// positive.
+pub(super) fn wheel(state: &ListState, delta: Pixels) {
+    if delta > px(0.) && state.max_offset_for_scrollbar().y > px(0.) {
+        state.set_follow_mode(FollowMode::Normal);
+    } else if delta < px(0.) && at_end(state) && !state.is_following_tail() {
+        state.set_follow_mode(FollowMode::Tail);
+    }
 }
 
 fn at_end(state: &ListState) -> bool {

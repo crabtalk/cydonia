@@ -16,9 +16,9 @@ use artifact::project::{Project as _, fs};
 use bezel::gpui;
 use cupola::{Client, Server, Service, client::host::HostId, memory::Wire};
 use cydonia_server::remote::Remote;
-use futures::channel::oneshot;
+use futures::{FutureExt as _, channel::oneshot};
 use protocol::{
-    agent::Agent,
+    agent::{Agent, Identity},
     article::Change,
     editors, file, files, focus,
     session::{self, Connection},
@@ -166,8 +166,9 @@ fn a_machines_terminal_run_starts_on_it_and_reports_back_to_it(cx: &mut gpui::Te
     let held = SessionId { machine: saved, id };
     until(cx, |cx| {
         let chat = workspace.read(cx).session_entity(held)?.read(cx);
-        let failed = chat.terminal.as_ref()?.read(cx).state.failed();
-        (failed && chat.state.connection == Connection::Lost).then_some(())
+        let standing = chat.terminal.as_ref()?.read(cx).state.standing();
+        (standing == Some(session::Standing::Failed) && chat.state.connection == Connection::Lost)
+            .then_some(())
     });
 }
 
@@ -216,6 +217,59 @@ fn a_call_made_while_a_machine_is_not_followed_is_sent_once_it_is(cx: &mut gpui:
             ..
         }
     ));
+}
+
+/// An agent made and renamed on a connected machine is that machine's alone,
+/// and its links find it there by either handle.
+#[gpui::test]
+fn a_machines_agents_are_kept_and_changed_on_it(cx: &mut gpui::TestAppContext) {
+    let scratch = Scratch::new("remote-agents");
+    let path = scratch.project("one");
+    let (_window, workspace, machine, saved, _) = attached(cx);
+    let made = workspace.update(cx, |workspace, cx| {
+        workspace.open_project_on(saved, path.clone(), cx);
+        let identity = Identity::new("Alice", path.clone(), "test", Default::default());
+        workspace.create_identity(saved, identity, cx)
+    });
+    let id = answered(cx, made).unwrap();
+    let mut renamed = workspace.read_with(cx, |workspace, _| {
+        assert!(workspace.identity(&id).is_none(), "not this machine's");
+        workspace.identity_on(saved, &id).unwrap().clone()
+    });
+    renamed.handle = "ally".to_owned();
+    let update = workspace.update(cx, |workspace, cx| {
+        workspace.update_identity(saved, renamed, cx)
+    });
+    answered(cx, update).unwrap();
+
+    until(cx, |cx| {
+        let workspace = workspace.read(cx);
+        workspace
+            .projects
+            .iter()
+            .any(|open| open.machine == saved)
+            .then_some(())
+    });
+    workspace.read_with(cx, |workspace, _| {
+        for link in ["one@alice", "one@ally"] {
+            let (machine, identity) = workspace.agent_named(link).unwrap();
+            assert_eq!((machine, &identity.id), (saved, &id));
+        }
+    });
+    workspace.update(cx, |workspace, cx| {
+        workspace.remove_identity(saved, &id, cx)
+    });
+    until(cx, |cx| {
+        let workspace = workspace.read(cx);
+        workspace.identity_on(saved, &id).is_none().then_some(())
+    });
+    assert!(machine.with(|runtime| runtime.roster().identities.is_empty()));
+}
+
+/// Run the app until `task` answers.
+fn answered<T: 'static>(cx: &mut gpui::TestAppContext, task: gpui::Task<T>) -> T {
+    let mut task = Box::pin(task);
+    until(cx, |_| (&mut task).now_or_never())
 }
 
 /// A window, and machine 7 over memory wires, connected, followed and

@@ -1,6 +1,6 @@
 use crate::model::{host::Host, project::Machine};
 use artifact::table::{
-    Home, Table as Record,
+    Table as Record,
     rows::{Continuation, Edit, Page, Revision},
 };
 use bezel::gpui::{App, Context};
@@ -167,12 +167,12 @@ impl Table {
     }
 
     fn request(&self, read: Read, cx: &mut App) -> oneshot::Receiver<Event> {
-        let home = Home::Project(self.project.clone());
+        let project = self.project.clone();
         let table = self.record.key.clone();
         let sort = self.sort.clone();
         Host::ask(cx, self.machine, move |ticket| match read {
             Read::Page { offset, limit } => tables::Request::read_page {
-                home,
+                project,
                 table,
                 sort,
                 offset,
@@ -180,7 +180,7 @@ impl Table {
                 ticket,
             },
             Read::More { after, limit } => tables::Request::read_more {
-                home,
+                project,
                 table,
                 sort,
                 after,

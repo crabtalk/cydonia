@@ -19,12 +19,18 @@ use artifact::{
     },
 };
 use serde_json::json;
-use std::{collections::BTreeMap, path::Path, sync::mpsc};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::mpsc,
+};
 
 const SESSION: Arg = Arg {
     name: "session",
-    about: "The session's reference, such as @claude#3, or #43 for one made \
-before agents numbered their own. Leave it out to send to `agent` instead.",
+    about: "Where to send: @claude#3 for that session, or @claude for the agent's \
+current session, a new one starting where it has none. #43 names a session made \
+before agents numbered their own, and foo@claude an agent in another open project. \
+Leave it out to send to `agent` instead.",
 };
 
 const AGENT: Arg = Arg {
@@ -42,15 +48,16 @@ const MESSAGE: Arg = Arg {
 /// The session to read or search, as a reference.
 const READ: Arg = Arg {
     name: "session",
-    about: "The session: its reference, such as #43, optionally with turns \
-(#43:5 or #43:5-7), and optionally in another open project (foo#43:5-7), \
-or as the link cydonia://foo#43:5-7.",
+    about: "The session: its reference, such as @claude#3 or #43, optionally with \
+turns (@claude#3:5 or @claude#3:5-7), and optionally in another open project \
+(foo@claude#3:5-7), or as the link cydonia://foo@claude#3:5-7. @claude alone is the \
+agent's current session.",
 };
 
 const SEARCHED: Arg = Arg {
     name: "session",
-    about: "The session to search, such as #43 or foo#43. Leave it out to \
-search every session in the project.",
+    about: "The session to search, such as @claude#3 or foo@claude#3, or \
+@claude for the agent's current one. Leave it out to search every session in the project.",
 };
 
 const TURNS: Arg = Arg {
@@ -67,7 +74,8 @@ default: each tool call is one line.",
 
 const WAITED: Arg = Arg {
     name: "session",
-    about: "The session to wait on, such as #43, in the project the call is about.",
+    about: "The session to wait on, such as @claude#3, or @claude for the agent's \
+current session.",
 };
 
 const TIMEOUT: Arg = Arg {
@@ -102,8 +110,8 @@ const WAIT_MOST: u64 = 1800;
 pub static TOOLS: [Tool; 5] = [
     Tool {
         name: "session_send",
-        description: "Send a message to another agent session in the project, named by its entry \
-        reference (#43), or to a named agent. An agent identity gets it in its current session, \
+        description: "Send a message to another agent session, named by its reference \
+        (@claude#3), or to an agent (@claude). An agent identity gets it in its current session, \
         queued behind a turn in flight, and a new session starts with it as the first prompt \
         only where the agent has none. Terminal agents launch a new CLI run with the initial \
         prompt; existing terminal runs cannot receive messages through this tool. \
@@ -208,9 +216,19 @@ fn send(args: Args<'_>) -> Outcome {
     let Some(named) = args.maybe(SESSION) else {
         return start(project, args.maybe(AGENT), message);
     };
+    if let Some(reference) = reference::parse(named)
+        && let Target::Agent {
+            handle,
+            session: None,
+        } = reference.target
+    {
+        let project = project_of(&args, &reference)?;
+        let agent = rail::address(project.clone(), handle.to_owned())?;
+        return start_on(project, agent.id, &agent.name, message);
+    }
     let found = found(&args, named)?;
     if found.record.mode == Mode::Terminal {
-        return Err(Trouble::Refused("Messages to terminal runs must be entered in the native CLI. Name an agent to start a new run with this message.".into()));
+        return Err(Trouble::Refused("Messages to terminal runs must be entered in the native CLI. Send to the agent, such as @claude, to reach its current session.".into()));
     }
     rail::send(found.record.id.clone(), message.to_owned())?;
     Ok(
@@ -360,20 +378,23 @@ fn start(project: &Path, agent: Option<&str>, message: &str) -> Outcome {
                 false => format!("no agent named {named} — cydonia has {}", listed(&agents)),
             })
         })?;
-    let started = rail::start(project, agent.key().to_owned(), message.to_owned())?;
+    start_on(project, agent.key().to_owned(), &agent.name, message)
+}
+
+/// `message` to the agent whose key is `key`, called `name`, as [`rail::start`]
+/// takes it.
+fn start_on(project: PathBuf, key: String, name: &str, message: &str) -> Outcome {
+    let started = rail::start(project, key, message.to_owned())?;
     let reference = started.number.as_ref().map(Number::to_string);
     let text = match &reference {
         Some(reference) if started.resumed => format!(
-            "sent to {reference} (ID {}), {}'s current session",
-            started.id, agent.name
+            "sent to {reference} (ID {}), {name}'s current session",
+            started.id
         ),
-        Some(reference) => format!(
-            "started session {reference} (ID {}) on {}",
-            started.id, agent.name
-        ),
+        Some(reference) => format!("started session {reference} (ID {}) on {name}", started.id),
         None => format!(
-            "started terminal run {} on {} with the message as its initial prompt; its conversation is managed by the native CLI",
-            started.id, agent.name
+            "started terminal run {} on {name} with the message as its initial prompt; its conversation is managed by the native CLI",
+            started.id
         ),
     };
     let answer = Answer::said(text).with(json!({ "id": started.id, "reference": reference }));
@@ -413,11 +434,31 @@ struct Found {
     turns: Option<Span>,
 }
 
-/// The session `named` refers to, in whichever project it names.
+impl Found {
+    fn filed(
+        store: &fs::Project,
+        id: &str,
+        number: Number,
+        turns: Option<Span>,
+    ) -> Result<Self, Trouble> {
+        let record = store.session(id).ok_or_else(|| Error::Gone {
+            named: format!("session {number}"),
+        })?;
+        Ok(Self {
+            number,
+            title: record.label().to_owned(),
+            record,
+            turns,
+        })
+    }
+}
+
+/// The session `named` refers to, in whichever project it names: for an agent
+/// alone, its current one.
 fn found(args: &Args<'_>, named: &str) -> Result<Found, Trouble> {
     let reference = reference::parse(named).ok_or_else(|| {
         Trouble::Invalid(format!(
-            "{named} is not a session reference — write @claude#3, @claude#3:5-7, #43 or foo#43"
+            "{named} is not a session reference — write @claude, @claude#3, @claude#3:5-7, #43 or foo#43"
         ))
     })?;
     let (number, turns) = match reference.target {
@@ -433,10 +474,18 @@ fn found(args: &Args<'_>, named: &str) -> Result<Found, Trouble> {
             handle,
             session: Some((number, turns)),
         } => (Number::agent(handle, number), turns),
-        Target::Agent { session: None, .. } => {
-            return Err(Trouble::Refused(format!(
-                "{named} is an agent, not a session — write {named}#3 for its third session"
-            )));
+        Target::Agent {
+            handle,
+            session: None,
+        } => {
+            let project = project_of(args, &reference)?;
+            let agent = rail::address(project.clone(), handle.to_owned())?;
+            let (id, number) = agent.session.ok_or_else(|| {
+                Trouble::Refused(format!(
+                    "{named} has no current session: none that is unarchived and not a terminal run"
+                ))
+            })?;
+            return Found::filed(&fs::Project::new(&project), &id, number, None);
         }
         Target::Card { .. } => {
             return Err(Trouble::Refused(format!(
@@ -466,15 +515,7 @@ fn found(args: &Args<'_>, named: &str) -> Result<Found, Trouble> {
         }
         .into());
     };
-    let record = store.session(&id).ok_or_else(|| Error::Gone {
-        named: format!("session {number}"),
-    })?;
-    Ok(Found {
-        number,
-        title: record.label().to_owned(),
-        record,
-        turns,
-    })
+    Found::filed(&store, &id, number, turns)
 }
 
 fn read(args: Args<'_>) -> Outcome {
@@ -561,6 +602,8 @@ fn rendered(item: &ChatItem, full: bool) -> Option<String> {
                 false => format!("tool: {label} — {status}"),
             }
         }
+        // The tool item before it says the same.
+        ChatItem::App(_) => return None,
         ChatItem::Notice { text, .. } => format!("notice: {text}"),
         ChatItem::Process { command, output } => {
             if !full {

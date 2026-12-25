@@ -11,7 +11,6 @@ use cydonia_acp::proto::SessionUpdate;
 use protocol::{
     agent::Interactive,
     session::{Connection, Event, State},
-    sessions,
 };
 use std::{cell::RefCell, collections::BTreeMap, ops::Deref, rc::Rc, time::Instant};
 
@@ -112,8 +111,16 @@ impl ChatSession {
             move |chat, cx| outbox.see(chat, cx)
         });
         // The window's copy going is the session going.
-        cx.on_release(move |_: &mut Self, cx| Host::forget(cx, session))
-            .detach();
+        cx.on_release(move |chat: &mut Self, cx| {
+            chat.stop_terminal(cx);
+            Host::forget(cx, session);
+        })
+        .detach();
+        cx.on_app_quit(|chat: &mut Self, cx| {
+            chat.stop_terminal(cx);
+            async {}
+        })
+        .detach();
         Self {
             session,
             state,
@@ -162,6 +169,10 @@ impl ChatSession {
                 _ => {}
             }
             self.state.apply(event);
+        }
+        if self.state.closed {
+            self.stop_terminal(cx);
+            self.terminal = None;
         }
         cx.notify();
     }
@@ -218,34 +229,13 @@ impl ChatSession {
         }
     }
 
-    /// Run the agent in a terminal, as `launch` says. Whether its process
-    /// fails is the runtime's to know.
+    /// Run the agent in a terminal, as `launch` says, in place of any it ran
+    /// in before.
     pub fn start_terminal(&mut self, launch: Option<&Interactive>, cx: &mut Context<Self>) {
-        let buffer = cx.new(|cx| Buffer::agent(self.session.machine, &self.cwd, launch, cx));
-        let session = self.session;
-        cx.observe(&buffer, move |_, buffer, cx| {
-            let failed = buffer.read(cx).state.failed();
-            cx.defer(move |cx| {
-                Host::call(
-                    cx,
-                    session.machine,
-                    sessions::Request::terminal {
-                        session: session.id,
-                        failed,
-                    },
-                )
-                .detach()
-            });
-        })
-        .detach();
-        cx.on_release(|chat: &mut Self, cx| chat.stop_terminal(cx))
-            .detach();
-        cx.on_app_quit(|chat: &mut Self, cx| {
-            chat.stop_terminal(cx);
-            async {}
-        })
-        .detach();
-        self.terminal = Some(buffer);
+        self.stop_terminal(cx);
+        self.terminal =
+            Some(cx.new(|cx| Buffer::agent(self.session.machine, &self.cwd, launch, cx)));
+        cx.notify();
     }
 
     /// Flip whether the pending prompt is answered once or for good.

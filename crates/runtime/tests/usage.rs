@@ -1,4 +1,5 @@
 use artifact::testing::Scratch;
+use cydonia_acp::agents::program::Program;
 use cydonia_runtime::usage::{self, Logs};
 use protocol::project::Tokens;
 
@@ -54,6 +55,7 @@ fn spend_comes_from_the_agents_logs() {
     let logs = Logs {
         claude: Some(claude),
         codex: Some(home.join("codex")),
+        grok: None,
     };
     let stores = [artifact::project::fs::Project::new(&project)];
     let read = || {
@@ -123,11 +125,12 @@ fn a_codex_run_is_found_by_its_directory_and_start() {
     let thread = |name: &str,
                   id: &str,
                   cwd: &std::path::Path,
+                  source: &str,
                   began: chrono::DateTime<chrono::Utc>| {
         std::fs::write(
             day.join(format!("rollout-{name}.jsonl")),
             format!(
-                "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"timestamp\":\"{}\",\"cwd\":\"{}\"}}}}\n",
+                "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"timestamp\":\"{}\",\"cwd\":\"{}\",\"source\":{source}}}}}\n",
                 began.to_rfc3339(),
                 cwd.display()
             ),
@@ -135,41 +138,39 @@ fn a_codex_run_is_found_by_its_directory_and_start() {
         .unwrap();
     };
     let since = std::time::SystemTime::from(now);
-    thread(
-        "before",
-        "before",
-        &project,
-        now - chrono::Duration::minutes(10),
-    );
-    thread(
-        "other",
-        "other",
-        elsewhere.path(),
-        now + chrono::Duration::seconds(1),
-    );
-    thread(
-        "taken",
-        "taken",
-        &project,
-        now + chrono::Duration::seconds(2),
-    );
-    thread("ours", "ours", &project, now + chrono::Duration::seconds(3));
-    thread(
-        "later",
-        "later",
-        &project,
-        now + chrono::Duration::seconds(9),
-    );
+    let at = |seconds| now + chrono::Duration::seconds(seconds);
+    let cli = "\"cli\"";
+    thread("before", "before", &project, cli, at(-600));
+    thread("other", "other", elsewhere.path(), cli, at(1));
+    thread("taken", "taken", &project, cli, at(2));
+    thread("app", "app", &project, "\"vscode\"", at(2));
+    thread("sub", "sub", &project, "{\"subagent\":\"review\"}", at(2));
+    thread("ours", "ours", &project, cli, at(3));
     let logs = Logs {
         claude: None,
         codex: Some(sessions),
+        grok: None,
     };
-    assert_eq!(
-        logs.codex_thread(&project, since, &["taken"]).as_deref(),
-        Some("ours")
+    assert_eq!(logs.codex_threads(&project, since, &["taken"]), ["ours"]);
+    thread("later", "later", &project, cli, at(9));
+    assert_eq!(logs.codex_threads(&project, since, &["taken"]).len(), 2);
+    assert!(
+        logs.codex_threads(&project, since, &["taken", "ours", "later"])
+            .is_empty()
     );
-    assert_eq!(
-        logs.codex_thread(&project, since, &["taken", "ours", "later"]),
-        None
-    );
+}
+
+/// Grok refuses to resume a session it never wrote, and to start one under an
+/// id it holds.
+#[test]
+fn a_grok_session_is_written_where_either_version_keeps_it() {
+    let home = Scratch::new("grok-home");
+    let env = [("GROK_HOME".into(), home.path().display().to_string())].into();
+    let logs = Logs::of(&env);
+    assert!(logs.unwritten(Program::Grok, "one"));
+    std::fs::create_dir_all(home.path().join("agent-host/sessions/one")).unwrap();
+    std::fs::create_dir_all(home.path().join("sessions/%2Frepos%2Fa/two")).unwrap();
+    assert!(!logs.unwritten(Program::Grok, "one"));
+    assert!(!logs.unwritten(Program::Grok, "two"));
+    assert!(logs.unwritten(Program::Grok, "three"));
 }

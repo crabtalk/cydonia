@@ -20,7 +20,6 @@ store = [
     "dep:dirs",
     "dep:image",
     "dep:lopdf",
-    "dep:manifest",
     "dep:notify",
     "dep:regex",
     "dep:rusqlite",
@@ -54,7 +53,6 @@ serde_json.workspace = true
 sha2 = { workspace = true, optional = true }
 similar = { workspace = true, optional = true }
 thiserror.workspace = true
-manifest = { workspace = true, optional = true, features = ["cargo"] }
 tempfile = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
 toml_edit = { workspace = true, optional = true }

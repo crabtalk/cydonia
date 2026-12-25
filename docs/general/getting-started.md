@@ -43,9 +43,10 @@ with them. See [Features](./features.md).
 
 ## Install an agent
 
-**Settings › Agents** lists the ACP registry; installing one unpacks it under
-`~/.local/share/` and writes it into `settings.toml`. An agent you already have
-can be named there yourself:
+**Settings › Agents** lists the [supported agents](../agents/install.md), with
+the rest of the ACP registry under **More ACP agents**; installing one unpacks
+it under `~/.local/share/` and writes it into `settings.toml`. An agent you
+already have can be named there yourself:
 
 ```toml
 [[agents]]

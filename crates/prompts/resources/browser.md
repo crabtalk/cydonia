@@ -1,6 +1,6 @@
 ---
 name: browser
-description: Work in the in-app browser through the browser_* tools — opening pages, reading them, taking screenshots, clicking and typing. Use before driving a browser tab.
+description: Work in the in-app browser through the browser_* tools — opening pages, reading them, taking screenshots, clicking and typing. Use before driving a browser tab or an app's page.
 ---
 
 # The in-app browser
@@ -23,6 +23,21 @@ tab.
 A tab's page exists only once its panel has been on screen. A call on a tab
 whose panel is not showing answers that it cannot load; say so rather than
 retrying.
+
+## App pages
+
+`browser_tabs` also lists the pages of MCP Apps running in the window: those the
+user has open in tabs, and those drawn under a call in the project's sessions.
+Pass a page's id as `app` in place of `tab`. Read, screenshot, scroll, console,
+inspect, evaluate, click and type work on it as on any page.
+
+A page runs once it has been on screen, and one scrolled far away in a session
+stops. `browser_open` does not open an app's page: call the tool that has it,
+and the page is drawn in your session. A page's id lasts while it is open, and
+a tab's page keeps it when its server changes and the page loads again.
+
+A message the page writes waits for the user, and a link in it opens only under
+the user's own pointer.
 
 ## Canvas web frames
 

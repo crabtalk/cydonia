@@ -18,7 +18,8 @@ use crate::{
             self, Chord, Command, Menu,
             hotkey::{self, Hotkey as _},
         },
-        settings::{SettingsWindow, Switch, group, labelled},
+        kit::form,
+        settings::{SettingsWindow, Switch, group},
     },
 };
 use bezel::{
@@ -142,7 +143,7 @@ impl SettingsWindow {
         };
         theme
             .card_row(true)
-            .child(labelled(
+            .child(form::titled(
                 &theme,
                 "Activate cydonia",
                 div()

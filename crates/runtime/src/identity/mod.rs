@@ -1,22 +1,16 @@
-//! Agent identities: a named agent with a workspace, the program it runs on
-//! and that program's choices. Kept in `~/.config/cydonia/agents/`, one
-//! directory per identity named by its handle, holding `agent.toml`.
+//! Where agent identities are kept: a named agent with a workspace, the
+//! program it runs on and that program's choices. Kept in
+//! `~/.config/cydonia/agents/`, one directory per identity named by its
+//! handle, holding `agent.toml`.
 //!
 //! Without the `desktop` feature there is no config directory, and identities
 //! are held in memory for as long as the process runs.
 
-use crate::{config, identity::launch::Creation};
-use mcp::rail;
-use protocol::{
-    agent::{Agent, Interactive},
-    choices::Choices,
-};
-use serde::{Deserialize, Serialize};
+use crate::config;
+use protocol::agent::Identity;
 use std::path::PathBuf;
 
 const FILE: &str = "agent.toml";
-/// The handle of an identity whose name leaves nothing to make one from.
-const FALLBACK_HANDLE: &str = "agent";
 
 pub mod antigravity;
 pub mod launch;
@@ -24,148 +18,21 @@ pub mod launch;
 /// Where this build keeps identities.
 pub type Shelf = Disk;
 
-/// A named agent.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Identity {
-    /// A UUIDv7, minted when the identity is made and never reminted. Session
-    /// records and links name the identity by it.
-    pub id: String,
-    /// The name of its directory, and not written inside it. Lowercase
-    /// letters, digits and `-`, unique on this machine.
-    #[serde(skip)]
-    pub handle: String,
-    pub name: String,
-    /// The project directory its sessions run in.
-    pub workspace: PathBuf,
-    /// The program it runs on, by its registry id in `settings.toml`'s
-    /// `[[agents]]`.
-    pub acp: String,
-    pub avatar: Avatar,
-    #[serde(default)]
-    pub creation: Creation,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub terminal: Option<Interactive>,
-    #[serde(flatten)]
-    pub choices: Choices,
-}
-
-/// The seed an identity's blob avatar is drawn from, by bezel's
-/// `agent::Face::from(u64)`. Written as 16 hex digits: a TOML integer stops at
-/// `i64::MAX`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(into = "String", try_from = "String")]
-pub struct Avatar(pub u64);
-
-impl Avatar {
-    /// A seed off the random bits of a fresh UUIDv7.
-    pub fn random() -> Self {
-        Self::from(uuid::Uuid::now_v7())
-    }
-}
-
-/// The low half of the id, which in a UUIDv7 is its random bits.
-impl From<uuid::Uuid> for Avatar {
-    fn from(id: uuid::Uuid) -> Self {
-        Self(id.as_u64_pair().1)
-    }
-}
-
-impl From<Avatar> for String {
-    fn from(avatar: Avatar) -> Self {
-        format!("{:016x}", avatar.0)
-    }
-}
-
-impl TryFrom<String> for Avatar {
-    type Error = std::num::ParseIntError;
-
-    fn try_from(hex: String) -> Result<Self, Self::Error> {
-        u64::from_str_radix(&hex, 16).map(Self)
-    }
-}
-
-impl Identity {
-    /// One not yet kept: its id minted and its avatar seeded from it, its
-    /// handle empty until [`Store::create`] keeps it.
-    pub fn new(name: &str, workspace: PathBuf, acp: &str, choices: Choices) -> Self {
-        let id = uuid::Uuid::now_v7();
-        Self {
-            id: id.to_string(),
-            handle: String::new(),
-            name: name.to_owned(),
-            workspace,
-            acp: acp.to_owned(),
-            avatar: Avatar::from(id),
-            choices,
-            creation: Creation::default(),
-            terminal: None,
-        }
-    }
-
-    /// The handle `name` makes: lowercased, every run of anything but a
-    /// letter or a digit one `-`, none at either end.
-    pub fn handle_for(name: &str) -> String {
-        let mut handle = String::new();
-        for c in name.chars().flat_map(char::to_lowercase) {
-            if c.is_ascii_alphanumeric() {
-                handle.push(c);
-            } else if !handle.is_empty() && !handle.ends_with('-') {
-                handle.push('-');
-            }
-        }
-        let handle = handle.trim_end_matches('-');
-        match handle.is_empty() {
-            true => FALLBACK_HANDLE.to_owned(),
-            false => handle.to_owned(),
-        }
-    }
-
-    /// Whether `agent` is the program it runs, named as [`Agent::named`]
-    /// finds it: by registry id, else by name. Its choices are that program's
-    /// alone.
-    pub fn runs(&self, agent: &Agent) -> bool {
-        agent.id.as_deref() == Some(self.acp.as_str()) || agent.name == self.acp
-    }
-}
-
-impl From<&Identity> for protocol::agent::Identity {
-    fn from(identity: &Identity) -> Self {
-        Self {
-            id: identity.id.clone(),
-            name: identity.name.clone(),
-            workspace: identity.workspace.clone(),
-            acp: identity.acp.clone(),
-            avatar: identity.avatar.0,
-        }
-    }
-}
-
-/// The identity as the tools offer it for a new session.
-impl From<&Identity> for rail::Agent {
-    fn from(identity: &Identity) -> Self {
-        Self {
-            name: identity.name.clone(),
-            id: Some(identity.id.clone()),
-            workspace: Some(identity.workspace.clone()),
-            mode: identity.creation.resolve(None),
-        }
-    }
-}
-
 /// What keeps identities.
 pub trait Store {
     /// Every identity held, in no order.
     fn all() -> Vec<Identity>;
 
-    /// Write one back under its handle.
-    fn save(identity: &Identity);
+    /// Write one back under its handle. `false` where it could not be.
+    fn save(identity: &Identity) -> bool;
 
     /// Remove the identity under `handle`, its directory with it.
     fn remove(handle: &str);
 
-    /// Move the identity under `from` to `to`. `false` where `to` is taken or
-    /// nothing moved.
-    fn rename(from: &str, to: &str) -> bool;
+    /// Give `identity` the handle `to`, and write it back there with the one it
+    /// had among its former. `false`, changing nothing, where `to` is taken or
+    /// `identity` is not held.
+    fn rename(identity: &mut Identity, to: &str) -> bool;
 
     /// Whether an identity is held under `handle`.
     fn holds(handle: &str) -> bool;
@@ -184,8 +51,7 @@ pub trait Store {
             false => &identity.handle,
         };
         identity.handle = artifact::id::suffixed(&Identity::handle_for(asked), Self::holds);
-        Self::save(&identity);
-        Some(identity)
+        Self::save(&identity).then_some(identity)
     }
 }
 
@@ -224,13 +90,16 @@ impl Store for Disk {
             .collect()
     }
 
-    fn save(identity: &Identity) {
+    fn save(identity: &Identity) -> bool {
         let Some(home) = Self::home(&identity.handle) else {
-            return;
+            return false;
         };
-        if std::fs::create_dir_all(&home).is_ok() {
-            let _ = config::write_toml(&home.join(FILE), identity);
-        }
+        let written = Identity {
+            handle: String::new(),
+            ..identity.clone()
+        };
+        std::fs::create_dir_all(&home).is_ok()
+            && config::write_toml(&home.join(FILE), &written).is_ok()
     }
 
     fn remove(handle: &str) {
@@ -239,11 +108,20 @@ impl Store for Disk {
         }
     }
 
-    fn rename(from: &str, to: &str) -> bool {
-        let (Some(from), Some(to)) = (Self::home(from), Self::home(to)) else {
+    fn rename(identity: &mut Identity, to: &str) -> bool {
+        let (Some(from), Some(home)) = (Self::home(&identity.handle), Self::home(to)) else {
             return false;
         };
-        !to.exists() && std::fs::rename(from, to).is_ok()
+        if home.exists() || std::fs::rename(from, home).is_err() {
+            return false;
+        }
+        let left = std::mem::replace(&mut identity.handle, to.to_owned());
+        identity
+            .former
+            .retain(|handle| *handle != left && handle != to);
+        identity.former.push(left);
+        Self::save(identity);
+        true
     }
 
     fn holds(handle: &str) -> bool {

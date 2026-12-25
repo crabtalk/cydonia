@@ -10,25 +10,32 @@
 use crate::{
     Runtime,
     agent::acp,
-    identity::{Identity, Shelf, Store as _},
+    gateway::{Gateway, Place},
     preferences,
+    terminals::Terminal,
 };
 use artifact::{
     label,
     project::{Project as _, fs::Project},
-    session::{chat::ChatItem, mode::Mode, number::Number, record::Record, summary::Summary},
+    session::{
+        chat::{AppCall, ChatItem},
+        mode::Mode,
+        number::Number,
+        record::Record,
+        summary::Summary,
+    },
 };
 use cydonia_acp::proto::{
     RequestPermissionRequest, RequestPermissionResponse, SessionConfigOptionValue, SessionUpdate,
 };
 use cydonia_acp_events::Reply;
 use protocol::{
-    agent::Agent,
+    agent::{Agent, Identity},
     choices::{self, Choices, Offers},
-    project,
+    focus, project,
     session::{
-        Change, Choice, Connection, Event, Flight, History, Opening, Prompt, Settled, Started,
-        State,
+        Change, Choice, Connection, Event, Flight, History, Opening, Prompt, Settled, Standing,
+        Started, State,
     },
     sessions::Handler,
 };
@@ -71,12 +78,18 @@ pub(crate) enum Inbound {
         error: String,
     },
     Agent(Box<acp::Event>),
+    /// A call of an MCP App's tool finished in the session filed as `record`,
+    /// whichever that is: the input's own session is not it.
+    App {
+        record: String,
+        call: Box<AppCall>,
+    },
     /// A write failed, with what to say about it.
     Unsaved(String),
 }
 
 /// The task driving one agent process. Dropping it stops the task.
-struct Driver(JoinHandle<()>);
+pub(crate) struct Driver(JoinHandle<()>);
 
 impl Drop for Driver {
     fn drop(&mut self) {
@@ -84,32 +97,47 @@ impl Drop for Driver {
     }
 }
 
+/// What a session runs in.
+pub(crate) enum Run {
+    /// An agent process the runtime talks to: `live` once it has answered.
+    Agent {
+        live: Option<Box<acp::Session>>,
+        _driver: Driver,
+    },
+    Terminal(Terminal),
+}
+
 /// One session as the runtime holds it: its state, and what only this side
-/// has — the agent process and its task, the reply a permission request waits
-/// on, and the tool calls waiting on it to settle or, for a terminal run, to
-/// start.
+/// has — what it runs in, the reply a permission request waits on, and the
+/// tool calls waiting on it to settle.
 pub(crate) struct Held {
     pub(crate) state: State,
-    live: Option<acp::Session>,
-    driver: Option<Driver>,
-    /// Moved each time an agent process is started or stopped.
-    generation: u64,
+    /// Nothing while no process of the session's is running or starting.
+    pub(crate) run: Option<Run>,
+    /// Names `run`: no two of the session's runs have the same.
+    pub(crate) generation: u64,
+    /// The last generation given.
+    runs: u64,
+    /// The run before this one and its generation, kept until this one has
+    /// opened the conversation it holds, and gone back to where it cannot.
+    aside: Option<(u64, Run)>,
+    /// Whether its agent asked to be given its MCP servers again.
+    stale: bool,
     reply: Option<Reply<RequestPermissionResponse>>,
     waiters: Vec<Waiter>,
-    /// Answered when a window says whether the terminal run started.
-    pub(crate) starter: Option<Starter>,
 }
 
 impl Held {
     fn new(state: State) -> Self {
         Self {
             state,
-            live: None,
-            driver: None,
+            run: None,
             generation: 0,
+            runs: 0,
+            aside: None,
+            stale: false,
             reply: None,
             waiters: Vec::new(),
-            starter: None,
         }
     }
 
@@ -118,11 +146,43 @@ impl Held {
         Project::new(&self.state.cwd)
     }
 
-    /// Let the agent process go, and anything it still had to say.
-    fn stop(&mut self) {
-        self.driver = None;
-        self.live = None;
-        self.generation += 1;
+    /// The agent process, once it has answered.
+    fn live(&self) -> Option<&acp::Session> {
+        match &self.run {
+            Some(Run::Agent { live, .. }) => live.as_deref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn terminal(&mut self) -> Option<&mut Terminal> {
+        match &mut self.run {
+            Some(Run::Terminal(terminal)) => Some(terminal),
+            _ => None,
+        }
+    }
+
+    /// Let what it runs in go, and anything it still had to say. A terminal's
+    /// process is its window's to end.
+    pub(crate) fn stop(&mut self) {
+        self.run = None;
+        self.aside = None;
+        self.stale = false;
+        self.runs += 1;
+        self.generation = self.runs;
+    }
+
+    /// Whether the agent can be given its servers again and keep the
+    /// conversation.
+    fn reopens(&self) -> bool {
+        self.live()
+            .is_some_and(|live| live.init.agent_capabilities.load_session)
+    }
+
+    /// Whether the agent's servers are not those an agent starting now is
+    /// offered, or it asked for them again.
+    fn is_behind(&self) -> bool {
+        let offered = Gateway::get().offered();
+        self.reopens() && (self.stale || self.live().is_some_and(|live| live.offered != offered))
     }
 }
 
@@ -169,12 +229,24 @@ impl Runtime {
     /// whose agent is not among them holds a placeholder with its name and
     /// id and no command, and cannot reconnect. An archived session's
     /// transcript stays on disk.
-    pub(crate) fn restore_filed(&mut self, project: PathBuf, filed: Vec<Summary>) {
+    pub(crate) fn restore_filed(&mut self, project: PathBuf, mut filed: Vec<Summary>) {
         let store = self.store(&project);
-        let identities = match filed.iter().any(|summary| summary.identity.is_some()) {
-            true => Shelf::all(),
-            false => Vec::new(),
-        };
+        let identities = self.roster.identities.clone();
+        let mut outgrown: Vec<_> = filed
+            .iter_mut()
+            .filter_map(|summary| {
+                let id = summary.identity.as_deref()?;
+                let identity = identities.iter().find(|identity| identity.id == id)?;
+                let n = summary.number.as_ref().filter(|n| identity.outgrew(n))?.n;
+                Some((n, identity, summary))
+            })
+            .collect();
+        outgrown.sort_by_key(|(n, ..)| *n);
+        for (_, identity, summary) in outgrown {
+            if let Ok(Some(number)) = store.move_agent_session(&identity.handle, &summary.id) {
+                summary.number = Some(number);
+            }
+        }
         for mut summary in filed {
             if summary.number.is_none() {
                 summary.number = numbered(
@@ -184,15 +256,19 @@ impl Runtime {
                     &identities,
                 );
             }
-            let entry = Agent::named(&self.listed, summary.agent_id.as_deref(), &summary.agent)
-                .cloned()
-                .unwrap_or_else(|| Agent {
-                    name: summary.agent.clone(),
-                    id: summary.agent_id.clone(),
-                    command: String::new(),
-                    args: Vec::new(),
-                    env: Default::default(),
-                });
+            let entry = Agent::named(
+                &self.roster.programs,
+                summary.agent_id.as_deref(),
+                &summary.agent,
+            )
+            .cloned()
+            .unwrap_or_else(|| Agent {
+                name: summary.agent.clone(),
+                id: summary.agent_id.clone(),
+                command: String::new(),
+                args: Vec::new(),
+                env: Default::default(),
+            });
             let identity = summary
                 .identity
                 .as_deref()
@@ -219,6 +295,38 @@ impl Runtime {
         }
     }
 
+    /// Number every held session still under a former handle of its identity
+    /// by the handle that one has.
+    pub(crate) fn renumber(&mut self) {
+        let mut outgrown: Vec<_> = self
+            .sessions
+            .iter()
+            .filter_map(|(session, held)| {
+                let identity = self.roster.identity(held.state.identity.as_deref()?)?;
+                let n = held
+                    .state
+                    .number
+                    .as_ref()
+                    .filter(|n| identity.outgrew(n))?
+                    .n;
+                Some((n, *session, identity.handle.clone()))
+            })
+            .collect();
+        outgrown.sort_by_key(|(n, session, _)| (*n, *session));
+        for (_, session, handle) in outgrown {
+            let Some(state) = self.session(session) else {
+                continue;
+            };
+            let Some(record) = &state.record else {
+                continue;
+            };
+            let moved = self.store(&state.cwd).move_agent_session(&handle, record);
+            if let Ok(Some(number)) = moved {
+                self.emit(session, Event::Numbered(number));
+            }
+        }
+    }
+
     /// Session `id` as it stands, for a window about to show it. Its events
     /// still in the outbox are taken out: the state already carries them.
     pub fn show(&mut self, id: u64) -> Option<State> {
@@ -233,17 +341,29 @@ impl Runtime {
         self.articles().write_paused();
         self.take_paged();
         self.take_files();
+        self.take_apps();
         self.take_answered();
         self.take_welcomed();
         self.take_watches();
+        self.drop_unhosted();
         while let Ok(input) = self.inbox.try_recv() {
             let id = input.session;
-            let current = self
-                .sessions
-                .get(&id)
+            let held = self.sessions.get_mut(&id);
+            let current = held
+                .as_ref()
                 .is_some_and(|held| held.generation == input.generation);
+            let aside = held.filter(|held| {
+                held.aside
+                    .as_ref()
+                    .is_some_and(|(generation, _)| *generation == input.generation)
+            });
             match input.kind {
                 Inbound::Unsaved(text) => self.notice(id, true, text),
+                Inbound::App { record, call } => self.app_called(&record, call),
+                Inbound::Agent(event) if let Some(held) = aside => match *event {
+                    acp::Event::Closed => held.aside = None,
+                    event => self.ingest(id, event),
+                },
                 _ if !current => {}
                 Inbound::Opened(session) => self.connected(id, *session),
                 Inbound::Unreachable { said, error } => self.unreachable(id, said, error),
@@ -274,6 +394,18 @@ impl Runtime {
                 let _ = reply.send(Ok(settled));
             }
             None => held.waiters.push(reply),
+        }
+    }
+
+    /// Show `call` in the session filed as `record`, where it is held.
+    fn app_called(&mut self, record: &str, call: Box<AppCall>) {
+        let id = self
+            .sessions
+            .iter()
+            .find(|(_, held)| held.state.record.as_deref() == Some(record))
+            .map(|(id, _)| *id);
+        if let Some(id) = id {
+            self.emit(id, Event::AppCalled(call));
         }
     }
 
@@ -362,7 +494,10 @@ impl Runtime {
             }
         });
         if let Some(held) = self.held(id) {
-            held.driver = Some(Driver(task));
+            held.run = Some(Run::Agent {
+                live: None,
+                _driver: Driver(task),
+            });
         }
     }
 
@@ -453,16 +588,65 @@ impl Runtime {
         }
     }
 
+    /// Have session `id` given its MCP servers again before its next prompt.
+    /// `false` where its agent cannot be, and keep the conversation.
+    pub(crate) fn refresh_servers(&mut self, id: u64) -> bool {
+        let Some(held) = self.held(id) else {
+            return false;
+        };
+        held.stale = held.reopens();
+        held.stale
+    }
+
+    /// Open the conversation again on the servers as they are now. The agent
+    /// running it is kept until that has worked.
+    fn reopen(&mut self, id: u64) -> bool {
+        if !self.load_history(id) {
+            return false;
+        }
+        let Some(state) = self.session(id) else {
+            return false;
+        };
+        let launch = acp::Launch {
+            // An agent may keep nothing of a conversation with no turn in it.
+            strict: !state.unsaid() && state.replay.is_none(),
+            ..launch(state)
+        };
+        let Some(held) = self.held(id) else {
+            return false;
+        };
+        let aside = held.run.take().map(|run| (held.generation, run));
+        self.start(id, launch);
+        if let Some(held) = self.held(id) {
+            held.aside = aside;
+        }
+        self.emit(id, Event::Connecting);
+        true
+    }
+
     fn prompt(&mut self, id: u64, content: String) {
         self.mint_record(id);
+        if self.sessions.get(&id).is_some_and(Held::is_behind) && self.reopen(id) {
+            self.emit(id, Event::Requeued(content));
+            return;
+        }
         let Some(held) = self.sessions.get(&id) else {
             return;
         };
-        let Some(live) = &held.live else {
+        let Some(live) = held.live() else {
             self.emit(id, Event::Requeued(content));
             return;
         };
-        live.prompt(&content, held.state.number.clone());
+        let team = held
+            .state
+            .identity
+            .as_deref()
+            .and_then(|identity| self.team_context(identity));
+        let pages = self
+            .windows
+            .call::<focus::Service>(focus::Request::pages { session: id })
+            .ok();
+        live.prompt(&content, held.state.number.clone(), team, pages);
         let flight = Flight {
             at: SystemTime::now(),
             used: held.state.usage.map_or(0, |usage| usage.used),
@@ -481,9 +665,32 @@ impl Runtime {
     }
 
     /// The agent never answered: what it said on its stderr first, then why.
+    /// Where it was to take over from one still running, that one goes on.
     fn unreachable(&mut self, id: u64, said: Vec<String>, error: String) {
         if let Some(held) = self.held(id) {
-            held.driver = None;
+            if let Some((
+                generation,
+                Run::Agent {
+                    live: Some(mut live),
+                    _driver,
+                },
+            )) = held.aside.take()
+            {
+                held.generation = generation;
+                held.run = Some(Run::Agent {
+                    live: None,
+                    _driver,
+                });
+                live.offered = Gateway::get().offered();
+                let text = format!(
+                    "Your MCP servers changed, but {} could not reopen this conversation with them, so it keeps the ones it had. A new session gets the change. ({error})",
+                    held.state.entry.name
+                );
+                self.notice(id, true, text);
+                self.connected(id, *live);
+                return;
+            }
+            held.stop();
         }
         self.emit(id, Event::Unreachable);
         for line in said {
@@ -498,6 +705,7 @@ impl Runtime {
         let Some(held) = self.held(id) else {
             return;
         };
+        held.aside = None;
         if !held.state.closed {
             // What this agent lets you switch, read off `session/new`. Every
             // change after this arrives as an update.
@@ -524,7 +732,9 @@ impl Runtime {
                 }
             }
             let agent_session = session.session_id.to_string();
-            held.live = Some(session);
+            if let Some(Run::Agent { live, .. }) = &mut held.run {
+                *live = Some(Box::new(session));
+            }
             let (cwd, entry) = (held.state.cwd.clone(), held.state.entry.clone());
             let offers = Offers {
                 modes: modes.clone(),
@@ -568,8 +778,7 @@ impl Runtime {
             }
             acp::Event::Closed => {
                 if let Some(held) = self.held(id) {
-                    held.live = None;
-                    held.driver = None;
+                    held.run = None;
                 }
                 self.emit(id, Event::Lost);
                 self.flush(id);
@@ -638,6 +847,22 @@ impl Runtime {
     }
 }
 
+/// How the conversation `state` holds is opened again. Its history must be
+/// loaded.
+fn launch(state: &State) -> acp::Launch {
+    acp::Launch {
+        previous: state.agent_session.clone(),
+        history: (state.fork.is_some() || state.replay.is_some()).then(|| {
+            let end = state.replay.unwrap_or(usize::MAX).min(state.items.len());
+            acp::history(&state.items[..end])
+        }),
+        history_pending: state.replay.is_some(),
+        choices: state.preferences.clone(),
+        record: state.record.clone(),
+        ..acp::Launch::new(state.cwd.clone())
+    }
+}
+
 impl Handler for Runtime {
     fn open(&mut self, opening: Opening) -> u64 {
         let id = self.mint();
@@ -668,7 +893,7 @@ impl Handler for Runtime {
             true => self.start(id, launch),
             false => {
                 self.mint_record(id);
-                self.start_terminal(id, seed);
+                self.start_terminal(id, seed, false);
             }
         }
         id
@@ -680,11 +905,12 @@ impl Handler for Runtime {
         seed: Option<String>,
         mode: Option<Mode>,
     ) -> Result<u64, String> {
-        let identity = Shelf::all()
-            .into_iter()
-            .find(|held| held.id == identity)
+        let identity = self
+            .roster
+            .identity(&identity)
+            .cloned()
             .ok_or_else(|| "the agent is gone".to_owned())?;
-        let entry = Agent::named(&self.listed, Some(&identity.acp), &identity.acp)
+        let entry = Agent::named(&self.roster.programs, Some(&identity.acp), &identity.acp)
             .cloned()
             .ok_or_else(|| format!("no agent named {}", identity.acp))?;
         let opening = Opening {
@@ -715,6 +941,10 @@ impl Handler for Runtime {
             Ok(record) => State::restore(id, cwd, entry, record, preferences),
             Err(summary) => State::restore_unloaded(id, cwd, entry, summary, preferences),
         };
+        state.former = self
+            .store(&state.cwd)
+            .former_sessions(&record)
+            .unwrap_or_default();
         if let Some((identity, choices)) = identity {
             state.identity = Some(identity);
             if let Some(choices) = choices {
@@ -771,10 +1001,18 @@ impl Handler for Runtime {
         self.writer.queue(move || {
             let _ = store.remove_session(&record);
             let _ = preferences::forget_session(&cwd, &record);
+            Place::drop_session(&cwd, &record);
         });
     }
 
-    fn adopt(&mut self, session: u64, identity: String, preferences: Choices) {
+    fn adopt(&mut self, session: u64, identity: String) {
+        let Some(state) = self.session(session) else {
+            return;
+        };
+        let preferences = match self.roster.identity(&identity) {
+            Some(held) if held.runs(&state.entry) => held.choices.clone(),
+            _ => state.preferences.clone(),
+        };
         self.emit(
             session,
             Event::Adopted {
@@ -853,15 +1091,11 @@ impl Handler for Runtime {
         let held = self.sessions.get(&session)?;
         if held.state.number.is_none()
             && let Some(number) = held.state.record.as_deref().and_then(|record| {
-                let identities = match held.state.identity.is_some() {
-                    true => Shelf::all(),
-                    false => Vec::new(),
-                };
                 numbered(
                     &self.store(&held.state.cwd),
                     record,
                     held.state.identity.as_deref(),
-                    &identities,
+                    &self.roster.identities,
                 )
             })
         {
@@ -953,16 +1187,14 @@ impl Handler for Runtime {
     }
 
     /// Replays the conversation the agent still holds when it supports
-    /// `session/load`. A terminal run starts again on its agent session.
+    /// `session/load`. A terminal run starts again on its agent session,
+    /// unless its process is still running.
     fn resume(&mut self, session: u64) {
         let Some(state) = self.session(session) else {
             return;
         };
         if state.mode == Mode::Terminal {
-            if !state.closed {
-                self.find_agent_session(session);
-                self.start_terminal(session, None);
-            }
+            self.resume_terminal(session);
             return;
         }
         if state.closed || !self.load_history(session) {
@@ -977,17 +1209,7 @@ impl Handler for Runtime {
         let Some(state) = self.session(session) else {
             return;
         };
-        let launch = acp::Launch {
-            previous: state.agent_session.clone(),
-            history: (state.fork.is_some() || state.replay.is_some()).then(|| {
-                let end = state.replay.unwrap_or(usize::MAX).min(state.items.len());
-                acp::history(&state.items[..end])
-            }),
-            history_pending: state.replay.is_some(),
-            choices: state.preferences.clone(),
-            record: state.record.clone(),
-            ..acp::Launch::new(state.cwd.clone())
-        };
+        let launch = launch(state);
         self.start(session, launch);
         self.emit(session, Event::Connecting);
     }
@@ -1014,6 +1236,12 @@ impl Handler for Runtime {
     }
 
     fn deliver(&mut self, session: u64, content: String) -> Result<(), String> {
+        if self
+            .session(session)
+            .is_some_and(|state| state.mode == Mode::Terminal)
+        {
+            return Err("messages to a terminal run are typed in its terminal".to_owned());
+        }
         if !self.load_history(session) {
             return Err("the session is not open in Cydonia".to_owned());
         }
@@ -1081,7 +1309,7 @@ impl Handler for Runtime {
         let failed = self
             .sessions
             .get(&session)
-            .and_then(|held| held.live.as_ref()?.cancel().err());
+            .and_then(|held| held.live()?.cancel().err());
         if let Some(error) = failed {
             let text = format!("cancel failed: {}", acp::error_text(&error));
             self.notice(session, true, text);
@@ -1098,7 +1326,7 @@ impl Handler for Runtime {
 
     /// Applied here as well as sent: the agent's `CurrentModeUpdate` is the
     /// confirmation, and settles any disagreement when it lands.
-    fn set_mode(&mut self, session: u64, mode: String, default: bool) -> bool {
+    fn set_mode(&mut self, session: u64, mode: String) -> bool {
         let offered = self
             .offered(session)
             .modes
@@ -1106,20 +1334,15 @@ impl Handler for Runtime {
         if !offered {
             return false;
         }
-        if let Some(live) = self
-            .sessions
-            .get(&session)
-            .and_then(|held| held.live.as_ref())
-        {
+        if let Some(live) = self.sessions.get(&session).and_then(|held| held.live()) {
             live.set_mode(&mode);
         }
-        if default {
-            let kept = mode.clone();
+        self.emit(session, Event::ModeSet(mode.clone()));
+        if !self.choose(session, |choices| choices.mode = Some(mode.clone())) {
             self.remember_default(session, move |cwd, entry| {
-                preferences::remember_mode(cwd, entry, &kept)
+                preferences::remember_mode(cwd, entry, &mode)
             });
         }
-        self.emit(session, Event::ModeSet(mode));
         self.save_preferences(session);
         true
     }
@@ -1129,7 +1352,6 @@ impl Handler for Runtime {
         session: u64,
         config: String,
         value: SessionConfigOptionValue,
-        default: bool,
     ) -> bool {
         let offered = self
             .offered(session)
@@ -1139,20 +1361,24 @@ impl Handler for Runtime {
         if !offered {
             return false;
         }
-        if let Some(live) = self
-            .sessions
-            .get(&session)
-            .and_then(|held| held.live.as_ref())
-        {
+        if let Some(live) = self.sessions.get(&session).and_then(|held| held.live()) {
             live.set_config_option(&config, value.clone());
         }
-        if default {
-            let (id, kept) = (config.clone(), value.clone());
+        self.emit(
+            session,
+            Event::ConfigSet {
+                id: config.clone(),
+                value: value.clone(),
+            },
+        );
+        let kept = self.choose(session, |choices| {
+            choices.config.insert(config.clone(), value.clone());
+        });
+        if !kept {
             self.remember_default(session, move |cwd, entry| {
-                preferences::remember_config(cwd, entry, &id, kept)
+                preferences::remember_config(cwd, entry, &config, value)
             });
         }
-        self.emit(session, Event::ConfigSet { id: config, value });
         self.save_preferences(session);
         true
     }
@@ -1196,15 +1422,16 @@ impl Handler for Runtime {
     fn terminal_title(&mut self, session: u64, title: String) {
         let title = title.trim();
         let mut chars = title.chars();
-        let title = match chars.next() {
+        let (title, working) = match chars.next() {
             Some(mark)
                 if (matches!(mark, '\u{2800}'..='\u{28ff}') || ACTIVITY_MARKS.contains(mark))
                     && chars.next().is_none_or(char::is_whitespace) =>
             {
-                title[mark.len_utf8()..].trim()
+                (title[mark.len_utf8()..].trim(), true)
             }
-            _ => title,
+            _ => (title, false),
         };
+        self.terminal_works(session, working);
         if title.is_empty()
             || self
                 .session(session)
@@ -1231,34 +1458,8 @@ impl Handler for Runtime {
         }
     }
 
-    fn terminal(&mut self, session: u64, failed: bool) {
-        let event = match failed {
-            true => Event::Unreachable,
-            false => Event::Idle,
-        };
-        self.emit(session, event);
-        let Some(held) = self.held(session) else {
-            return;
-        };
-        if let Some(starter) = held.starter.take() {
-            let started = match failed {
-                true => Err("the terminal run did not start".to_owned()),
-                false => held
-                    .state
-                    .navigation_key()
-                    .map(|key| Started {
-                        id: key.into_owned(),
-                        number: held.state.number.clone(),
-                        resumed: false,
-                    })
-                    .ok_or_else(|| "the terminal run has no ID".to_owned()),
-            };
-            let _ = starter.send(started);
-        }
-    }
-
-    fn identities(&mut self) -> Vec<protocol::agent::Identity> {
-        Shelf::all().iter().map(Into::into).collect()
+    fn terminal(&mut self, session: u64, standing: Standing) {
+        self.terminal_stands(session, standing);
     }
 
     fn snapshot(&mut self) -> Vec<State> {

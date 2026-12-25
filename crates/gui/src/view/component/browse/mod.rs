@@ -1,4 +1,5 @@
-//! Browser commands for a right-panel tab or a canvas web frame.
+//! Browser commands for a right-panel tab, an app's page, a canvas web frame or
+//! a design's artboard.
 //!
 //! Elements are addressed by the number a read gave them. Every script derives
 //! the list with [`FIND`], so a number from a read names the same element when
@@ -19,6 +20,7 @@ use crate::{
     view::{
         component::{browser::Browser, panel::Panel},
         design::preview::{self, LiveArtboard},
+        kit::web::app::AppFrame,
         pane::Tab,
         window::root::Cydonia,
     },
@@ -34,7 +36,7 @@ use protocol::{
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
-use std::{fmt::Write as _, path::Path, time::Duration};
+use std::{borrow::Cow, fmt::Write as _, path::Path, time::Duration};
 
 /// Characters of a page's text a read carries. Sliced in the page, so the rest
 /// never crosses the bridge.
@@ -142,6 +144,29 @@ $SCRIPT
   return { url: location.href, result: JSON.parse(json) };
 })()"#;
 
+/// A page running, and what holds it.
+struct Live {
+    view: Entity<WebView>,
+    /// Whether it is an app's, in a frame of the view's page.
+    app: bool,
+}
+
+impl From<Entity<WebView>> for Live {
+    fn from(view: Entity<WebView>) -> Self {
+        Self { view, app: false }
+    }
+}
+
+impl Live {
+    /// `js`, an expression, as the view's main frame runs it in the page.
+    fn inside<'a>(&self, js: &'a str) -> Cow<'a, str> {
+        match self.app {
+            true => format!("app.run({})", Value::from(js)).into(),
+            false => js.into(),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct Evaluation {
     url: String,
@@ -184,6 +209,9 @@ impl Cydonia {
                     tabs::Request::act { project, tab, act } => tabs::Response::act(
                         on_tab(&this, window, machine, &project, tab, act, cx).await,
                     ),
+                    tabs::Request::app { project, page, act } => {
+                        tabs::Response::app(on_app(&this, machine, &project, page, act, cx).await)
+                    }
                     tabs::Request::Snapshot => tabs::Response::Snapshot(()),
                 };
                 let _ = reply.send(Ok(answer));
@@ -256,6 +284,50 @@ impl Cydonia {
             .filter(|leaf| fronts.contains(&leaf.read(cx).entry))
             .cloned()
             .collect()
+    }
+
+    /// The app pages running that `machine`'s project at `project` reaches, and
+    /// where each is: those in tabs, on this machine alone, and those in the
+    /// project's sessions.
+    fn app_pages(
+        &self,
+        machine: Machine,
+        project: &Path,
+        cx: &App,
+    ) -> Vec<(Entity<AppFrame>, String)> {
+        let shown = self.shown_tabs(cx);
+        let workspace = self.workspace.read(cx);
+        let mut pages = Vec::new();
+        for leaf in &self.leaves {
+            let tab = leaf.read(cx);
+            if machine == Machine::Local {
+                let front = tab.page_shown(cx).filter(|_| shown.contains(leaf));
+                pages.extend(tab.app_pages.iter().filter_map(|page| {
+                    let place = match front.as_ref() == Some(page) {
+                        true => "in a tab, front",
+                        false => "in a tab",
+                    };
+                    Some((page.read(cx).live(cx)?, place.to_owned()))
+                }));
+            }
+            for view in &tab.sessions {
+                let view = view.read(cx);
+                let held = view.session.machine == machine
+                    && workspace
+                        .project_of(view.session)
+                        .is_some_and(|ix| workspace.projects[ix].path == project);
+                if !held {
+                    continue;
+                }
+                let place = workspace
+                    .session(view.session, cx)
+                    .and_then(|chat| chat.number.as_ref())
+                    .map_or("in a session".to_owned(), |number| format!("in {number}"));
+                let live = view.state.live_pages(cx);
+                pages.extend(live.into_iter().map(|page| (page, place.clone())));
+            }
+        }
+        pages
     }
 
     fn design_artboard(
@@ -380,7 +452,7 @@ async fn on_artboard(
                     this.shown_frame(machine, project, &canvas, &node, cx)
                 })
                 .map_err(|error| error.to_string())??;
-            let page = frame.read_with(cx, |frame, _| frame.webview())?;
+            let page = Live::from(frame.read_with(cx, |frame, _| frame.webview())?);
             if !frame.read_with(cx, |frame, cx| frame.ready(cx)) {
                 return Err(
                     "web frame has no live page; bring it into view and wait for it to load".into(),
@@ -424,13 +496,14 @@ async fn on_artboard(
                 .map_err(|error| error.to_string())?
                 .map_err(|error| error.to_string())??;
             let address = format!("design #{number}, artboard {artboard}");
+            let page = Live::from(live.browser.clone());
             let answer = match live.ready(cx).await {
                 Err(error) => Err(error),
                 Ok(()) => match act {
-                    Act::Console { levels, since } => check_page(&live.browser, cx)
+                    Act::Console { levels, since } => check_page(&page, cx)
                         .await
                         .map(|_| Page::said(live.console.borrow().read(&levels, since))),
-                    act => on_page(&address, &live.browser, act, cx).await,
+                    act => on_page(&address, &page, act, cx).await,
                 },
             };
             if temporary {
@@ -480,7 +553,25 @@ async fn on_tab(
         refuse_blocked(&browsing, &url)?;
     }
     match act {
-        Act::Tabs => Ok(panel.read_with(cx, |panel, cx| Page::said(tabs(panel, cx)))),
+        Act::Tabs => {
+            let mut listed = panel.read_with(cx, tabs);
+            let pages = this
+                .read_with(cx, |this, cx| {
+                    this.app_pages(machine, project, cx)
+                        .into_iter()
+                        .map(|(page, place)| {
+                            let page = page.read(cx);
+                            let (server, title) = page.named();
+                            format!("\n- app {}: {server} — {title} ({place})", page.id)
+                        })
+                        .collect::<String>()
+                })
+                .map_err(|error| error.to_string())?;
+            if !pages.is_empty() {
+                let _ = write!(listed, "\n\napp pages running:{pages}");
+            }
+            Ok(Page::said(listed))
+        }
         Act::Open(url) => {
             refuse_blocked(&browsing, &url)?;
             let browser = match tab {
@@ -519,26 +610,53 @@ async fn on_tab(
     }
 }
 
-async fn check_page(page: &Entity<WebView>, cx: &mut AsyncApp) -> Result<String, String> {
+async fn on_app(
+    this: &WeakEntity<Cydonia>,
+    machine: Machine,
+    project: &Path,
+    id: u64,
+    act: Act,
+    cx: &mut AsyncApp,
+) -> Result<Page, String> {
+    let page = this
+        .read_with(cx, |this, cx| {
+            this.app_pages(machine, project, cx)
+                .into_iter()
+                .map(|(page, _)| page)
+                .find(|page| page.read(cx).id == id)
+        })
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| {
+            format!("app page {id} is not running; browser_tabs lists those that are")
+        })?;
+    if let Act::Console { levels, since } = &act {
+        return Ok(Page::said(
+            page.read_with(cx, |page, _| page.console.read(levels, *since)),
+        ));
+    }
+    let view = page
+        .read_with(cx, |page, _| page.webview())
+        .ok_or("the app's page is not running")?;
+    let live = Live { view, app: true };
+    settle(&live, cx).await;
+    on_page(&format!("app {id}"), &live, act, cx).await
+}
+
+async fn check_page(page: &Live, cx: &mut AsyncApp) -> Result<String, String> {
     let url: String = eval(page, "location.href", cx).await?;
     let browsing = cx.update(|cx| cx.try_global::<Browsing>().cloned().unwrap_or_default());
     refuse_blocked(&browsing, &url)?;
     Ok(url)
 }
 
-async fn on_page(
-    address: &str,
-    page: &Entity<WebView>,
-    act: Act,
-    cx: &mut AsyncApp,
-) -> Result<Page, String> {
+async fn on_page(address: &str, page: &Live, act: Act, cx: &mut AsyncApp) -> Result<Page, String> {
     check_page(page, cx).await?;
     let text = match act {
         Act::Read => read(address, page, cx).await,
         Act::Screenshot => {
             settle(page, cx).await;
             check_page(page, cx).await?;
-            let task = page.read_with(cx, |page, cx| page.snapshot(cx));
+            let task = page.view.read_with(cx, |view, cx| view.snapshot(cx));
             let image = task.await?;
             let bytes = cx
                 .background_executor()
@@ -605,7 +723,7 @@ fn refuse_blocked(browsing: &Browsing, url: &str) -> Result<(), String> {
 /// Run `js` in the page and read it after navigation settles.
 async fn act_on(
     address: &str,
-    page: &Entity<WebView>,
+    page: &Live,
     js: &str,
     element: usize,
     cx: &mut AsyncApp,
@@ -678,7 +796,7 @@ fn same_page(url: &str) -> String {
 }
 
 /// The tab's page, waiting a moment for a render to build it.
-async fn built(browser: &Entity<Browser>, cx: &mut AsyncApp) -> Result<Entity<WebView>, String> {
+async fn built(browser: &Entity<Browser>, cx: &mut AsyncApp) -> Result<Live, String> {
     let mut waited = Duration::ZERO;
     loop {
         if let Some(page) = browser.read_with(cx, |browser, _| browser.webview()) {
@@ -690,7 +808,7 @@ async fn built(browser: &Entity<Browser>, cx: &mut AsyncApp) -> Result<Entity<We
                 }
             })?;
             if ready {
-                return Ok(page);
+                return Ok(page.into());
             }
         }
         if waited >= BUILT {
@@ -706,24 +824,28 @@ async fn built(browser: &Entity<Browser>, cx: &mut AsyncApp) -> Result<Entity<We
 }
 
 /// Wait for the page to stop loading, up to [`SETTLE`].
-async fn settle(page: &Entity<WebView>, cx: &mut AsyncApp) {
+async fn settle(page: &Live, cx: &mut AsyncApp) {
     let mut waited = Duration::ZERO;
-    while waited < SETTLE && page.read_with(cx, |page, _| page.is_loading()) {
+    while waited < SETTLE && page.view.read_with(cx, |page, _| page.is_loading()) {
         cx.background_executor().timer(STEP).await;
         waited += STEP;
     }
 }
 
 async fn eval<T: DeserializeOwned + 'static>(
-    page: &Entity<WebView>,
+    page: &Live,
     js: &str,
     cx: &mut AsyncApp,
 ) -> Result<T, String> {
-    let task = page.read_with(cx, |page, cx| {
-        if let Some(error) = &page.error {
+    let js = page.inside(js);
+    let task = page.view.read_with(cx, |view, cx| {
+        if let Some(error) = &view.error {
             return Err(format!("browser unavailable: {error}"));
         }
-        Ok(page.eval::<T>(js, EVAL, cx))
+        Ok(match page.app {
+            true => view.eval_async::<T>(&js, EVAL, cx),
+            false => view.eval::<T>(&js, EVAL, cx),
+        })
     })?;
     task.await
         .map_err(|error| format!("the page did not answer: {error}"))
@@ -731,12 +853,14 @@ async fn eval<T: DeserializeOwned + 'static>(
 
 async fn evaluate(
     address: &str,
-    page: &Entity<WebView>,
+    page: &Live,
     js: &str,
     cx: &mut AsyncApp,
 ) -> Result<String, String> {
     let js = EVALUATE.replace("$SCRIPT", js);
-    let task = page.read_with(cx, |page, cx| page.eval_async::<Evaluation>(&js, EVAL, cx));
+    let task = page.view.read_with(cx, |view, cx| {
+        view.eval_async::<Evaluation>(&page.inside(&js), EVAL, cx)
+    });
     let result = task.await.map_err(|error| format!("JavaScript: {error}"))?;
     let browsing = cx.update(|cx| cx.try_global::<Browsing>().cloned().unwrap_or_default());
     refuse_blocked(&browsing, &result.url)?;
@@ -747,7 +871,7 @@ async fn evaluate(
     ))
 }
 
-async fn read(address: &str, page: &Entity<WebView>, cx: &mut AsyncApp) -> Result<String, String> {
+async fn read(address: &str, page: &Live, cx: &mut AsyncApp) -> Result<String, String> {
     let page: Snapshot = eval(page, &script(SNAPSHOT), cx).await?;
     let browsing = cx.update(|cx| cx.try_global::<Browsing>().cloned().unwrap_or_default());
     refuse_blocked(&browsing, &page.url)?;

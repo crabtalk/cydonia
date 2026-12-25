@@ -22,7 +22,6 @@ fn catalog_delivery_never_embeds_full_resource_content() {
     assert!(tools.contains(&prompts::resource_catalog(&[])));
     for context in [&session, &tools] {
         assert!(context.contains("Message a saved Cydonia agent"));
-        assert!(context.contains("set `agent` to that agent identity's ID"));
     }
     let unavailable = prompts::session_context(Path::new("/project"), None, false, &[]);
     for skill in resources::list() {

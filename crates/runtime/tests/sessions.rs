@@ -4,14 +4,28 @@ use artifact::{
     testing::Scratch,
 };
 use cydonia_acp::proto::StopReason;
-use cydonia_runtime::{Runtime, agent::acp, testing::agent};
+use cydonia_runtime::{
+    Runtime,
+    agent::acp,
+    identity::{Shelf, Store as _},
+    testing::agent,
+    windows::Controller,
+};
+use futures::FutureExt as _;
 use protocol::{
+    agent::{Identity, Interactive},
     choices::Choices,
-    session::{Connection, Event, Opening, State},
+    session::{Connection, Event, Opening, Standing, State},
     sessions::Handler as _,
+    team::Team,
+    terminals,
 };
 use std::{
     path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -409,4 +423,151 @@ fn a_restored_session_takes_its_identitys_choices_only_when_given_them() {
     let kept = runtime.session(kept).unwrap();
     assert_eq!(kept.identity.as_deref(), Some("alice"));
     assert_eq!(kept.preferences, Choices::default());
+}
+
+/// A runtime with one terminal run, asked of the window behind the controller,
+/// which answers `answer`; the count is of the runs the window was asked for.
+fn terminal_run(
+    scratch: &Scratch,
+    answer: Result<(), String>,
+) -> (Runtime, u64, Controller, Arc<AtomicUsize>) {
+    let identity = Shelf::create(Identity {
+        terminal: Some(Interactive {
+            command: "agent".into(),
+            args: Vec::new(),
+            env: Default::default(),
+        }),
+        ..Identity::new(
+            "Alice",
+            scratch.path().to_path_buf(),
+            "test",
+            Choices::default(),
+        )
+    })
+    .unwrap();
+    let mut runtime = Runtime::load();
+    let window = runtime.windows.attach();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    runtime
+        .windows
+        .serve::<terminals::Service>(window, move |_| {
+            count.fetch_add(1, Ordering::SeqCst);
+            std::future::ready(answer.clone().map(terminals::Response::start)).boxed()
+        });
+    let id = runtime.open(Opening {
+        entry: agent("agent", &[]),
+        cwd: scratch.path().to_path_buf(),
+        mode: Mode::Terminal,
+        preferences: Some(Choices::default()),
+        seed: None,
+        identity: Some(identity.id),
+    });
+    (runtime, id, window, asked)
+}
+
+#[test]
+fn a_terminal_run_is_kept_however_its_process_ends() {
+    let scratch = Scratch::config_home("terminal-ends");
+    let (mut runtime, id, _, asked) = terminal_run(&scratch, Ok(()));
+    let record = runtime.session(id).unwrap().record.clone().unwrap();
+    let store = fs::Project::new(scratch.path());
+
+    runtime.terminal(id, Standing::Running);
+    assert!(runtime.session(id).unwrap().live());
+    runtime.resume(id);
+    assert_eq!(asked.load(Ordering::SeqCst), 1, "it is already running");
+
+    runtime.terminal(id, Standing::Failed);
+    let state = runtime.session(id).unwrap();
+    assert_eq!(state.connection, Connection::Lost);
+    assert!(!state.closed);
+    runtime.settle_writes();
+    assert!(!store.session(&record).unwrap().closed);
+
+    runtime.resume(id);
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
+    runtime.terminal(id, Standing::Running);
+    runtime.terminal(id, Standing::Exited);
+    assert!(runtime.session(id).unwrap().closed);
+    runtime.settle_writes();
+    assert!(store.session(&record).unwrap().closed);
+
+    runtime.unarchive(id);
+    runtime.resume(id);
+    assert_eq!(asked.load(Ordering::SeqCst), 3);
+}
+
+#[test]
+fn a_terminal_run_can_start_again_once_its_window_is_gone() {
+    let scratch = Scratch::config_home("terminal-window");
+    let (mut runtime, id, window, _) = terminal_run(&scratch, Ok(()));
+    runtime.terminal(id, Standing::Running);
+    runtime.windows.detach(window);
+    runtime.poll();
+    let state = runtime.session(id).unwrap();
+    assert!(state.idle());
+    assert!(!state.closed);
+}
+
+#[tokio::test]
+async fn a_terminal_run_its_window_never_answered_for_is_unreachable() {
+    let scratch = Scratch::config_home("terminal-refused");
+    let (mut runtime, id, _, _) = terminal_run(&scratch, Err("gone".into()));
+    poll_until(&mut runtime, |runtime| {
+        runtime.session(id).unwrap().connection == Connection::Lost
+    })
+    .await;
+    assert!(!runtime.session(id).unwrap().closed);
+}
+
+#[test]
+fn a_prompt_tells_an_agent_the_team_it_is_in() {
+    use protocol::agents::Handler as _;
+    const AGENT: &str = r#"
+import json, sys
+for line in sys.stdin:
+    req = json.loads(line)
+    if 'id' not in req:
+        continue
+    if req['method'] == 'initialize':
+        result = {'protocolVersion': 1, 'agentCapabilities': {}, 'authMethods': []}
+    elif req['method'] == 'session/new':
+        result = {'sessionId': 'test'}
+    elif req['method'] == 'session/prompt':
+        open(sys.argv[1], 'w').write(json.dumps(req['params']['prompt']))
+        result = {'stopReason': 'end_turn'}
+    else:
+        result = {}
+    print(json.dumps({'jsonrpc': '2.0', 'id': req['id'], 'result': result}), flush=True)
+"#;
+    let scratch = Scratch::config_home("session-team");
+    let cwd = scratch.path().to_path_buf();
+    let told = cwd.join("told");
+    let mut runtime = Runtime::load();
+    let [alice, bob] = ["Alice", "Bob"].map(|name| {
+        let identity = Identity::new(name, cwd.clone(), "test", Choices::default());
+        runtime.create(identity).unwrap()
+    });
+    let team = runtime.create_team(Team::new("Reviewers")).unwrap();
+    for identity in [&alice, &bob] {
+        assert!(runtime.place(identity.id.clone(), Some(team.id.clone()), usize::MAX));
+    }
+    let entry = agent(
+        "/usr/bin/python3",
+        &["-u", "-c", AGENT, &told.display().to_string()],
+    );
+    let id = runtime.restore(cwd, entry, Ok(record()), Some((alice.id, None)));
+    runtime.resume(id);
+    acp::runtime().block_on(async {
+        poll_until(&mut runtime, |runtime| runtime.session(id).unwrap().live()).await;
+        runtime.send(id, "hello".into());
+        poll_until(&mut runtime, |runtime| {
+            !runtime.session(id).unwrap().streaming
+        })
+        .await;
+    });
+    let told = std::fs::read_to_string(told).unwrap();
+    assert!(told.contains("Reviewers"));
+    assert!(told.contains("@bob"));
 }

@@ -488,7 +488,7 @@ fn processed(t: &Tokens) -> u64 {
 /// Cache reads as a share of input, in percent.
 fn cached(t: &Tokens) -> Option<f64> {
     let input = t.input + t.cache_read + t.cache_write;
-    (input > 0).then(|| t.cache_read as f64 * 100. / input as f64)
+    (input > 0).then_some(t.cache_read as f64 * 100. / input as f64)
 }
 
 fn dollars(cost: f64) -> String {

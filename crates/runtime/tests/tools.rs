@@ -6,10 +6,12 @@ use artifact::{
 };
 use cydonia_runtime::{
     Runtime,
-    identity::{Identity, Shelf, Store as _},
+    identity::{Shelf, Store as _},
 };
 use mcp::{Server, proto::Request, rail, testing::refused, tool::Outcome, tools};
-use protocol::{choices::Choices, project, projects::Handler as _, sessions::Handler as _};
+use protocol::{
+    agent::Identity, choices::Choices, project, projects::Handler as _, sessions::Handler as _,
+};
 use serde_json::json;
 use std::{
     path::{Path, PathBuf},
@@ -84,14 +86,24 @@ fn send(runtime: &mut Runtime, project: &Path, number: u64) -> Outcome {
     )
 }
 
-/// What `session_send` answers `args` with in `project`, `runtime` polled
-/// until it does.
+/// What `session_send` answers `args` with in `project`.
 fn session_send(runtime: &mut Runtime, project: &Path, args: serde_json::Value) -> Outcome {
+    call(runtime, project, "session_send", args)
+}
+
+/// What the session tool `tool` answers `args` with in `project`, `runtime`
+/// polled until it does.
+fn call(
+    runtime: &mut Runtime,
+    project: &Path,
+    tool: &'static str,
+    args: serde_json::Value,
+) -> Outcome {
     let project = project.to_path_buf();
     let call = std::thread::spawn(move || {
         Server::new()
             .mount(&tools::session::TOOLS)
-            .call("session_send", args, Some(&project))
+            .call(tool, args, Some(&project))
     });
     while !call.is_finished() {
         runtime.poll();
@@ -263,6 +275,55 @@ fn a_send_to_an_agent_with_no_session_starts_one() {
     let _ = std::fs::remove_dir_all(project.parent().unwrap());
 }
 
+/// `@alice` is her latest session that is neither archived nor a terminal
+/// run; with none, a send starts one and a read is refused.
+#[test]
+fn an_agents_address_is_its_current_session() {
+    let (_scratch, runtime, project, identity, record) = identity_on("address", true);
+    let store = fs::Project::new(&project);
+    let filed = |mode: &str, updated: u64| {
+        let record: Record = serde_json::from_value(json!({
+            "id": store.create_session().unwrap(), "agent": "test", "title": "t",
+            "name": null, "updated": updated, "items": [], "identity": identity,
+            "mode": mode,
+        }))
+        .unwrap();
+        store.save_session(&record).unwrap();
+        record.id
+    };
+    let latest = filed("gui", 10);
+    filed("terminal", 20);
+    drop(runtime);
+    let mut runtime = Runtime::load();
+    runtime.serve_tools();
+    runtime.open_project(project.clone());
+
+    let hi = json!({ "session": "@alice", "message": "hi" });
+    let Ok(sent) = session_send(&mut runtime, &project, hi.clone()) else {
+        panic!("the send was refused");
+    };
+    assert_eq!(sent.data.unwrap()["id"], json!(latest));
+    let read = json!({ "session": "@alice" });
+    assert!(call(&mut runtime, &project, "session_read", read.clone()).is_ok());
+
+    for id in [latest, record.unwrap()] {
+        let session = runtime.by_record(&id).unwrap();
+        runtime.close(session);
+    }
+    assert!(call(&mut runtime, &project, "session_read", read).is_err());
+    let Ok(started) = session_send(&mut runtime, &project, hi) else {
+        panic!("the start was refused");
+    };
+    let id = started.data.unwrap()["id"].as_str().unwrap().to_owned();
+    let session = runtime.by_record(&id).unwrap();
+    assert_eq!(
+        runtime.session(session).unwrap().identity.as_deref(),
+        Some(identity.as_str())
+    );
+    let nobody = json!({ "session": "@nobody", "message": "hi" });
+    assert!(session_send(&mut runtime, &project, nobody).is_err());
+}
+
 /// What `session_send` answered starting a session on `agent` in `project`:
 /// the session's reference.
 fn started_on(runtime: &mut Runtime, project: &Path, agent: &str) -> String {
@@ -274,6 +335,53 @@ fn started_on(runtime: &mut Runtime, project: &Path, agent: &str) -> String {
         .as_str()
         .unwrap()
         .to_owned()
+}
+
+/// Renaming an agent's handle renumbers its sessions, held or filed in a shut
+/// project, and the numbers they had still name them after another agent takes
+/// the old handle.
+#[test]
+fn a_renamed_agents_sessions_answer_to_both_handles() {
+    let (_scratch, mut runtime, project, identity, record) = identity_on("renamed", true);
+    let record = record.unwrap();
+    let held = runtime.by_record(&record).unwrap();
+    let old = Number::agent("alice", 1);
+    let new = Number::agent("ally", 1);
+    assert_eq!(runtime.session(held).unwrap().number.as_ref(), Some(&old));
+
+    let mut alice = Shelf::all()
+        .into_iter()
+        .find(|held| held.id == identity)
+        .unwrap();
+    assert!(Shelf::rename(&mut alice, "ally"));
+    let mut shut = Runtime::load();
+    shut.open_project(project.clone());
+    let filed = shut.by_record(&record).unwrap();
+    assert_eq!(shut.session(filed).unwrap().number.as_ref(), Some(&new));
+    assert_eq!(shut.session(filed).unwrap().former, vec![old.clone()]);
+
+    runtime.reload_agents();
+    assert_eq!(runtime.session(held).unwrap().number.as_ref(), Some(&new));
+    assert_eq!(runtime.session(held).unwrap().former, [old]);
+
+    let next = Shelf::create(Identity::new(
+        "Alice",
+        project.clone(),
+        "test",
+        Choices::default(),
+    ))
+    .unwrap();
+    runtime.reload_agents();
+    assert_eq!(started_on(&mut runtime, &project, &next.id), "@alice#2");
+    for session in ["@alice#1", "@ally#1"] {
+        let read = Server::new().mount(&tools::session::TOOLS).call(
+            "session_read",
+            json!({ "session": session }),
+            Some(&project),
+        );
+        assert!(read.is_ok(), "read as {session}");
+    }
+    let _ = std::fs::remove_dir_all(project.parent().unwrap());
 }
 
 /// An agent's sessions are numbered by its handle in the project: an agent

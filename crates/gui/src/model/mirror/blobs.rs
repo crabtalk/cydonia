@@ -2,9 +2,10 @@
 //! and the size they are held to: past the cap, the least recently used one
 //! nothing pins is removed first.
 
+use crate::model::capped::Capped;
 use cupola::client::host::HostId;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     io,
     path::{Path, PathBuf},
     time::SystemTime,
@@ -21,13 +22,10 @@ const PART: &str = "part";
 /// Nothing is read off disk before the first blob is asked about.
 pub struct Blobs {
     dir: PathBuf,
-    /// How many bytes the blobs are held to.
-    cap: u64,
     /// Whether the blobs on disk were read.
     loaded: bool,
     /// Each blob's size and when it was last linked, or fetched.
-    held: HashMap<(HostId, String), (u64, SystemTime)>,
-    total: u64,
+    held: Capped<(HostId, String)>,
 }
 
 impl Blobs {
@@ -35,10 +33,8 @@ impl Blobs {
     pub fn new(dir: PathBuf, cap: u64) -> Self {
         Self {
             dir,
-            cap,
             loaded: false,
-            held: HashMap::new(),
-            total: 0,
+            held: Capped::new(cap),
         }
     }
 
@@ -77,8 +73,7 @@ impl Blobs {
                     continue;
                 };
                 let used = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-                blobs.total += meta.len();
-                blobs.held.insert((id, hash.to_owned()), (meta.len(), used));
+                blobs.held.insert((id, hash.to_owned()), meta.len(), used);
             }
         }
     }
@@ -110,7 +105,7 @@ impl Blobs {
 
     pub fn has(&mut self, id: HostId, hash: &str) -> bool {
         self.load();
-        self.held.contains_key(&(id, hash.to_owned()))
+        self.held.has(&(id, hash.to_owned()))
     }
 
     /// Hold the blob written at [`Self::path`], then remove the least
@@ -120,25 +115,10 @@ impl Blobs {
         let Ok(meta) = std::fs::metadata(self.path(id, hash)) else {
             return;
         };
-        let key = (id, hash.to_owned());
-        if let Some((size, _)) = self.held.insert(key, (meta.len(), SystemTime::now())) {
-            self.total -= size;
-        }
-        self.total += meta.len();
-        while self.total > self.cap {
-            let Some(oldest) = self
-                .held
-                .iter()
-                .filter(|(key, _)| !pinned.contains(*key))
-                .min_by_key(|(_, (_, used))| *used)
-                .map(|(key, _)| key.clone())
-            else {
-                return;
-            };
-            let _ = std::fs::remove_file(self.path(oldest.0, &oldest.1));
-            if let Some((size, _)) = self.held.remove(&oldest) {
-                self.total -= size;
-            }
+        self.held
+            .insert((id, hash.to_owned()), meta.len(), SystemTime::now());
+        for (id, hash) in self.held.trim(pinned) {
+            let _ = std::fs::remove_file(self.path(id, &hash));
         }
     }
 
@@ -159,9 +139,7 @@ impl Blobs {
         std::fs::rename(&linking, to)?;
         // Over a link to the same blob, the rename leaves both in place.
         let _ = std::fs::remove_file(&linking);
-        if let Some((_, used)) = self.held.get_mut(&(id, hash.to_owned())) {
-            *used = SystemTime::now();
-        }
+        self.held.touch(&(id, hash.to_owned()));
         Ok(())
     }
 
@@ -169,13 +147,6 @@ impl Blobs {
     pub fn remove(&mut self, id: HostId) {
         self.load();
         let _ = std::fs::remove_dir_all(self.machine(id));
-        let total = &mut self.total;
-        self.held.retain(|(held, _), (size, _)| {
-            let keep = *held != id;
-            if !keep {
-                *total -= *size;
-            }
-            keep
-        });
+        self.held.retain(|(held, _)| *held != id);
     }
 }

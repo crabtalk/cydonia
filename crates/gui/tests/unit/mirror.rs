@@ -65,10 +65,20 @@ fn a_tracked_file_is_fetched_by_its_hash_and_shows_while_disconnected(
     until(cx, |_| read(&local).filter(|bytes| bytes == "one"));
     until(cx, |cx| tracked.read(cx).ready.then_some(()));
 
+    let version = |cx: &mut gpui::TestAppContext| {
+        cx.update(|cx| Mirror::version(cx, local.parent().unwrap()))
+    };
+    assert_eq!(version(cx), None, "only the picture itself is tracked");
+    let first = cx.update(|cx| Mirror::version(cx, &local));
+    assert!(first.is_some());
+
     // Let the machine's watch settle before writing.
     std::thread::sleep(Duration::from_millis(200));
     std::fs::write(&picture, "two!").unwrap();
     until(cx, |_| read(&local).filter(|bytes| bytes == "two!"));
+    until(cx, |cx| {
+        Mirror::version(cx, &local).filter(|version| Some(version) != first.as_ref())
+    });
     let blobs = cx.update(|cx| {
         let mirror = cx.global::<Mirror>();
         [b"one".as_slice(), b"two!"].map(|bytes| {

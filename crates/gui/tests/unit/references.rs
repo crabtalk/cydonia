@@ -5,7 +5,7 @@ use crate::{
     model::{
         article::Disk,
         host::Host,
-        project::Project,
+        project::{Machine, Project},
         settings::Settings,
         state::State,
         workspace::{
@@ -19,11 +19,13 @@ use artifact::{
     kind::Kind,
     project::{Project as _, fs},
     reference::{Span, Within},
-    table::{ColType, Column, Home},
+    session::number::Number,
+    table::{ColType, Column},
     testing::Scratch,
 };
 use bezel::gpui::{self, AppContext as _};
-use protocol::tables::Handler as _;
+use futures::FutureExt as _;
+use protocol::{agent::Identity, tables::Handler as _};
 use std::rc::Rc;
 
 const TEXT: &str = "# Guide\n\nIntro.\n\n## Set up\n\nStep one.\n\n- a\n- b\n\n## Use\n\nGo.\n";
@@ -103,12 +105,7 @@ fn a_table_mention_resolves_to_its_entry(cx: &mut gpui::TestAppContext) {
         };
         let workspace = cx.new(|cx| Workspace::new(Settings::default(), State::default(), cx));
         let table = Host::local(cx, |runtime| {
-            runtime.create_table(
-                Home::Project(dir.clone()),
-                "Prices".into(),
-                None,
-                vec![column],
-            )
+            runtime.create_table(dir.clone(), "Prices".into(), None, vec![column])
         })
         .unwrap();
         let number = table.number.unwrap();
@@ -175,5 +172,52 @@ fn entry_links_round_trip_for_articles_boards_and_canvases(cx: &mut gpui::TestAp
             }
         });
         std::fs::remove_dir_all(dir).unwrap();
+    });
+}
+
+/// An agent whose handle is changed is found by both handles, and so are its
+/// sessions. A handle another agent holds is refused, leaving its own.
+#[gpui::test]
+fn an_agent_is_named_by_the_handle_it_had(cx: &mut gpui::TestAppContext) {
+    let scratch = Scratch::config_home("former-handle");
+    let dir = scratch.project("one");
+    let workspace = cx.new(|cx| Workspace::new(Settings::default(), State::default(), cx));
+    workspace.update(cx, |workspace, cx| {
+        let mut keep = |name: &str, cx: &mut _| {
+            let identity = Identity::new(name, dir.clone(), "test", Default::default());
+            workspace
+                .create_identity(Machine::Local, identity, cx)
+                .now_or_never()
+                .unwrap()
+                .unwrap()
+        };
+        let (id, _) = (keep("Alice", cx), keep("Bob", cx));
+        let store = fs::Project::new(&dir);
+        let record = serde_json::from_value(serde_json::json!({
+            "id": store.create_session().unwrap(), "agent": "test", "title": "t",
+            "name": null, "updated": 0, "items": [], "identity": id,
+        }))
+        .unwrap();
+        store.save_session(&record).unwrap();
+        workspace.open_project(dir.clone(), cx);
+
+        let mut renamed = workspace.identity(&id).unwrap().clone();
+        renamed.handle = "bob".to_owned();
+        let mut update = |workspace: &mut Workspace, identity: Identity| {
+            workspace
+                .update_identity(Machine::Local, identity, cx)
+                .now_or_never()
+                .unwrap()
+        };
+        assert!(update(workspace, renamed.clone()).is_err());
+        assert_eq!(workspace.identity(&id).unwrap().handle, "alice");
+        renamed.handle = "ally".to_owned();
+        update(workspace, renamed).unwrap();
+
+        for handle in ["@alice", "@ally"] {
+            assert_eq!(workspace.agent_named(handle).unwrap().1.id, id);
+            let session = workspace.resolve(&format!("{handle}#1"), cx).ok().unwrap();
+            assert_eq!(session.number, Number::agent("ally", 1));
+        }
     });
 }

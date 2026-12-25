@@ -1,4 +1,4 @@
-//! Tools for pages in browser tabs and canvas web frames.
+//! Tools for pages in browser tabs, apps, canvas web frames and designs.
 //!
 //! Every call waits for a window: the page lives there. See
 //! [`rail::browse`].
@@ -15,6 +15,11 @@ use serde_json::{Value, json};
 const TAB: Arg = Arg {
     name: "tab",
     about: "Tab id, from browser_tabs. Omit for the project's front browser tab.",
+};
+
+const APP: Arg = Arg {
+    name: "app",
+    about: "App page id, from browser_tabs. Supply it alone, without tab.",
 };
 
 const NODE: Arg = Arg {
@@ -72,7 +77,8 @@ pub static TOOLS: [Tool; 10] = [
     Tool {
         name: "browser_tabs",
         description: "The browser tabs open in the project's right panel: id, address and title \
-            of each, the front one marked.",
+            of each, the front one marked. Then the app pages running in the window: id, server \
+            and title of each, and where it is.",
         schema: |bound| tools::fields(bound, &[tools::PROJECT]),
         writes: false,
         deletes: false,
@@ -92,7 +98,7 @@ pub static TOOLS: [Tool; 10] = [
     },
     Tool {
         name: "browser_read",
-        description: "Read a browser tab, canvas web frame or design artboard as it stands: its text, and the numbered elements that \
+        description: "Read a browser tab, app page, canvas web frame or design artboard as it stands: its text, and the numbered elements that \
             can be clicked or typed into. The numbers describe this read only; read again after \
             anything changes the page.",
         schema: |bound| with_page(tools::fields(bound, &[tools::PROJECT])),
@@ -102,7 +108,7 @@ pub static TOOLS: [Tool; 10] = [
     },
     Tool {
         name: "browser_screenshot",
-        description: "Capture a browser tab, canvas web frame or design artboard's current viewport as a PNG image. Scroll to see \
+        description: "Capture a browser tab, app page, canvas web frame or design artboard's current viewport as a PNG image. Scroll to see \
             another part of the page. The image contains the page only, without browser chrome.",
         schema: |bound| with_page(tools::fields(bound, &[tools::PROJECT])),
         writes: false,
@@ -221,6 +227,7 @@ fn with_tab(mut schema: Value) -> Value {
 
 fn with_page(schema: Value) -> Value {
     let mut schema = with_tab(schema);
+    tools::optional(&mut schema, APP, "integer");
     tools::optional(&mut schema, canvas::CANVAS, "string");
     tools::optional(&mut schema, NODE, "string");
     tools::optional(&mut schema, design::DESIGN, "string");
@@ -228,14 +235,15 @@ fn with_page(schema: Value) -> Value {
     schema
 }
 
-fn tab(args: &Args<'_>) -> Result<Option<u64>, Trouble> {
-    match args.value(TAB) {
+/// The page id in `arg`, where it holds one.
+fn page(args: &Args<'_>, arg: Arg) -> Result<Option<u64>, Trouble> {
+    match args.value(arg) {
         None | Some(Value::Null) => Ok(None),
         Some(value) => value
             .as_u64()
             .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
             .map(Some)
-            .ok_or_else(|| Trouble::Invalid("tab must be a tab id".to_owned())),
+            .ok_or_else(|| Trouble::Invalid(format!("{} must be an id", arg.name))),
     }
 }
 
@@ -248,16 +256,22 @@ fn element(args: &Args<'_>) -> Result<usize, Trouble> {
 
 fn ask(args: &Args<'_>, act: Act) -> Outcome {
     let (project, target) = match (
+        page(args, APP)?,
         args.value(canvas::CANVAS),
         args.value(NODE),
         args.value(design::DESIGN),
         args.value(design::ARTBOARD),
     ) {
-        (None, None, None, None) => (
+        (None, None, None, None, None) => (
             tools::root(args)?.to_path_buf(),
-            PageTarget::Tab(tab(args)?),
+            PageTarget::Tab(page(args, TAB)?),
         ),
-        (Some(_), Some(_), None, None)
+        (Some(app), None, None, None, None)
+            if args.value(TAB).is_none() && !matches!(act, Act::Open(_) | Act::Tabs) =>
+        {
+            (tools::root(args)?.to_path_buf(), PageTarget::App(app))
+        }
+        (None, Some(_), Some(_), None, None)
             if args.value(TAB).is_none() && !matches!(act, Act::Open(_) | Act::Tabs) =>
         {
             let (project, number, canvas) = canvas::reference(args)?;
@@ -274,7 +288,7 @@ fn ask(args: &Args<'_>, act: Act) -> Outcome {
                 }),
             )
         }
-        (None, None, Some(_), Some(_))
+        (None, None, None, Some(_), Some(_))
             if args.value(TAB).is_none() && !matches!(act, Act::Open(_) | Act::Tabs) =>
         {
             let (project, entry) = tools::entry_kind(args, design::DESIGN, Kind::Design)?;
@@ -293,7 +307,7 @@ fn ask(args: &Args<'_>, act: Act) -> Outcome {
         }
         _ => {
             return Err(Trouble::Invalid(
-                "supply tab, canvas and node, or design and artboard as a single page target"
+                "supply tab, app, canvas and node, or design and artboard as a single page target"
                     .into(),
             ));
         }

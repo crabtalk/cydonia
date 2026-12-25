@@ -8,8 +8,9 @@ use futures::{
     stream::{self, BoxStream},
 };
 use protocol::{
-    agent::Identity, article, articles, board, boards, canvas, canvases, design, designs, file,
-    files, project, projects, session, sessions, table, tables, window::Served, windows,
+    agent::Roster, agents, app, apps, article, articles, board, boards, canvas, canvases, design,
+    designs, file, files, project, projects, session, sessions, table, tables, window::Served,
+    windows,
 };
 use std::{future::Future, pin::pin, sync::Mutex};
 
@@ -17,6 +18,7 @@ use std::{future::Future, pin::pin, sync::Mutex};
 pub struct Remote {
     client: Client,
     pub sessions: sessions::Client,
+    pub agents: agents::Client,
     pub projects: projects::Client,
     pub tables: tables::Client,
     pub articles: articles::Client,
@@ -24,6 +26,7 @@ pub struct Remote {
     pub canvases: canvases::Client,
     pub designs: designs::Client,
     pub files: files::Client,
+    pub apps: apps::Client,
     pub windows: windows::Client,
     /// The controller the client is attached as, while it is.
     controller: Mutex<Option<u64>>,
@@ -41,6 +44,7 @@ pub enum Followed {
 pub struct Snapshot {
     pub projects: projects::Snapshot,
     pub sessions: sessions::Snapshot,
+    pub agents: agents::Snapshot,
     pub tables: tables::Snapshot,
     pub articles: articles::Snapshot,
     pub boards: boards::Snapshot,
@@ -52,8 +56,7 @@ pub struct Snapshot {
 /// One event a machine's service pushed.
 pub enum Event {
     Session(session::Change),
-    /// The agent identities the machine keeps, whole.
-    Identities(Vec<Identity>),
+    Agents(Roster),
     Project(project::Event),
     Table(table::Event),
     Article(article::Event),
@@ -61,6 +64,7 @@ pub enum Event {
     Canvas(canvas::Event),
     Design(design::Event),
     File(file::Event),
+    App(app::Event),
 }
 
 impl Remote {
@@ -68,6 +72,7 @@ impl Remote {
         Self {
             client: client.clone(),
             sessions: client.service::<sessions::Service>().into(),
+            agents: client.service::<agents::Service>().into(),
             projects: client.service::<projects::Service>().into(),
             tables: client.service::<tables::Service>().into(),
             articles: client.service::<articles::Service>().into(),
@@ -75,6 +80,7 @@ impl Remote {
             canvases: client.service::<canvases::Service>().into(),
             designs: client.service::<designs::Service>().into(),
             files: client.service::<files::Service>().into(),
+            apps: client.service::<apps::Service>().into(),
             windows: client.service::<windows::Service>().into(),
             controller: Mutex::new(None),
         }
@@ -95,6 +101,7 @@ impl Remote {
     pub fn follow(&self) -> BoxStream<'static, Followed> {
         let clients = Clients {
             sessions: self.sessions.clone(),
+            agents: self.agents.clone(),
             projects: self.projects.clone(),
             tables: self.tables.clone(),
             articles: self.articles.clone(),
@@ -102,6 +109,7 @@ impl Remote {
             canvases: self.canvases.clone(),
             designs: self.designs.clone(),
             files: self.files.clone(),
+            apps: self.apps.clone(),
         };
         stream::unfold(
             None::<BoxStream<'static, Result<Event, Error>>>,
@@ -167,6 +175,7 @@ impl Remote {
 #[derive(Clone)]
 struct Clients {
     sessions: sessions::Client,
+    agents: agents::Client,
     projects: projects::Client,
     tables: tables::Client,
     articles: articles::Client,
@@ -174,6 +183,7 @@ struct Clients {
     canvases: canvases::Client,
     designs: designs::Client,
     files: files::Client,
+    apps: apps::Client,
 }
 
 impl Clients {
@@ -182,29 +192,31 @@ impl Clients {
     async fn follow(&self) -> Result<(Snapshot, BoxStream<'static, Result<Event, Error>>), Error> {
         let (projects, project_events) = self.projects.follow().await?;
         let (sessions, session_events) = self.sessions.follow().await?;
+        let (agents, agent_events) = self.agents.follow().await?;
         let (tables, table_events) = self.tables.follow().await?;
         let (articles, article_events) = self.articles.follow().await?;
         let (boards, board_events) = self.boards.follow().await?;
         let (canvases, canvas_events) = self.canvases.follow().await?;
         let (designs, design_events) = self.designs.follow().await?;
         let (files, file_events) = self.files.follow().await?;
+        let ((), app_events) = self.apps.follow().await?;
         let events = stream::select_all([
             each(project_events, Event::Project),
-            each(session_events, |pushed| match pushed {
-                session::Pushed::Change(change) => Event::Session(change),
-                session::Pushed::Identities(identities) => Event::Identities(identities),
-            }),
+            each(session_events, Event::Session),
+            each(agent_events, Event::Agents),
             each(table_events, Event::Table),
             each(article_events, Event::Article),
             each(board_events, Event::Board),
             each(canvas_events, Event::Canvas),
             each(design_events, Event::Design),
             each(file_events, Event::File),
+            each(app_events, Event::App),
         ])
         .boxed();
         let snapshot = Snapshot {
             projects,
             sessions,
+            agents,
             tables,
             articles,
             boards,

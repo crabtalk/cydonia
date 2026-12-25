@@ -1,6 +1,9 @@
 #[cfg(not(target_os = "linux"))]
 use crate::view::kit::web::console::ConsoleLog;
-use crate::view::kit::web::{Navigation, WebPresentation};
+use crate::{
+    model::previews::{self, Slot},
+    view::kit::web::{Navigation, WebPresentation},
+};
 use artifact::{canvas::web::Source, design::Artboard, web::Viewport};
 use bezel::gpui::{
     App, AppContext as _, AsyncApp, Entity, Pixels, RenderImage, Size, Subscription, Window, div,
@@ -11,37 +14,34 @@ use browser::{WebView, WebViewEvent};
 use std::cell::RefCell;
 use std::{path::Path, rc::Rc, sync::Arc, time::Duration};
 
-const WAIT: Duration = Duration::from_secs(12);
-pub(super) const THUMBNAIL_WIDTH: u32 = 960;
 const MAX_PREVIEW_PIXELS: f64 = 12_000_000.;
 const PREVIEW_HEIGHT: u32 = 8192;
 const DETAIL_STEP: u32 = 256;
 const EVAL: Duration = Duration::from_secs(2);
-const STEP: Duration = Duration::from_millis(50);
-/// Resolves once the page's loaded pictures are decoded and its fonts are
-/// ready. WebKit decodes a large picture after the load finishes, so a
-/// snapshot taken at the load can miss it. A snapshot waits for WebKit's next
-/// screen update, which draws what is decoded by then.
-const PAINTED: &str = "Promise.all([...document.images]
-    .filter(image => image.complete && image.naturalWidth > 0)
-    .map(image => image.decode().catch(() => null)))
-  .then(() => document.fonts.ready)
-  .then(() => true)";
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct Revision {
     pub(super) artboard: String,
-    revision: String,
+    /// What names the content of the artboard's files.
+    pub(super) version: String,
     viewport: (u32, u32),
 }
 
 impl Revision {
-    pub(super) fn new(artboard: &Artboard, viewport: Viewport) -> Option<Self> {
-        Some(Self {
+    pub(super) fn new(artboard: &Artboard, version: String, viewport: Viewport) -> Self {
+        Self {
             artboard: artboard.id.clone(),
-            revision: artboard.revision.clone()?,
+            version,
             viewport: (viewport.width, viewport.height),
-        })
+        }
+    }
+
+    /// Where the picture of the artboard's page is kept, for a design in
+    /// `folder`.
+    pub(super) fn slot(&self, folder: &Path) -> Slot {
+        let (width, height) = self.viewport;
+        // The directory: its `index.html` on a canvas has a picture of its own.
+        Slot::new(&folder.join(&self.artboard), Viewport { width, height })
     }
 }
 
@@ -120,31 +120,7 @@ impl LiveArtboard {
     }
 
     pub(crate) async fn ready(&self, cx: &mut AsyncApp) -> Result<(), String> {
-        let mut waited = Duration::ZERO;
-        loop {
-            let ready = self.browser.read_with(cx, |browser, _| {
-                if let Some(error) = &browser.error {
-                    return Err(error.clone());
-                }
-                Ok(self.navigation.ready(browser))
-            })?;
-            if ready {
-                break;
-            }
-            if waited >= WAIT {
-                return Err("Artboard preview timed out".into());
-            }
-            cx.background_executor().timer(STEP).await;
-            waited += STEP;
-        }
-        // A page whose pictures never decode is captured as it is drawn.
-        let _ = self
-            .browser
-            .read_with(cx, |browser, cx| {
-                browser.eval_async::<bool>(PAINTED, EVAL, cx)
-            })
-            .await;
-        Ok(())
+        self.navigation.settled(&self.browser, cx).await
     }
 
     pub(super) async fn preview(
@@ -192,11 +168,8 @@ impl LiveArtboard {
                 .await?;
             let width = assembled.as_ref().map_or_else(
                 || {
-                    Preview::width_limit(
-                        viewport,
-                        height,
-                        requested_width.min(screenshot.size(0).width.0 as u32),
-                    )
+                    Widths { viewport, height }
+                        .limited(requested_width.min(screenshot.size(0).width.0 as u32))
                 },
                 image::RgbaImage::width,
             );
@@ -263,20 +236,29 @@ pub(super) struct Preview {
     pub(super) image: Arc<RenderImage>,
 }
 
-impl Preview {
-    pub(super) fn detail_width(&self, viewport: Viewport, zoom: f32, scale_factor: f32) -> u32 {
+/// How wide the picture of a page `height` tall is made.
+pub(super) struct Widths {
+    pub(super) viewport: Viewport,
+    pub(super) height: u32,
+}
+
+impl Widths {
+    /// The width drawn at `zoom`, on a display of `scale_factor`.
+    pub(super) fn drawn(&self, zoom: f32, scale_factor: f32) -> u32 {
+        let viewport = self.viewport;
         let native_width = viewport.width as f32 * scale_factor;
         let wanted = (native_width * zoom).ceil() as u32;
         let bucket = wanted.div_ceil(DETAIL_STEP).saturating_mul(DETAIL_STEP);
-        Self::width_limit(
-            viewport,
-            self.height,
-            bucket.min(native_width.ceil() as u32),
-        )
+        self.limited(bucket.min(native_width.ceil() as u32))
     }
 
-    fn width_limit(viewport: Viewport, height: u32, requested_width: u32) -> u32 {
-        let ratio = f64::from(viewport.width) / f64::from(height.max(1));
+    /// The width a picture is kept at.
+    pub(super) fn kept(&self) -> u32 {
+        self.limited(self.viewport.width.min(previews::WIDTH))
+    }
+
+    fn limited(&self, requested_width: u32) -> u32 {
+        let ratio = f64::from(self.viewport.width) / f64::from(self.height.max(1));
         requested_width
             .min((ratio * f64::from(PREVIEW_HEIGHT)) as u32)
             .min((ratio * MAX_PREVIEW_PIXELS).sqrt() as u32)

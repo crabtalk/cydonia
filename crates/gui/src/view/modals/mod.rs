@@ -9,7 +9,7 @@ pub mod connect;
 #[cfg(unix)]
 pub mod disconnected;
 pub mod error;
-pub mod install_app;
+pub mod mcp_server;
 pub mod new_board;
 pub mod no_agent;
 pub mod palette;

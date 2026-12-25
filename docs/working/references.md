@@ -37,6 +37,11 @@ Written after `cydonia://`, a reference is a link: `cydonia://cydonia@claude#3:5
 
 `@claude` is an agent's handle. Each agent numbers its own sessions in a project, the way a board numbers its cards: `@claude#3` is its third. A number is never given twice, even after its session is deleted. An agent made again with a deleted agent's handle goes on from that agent's sessions in the same project; in another project it starts from 1.
 
+An agent's handle can be changed in its editor. Its sessions are then named by
+the new one, and links written with the old one still work. If another agent
+takes the old handle, `@claude` names that agent, and `@claude#3` still opens
+the session it did.
+
 Sessions made before agents numbered their own keep the number they had, such as `#43`, and every reference to them still works.
 
 ## Finding an entry

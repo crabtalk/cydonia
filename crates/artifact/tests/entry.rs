@@ -178,3 +178,55 @@ fn an_agent_numbers_its_own_sessions_and_never_gives_one_twice() {
     let unnumbered = store.create_session().unwrap();
     assert_eq!(store.session_number(&unnumbered, true).unwrap(), None);
 }
+
+/// A session moved to another handle is called by a number there and still
+/// found by the one it left, which that handle never gives again. It keeps its
+/// `n` where the new handle never gave it, and gets its old number back when
+/// it returns.
+#[test]
+fn a_session_moved_to_another_handle_answers_to_both_numbers() {
+    let scratch = Scratch::new("moved-sessions");
+    let store = scratch.store();
+    let ids: Vec<String> = (0..4).map(|_| store.create_session().unwrap()).collect();
+    for id in &ids[..2] {
+        store.number_agent_session("claude", id).unwrap();
+    }
+    store.number_agent_session("neon", &ids[2]).unwrap();
+
+    assert_eq!(
+        store.move_agent_session("neon", &ids[0]).unwrap(),
+        Some(Number::agent("neon", 2)),
+        "neon gave 1 already"
+    );
+    assert_eq!(
+        store.move_agent_session("ally", &ids[1]).unwrap(),
+        Some(Number::agent("ally", 2))
+    );
+    for (number, id) in [
+        (Number::agent("claude", 1), &ids[0]),
+        (Number::agent("neon", 2), &ids[0]),
+        (Number::agent("claude", 2), &ids[1]),
+        (Number::agent("neon", 1), &ids[2]),
+    ] {
+        assert_eq!(store.resolve_session(&number).unwrap().as_ref(), Some(id));
+    }
+    assert_eq!(
+        store.number_agent_session("claude", &ids[3]).unwrap(),
+        Number::agent("claude", 3)
+    );
+
+    assert_eq!(
+        store.move_agent_session("claude", &ids[0]).unwrap(),
+        Some(Number::agent("claude", 1))
+    );
+    assert_eq!(
+        store.former_sessions(&ids[0]).unwrap(),
+        [Number::agent("neon", 2)]
+    );
+
+    store.retire(Kind::Session, &ids[1]).unwrap();
+    assert_eq!(
+        store.resolve_session(&Number::agent("claude", 2)).unwrap(),
+        None
+    );
+}

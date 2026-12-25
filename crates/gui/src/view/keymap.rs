@@ -29,10 +29,9 @@ use crate::{
         window::{
             menubar,
             root::{
-                self, ChooseAgent, CloseProject, GoBack, GoForward, InstallApp, LoadApp,
-                NewArticle, NewBoard, NewDesign, NewSession, NewTable, NextEntry, OpenFiles,
-                OpenProject, OpenReview, OpenSettings, PrevEntry, ToggleChanges, ToggleSidebar,
-                ToggleTerminal,
+                self, ChooseAgent, CloseProject, GoBack, GoForward, NewArticle, NewBoard,
+                NewDesign, NewSession, NewTable, NextEntry, OpenFiles, OpenProject, OpenReview,
+                OpenSettings, PrevEntry, ToggleChanges, ToggleSidebar, ToggleTerminal,
             },
         },
     },
@@ -78,8 +77,6 @@ pub enum Command {
     NewArticle,
     NewDesign,
     NewTable,
-    InstallApp,
-    LoadApp,
     OpenProject,
     CloseProject,
     ToggleSidebar,
@@ -122,7 +119,7 @@ impl Menu {
 }
 
 impl Command {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 25] = [
         Self::OpenSettings,
         Self::NewSession,
         Self::ChooseAgent,
@@ -131,8 +128,6 @@ impl Command {
         Self::NewArticle,
         Self::NewDesign,
         Self::NewTable,
-        Self::InstallApp,
-        Self::LoadApp,
         Self::OpenProject,
         Self::CloseProject,
         Self::ToggleSidebar,
@@ -164,8 +159,6 @@ impl Command {
             Self::NewArticle => "new_article",
             Self::NewDesign => "new_design",
             Self::NewTable => "new_table",
-            Self::InstallApp => "install_app",
-            Self::LoadApp => "load_app",
             Self::OpenProject => "open_project",
             Self::CloseProject => "close_project",
             Self::ToggleSidebar => "toggle_sidebar",
@@ -197,8 +190,6 @@ impl Command {
             Self::NewArticle => "New Article",
             Self::NewDesign => "New Design",
             Self::NewTable => "New Table",
-            Self::InstallApp => "Install App…",
-            Self::LoadApp => "Load App from Folder…",
             Self::OpenProject => "Open Project…",
             Self::CloseProject => "Close Project",
             Self::ToggleSidebar => "Toggle Sidebar",
@@ -229,8 +220,6 @@ impl Command {
             | Self::NewArticle
             | Self::NewDesign
             | Self::NewTable
-            | Self::InstallApp
-            | Self::LoadApp
             | Self::OpenProject
             | Self::CloseProject => Menu::File,
             Self::ToggleTerminal
@@ -264,7 +253,7 @@ impl Command {
             Self::NewArticle => "secondary-shift-a",
             Self::NewBoard => "secondary-shift-b",
             Self::NewDesign => "secondary-shift-d",
-            Self::NewTable | Self::InstallApp | Self::LoadApp | Self::CloseProject => return None,
+            Self::NewTable | Self::CloseProject => return None,
             // Nothing: ⌃⇥ and ⇧⌃⇥ are what step between entries, and they are
             // bound where nothing can name them — see [`root::bindings`]. A
             // second default would go in the menu as a key equivalent, and an
@@ -312,8 +301,6 @@ impl Command {
             Self::NewArticle => (Box::new(NewArticle), context),
             Self::NewDesign => (Box::new(NewDesign), context),
             Self::NewTable => (Box::new(NewTable), context),
-            Self::InstallApp => (Box::new(InstallApp), context),
-            Self::LoadApp => (Box::new(LoadApp), context),
             Self::OpenProject => (Box::new(OpenProject), context),
             Self::CloseProject => (Box::new(CloseProject), context),
             Self::ToggleSidebar => (Box::new(ToggleSidebar), context),
@@ -518,9 +505,9 @@ pub fn bind_all(shortcuts: &Shortcuts, cx: &mut App) {
     cx.bind_keys(super::modals::new_board::bindings());
     #[cfg(unix)]
     cx.bind_keys(super::modals::connect::bindings());
-    cx.bind_keys(super::modals::install_app::bindings());
     cx.bind_keys(super::modals::agent::bindings());
     cx.bind_keys(super::modals::team::bindings());
+    cx.bind_keys(super::modals::mcp_server::bindings());
     cx.bind_keys(super::kit::rename::bindings());
     cx.bind_keys(super::window::modal::bindings());
     cx.bind_keys(info::bindings());

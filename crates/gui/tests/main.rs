@@ -1,10 +1,8 @@
-mod apps;
 mod cameras;
 mod canvas;
 mod detail;
 mod git;
 mod http;
-mod install;
 mod installing;
 mod language;
 mod link;

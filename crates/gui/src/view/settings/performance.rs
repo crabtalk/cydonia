@@ -8,7 +8,10 @@
 
 use crate::{
     model::workspace::Resident,
-    view::settings::{SettingsWindow, Switch, group, labelled},
+    view::{
+        kit::form,
+        settings::{SettingsWindow, Switch, group},
+    },
 };
 use bezel::{
     gpui::{AnyElement, Context, div, prelude::*, px},
@@ -81,7 +84,7 @@ impl SettingsWindow {
         let ms = watch::bounce(self.workspace.read(cx).settings.watch_bounce).as_millis();
         theme
             .card_row(false)
-            .child(labelled(
+            .child(form::titled(
                 &theme,
                 "Watch delay",
                 format!("Changes on disk show after {ms} ms of quiet."),
@@ -158,7 +161,7 @@ impl SettingsWindow {
         let theme = Theme::of(cx).clone();
         theme
             .card_row(first)
-            .child(labelled(&theme, title, note, false))
+            .child(form::titled(&theme, title, note, false))
             .child(
                 div()
                     .flex_none()

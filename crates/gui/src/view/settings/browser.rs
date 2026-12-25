@@ -5,7 +5,8 @@ use crate::{
     model::settings::SEARCH_ENGINES,
     view::{
         component::browser,
-        settings::{self, SettingsWindow, Switch, labelled},
+        kit::form,
+        settings::{self, SettingsWindow, Switch},
     },
 };
 use ::browser::{DataStore, Usage};
@@ -63,7 +64,7 @@ impl SettingsWindow {
             .map(|(name, _)| format!("Searches go to {name}."));
         theme
             .card_row(false)
-            .child(labelled(
+            .child(form::titled(
                 &theme,
                 "Search engine",
                 named.unwrap_or_else(|| format!("Searches go to {search}")),
@@ -97,7 +98,7 @@ impl SettingsWindow {
         let current = home.clone();
         theme
             .card_row(false)
-            .child(labelled(&theme, "Home page", home, true))
+            .child(form::titled(&theme, "Home page", home, true))
             .child(change_button("browser-home", &theme).on_click(cx.listener(
                 move |this, _, window, cx| {
                     this.edit_field(settings::Field::BrowserHome, current.clone(), window, cx)
@@ -158,7 +159,7 @@ impl SettingsWindow {
         let current = blocked.clone();
         theme
             .card_row(false)
-            .child(labelled(
+            .child(form::titled(
                 &theme,
                 "Sites agents may not use",
                 match blocked.is_empty() {
@@ -246,7 +247,7 @@ impl SettingsWindow {
         };
         theme
             .card_row(false)
-            .child(labelled(&theme, "Browsing data", note, false))
+            .child(form::titled(&theme, "Browsing data", note, false))
             .child(
                 theme
                     .button(

@@ -6,14 +6,12 @@ use crate::model::machines;
 use crate::{
     model::{
         host::Answered as _,
+        project::Machine,
         session::SessionId,
         workspace::{Entry, Showing},
     },
     view::{
-        kit::{
-            dialog::Dialog,
-            text::{self, ShownPath as _},
-        },
+        kit::{dialog::Dialog, text},
         sidebar::{Group, Row},
         window::root::Cydonia,
     },
@@ -49,7 +47,7 @@ pub(crate) enum Doomed {
     /// A label, off every entry in every open project carrying it.
     Label(String),
     /// An agent identity, by its id.
-    Identity(String),
+    Identity(Machine, String),
     /// A saved server, by its id.
     #[cfg(unix)]
     Server(HostId),
@@ -198,7 +196,7 @@ impl Cydonia {
             }
             Doomed::Column(board, column) => self.drop_column(board, column, cx),
             Doomed::Turn(id, at) => self.rewind(*id, *at, window, cx),
-            Doomed::Identity(id) => {
+            Doomed::Identity(machine, id) => {
                 let workspace = self.workspace.read(cx);
                 let sessions: Vec<Row> = workspace
                     .identity_open_sessions(id, cx)
@@ -213,8 +211,9 @@ impl Cydonia {
                 for session in &sessions {
                     self.archive_entry(session, true, window, cx);
                 }
-                self.workspace
-                    .update(cx, |workspace, cx| workspace.remove_identity(id, cx));
+                self.workspace.update(cx, |workspace, cx| {
+                    workspace.remove_identity(*machine, id, cx)
+                });
             }
             Doomed::Label(name) => {
                 self.workspace
@@ -281,9 +280,10 @@ impl Cydonia {
         );
     }
 
-    /// The same for an agent identity, by its id and its name.
+    /// The same for an agent identity `machine` keeps, by its id and its name.
     pub(crate) fn ask_delete_identity(
         &mut self,
+        machine: Machine,
         id: String,
         name: String,
         window: &mut Window,
@@ -307,7 +307,7 @@ impl Cydonia {
         self.ask(
             Confirm {
                 label: format!("the agent \u{201c}{name}\u{201d}"),
-                doomed: Doomed::Identity(id),
+                doomed: Doomed::Identity(machine, id),
                 goes: None,
                 note,
                 root: cx.entity().downgrade(),
@@ -462,37 +462,10 @@ impl Cydonia {
             .update(cx, |workspace, cx| workspace.rewind_session(id, at, cx))
             .answered_in(self, window, cx, move |this, text, window, cx| {
                 if let Some(text) = text {
-                    this.restore_rewound(id, text, window, cx);
+                    this.begin_message(id, text, window, cx);
                 }
             })
             .detach();
-    }
-
-    /// Put `text`, the message a rewind of session `id` took back, in the
-    /// composers on it, or in its draft where none is.
-    fn restore_rewound(
-        &mut self,
-        id: SessionId,
-        text: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let composers: Vec<_> = self
-            .leaves
-            .iter()
-            .map(|pane| pane.read(cx).composer.clone())
-            .chain(self.session_cards.get(&id).cloned())
-            .filter(|composer| composer.read(cx).session() == Some(id))
-            .collect();
-        let Some(first) = composers.first() else {
-            self.workspace
-                .update(cx, |workspace, cx| workspace.set_draft(id, text, cx));
-            return;
-        };
-        window.focus(&first.focus_handle(cx), cx);
-        for composer in composers {
-            composer.update(cx, |composer, cx| composer.restore(text.clone(), cx));
-        }
     }
 
     /// Where this entry lives and what to say about losing it: a path under
@@ -571,18 +544,10 @@ impl Cydonia {
                     format!("Its {rows} are dropped; other tables and the database stay. {UNDONE}"),
                 )
             }
-            Row::App(id) => (
-                workspace
-                    .program(id, cx)
-                    .and_then(|program| program.read(cx).origin.dir().ok())
-                    .map(|dir| dir.shown()),
-                format!(
-                    "Its builds and its own tables go with it; a loaded crate's folder stays. {UNDONE}"
-                ),
-            ),
-            Row::Group(Group::Project(_) | Group::Team(_)) | Row::Agent(..) | Row::Heading(_) => {
-                (None, UNDONE.to_owned())
-            }
+            Row::Group(Group::Project(_) | Group::Team(_) | Group::App(_))
+            | Row::App(_)
+            | Row::Agent(..)
+            | Row::Heading(_) => (None, UNDONE.to_owned()),
         }
     }
 }

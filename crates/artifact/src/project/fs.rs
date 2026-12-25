@@ -1042,6 +1042,14 @@ impl super::Project for Project {
         Ok(self.with_registry(|registry| registry.number_agent_session(handle, id))?)
     }
 
+    fn move_agent_session(&self, handle: &str, id: &str) -> super::Result<Option<Number>> {
+        Ok(self.with_registry(|registry| registry.move_agent_session(handle, id))?)
+    }
+
+    fn former_sessions(&self, id: &str) -> super::Result<Vec<Number>> {
+        Ok(self.with_registry(|registry| registry.former_sessions(id))?)
+    }
+
     fn resolve_session(&self, number: &Number) -> super::Result<Option<String>> {
         Ok(self.with_registry(|registry| registry.resolve_session(number))?)
     }

@@ -3,7 +3,7 @@
 
 use crate::model::{
     article::Disk,
-    project::{Facts, Machine, Project, ProjectId},
+    project::{Machine, Project, ProjectId},
     workspace::{Showing, Workspace},
 };
 use artifact::{
@@ -19,7 +19,7 @@ use artifact::{
     table,
 };
 use bezel::gpui::{App, Entity, Global, WeakEntity};
-use runtime::identity::Identity;
+use protocol::agent::Identity;
 use std::{
     ops::Range,
     path::{Path, PathBuf},
@@ -203,10 +203,15 @@ impl Workspace {
                 return Err(format!("{text} names an agent, not an entry"));
             }
         };
-        let Some(Facts { showing, title, .. }) = project
-            .entries(cx)
-            .find(|entry| entry.number.as_ref() == Some(&number))
-        else {
+        let found = project.entries(cx).find_map(|entry| {
+            let held = entry.number?;
+            (held == number || entry.former.contains(&number)).then_some((
+                entry.showing,
+                entry.title,
+                held,
+            ))
+        });
+        let Some((showing, title, number)) = found else {
             return Err(Error::NotFound {
                 what: "entry",
                 named: text.to_owned(),
@@ -226,9 +231,10 @@ impl Workspace {
         Ok((resolved, within))
     }
 
-    /// The agent identity `text` names: the one with its handle working in the
-    /// project it names, or the active one. Nothing for text naming no agent.
-    pub fn agent_named(&self, text: &str) -> Option<&Identity> {
+    /// The agent identity `text` names, with its machine: the one with its
+    /// handle working in the project it names, or the active one, else the one
+    /// there that had it before. Nothing for text naming no agent.
+    pub fn agent_named(&self, text: &str) -> Option<(Machine, &Identity)> {
         let reference = reference::parse(text)?;
         let Target::Agent {
             handle,
@@ -238,9 +244,9 @@ impl Workspace {
             return None;
         };
         let project = self.named_project(reference.project, None)?;
-        self.identities
-            .iter()
-            .find(|identity| identity.handle == handle && identity.workspace == project.path)
+        self.roster(project.machine)
+            .named(handle, |identity| identity.workspace == project.path)
+            .map(|identity| (project.machine, identity))
     }
 
     /// The board holding the card `text` names, `text` being a card

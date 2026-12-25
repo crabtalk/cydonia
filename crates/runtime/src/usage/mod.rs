@@ -10,14 +10,20 @@ mod index;
 use anyhow::Result;
 use artifact::project::fs;
 use chrono::{Duration, NaiveDate};
+use cydonia_acp::agents::program::Program;
 use index::Index;
 use protocol::project::{Spend, Tokens, Usage};
 use skills::Harness;
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     time::SystemTime,
 };
+
+/// The variable naming Claude Code's home.
+const CLAUDE_HOME: &str = "CLAUDE_CONFIG_DIR";
+/// The variable naming Grok's home.
+const GROK_HOME: &str = "GROK_HOME";
 
 /// Where the agents keep their logs.
 pub struct Logs {
@@ -25,6 +31,8 @@ pub struct Logs {
     pub claude: Option<PathBuf>,
     /// Codex's `sessions` directory.
     pub codex: Option<PathBuf>,
+    /// Grok's home.
+    pub grok: Option<PathBuf>,
 }
 
 impl Logs {
@@ -33,13 +41,66 @@ impl Logs {
         Self {
             claude: Harness::Claude.home().map(|dir| dir.join("projects")),
             codex: Harness::Codex.home().map(|dir| dir.join("sessions")),
+            grok: Harness::Grok.home(),
         }
     }
 
-    /// Blocking: the Codex thread begun in `cwd` at `since` or after, the
-    /// earliest not among `taken`.
-    pub fn codex_thread(&self, cwd: &Path, since: SystemTime, taken: &[&str]) -> Option<String> {
-        codex::thread_since(self.codex.as_deref()?, cwd, since, taken)
+    /// [`Self::local`], for a process given `env` over this one's.
+    pub fn of(env: &BTreeMap<String, String>) -> Self {
+        let mut logs = Self::local();
+        if let Some(dir) = env.get(CLAUDE_HOME) {
+            logs.claude = Some(Path::new(dir).join("projects"));
+        }
+        if let Some(dir) = env.get(GROK_HOME) {
+            logs.grok = Some(PathBuf::from(dir));
+        }
+        logs
+    }
+
+    /// Blocking: the threads begun in Codex's terminal interface in `cwd` at
+    /// `since` or after, but for those in `taken`.
+    pub fn codex_threads(&self, cwd: &Path, since: SystemTime, taken: &[&str]) -> Vec<String> {
+        match self.codex.as_deref() {
+            Some(sessions) => codex::threads_since(sessions, cwd, since, taken),
+            None => Vec::new(),
+        }
+    }
+
+    /// Blocking: whether `program` has yet to write session `id` down. Such a
+    /// session cannot be resumed, and one written cannot be started under its
+    /// id again. `false` for a program whose sessions are not looked for.
+    pub fn unwritten(&self, program: Program, id: &str) -> bool {
+        match program {
+            Program::Claude => !self.claude_wrote(id),
+            Program::Grok => !self.grok_wrote(id),
+            _ => false,
+        }
+    }
+
+    /// Whether Grok holds session `id`: in `agent-host/sessions/<id>` where its
+    /// background service keeps it, else in `sessions/<directory>/<id>`.
+    fn grok_wrote(&self, id: &str) -> bool {
+        let Some(home) = &self.grok else {
+            return false;
+        };
+        home.join("agent-host/sessions").join(id).is_dir()
+            || home.join("sessions").read_dir().is_ok_and(|folders| {
+                folders
+                    .flatten()
+                    .any(|folder| folder.path().join(id).is_dir())
+            })
+    }
+
+    /// Whether Claude Code has written session `id` down, which it
+    /// does at the session's first prompt.
+    fn claude_wrote(&self, id: &str) -> bool {
+        let Some(folders) = self.claude.as_deref().and_then(|dir| dir.read_dir().ok()) else {
+            return false;
+        };
+        let log = format!("{id}.jsonl");
+        folders
+            .flatten()
+            .any(|folder| folder.path().join(&log).is_file())
     }
 
     /// Blocking: index what the logs have had appended since `project`'s

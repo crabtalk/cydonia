@@ -13,7 +13,13 @@ use crate::view::kit::dialog::Dialog;
 use crate::{
     agent::Listing,
     model::{update, workspace::Workspace},
-    view::window::root::{HEADER_HEIGHT, traffic_lights},
+    view::{
+        kit::form,
+        window::{
+            modal::ModalLayer,
+            root::{HEADER_HEIGHT, traffic_lights},
+        },
+    },
 };
 #[cfg(not(target_os = "linux"))]
 use bezel::ui::popover::DialogActions;
@@ -46,6 +52,7 @@ mod general;
 mod internal;
 mod mcp;
 mod performance;
+mod servers;
 mod shortcuts;
 mod statistics;
 mod theme;
@@ -149,9 +156,9 @@ impl Section {
                 Some("Press a chord to record it. ⎋ leaves it alone, ⌫ takes it away.")
             }
             Self::Features => Some("Parts of cydonia you can put away, and ones to ask for."),
-            Self::Mcp => {
-                Some("The tools cydonia offers the agents it runs, over a port on this machine.")
-            }
+            Self::Mcp => Some(
+                "The tools cydonia offers the agents it runs, and the servers you add for them.",
+            ),
             Self::Browser => Some("The browser tabs in the right panel."),
             Self::Internal => Some("Switches for looking at what has not happened yet."),
             Self::Backups => {
@@ -212,7 +219,9 @@ pub struct SettingsWindow {
     /// out on every frame a scroll draws — which is where this section's time
     /// went, measured. Keyed by agent id, so narrowing the search reconciles
     /// against what is on screen rather than scrolling it.
-    agents_list: bezel::ui::list::VariableList<String>,
+    agents_list: bezel::ui::list::VariableList<agents::CatalogueRow>,
+    /// Whether the agents beyond the supported ones are listed.
+    agents_more: bool,
     /// What the installer has printed for each of them, newest last: the tail
     /// is the row's status while it runs, and the whole of it is all a failure
     /// has to explain itself with — see [`crate::agent::record`].
@@ -231,6 +240,9 @@ pub struct SettingsWindow {
     dark_theme: bezel::gpui::Entity<bezel::ui::combobox::Combobox>,
     /// The applications `Open with` offers, listed off the main thread once.
     apps: apps::Listed,
+    /// The MCP servers the user added, as they last answered.
+    servers: servers::Servers,
+    modals: Entity<ModalLayer>,
     #[cfg(not(target_os = "linux"))]
     browser_data: browser::BrowserData,
     /// The field whose dialog is up — see [`SettingsWindow::field_dialog`].
@@ -369,6 +381,14 @@ impl SettingsWindow {
             Self::theme_family_picker(appearance, current, cx)
         });
         let apps = Self::list_apps(cx);
+        // The servers may have changed under the dialog that just closed.
+        let modals = cx.new(|_| ModalLayer::default());
+        cx.observe(&modals, |this, modals, cx| {
+            if !modals.read(cx).is_up() {
+                this.ask_changed(cx);
+            }
+        })
+        .detach();
         let mut this = SettingsWindow {
             drag: Default::default(),
             workspace,
@@ -383,6 +403,7 @@ impl SettingsWindow {
                 list.state.set_follow_mode(bezel::gpui::FollowMode::Normal);
                 list
             },
+            agents_more: false,
             output: HashMap::new(),
             search,
             interface_font,
@@ -391,6 +412,8 @@ impl SettingsWindow {
             light_theme,
             dark_theme,
             apps,
+            servers: Default::default(),
+            modals,
             #[cfg(not(target_os = "linux"))]
             browser_data: Default::default(),
             #[cfg(not(target_os = "linux"))]
@@ -406,6 +429,9 @@ impl SettingsWindow {
         this.load(cx);
         if section == Section::Statistics {
             this.load_statistics(cx);
+        }
+        if section == Section::Mcp {
+            this.load_servers(cx);
         }
         #[cfg(not(target_os = "linux"))]
         if section == Section::Browser {
@@ -498,7 +524,7 @@ impl SettingsWindow {
         theme
             .card_row(switch.first)
             .children(switch.glyph.map(|glyph| theme.row_icon(glyph)))
-            .child(labelled(
+            .child(form::titled(
                 &theme,
                 switch.title,
                 switch.blurb,
@@ -527,30 +553,6 @@ pub(super) fn note(theme: &Theme, copy: &'static str, first: bool) -> Div {
             .text_color(theme.text_muted)
             .child(copy),
     )
-}
-
-/// A row's title over a line of explanation, filling the row's free width.
-/// `truncate` holds the line to one.
-pub(super) fn labelled(
-    theme: &Theme,
-    title: impl Into<SharedString>,
-    blurb: impl IntoElement,
-    truncate: bool,
-) -> bezel::gpui::Div {
-    div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .child(theme.row_title(title))
-        .child(
-            div()
-                .mt(px(4.))
-                .when(truncate, |el| el.truncate())
-                .text_style(TextStyle::Subheadline)
-                .text_color(theme.text_muted)
-                .child(blurb),
-        )
 }
 
 /// A group's header over the column it heads; the caller adds its group box.
@@ -673,12 +675,12 @@ impl SettingsWindow {
             Section::Agents => self.load(cx),
             Section::Backups => self.load_backups(),
             Section::Statistics => self.load_statistics(cx),
+            Section::Mcp => self.load_servers(cx),
             Section::General
             | Section::Appearance
             | Section::Documents
             | Section::Shortcuts
             | Section::Features
-            | Section::Mcp
             | Section::Browser
             | Section::Performance
             | Section::Internal => {}
@@ -858,6 +860,7 @@ impl Render for SettingsWindow {
             .children(self.trust_dialog(window, cx));
         #[cfg(not(target_os = "linux"))]
         let root = root.children(self.field_dialog(window, cx));
+        let root = root.child(self.modals.clone());
         bezel::ui::window::frame(root, window, cx)
     }
 }

@@ -19,6 +19,7 @@ pub mod browser;
 pub mod canvas;
 pub mod design;
 pub mod project;
+pub mod servers;
 pub mod session;
 pub mod table;
 pub mod workspace;

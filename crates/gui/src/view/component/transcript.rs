@@ -11,17 +11,23 @@
 
 use crate::{
     model::{
+        served,
         session::{ChatSession, SessionId},
+        terminal,
         workspace::{Member, Workspace},
     },
     view::{
-        component::transcript::rows::{Row, Rows},
+        component::{
+            terminal::Terminal,
+            transcript::rows::{Row, Rows},
+        },
         kit::{
             bubble, orb,
             selection::Selections,
             stamp,
             text::{self, elapsed, tokens},
             watch::Watch,
+            web::app::{AppFrame, Fit, FrameEvent, Source},
         },
         pane::find::{self, Find, Searchable},
         window::root::{self, Cydonia},
@@ -30,7 +36,7 @@ use crate::{
 use artifact::{
     search::Query,
     session::{
-        chat::{ChatItem, ToolStatus},
+        chat::{AppCall, ChatItem, ToolStatus},
         mode::Mode,
     },
     text::{clip, one_line},
@@ -41,14 +47,14 @@ use bezel::{
     agent::orbs::engine::Frame,
     gpui::{
         AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, Empty, Entity,
-        HitboxBehavior, Pixels, SharedString, Task, WeakEntity, Window, canvas, div, prelude::*,
-        px,
+        Focusable as _, HitboxBehavior, Pixels, SharedString, Subscription, Task, WeakEntity,
+        Window, canvas, div, prelude::*, px,
     },
-    theme::{TextStyle, Theme, Typeset, ink},
+    theme::{ControlSize, Sizing as _, TextStyle, Theme, Typeset, ink},
     ui::{
         icons, scroll,
         tooltip::Tooltip,
-        widgets::{Icons, Layout, Status, Takeover},
+        widgets::{ButtonStyle, Buttons as _, Icons, Layout, Status, Takeover},
     },
 };
 use cydonia_acp::proto::ToolKind;
@@ -56,6 +62,7 @@ use markdown::{
     Doc, Selection,
     render::selectable::{self, Pointer},
 };
+use protocol::{session::Connection, window::Viewed};
 mod follow;
 pub(crate) mod gallery;
 mod rows;
@@ -101,6 +108,11 @@ const RAIL_PAD: f32 = 64.;
 pub(crate) const MARK_READING: f32 = 0.6;
 pub(crate) const MARK_VISIBLE: f32 = 0.38;
 pub(crate) const MARK_AWAY: f32 = 0.16;
+
+/// How many of a session's app pages run at once, past those on screen.
+const LIVE_PAGES: usize = 6;
+/// How many of a session's app pages its agent is told of.
+const TOLD_PAGES: usize = 4;
 
 /// How much of a question its mark's tooltip carries.
 const ASKED_MAX: usize = 80;
@@ -163,6 +175,8 @@ const WORKING: [&str; 40] = [
 #[derive(Default)]
 pub struct State {
     galleries: RefCell<HashMap<usize, bezel::gpui::Entity<gallery::Gallery>>>,
+    /// The pages of the calls that have one, by item index.
+    pages: RefCell<HashMap<usize, (Entity<AppFrame>, Subscription)>>,
     /// The preview agent messages open their images in, made on first use.
     preview: RefCell<Option<bezel::gpui::Entity<super::image_preview::Preview>>>,
     list: bezel::ui::list::VariableList<Row>,
@@ -219,6 +233,58 @@ impl State {
         self.list
             .state
             .set_follow_mode(bezel::gpui::FollowMode::Tail);
+    }
+
+    /// Scroll the stream by `delta`, down where it is positive, as a wheel
+    /// over it does.
+    fn scroll_by(&self, delta: Pixels) {
+        follow::wheel(&self.list.state, -delta);
+        self.list.state.scroll_by(delta);
+    }
+
+    /// What the latest pages that said what they show say, in the order they
+    /// are drawn.
+    pub(crate) fn viewed(&self, cx: &App) -> Vec<Viewed> {
+        let pages = self.pages.borrow();
+        let mut said: Vec<_> = pages
+            .iter()
+            .filter_map(|(ix, (page, _))| Some((*ix, page.read(cx).viewed()?)))
+            .collect();
+        said.sort_by_key(|(ix, _)| *ix);
+        let past = said.len().saturating_sub(TOLD_PAGES);
+        said.drain(..past);
+        said.into_iter().map(|(_, viewed)| viewed).collect()
+    }
+
+    /// The pages running, in the order of the calls they are of.
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn live_pages(&self, cx: &App) -> Vec<Entity<AppFrame>> {
+        let pages = self.pages.borrow();
+        let mut live: Vec<_> = pages
+            .iter()
+            .filter(|(_, (page, _))| page.read(cx).is_live())
+            .collect();
+        live.sort_by_key(|(ix, _)| **ix);
+        live.into_iter()
+            .map(|(_, (page, _))| page.clone())
+            .collect()
+    }
+
+    /// Let go of the running pages past [`LIVE_PAGES`], those farthest from
+    /// `items` first and none of them.
+    fn rest_pages(&self, items: &Range<usize>, cx: &mut App) {
+        let pages = self.pages.borrow();
+        let mut live: Vec<_> = pages
+            .iter()
+            .filter(|(_, (page, _))| page.read(cx).is_live())
+            .map(|(ix, (page, _))| (*ix, page.clone()))
+            .collect();
+        let past = live.len().saturating_sub(LIVE_PAGES);
+        live.retain(|(ix, _)| !items.contains(ix));
+        live.sort_by_key(|(ix, _)| std::cmp::Reverse(ix.abs_diff(items.start)));
+        for (_, page) in live.into_iter().take(past) {
+            page.update(cx, |page, _| page.rest());
+        }
     }
 
     /// Mark `hit` as the one the reader is on, and scroll its item into view.
@@ -611,7 +677,10 @@ struct Hold<'a> {
 /// are its own.
 pub(crate) struct SessionView {
     pub(crate) session: SessionId,
-    pub(crate) terminal: Option<Entity<crate::view::component::terminal::Terminal>>,
+    pub(crate) terminal: Option<Entity<Terminal>>,
+    /// Whether the run's next terminal takes the focus: it was asked to start
+    /// again from here.
+    restarting: bool,
     /// The pane drawing it, as [`crate::view::pane::leaf::Leaf::entry`] names
     /// it. Only a pane's queue and find answer to it.
     pane: Option<Member>,
@@ -647,9 +716,7 @@ impl SessionView {
             .read(cx)
             .session(session, cx)
             .and_then(|chat| chat.terminal.clone())
-            .map(|buffer| {
-                cx.new(|cx| crate::view::component::terminal::Terminal::for_buffer(buffer, cx))
-            });
+            .map(|buffer| cx.new(|cx| Terminal::for_buffer(buffer, cx)));
         let state = State::default();
         if drawn != Drawn::Pane {
             state.follow_tail();
@@ -658,6 +725,7 @@ impl SessionView {
         Self {
             session,
             terminal,
+            restarting: false,
             pane,
             workspace,
             root,
@@ -670,12 +738,103 @@ impl SessionView {
         }
     }
 
-    fn terminal_body(&self, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(terminal) = &self.terminal {
-            return div().size_full().child(terminal.clone()).into_any_element();
+    /// Show the terminal `chat` runs in now, taking the focus where it was
+    /// asked to start again from here.
+    fn follow_terminal(
+        &mut self,
+        chat: &Entity<ChatSession>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let running = chat.read(cx).terminal.clone();
+        let shown = self.terminal.as_ref().map(|view| &view.read(cx).buffer);
+        if shown == running.as_ref() {
+            return;
         }
-        div().flex_1().p(px(20.)).text_color(Theme::of(cx).text_muted)
-            .child("The terminal process is no longer running. Start a new terminal run to launch the agent.")
+        self.terminal = running.map(|buffer| cx.new(|cx| Terminal::for_buffer(buffer, cx)));
+        if let Some(terminal) = &self.terminal
+            && std::mem::take(&mut self.restarting)
+        {
+            window.focus(&terminal.focus_handle(cx), cx);
+        }
+    }
+
+    /// The terminal of a terminal run; under one whose process ended, or in
+    /// place of one, how the run stands and the way to start it again.
+    fn terminal_body(&self, chat: &ChatSession, cx: &Context<Self>) -> AnyElement {
+        let ended = chat
+            .terminal
+            .as_ref()
+            .map(|buffer| buffer.read(cx).state.clone());
+        let (said, start) = match &ended {
+            Some(terminal::State::Running) => (None, None),
+            Some(terminal::State::Exited { code, .. }) => (
+                Some(format!("The agent exited with code {code}.")),
+                Some("Start again"),
+            ),
+            Some(terminal::State::Failed(error)) => (Some(error.clone()), Some("Start again")),
+            Some(terminal::State::Lost) => (
+                Some("The connection was lost.".to_owned()),
+                Some("Start again"),
+            ),
+            Some(terminal::State::Stopped) => (
+                Some("The agent is not running.".to_owned()),
+                Some("Start again"),
+            ),
+            None if chat.closed => (Some("This session is archived.".to_owned()), Some("Resume")),
+            None => match chat.connection {
+                Connection::Live => (
+                    Some("This session is running in another window.".to_owned()),
+                    None,
+                ),
+                Connection::Connecting => (Some("Starting the agent…".to_owned()), None),
+                Connection::Idle | Connection::Lost => {
+                    let refused = chat.items.iter().rev().find_map(|item| match item {
+                        ChatItem::Notice { failed: true, text } => Some(text.clone()),
+                        _ => None,
+                    });
+                    (
+                        Some(refused.unwrap_or_else(|| "The agent is not running.".to_owned())),
+                        Some("Start again"),
+                    )
+                }
+            },
+        };
+        let theme = Theme::of(cx).clone();
+        let id = self.session;
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .children(
+                self.terminal
+                    .clone()
+                    .map(|terminal| div().flex_1().min_h_0().child(terminal)),
+            )
+            .children(said.map(|said| {
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .px(px(20.))
+                    .py(px(10.))
+                    .text_style(TextStyle::Body)
+                    .text_color(theme.text_muted)
+                    .child(div().flex_1().min_w_0().child(said))
+                    .children(start.filter(|_| chat.reached).map(|label| {
+                        theme
+                            .button(label, ButtonStyle::Prominent, None)
+                            .control_size(ControlSize::Small)
+                            .id("restart-terminal")
+                            .flex_none()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.restarting = true;
+                                this.workspace
+                                    .update(cx, |workspace, cx| workspace.restart_terminal(id, cx));
+                            }))
+                    }))
+            }))
             .into_any_element()
     }
 
@@ -761,16 +920,8 @@ impl Render for SessionView {
         if let Some(chat) = &chat
             && chat.read(cx).mode == Mode::Terminal
         {
-            // A run started again after the view was made.
-            if self.terminal.is_none()
-                && let Some(buffer) = chat.read(cx).terminal.clone()
-            {
-                self.terminal =
-                    Some(cx.new(|cx| {
-                        crate::view::component::terminal::Terminal::for_buffer(buffer, cx)
-                    }));
-            }
-            return self.terminal_body(cx);
+            self.follow_terminal(chat, window, cx);
+            return self.terminal_body(chat.read(cx), cx);
         }
         // In front of a pane, a turn that ended is seen.
         if let Some(chat) =
@@ -1012,6 +1163,7 @@ fn render(
         move |range, window, cx| {
             let items = visible_rows.items_near(range);
             let _ = visible_view.update(cx, |view, cx| {
+                view.state.rest_pages(&items, cx);
                 view.state.selection.retain(|ix| items.contains(ix));
                 view.state.galleries.borrow_mut().retain(|ix, gallery| {
                     items.contains(ix) || gallery.read(cx).is_preview_open(cx)
@@ -1482,6 +1634,7 @@ fn block(
                 .opacity(0.65)
                 .child(prose(chat, hold, ix, text, window, cx))
                 .into_any_element(),
+            ChatItem::App(call) => page(chat, hold, ix, call, window, cx),
             ChatItem::Process { command, output } => {
                 let (command, output) = (command.clone(), output.clone());
                 process(hold, ix, &command, &output, cx)
@@ -1547,6 +1700,47 @@ fn block(
         .child(drawn)
         .children(waiting.map(|waiting| div().pt(px(28.)).child(waiting)))
         .into_any_element()
+}
+
+/// The page of an app's call.
+fn page(
+    chat: &ChatSession,
+    hold: &Hold,
+    ix: usize,
+    call: &AppCall,
+    window: &mut Window,
+    cx: &mut Context<ChatSession>,
+) -> AnyElement {
+    let mut pages = hold.state.pages.borrow_mut();
+    let (frame, _) = pages.entry(ix).or_insert_with(|| {
+        let id = chat.session;
+        let frame = cx.new(|cx| {
+            let source = Source {
+                machine: id.machine,
+                session: Some(id.id),
+                project: Some(chat.cwd.clone()),
+                call: call.clone(),
+            };
+            AppFrame::new(source, Fit::Column, cx)
+        });
+        let (view, workspace) = (hold.view.clone(), hold.workspace.clone());
+        let heard = window.subscribe(&frame, cx, move |_, event, _, cx| match event {
+            FrameEvent::Scrolled(by) => {
+                view.update(cx, |view, cx| {
+                    view.state.scroll_by(*by);
+                    cx.notify();
+                })
+                .ok();
+            }
+            FrameEvent::Said(text) => {
+                workspace
+                    .update(cx, |workspace, cx| workspace.send(id, text.clone(), cx))
+                    .ok();
+            }
+        });
+        (frame, heard)
+    });
+    frame.clone().into_any_element()
 }
 
 /// A turn's question: the user's bubble, and the buttons under it. `turn` is
@@ -1782,7 +1976,12 @@ fn asked(
 
 /// Work rather than answer: what the agent did, as against what it said.
 fn interim(item: &ChatItem) -> bool {
-    matches!(item, ChatItem::Tool { .. } | ChatItem::Thinking { .. })
+    match item {
+        ChatItem::Tool { .. } | ChatItem::Thinking { .. } => true,
+        // Without a web view it is not drawn, and does not end the run.
+        ChatItem::App(_) => !served::SHOWN,
+        _ => false,
+    }
 }
 
 /// How much happened, and a chevron to see it. `at` is the run's first item,

@@ -99,7 +99,7 @@ pub(crate) struct Tab {
     pub(crate) canvases: Vec<Entity<CanvasView>>,
     pub(crate) designs: Vec<Entity<DesignView>>,
     /// The same for each app.
-    pub(crate) apps: Vec<Entity<app::AppView>>,
+    pub(crate) app_pages: Vec<Entity<app::page::AppPage>>,
     /// The board's find field, and whether its bar is up.
     ///
     /// The bar stands whenever the query does: a board narrowed with nothing on
@@ -177,7 +177,7 @@ impl Tab {
             tables: Vec::new(),
             canvases: Vec::new(),
             designs: Vec::new(),
-            apps: Vec::new(),
+            app_pages: Vec::new(),
             find_field,
             finding: false,
             find_at: 0,
@@ -281,7 +281,7 @@ impl Tab {
 
     /// An app the pane shows, drawn.
     fn app_body(&self, cx: &App) -> AnyElement {
-        match self.app_shown(cx) {
+        match self.page_shown(cx) {
             Some(view) => div()
                 .flex_1()
                 .min_h_0()

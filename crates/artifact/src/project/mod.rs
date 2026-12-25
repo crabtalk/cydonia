@@ -190,6 +190,13 @@ pub trait Project {
     /// Issue session `id` a number among the agent `handle`'s.
     fn number_agent_session(&self, handle: &str, id: &str) -> Result<Number>;
 
+    /// Move session `id` among the agent `handle`'s — see
+    /// [`crate::entry::Registry::move_agent_session`].
+    fn move_agent_session(&self, handle: &str, id: &str) -> Result<Option<Number>>;
+
+    /// The numbers session `id` had under other handles, which still name it.
+    fn former_sessions(&self, id: &str) -> Result<Vec<Number>>;
+
     /// The session a number names, or `None` for one never issued or retired.
     fn resolve_session(&self, number: &Number) -> Result<Option<String>>;
 }

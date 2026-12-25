@@ -34,7 +34,9 @@ pub struct Hooks(pub PathBuf);
 impl Hooks {
     /// `config` under `$GEMINI_CLI_HOME/.gemini` or `~/.gemini`.
     pub fn local() -> Option<Self> {
-        Harness::Gemini.home().map(|home| Self(home.join("config")))
+        Harness::Antigravity
+            .home()
+            .map(|home| Self(home.join("config")))
     }
 
     /// Write Cydonia's hook script and its entry in `hooks.json`, keeping every

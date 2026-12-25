@@ -19,7 +19,7 @@ use bezel::{
         popover::DialogActions,
         tooltip::{Tooltip, TooltipExt as _},
         widgets,
-        widgets::{ButtonStyle, Buttons, Content, Scaffolding, Status},
+        widgets::{ButtonStyle, Buttons, Content, Layout, Scaffolding, Status},
     },
 };
 use cydonia_acp::agents::{Distribution, registry};
@@ -33,6 +33,15 @@ const HOW_AGENTS_RUN: &str = concat!(
     env!("CARGO_PKG_HOMEPAGE"),
     "/docs/agents/install#how-agents-run"
 );
+
+/// A row of the catalogue's list.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) enum CatalogueRow {
+    /// By registry id.
+    Agent(String),
+    /// The row the agents beyond the supported ones fold under.
+    More,
+}
 
 /// The link to [`HOW_AGENTS_RUN`].
 fn how_agents_run(id: &'static str, theme: &Theme) -> impl IntoElement {
@@ -711,11 +720,13 @@ impl SettingsWindow {
             .into_iter()
             .filter(|&ix| listings[ix].on_machine())
             .collect();
-        let supported: Vec<usize> = self
-            .ranked(listings, query.trim())
+        let query = query.trim();
+        let searching = !query.is_empty();
+        let (supported, more): (Vec<usize>, Vec<usize>) = self
+            .ranked(listings, query)
             .into_iter()
             .filter(|&ix| !listings[ix].on_machine())
-            .collect();
+            .partition(|&ix| listings[ix].supported().is_some());
         let first = installed.is_empty();
         div()
             .flex_1()
@@ -731,15 +742,33 @@ impl SettingsWindow {
                     .flex_none()
                     .children(self.agent_rows(installed, true, cx))
             }))
-            .child(self.supported(supported, first, cx))
+            .child(self.supported(supported, more, searching, first, cx))
             .into_any_element()
     }
 
     /// What can still be put on this machine, headed by the query that narrows
     /// it: what is searched and what the search leaves are one box, because
-    /// the second is the answer to the first.
-    fn supported(&self, rows: Vec<usize>, first: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// the second is the answer to the first. The supported agents come first;
+    /// `more`, the rest of the registry, folds under a row of its own, which a
+    /// search does away with.
+    fn supported(
+        &self,
+        supported: Vec<usize>,
+        more: Vec<usize>,
+        searching: bool,
+        first: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = Theme::of(cx).clone();
+        let folded = more.len();
+        // `None` is the row the rest fold under.
+        let mut rows: Vec<Option<usize>> = supported.into_iter().map(Some).collect();
+        if !searching && folded > 0 {
+            rows.push(None);
+        }
+        if searching || self.agents_more {
+            rows.extend(more.into_iter().map(Some));
+        }
         let empty = rows.is_empty();
         let listings = self.listings.as_deref().unwrap_or_default();
         // Keyed by agent and not by row: a query that narrows the list splices
@@ -747,8 +776,10 @@ impl SettingsWindow {
         let filling = self.agents_list.state.item_count() == 0;
         self.agents_list.sync(
             rows.iter()
-                .filter_map(|&ix| listings.get(ix))
-                .map(|listing| listing.agent.id.clone())
+                .filter_map(|row| match row {
+                    Some(ix) => Some(CatalogueRow::Agent(listings.get(*ix)?.agent.id.clone())),
+                    None => Some(CatalogueRow::More),
+                })
                 .collect(),
         );
         // A list filled from empty is read from its first row. Said rather
@@ -788,10 +819,13 @@ impl SettingsWindow {
                     .children((!empty).then(|| {
                         div().flex_1().min_h_0().child(self.agents_list.render(
                             move |at, _, cx| {
-                                let Some(&ix) = held.get(at) else {
+                                let Some(&row) = held.get(at) else {
                                     return div().into_any_element();
                                 };
                                 view.update(cx, |this, cx| {
+                                    let Some(ix) = row else {
+                                        return this.more_row(folded, at == 0, cx);
+                                    };
                                     let held = this.listings.as_deref().unwrap_or_default();
                                     let Some(listing) = held.get(ix) else {
                                         return div().into_any_element();
@@ -806,6 +840,30 @@ impl SettingsWindow {
                         ))
                     })),
             )
+            .into_any_element()
+    }
+
+    /// The row the `count` agents beyond the supported ones fold under.
+    fn more_row(&self, count: usize, first: bool, cx: &Context<Self>) -> AnyElement {
+        let theme = Theme::of(cx).clone();
+        theme
+            .card_row(first)
+            .w_full()
+            .id("agents-more")
+            .cursor_pointer()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_style(TextStyle::Body)
+                    .text_color(theme.text_muted)
+                    .child(format!("More ACP agents ({count})")),
+            )
+            .child(theme.disclosure(self.agents_more))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.agents_more = !this.agents_more;
+                cx.notify();
+            }))
             .into_any_element()
     }
 
@@ -836,9 +894,9 @@ impl SettingsWindow {
             .into_any_element()
     }
 
-    /// Which listings the query keeps, in the order it ranks them: the
-    /// registry's own order is alphabetical, and a search's is how well each
-    /// name answers what was typed.
+    /// Which listings the query keeps, in the order it ranks them: with none,
+    /// the supported agents in their own order and the rest by name, and in a
+    /// search by how well each name answers what was typed.
     fn ranked(&self, listings: &[Listing], query: &str) -> Vec<usize> {
         if !query.is_empty() {
             let names: Vec<&str> = listings
@@ -852,6 +910,7 @@ impl SettingsWindow {
         // registry knows it, not to be reached for.
         order.sort_by_key(|&ix| {
             (
+                listings[ix].supported().unwrap_or(usize::MAX),
                 !listings[ix].agent.installable(),
                 listings[ix].agent.name.to_lowercase(),
             )

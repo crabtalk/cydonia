@@ -15,7 +15,7 @@ use crate::{
     },
     view::{
         kit::{
-            icon::kind_icon,
+            icon::{self, kind_icon},
             labels::{LabelHost, Labels},
             menu::{self, Act, MenuHost},
             stamp,
@@ -45,7 +45,7 @@ use bezel::{
     },
 };
 use skills::{Scope, Skill};
-use std::{cell::Cell, collections::HashSet, ops::Range, rc::Rc};
+use std::{cell::Cell, collections::HashSet, ops::Range, rc::Rc, sync::Arc};
 
 mod column;
 
@@ -326,8 +326,6 @@ pub(crate) struct Library {
     /// two do not fit beside the search.
     bar: Rc<Cell<Pixels>>,
     strip: Rc<Cell<Pixels>>,
-    /// Every app's program, whose build names its listing.
-    apps: Watch,
     canvases: Watch,
     designs: Watch,
     pub(crate) focus: FocusHandle,
@@ -423,7 +421,6 @@ impl Library {
             scroll: UniformListScrollHandle::new(),
             bar: Rc::new(Cell::new(px(0.))),
             strip: Rc::new(Cell::new(px(0.))),
-            apps: Watch::default(),
             canvases: Watch::default(),
             designs: Watch::default(),
             focus,
@@ -452,8 +449,10 @@ struct Listing {
     archived: bool,
     /// `None` where the tab shows none.
     labels: Option<Vec<String>>,
-    /// An app Cydonia builds from source on this machine.
-    local: bool,
+    /// The name of an app's server, beside its page's.
+    badge: Option<SharedString>,
+    /// The icon of an app's server.
+    picture: Option<Arc<gpui::Image>>,
     skill: Option<Skill>,
 }
 
@@ -550,24 +549,24 @@ impl Library {
         let features = &workspace.settings.features;
         if library.tab == Tab::Apps {
             return workspace
-                .listed_apps(cx)
-                .map(|held| {
-                    let program = held.program.read(cx);
-                    Listing {
-                        row: Some(Row::App(held.id.clone())),
-                        title: program.label().into(),
-                        reference: None,
-                        number: None,
-                        project: SharedString::default(),
-                        agent: None,
-                        client: None,
-                        touched: 0,
-                        created: None,
-                        archived: false,
-                        labels: None,
-                        local: program.local(),
-                        skill: None,
-                    }
+                .served
+                .iter()
+                .flat_map(|app| app.pages.iter().map(move |page| (app, page)))
+                .map(|(app, page)| Listing {
+                    title: page.screen.title.clone().into(),
+                    badge: Some(app.server.clone().into()),
+                    picture: app.icon.clone(),
+                    row: Some(Row::App(page.id.clone())),
+                    reference: None,
+                    number: None,
+                    project: SharedString::default(),
+                    agent: None,
+                    client: None,
+                    touched: 0,
+                    created: None,
+                    archived: false,
+                    labels: None,
+                    skill: None,
                 })
                 .collect();
         }
@@ -616,7 +615,7 @@ impl Library {
                     agent: facts
                         .identity
                         .as_deref()
-                        .and_then(|id| workspace.identity(id))
+                        .and_then(|id| workspace.identity_on(open.machine, id))
                         .map(|identity| identity.name.clone().into()),
                     client: facts.client.map(Into::into),
                     touched: facts.touched,
@@ -625,7 +624,8 @@ impl Library {
                         .filter(|_| library.tab.fields().contains(&Field::Created)),
                     archived: facts.archived,
                     labels: library.tab.labelled().then_some(facts.labels),
-                    local: false,
+                    badge: None,
+                    picture: None,
                     skill: None,
                 });
             }
@@ -673,7 +673,8 @@ impl Library {
                     created: None,
                     archived: false,
                     labels: None,
-                    local: false,
+                    badge: None,
+                    picture: None,
                     skill: Some(skill.clone()),
                 })
             })
@@ -1610,12 +1611,14 @@ impl Library {
                 .flex_row()
                 .items_center()
                 .gap(px(8.))
-                .child(
-                    icons::icon(tab.icon())
+                .child(match listing.picture.clone() {
+                    Some(picture) => icon::picture(picture).into_any_element(),
+                    None => icons::icon(tab.icon())
                         .size(px(14.))
                         .flex_none()
-                        .text_color(sidebar::tint(false, listing.archived, &theme)),
-                )
+                        .text_color(sidebar::tint(false, listing.archived, &theme))
+                        .into_any_element(),
+                })
                 .child(
                     div()
                         .min_w_0()
@@ -1625,7 +1628,7 @@ impl Library {
                         })
                         .child(listing.title.clone()),
                 )
-                .children(listing.local.then(|| theme.badge("Local")))
+                .children(listing.badge.clone().map(|badge| theme.badge(badge)))
                 .into_any_element()
         };
         let row = listing.row.as_ref();
@@ -1770,10 +1773,6 @@ impl Render for Library {
         let mut designs = std::mem::take(&mut self.designs);
         designs.set(&sources, cx);
         self.designs = designs;
-        let programs: Vec<_> = self.workspace.read(cx).programs().cloned().collect();
-        let mut apps = std::mem::take(&mut self.apps);
-        apps.set(&programs, cx);
-        self.apps = apps;
         self.library_view(window, cx)
     }
 }

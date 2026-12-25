@@ -23,15 +23,14 @@
 //! same question each time it opens.
 
 use crate::{
-    model::{settings, update},
+    model::{host::Host, project::Machine, settings, update},
     view::{
         article::{ToggleOutline, TogglePlainText},
         keymap,
         window::root::{
-            ChooseAgent, CloseProject, Cydonia, EditAgent, ImportCanvas, InstallApp, LoadApp,
-            NewArticle, NewBoard, NewCanvas, NewDesign, NewSession, NewSessionAs, NewTable,
-            NextEntry, OpenProject, OpenSettings, PrevEntry, ToggleChanges, ToggleSidebar,
-            ToggleTerminal, WhatsNew,
+            ChooseAgent, CloseProject, Cydonia, EditAgent, ImportCanvas, NewArticle, NewBoard,
+            NewCanvas, NewDesign, NewSession, NewSessionAs, NewTable, NextEntry, OpenProject,
+            OpenSettings, PrevEntry, ToggleChanges, ToggleSidebar, ToggleTerminal, WhatsNew,
         },
     },
 };
@@ -43,7 +42,6 @@ use bezel::{
     },
     ui::input,
 };
-use runtime::identity;
 use std::path::PathBuf;
 
 /// Whether the tree hangs on the system bar.
@@ -54,8 +52,8 @@ pub(crate) const NEW_SESSION_AS: &str = "New Session As";
 
 /// The open projects no agent works in, which File's New Session As offers to
 /// make one for. Set by the window, which sees them change.
-#[derive(Default)]
-pub(crate) struct Agentless(pub Vec<PathBuf>);
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct Agentless(pub Vec<(Machine, PathBuf)>);
 
 impl Global for Agentless {}
 
@@ -134,16 +132,6 @@ pub fn init(cx: &mut App) {
         let edit = edit.clone();
         workspace(cx, move |this, window, cx| {
             this.edit_agent_action(&edit, window, cx)
-        })
-    });
-    cx.on_action(|_: &InstallApp, cx: &mut App| {
-        workspace(cx, |this, window, cx| {
-            this.install_app_action(&InstallApp, window, cx)
-        })
-    });
-    cx.on_action(|_: &LoadApp, cx: &mut App| {
-        workspace(cx, |this, window, cx| {
-            this.load_app_action(&LoadApp, window, cx)
         })
     });
 
@@ -267,19 +255,21 @@ fn menus(cx: &App) -> Vec<Menu> {
 }
 
 /// File, whose session items depend on what is installed: one agent is one
-/// "New Session", and a second is what brings in the rest. The agents are read
-/// off `settings.toml` rather than the workspace, which at launch has no window
-/// yet to be read from.
+/// "New Session", and a second is what brings in the rest. Built before there
+/// is a window to read the workspace from.
 fn file_menu(cx: &App) -> Vec<MenuItem> {
-    let (developer, sessions) = settings::load()
-        .map(|settings| (settings.developer_mode, settings.features.sessions))
+    let sessions = settings::load()
+        .map(|settings| settings.features.sessions)
         .unwrap_or_default();
     let mut file = vec![MenuItem::action("New Session", NewSession)];
     // One row an agent, by name, then one for each open project no agent works
     // in, and the way to make one last: the File menu is where the palette
     // finds them, as a page of their own.
     if sessions {
-        let mut identities = <identity::Shelf as identity::Store>::all();
+        let mut identities = cx
+            .try_global::<Host>()
+            .map(|host| host.runtime.roster().identities)
+            .unwrap_or_default();
         identities.sort_by_key(|identity| identity.name.to_lowercase());
         let rows = identities.into_iter().map(|identity| {
             MenuItem::action(
@@ -292,7 +282,7 @@ fn file_menu(cx: &App) -> Vec<MenuItem> {
         let agentless = cx
             .try_global::<Agentless>()
             .map(|agentless| agentless.0.clone());
-        let agentless = agentless.into_iter().flatten().map(|path| {
+        let agentless = agentless.into_iter().flatten().map(|(machine, path)| {
             let name = path
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
@@ -300,6 +290,7 @@ fn file_menu(cx: &App) -> Vec<MenuItem> {
             MenuItem::action(
                 format!("New Agent in {name}…"),
                 EditAgent {
+                    machine,
                     id: None,
                     from: None,
                     workspace: Some(path),
@@ -311,6 +302,7 @@ fn file_menu(cx: &App) -> Vec<MenuItem> {
             rows.chain(agentless).chain([MenuItem::action(
                 "New Agent…",
                 EditAgent {
+                    machine: Machine::Local,
                     id: None,
                     from: None,
                     workspace: None,
@@ -329,12 +321,6 @@ fn file_menu(cx: &App) -> Vec<MenuItem> {
         MenuItem::action("Import Canvas…", ImportCanvas),
         MenuItem::action("New Design", NewDesign),
         MenuItem::action("New Table", NewTable),
-        MenuItem::action("Install App…", InstallApp),
-    ]);
-    if developer {
-        file.push(MenuItem::action("Load App from Folder…", LoadApp));
-    }
-    file.extend([
         MenuItem::separator(),
         MenuItem::action("Open Project…", OpenProject),
         MenuItem::action("Close Project", CloseProject),
@@ -363,7 +349,10 @@ fn front(cx: &mut App, f: impl FnOnce(&mut Window) + 'static) {
 /// Run `f` on the workspace window, brought forward first. Looked up rather
 /// than held: ⌘W closes that window and the Dock opens another, so a handle
 /// taken at launch outlives the window it names.
-fn workspace(cx: &mut App, f: impl FnOnce(&mut Cydonia, &mut Window, &mut Context<Cydonia>)) {
+pub(crate) fn workspace(
+    cx: &mut App,
+    f: impl FnOnce(&mut Cydonia, &mut Window, &mut Context<Cydonia>),
+) {
     let Some(handle) = cx
         .windows()
         .into_iter()
@@ -391,7 +380,6 @@ impl Cydonia {
         let features = &workspace.settings.features;
         let (sessions, boards, tables) = (features.sessions, features.boards, features.tables);
         let (canvases, designs) = (features.canvases, features.designs);
-        let developer = workspace.settings.developer_mode;
         let (review, files) = (features.panel.review, features.panel.files);
         let project = workspace.active.is_some();
         // Nothing on screen is nothing to step from — the launch view is not
@@ -404,14 +392,10 @@ impl Cydonia {
             .on_action(cx.listener(Self::new_tab))
             .on_action(cx.listener(Self::open_project_action))
             .on_action(cx.listener(Self::open_settings_action))
-            .on_action(cx.listener(Self::install_app_action))
             .on_action(cx.listener(Self::whats_new_action))
             .when(sessions, |root| {
                 root.on_action(cx.listener(Self::edit_agent_action))
                     .on_action(cx.listener(Self::new_session_as_action))
-            })
-            .when(developer, |root| {
-                root.on_action(cx.listener(Self::load_app_action))
             })
             .when(project, |root| {
                 root.on_action(cx.listener(Self::close_project_action))
