@@ -181,6 +181,15 @@ impl Roster {
         self.identities.iter().find(|identity| identity.id == id)
     }
 
+    /// The identity `handle` names among those `among` holds for: the one with
+    /// that handle, else one that had it before.
+    pub fn named(&self, handle: &str, among: impl Fn(&Identity) -> bool) -> Option<&Identity> {
+        let among = || self.identities.iter().filter(|identity| among(identity));
+        among()
+            .find(|identity| identity.handle == handle)
+            .or_else(|| among().find(|identity| identity.former.iter().any(|had| had == handle)))
+    }
+
     /// The program an identity names as `acp` — see [`Agent::reference`].
     pub fn program(&self, acp: &str) -> Option<&Agent> {
         Agent::named(&self.programs, Some(acp), acp)

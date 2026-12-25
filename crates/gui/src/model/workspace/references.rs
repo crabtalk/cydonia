@@ -244,15 +244,8 @@ impl Workspace {
             return None;
         };
         let project = self.named_project(reference.project, None)?;
-        let here = || {
-            self.roster(project.machine)
-                .identities
-                .iter()
-                .filter(|identity| identity.workspace == project.path)
-        };
-        here()
-            .find(|identity| identity.handle == handle)
-            .or_else(|| here().find(|identity| identity.former.iter().any(|had| had == handle)))
+        self.roster(project.machine)
+            .named(handle, |identity| identity.workspace == project.path)
             .map(|identity| (project.machine, identity))
     }
 

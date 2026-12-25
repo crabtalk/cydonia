@@ -86,14 +86,24 @@ fn send(runtime: &mut Runtime, project: &Path, number: u64) -> Outcome {
     )
 }
 
-/// What `session_send` answers `args` with in `project`, `runtime` polled
-/// until it does.
+/// What `session_send` answers `args` with in `project`.
 fn session_send(runtime: &mut Runtime, project: &Path, args: serde_json::Value) -> Outcome {
+    call(runtime, project, "session_send", args)
+}
+
+/// What the session tool `tool` answers `args` with in `project`, `runtime`
+/// polled until it does.
+fn call(
+    runtime: &mut Runtime,
+    project: &Path,
+    tool: &'static str,
+    args: serde_json::Value,
+) -> Outcome {
     let project = project.to_path_buf();
     let call = std::thread::spawn(move || {
         Server::new()
             .mount(&tools::session::TOOLS)
-            .call("session_send", args, Some(&project))
+            .call(tool, args, Some(&project))
     });
     while !call.is_finished() {
         runtime.poll();
@@ -263,6 +273,55 @@ fn a_send_to_an_agent_with_no_session_starts_one() {
         Some(identity.as_str())
     );
     let _ = std::fs::remove_dir_all(project.parent().unwrap());
+}
+
+/// `@alice` is her latest session that is neither archived nor a terminal
+/// run; with none, a send starts one and a read is refused.
+#[test]
+fn an_agents_address_is_its_current_session() {
+    let (_scratch, runtime, project, identity, record) = identity_on("address", true);
+    let store = fs::Project::new(&project);
+    let filed = |mode: &str, updated: u64| {
+        let record: Record = serde_json::from_value(json!({
+            "id": store.create_session().unwrap(), "agent": "test", "title": "t",
+            "name": null, "updated": updated, "items": [], "identity": identity,
+            "mode": mode,
+        }))
+        .unwrap();
+        store.save_session(&record).unwrap();
+        record.id
+    };
+    let latest = filed("gui", 10);
+    filed("terminal", 20);
+    drop(runtime);
+    let mut runtime = Runtime::load();
+    runtime.serve_tools();
+    runtime.open_project(project.clone());
+
+    let hi = json!({ "session": "@alice", "message": "hi" });
+    let Ok(sent) = session_send(&mut runtime, &project, hi.clone()) else {
+        panic!("the send was refused");
+    };
+    assert_eq!(sent.data.unwrap()["id"], json!(latest));
+    let read = json!({ "session": "@alice" });
+    assert!(call(&mut runtime, &project, "session_read", read.clone()).is_ok());
+
+    for id in [latest, record.unwrap()] {
+        let session = runtime.by_record(&id).unwrap();
+        runtime.close(session);
+    }
+    assert!(call(&mut runtime, &project, "session_read", read).is_err());
+    let Ok(started) = session_send(&mut runtime, &project, hi) else {
+        panic!("the start was refused");
+    };
+    let id = started.data.unwrap()["id"].as_str().unwrap().to_owned();
+    let session = runtime.by_record(&id).unwrap();
+    assert_eq!(
+        runtime.session(session).unwrap().identity.as_deref(),
+        Some(identity.as_str())
+    );
+    let nobody = json!({ "session": "@nobody", "message": "hi" });
+    assert!(session_send(&mut runtime, &project, nobody).is_err());
 }
 
 /// What `session_send` answered starting a session on `agent` in `project`:

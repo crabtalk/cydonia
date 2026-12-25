@@ -81,7 +81,7 @@ one column, one board. They are all or nothing: every name is resolved before an
 
 `article_read` and `project_read_entry` take part of an article as well as the whole: `#12:5-7` answers lines 5 to 7, `#12#setup` the section under the heading whose anchor is `setup`, each with the lines it is — see [References](../working/references.md#lines-and-headings). The other article tools take a whole article and refuse a part.
 
-The session tools take [references](../working/references.md): `@claude#3`, a run of its turns (`@claude#3:5-7`), a session in another open project (`cydonia@claude#3`), and a session made before agents numbered their own (`#43`). `session_send` naming an agent sends to its current session, and starts one only where it has none.
+The session tools take [references](../working/references.md): `@claude#3`, a run of its turns (`@claude#3:5-7`), a session in another open project (`cydonia@claude#3`), and a session made before agents numbered their own (`#43`). `@claude` alone is that agent's current session: the latest one that is not archived and not a terminal run. `session_send` to an agent with none starts one; the other tools refuse.
 
 - `session_send` queues a message as another session's next prompt, or sends
   it to a named agent. The tool returns the session's ID and reference (such as

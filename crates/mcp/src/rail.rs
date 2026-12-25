@@ -23,7 +23,7 @@ use artifact::{
     board::View,
     kind::Kind,
     search::{Match, Query},
-    session::mode::Mode,
+    session::{mode::Mode, number::Number},
 };
 use protocol::{
     article, articles, boards, canvases, designs,
@@ -110,6 +110,7 @@ pub enum Request {
     Send(Delivery),
     Start(Start),
     Wait(Wait),
+    Address(Address),
     Browse(Browse),
     Tables(TableCall),
     Article(ArticleWrite),
@@ -133,6 +134,23 @@ pub struct Start {
     pub agent: String,
     pub message: String,
     pub reply: mpsc::Sender<Result<Started, String>>,
+}
+
+/// Which agent identity `handle` names in the open project at `project`, and
+/// its current session there; or refused.
+pub struct Address {
+    pub project: PathBuf,
+    pub handle: String,
+    pub reply: mpsc::Sender<Result<Addressed, String>>,
+}
+
+/// The agent identity an [`Address`] names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Addressed {
+    pub id: String,
+    pub name: String,
+    /// Its current session's record id and number, once that is on disk.
+    pub session: Option<(String, Number)>,
 }
 
 /// A prompt for the session filed under `session` — its record id, which is
@@ -528,6 +546,18 @@ pub(crate) fn start(project: PathBuf, agent: String, message: String) -> Result<
             "Cydonia could not start the session".to_owned(),
         )),
     }
+}
+
+pub(crate) fn address(project: PathBuf, handle: String) -> Result<Addressed, Trouble> {
+    read(|reply| {
+        Request::Address(Address {
+            project,
+            handle,
+            reply,
+        })
+    })
+    .ok_or_else(|| Trouble::Refused("Cydonia did not find the agent in time".to_owned()))?
+    .map_err(Trouble::Refused)
 }
 
 pub(crate) fn send(session: String, message: String) -> Result<(), Trouble> {

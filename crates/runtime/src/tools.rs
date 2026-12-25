@@ -22,8 +22,8 @@ use crate::{
 use artifact::session::mode::Mode;
 use cupola::Service;
 use mcp::rail::{
-    self, ArticleWrite, Browse, Change, PageTarget, Request, Servers, ServersCall, Start,
-    Suggested, Suggestion, Write,
+    self, Address, Addressed, ArticleWrite, Browse, Change, PageTarget, Request, Servers,
+    ServersCall, Start, Suggested, Suggestion, Write,
 };
 use protocol::{
     agent::Agent,
@@ -146,6 +146,7 @@ impl Hand {
             | Request::Start(_)
             | Request::Send(_)
             | Request::Wait(_)
+            | Request::Address(_)
             | Request::Servers(_)
             | Request::Suggest(_)
             | Request::Tables(_)) => self.ask(request)?,
@@ -442,6 +443,14 @@ impl Runtime {
                     }
                 }
                 Request::Start(start) => self.start_asked(start),
+                Request::Address(address) => {
+                    let Address {
+                        project,
+                        handle,
+                        reply,
+                    } = address;
+                    let _ = reply.send(self.addressed(&project, &handle));
+                }
                 Request::Servers(call) => self.answer_servers(call),
                 Request::Suggest(suggestion) => self.suggest_server(suggestion),
                 Request::Tables(call) => self.answer_table(call),
@@ -593,6 +602,29 @@ impl Runtime {
                 "the session opened but its project reference could not be saved".to_owned()
             });
         let _ = reply.send(started);
+    }
+
+    /// The agent identity `handle` names in the open project at `project`,
+    /// with its current session.
+    fn addressed(&self, project: &Path, handle: &str) -> Result<Addressed, String> {
+        let ix = self
+            .open_ix(project)
+            .ok_or_else(|| "the project is not open in Cydonia".to_owned())?;
+        let identity = self
+            .roster
+            .named(handle, |identity| {
+                self.open_ix(&identity.workspace) == Some(ix)
+            })
+            .ok_or_else(|| format!("no agent @{handle} works in this project"))?;
+        let session = self
+            .current_of(project, &identity.id)
+            .and_then(|id| self.session(id))
+            .and_then(|state| Some((state.filed()?.to_owned(), state.number.clone()?)));
+        Ok(Addressed {
+            id: identity.id.clone(),
+            name: identity.name.clone(),
+            session,
+        })
     }
 
     /// The current session of the agent identity whose id is `agent`, where
