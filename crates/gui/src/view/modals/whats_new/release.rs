@@ -10,46 +10,43 @@ use bezel::{
 use std::{cmp::Ordering, time::Duration};
 
 /// The release these notes are for.
-pub(crate) const VERSION: &str = "0.2.21";
+pub(crate) const VERSION: &str = "0.2.22";
 
 /// Each page's line under the title, in page order.
 pub(super) const HEADLINES: [&str; 2] = [
-    "Connect to a server over ssh from the projects menu. Cydonia puts its own server there and opens the folder you pick.",
-    "The server's project sits on the left beside yours, under a server icon. Its sessions, boards and terminals open here and run there.",
+    "Add an MCP server by its URL in Settings › MCP. You sign in once, and the agents in your sessions use its tools.",
+    "A server's apps open in a tab or in a session. Pick something in one, and send it to an agent from there.",
 ];
 
-/// The server connected to, and the folder opened on it.
-const TARGET: &str = "dev@build-box";
-const HOST: &str = "build-box";
-const FOLDER: &str = "~/repos/api";
+/// The server added, and the app it brings.
+const SERVER: &str = "Tracker";
+const URL: &str = "https://tracker.example/mcp";
 
-/// What the connection does, in turn, before the folder is picked.
-const STEPS: [&str; 4] = [
-    "Connecting to build-box",
-    "Checking the server",
-    "Uploading the server",
-    "Starting the server",
+/// What adding the server does, in turn, before its app is listed.
+const STEPS: [&str; 3] = [
+    "Connecting to Tracker",
+    "Signing in with your browser",
+    "12 tools for your agents",
 ];
 
-/// The server's project's entries: each one's mark, name and what it is
-/// doing there.
-const ENTRIES: [(&[u8], &str, &str); 3] = [
-    (
-        icons::glyph::Bot,
-        "Fix the login redirect",
-        "@claude is editing src/auth.rs on build-box",
-    ),
-    (
-        icons::glyph::SquareKanban,
-        "Roadmap",
-        "Cards the agents on build-box pick up",
-    ),
-    (
-        icons::glyph::SquareTerminal,
-        "cargo test",
-        "Running in ~/repos/api on build-box",
-    ),
+/// The issues on the app's page: each one's key and title.
+const ISSUES: [(&str, &str); 3] = [
+    ("ENG-41", "Slow search on mobile"),
+    ("ENG-42", "Login redirect loops"),
+    ("ENG-43", "Export misses a column"),
 ];
+
+/// Which of [`ISSUES`] is picked, the message the page writes for it, and the
+/// agent it is sent to.
+const PICKED: usize = 1;
+const MESSAGE: &str = "Fix ENG-42: login redirect loops";
+const AGENT: &str = "@claude";
+
+/// The steps of the app's picture: the page as it opens, then the issue
+/// picked, the message written and the agent working on it.
+const PICK: usize = 1;
+const WRITE: usize = 2;
+const WORK: usize = 3;
 
 /// How long a step holds before the next.
 const STEP: Duration = Duration::from_millis(1400);
@@ -94,7 +91,7 @@ impl Render for Body {
         let theme = Theme::of(cx).clone();
         let picture = match self.page {
             0 => connect(self.at % (STEPS.len() + 2), &theme),
-            _ => project(self.at % ENTRIES.len(), &theme),
+            _ => app(self.at % (WORK + 2), &theme),
         };
         div().py_2().child(picture)
     }
@@ -126,8 +123,8 @@ fn card(theme: &Theme) -> Div {
         .bg(theme.surface_card)
 }
 
-/// The connect window in miniature at `step`: the target typed, each of
-/// [`STEPS`] ticked off up to `step`, then the folder picked.
+/// The Add MCP server window in miniature at `step`: the URL typed, each of
+/// [`STEPS`] ticked off up to `step`, then the server's app listed.
 fn connect(step: usize, theme: &Theme) -> Div {
     let field = div()
         .px(px(6.))
@@ -137,7 +134,7 @@ fn connect(step: usize, theme: &Theme) -> Div {
         .border_color(theme.border)
         .text_style(TextStyle::Caption)
         .text_color(theme.text)
-        .child(TARGET);
+        .child(URL);
     let steps = STEPS.iter().enumerate().map(|(at, label)| {
         let (mark, ink): (Div, Hsla) = match at.cmp(&step) {
             Ordering::Less => (
@@ -172,13 +169,9 @@ fn connect(step: usize, theme: &Theme) -> Div {
             .child(*label)
     });
     let opened = step >= STEPS.len();
-    let folder = row(
-        icons::glyph::Folder,
-        FOLDER,
-        opened.then_some("Open"),
-        opened,
-        theme,
-    );
+    let listed = row(icons::glyph::Blocks, SERVER, Some("In Apps"), true, theme)
+        // Keeps its room while hidden, so the card holds still.
+        .when(!opened, |row| row.invisible());
     picture(theme).flex().items_center().justify_center().child(
         card(theme)
             .w(px(260.))
@@ -187,75 +180,103 @@ fn connect(step: usize, theme: &Theme) -> Div {
                 div()
                     .text_style(TextStyle::Caption)
                     .text_color(theme.text)
-                    .child(format!("Connect to {TARGET}")),
+                    .child("Add MCP server"),
             )
             .child(field)
             .children(steps)
-            .child(folder),
+            .child(listed),
     )
 }
 
-/// The sidebar in miniature at `step`: this machine's project, then the
-/// server's under its server icon with its entries, the `step`th lit, beside
-/// that entry's card.
-fn project(step: usize, theme: &Theme) -> Div {
-    let rail =
+/// The window in miniature at `step`: the sidebar with the server's app and an
+/// agent, beside the app's page, where an issue is picked and sent to the
+/// agent.
+fn app(step: usize, theme: &Theme) -> Div {
+    let working = step >= WORK;
+    let heading = |name: &'static str| {
         div()
-            .w(px(168.))
-            .h_full()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .p(px(8.))
-            .border_r_1()
-            .border_color(theme.border)
-            .child(row(icons::glyph::Folder, "cydonia", None, false, theme))
-            .child(row(icons::glyph::Server, "api", Some(HOST), false, theme))
-            .children(ENTRIES.iter().enumerate().map(|(at, (glyph, name, _))| {
-                row(glyph, name, None, at == step, theme).ml(px(12.))
-            }));
-    let (glyph, name, doing) = ENTRIES[step];
-    let card = card(theme)
-        .w(px(200.))
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(6.))
-                .text_style(TextStyle::Caption)
-                .text_color(theme.text)
-                .child(icons::icon(glyph).size(px(14.)).text_color(theme.accent))
-                .child(name),
+            .px(px(6.))
+            .pt(px(4.))
+            .text_style(TextStyle::Caption)
+            .text_color(theme.text_faint)
+            .child(name)
+    };
+    let rail = div()
+        .w(px(150.))
+        .h_full()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .p(px(8.))
+        .border_r_1()
+        .border_color(theme.border)
+        .child(heading("Apps"))
+        .child(row(icons::glyph::Blocks, SERVER, None, false, theme))
+        .child(row(icons::glyph::AppWindow, "Issues", None, true, theme).ml(px(12.)))
+        .child(heading("Agents"))
+        .child(row(
+            icons::glyph::Bot,
+            AGENT,
+            working.then_some("Working"),
+            false,
+            theme,
+        ));
+    let issues = ISSUES.iter().enumerate().map(|(at, (key, title))| {
+        row(
+            icons::glyph::CircleDot,
+            title,
+            Some(key),
+            at == PICKED && step >= PICK,
+            theme,
         )
+    });
+    let written = step == WRITE;
+    // Keeps its room while hidden, so the issues hold still.
+    let message = div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .p(px(8.))
+        .border_t_1()
+        .border_color(theme.border)
+        .text_style(TextStyle::Caption)
+        .when(!written, |message| message.invisible())
+        .child(div().text_color(theme.text).child(MESSAGE))
         .child(
             div()
                 .flex()
-                .flex_row()
                 .items_center()
-                .gap(px(4.))
-                .text_style(TextStyle::Caption)
-                .text_color(theme.text_muted)
+                .justify_end()
+                .gap(px(8.))
+                .child(div().text_color(theme.text_muted).child(AGENT))
                 .child(
-                    icons::icon(icons::glyph::Server)
-                        .size(px(11.))
-                        .text_color(theme.text_muted),
-                )
-                .child(HOST),
-        )
-        .child(
-            div()
-                .text_style(TextStyle::Caption)
-                .text_color(theme.text_muted)
-                .child(doing),
+                    div()
+                        .px(px(8.))
+                        .py(px(2.))
+                        .rounded(px(5.))
+                        .bg(theme.accent)
+                        .text_color(theme.on_accent)
+                        .child("Send"),
+                ),
         );
     picture(theme).flex().flex_row().child(rail).child(
         div()
             .flex_1()
+            .min_w_0()
+            .h_full()
             .flex()
-            .items_center()
-            .justify_center()
-            .child(card),
+            .flex_col()
+            .justify_between()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .p(px(8.))
+                    .children(issues),
+            )
+            .child(message),
     )
 }
 

@@ -2422,7 +2422,7 @@ dependencies = [
 
 [[package]]
 name = "cupola"
-version = "0.2.21"
+version = "0.2.22"
 dependencies = [
  "anyhow",
  "async-io",
@@ -2448,7 +2448,7 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
 name = "cydonia"
-version = "0.2.21"
+version = "0.2.22"
 dependencies = [
  "anyhow",
  "bezel",
@@ -2461,7 +2461,7 @@ dependencies = [
 
 [[package]]
 name = "cydonia-acp"
-version = "0.2.21"
+version = "0.2.22"
 dependencies = [
  "cydonia-acp-agents",
  "cydonia-acp-proto",
@@ -2472,7 +2472,7 @@ dependencies = [
 
 [[package]]
 name = "cydonia-acp-agents"
-version = "0.2.21"
+version = "0.2.22"
 dependencies = [
  "anyhow",
  "serde",
@@ -2484,7 +2484,7 @@ dependencies = [
 
 [[package]]
 name = "cydonia-acp-events"
-version = "0.2.21"
+version = "0.2.22"
 dependencies = [
  "cydonia-acp",
  "cydonia-acp-proto",
@@ -2494,7 +2494,7 @@ dependencies = [
 
 [[package]]
 name = "cydonia-acp-interop"
-version = "0.2.21"
+version = "0.2.22"
 dependencies = [
  "agent-client-protocol",
  "cydonia-acp",
@@ -2506,7 +2506,7 @@ dependencies = [
 
 [[package]]
 name = "cydonia-acp-proto"
-version = "0.2.21"
+version = "0.2.22"
 dependencies = [
  "serde",
  "serde_json",
@@ -2514,7 +2514,7 @@ dependencies = [
 
 [[package]]
 name = "cydonia-artifact"
-version = "0.2.21"
+version = "0.2.22"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2544,7 +2544,7 @@ dependencies = [
 
 [[package]]
 name = "cydonia-gui"
-version = "0.2.21"
+version = "0.2.22"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2595,7 +2595,7 @@ dependencies = [
 
 [[package]]
 name = "cydonia-mcp"
-version = "0.2.21"
+version = "0.2.22"
 dependencies = [
  "anyhow",
  "axum",
@@ -2615,7 +2615,7 @@ dependencies = [
 
 [[package]]
 name = "cydonia-prompts"
-version = "0.2.21"
+version = "0.2.22"
 dependencies = [
  "cydonia-skills",
  "serde_json",
@@ -2626,7 +2626,7 @@ dependencies = [
 
 [[package]]
 name = "cydonia-protocol"
-version = "0.2.21"
+version = "0.2.22"
 dependencies = [
  "cupola",
  "cydonia-acp-agents",
@@ -2641,7 +2641,7 @@ dependencies = [
 
 [[package]]
 name = "cydonia-runtime"
-version = "0.2.21"
+version = "0.2.22"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2680,7 +2680,7 @@ dependencies = [
 
 [[package]]
 name = "cydonia-server"
-version = "0.2.21"
+version = "0.2.22"
 dependencies = [
  "anyhow",
  "cupola",
@@ -2695,7 +2695,7 @@ dependencies = [
 
 [[package]]
 name = "cydonia-skills"
-version = "0.2.21"
+version = "0.2.22"
 dependencies = [
  "anyhow",
  "cydonia-acp-agents",

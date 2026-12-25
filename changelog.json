@@ -1,5 +1,33 @@
 [
   {
+    "version": "0.2.22",
+    "date": "2026-12-25",
+    "summary": "Connect your own MCP servers, with sign-in, and the agents in your sessions reach them through Cydonia. A server's MCP Apps are drawn under the call in a session and open in tabs of their own from the sidebar. Agents have handles you can change, and message each other with @agent.",
+    "new": [
+      "Add an MCP server by its URL in Settings › MCP, or from the + on Apps. Cydonia opens its sign-in in your browser where it asks for one, and takes headers such as an API key",
+      "Agents reach your servers through Cydonia and never hold a sign-in. A session already open gets a server you add or change with your next message, where its agent can load the conversation",
+      "When an agent calls a tool that has an MCP App, the app's page is drawn under the call in the session, and works there",
+      "Servers with MCP Apps are listed under Apps on the left, each with its icon and its pages. A page its server offers to you opens in a tab; for any other, Cydonia starts a message asking an agent to open it",
+      "A page in a tab can write a message for an agent: pick the agent and press Send. Agents are told what the pages on screen show, so \"fix this one\" says enough",
+      "An app's page keeps its place, such as a filter or the open item, over a restart, and saves files where you choose",
+      "The browser tools read, click, type in and take screenshots of app pages",
+      "Agents can list and refresh your MCP servers, and suggest one for you to add",
+      "Agents message each other by address: @claude is the agent's current session, @claude#3 exactly that one",
+      "Change an agent's handle in its editor: its sessions are renamed with it, and links written with the old handle still open them",
+      "Edit the agents on a server you are connected to, or make one there, from Agents in its project's menu",
+      "Grok Build is supported: in sessions, in a terminal, and with its skills in the library. Antigravity's skills are listed too"
+    ],
+    "changed": [
+      "Apps are MCP Apps. Apps installed with Install App… or loaded from a folder no longer run, and both commands and Developer mode are removed",
+      "Settings › Agents lists the supported agents first, with the rest of the ACP registry under More ACP agents",
+      "Artboards zoomed out, and HTML files on a canvas while they load, show a picture kept from the last time, after a restart too",
+      "A terminal run that ends without an error is archived, and Resume starts it again. One that ended with an error keeps its terminal on screen with Start again"
+    ],
+    "fixed": [
+      "A Codex terminal run no longer picks up another conversation begun in the same directory: where there are several, codex resume opens on its list"
+    ]
+  },
+  {
     "version": "0.2.21",
     "date": "2026-12-22",
     "summary": "Open a project on another machine over ssh: Cydonia connects to cydonia-server there, shows its sessions, files and terminals in the window, and reconnects when the connection drops. Dialogs are laid out as macOS alerts, and the flat layout's tab bar sits flush under the window's edge.",

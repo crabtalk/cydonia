@@ -84,7 +84,7 @@ one column, one board. They are all or nothing: every name is resolved before an
 The session tools take [references](../working/references.md): `@claude#3`, a run of its turns (`@claude#3:5-7`), a session in another open project (`cydonia@claude#3`), and a session made before agents numbered their own (`#43`). `@claude` alone is that agent's current session: the latest one that is not archived and not a terminal run. `session_send` to an agent with none starts one; the other tools refuse.
 
 - `session_send` queues a message as another session's next prompt, or sends
-  it to a named agent. The tool returns the session's ID and reference (such as
+  it to an agent (`@claude`). The tool returns the session's ID and reference (such as
   `@claude#3`) before the agent answers.
   A terminal run returns its reference too. A message sent from
   a session starts with `from @claude#3:7`, the sender and the turn it was on, and

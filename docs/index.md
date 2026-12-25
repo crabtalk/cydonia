@@ -26,6 +26,8 @@ account and no sync.
 - **Cydonia's own MCP tools** let an agent read and write the project's
   entries directly, which is how a turn ends as an artifact rather than as
   scrollback.
+- **Your own MCP servers** are added once and offered to the agents you run, and
+  their [apps](./working/apps.md) open in sessions and in tabs.
 
 ## What it leaves behind
 
