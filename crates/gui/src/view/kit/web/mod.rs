@@ -1,6 +1,7 @@
+use crate::view::kit::menu::{self, Act};
 use artifact::web::Viewport;
 use bezel::{
-    gpui::{App, AsyncApp, Entity, Window, px, size},
+    gpui::{App, AsyncApp, Context, Entity, Window, px, size},
     ui::{
         icons::{Icon, glyph},
         menu::Item,
@@ -130,6 +131,8 @@ impl ViewportLook for Viewport {
         match self {
             Viewport::TABLET => glyph::Tablet.into(),
             Viewport::PHONE => glyph::Smartphone.into(),
+            viewport if viewport.is_slide() => glyph::Presentation.into(),
+            viewport if viewport.is_fixed() => glyph::Image.into(),
             _ => glyph::Monitor.into(),
         }
     }
@@ -139,14 +142,35 @@ impl ViewportLook for Viewport {
     }
 }
 
-pub(crate) fn viewport_items(current: Option<Viewport>) -> Vec<Item> {
-    Viewport::PRESETS
-        .into_iter()
-        .map(|viewport| {
-            Item::action(viewport.title())
-                .with_icon(viewport.icon())
-                .with_inline_description(viewport.to_string())
-                .checked(current == Some(viewport))
-        })
-        .collect()
+/// The rows a viewport is picked from: the screens, then the slide and the
+/// social sizes in submenus. The one picked is handed to `pick`.
+pub(crate) fn viewport_rows<V: 'static>(
+    current: Option<Viewport>,
+    disabled: bool,
+    pick: impl Fn(&mut V, Viewport, &mut Window, &mut Context<V>) + 'static,
+) -> Vec<(Item, Act<V>)> {
+    let pick = Rc::new(pick);
+    let rows = |sizes: &[Viewport]| {
+        sizes
+            .iter()
+            .map(|&viewport| {
+                let pick = pick.clone();
+                menu::row(
+                    Item::action(viewport.title())
+                        .with_icon(viewport.icon())
+                        .with_inline_description(viewport.to_string())
+                        .checked(current == Some(viewport))
+                        .disabled(disabled),
+                    move |this: &mut V, window, cx| pick(this, viewport, window, cx),
+                )
+            })
+            .collect()
+    };
+    menu::sections([
+        rows(&Viewport::SCREENS),
+        vec![
+            menu::submenu("Slides", glyph::Presentation, rows(&Viewport::SLIDES)),
+            menu::submenu("Social", glyph::Image, rows(&Viewport::SOCIAL)),
+        ],
+    ])
 }

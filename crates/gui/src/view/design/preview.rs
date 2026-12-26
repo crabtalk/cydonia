@@ -1,10 +1,17 @@
 #[cfg(not(target_os = "linux"))]
 use crate::view::kit::web::console::ConsoleLog;
 use crate::{
-    model::previews::{self, Slot},
+    model::{
+        media::Png as _,
+        previews::{self, Slot},
+    },
     view::kit::web::{Navigation, WebPresentation},
 };
-use artifact::{canvas::web::Source, design::Artboard, web::Viewport};
+use artifact::{
+    canvas::web::Source,
+    design::{Artboard, pptx::Text},
+    web::Viewport,
+};
 use bezel::gpui::{
     App, AppContext as _, AsyncApp, Entity, Pixels, RenderImage, Size, Subscription, Window, div,
     prelude::*, px, size,
@@ -18,6 +25,8 @@ const MAX_PREVIEW_PIXELS: f64 = 12_000_000.;
 const PREVIEW_HEIGHT: u32 = 8192;
 const DETAIL_STEP: u32 = 256;
 const EVAL: Duration = Duration::from_secs(2);
+const LIFT: Duration = Duration::from_secs(10);
+const TEXTS: &str = include_str!("texts.js");
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct Revision {
@@ -130,17 +139,20 @@ impl LiveArtboard {
         cx: &mut AsyncApp,
     ) -> Result<Preview, String> {
         self.ready(cx).await?;
-        let height = self
-            .browser
-            .read_with(cx, |browser, cx| {
-                browser.eval::<u32>(
-                    "Math.max(document.documentElement.scrollHeight, innerHeight)",
-                    EVAL,
-                    cx,
-                )
-            })
-            .await
-            .map_err(|error| error.to_string())?;
+        let height = match viewport.is_fixed() {
+            true => viewport.height,
+            false => self
+                .browser
+                .read_with(cx, |browser, cx| {
+                    browser.eval::<u32>(
+                        "Math.max(document.documentElement.scrollHeight, innerHeight)",
+                        EVAL,
+                        cx,
+                    )
+                })
+                .await
+                .map_err(|error| error.to_string())?,
+        };
         let mut assembled = None;
         let mut top = 0;
         while top < height {
@@ -228,6 +240,24 @@ impl LiveArtboard {
                 assembled.ok_or("Artboard snapshot is empty")?,
             )])),
         })
+    }
+}
+
+impl LiveArtboard {
+    /// The page's text, and the page as a PNG without it.
+    pub(super) async fn lifted(
+        &self,
+        viewport: Viewport,
+        cx: &mut AsyncApp,
+    ) -> Result<(Vec<Text>, Vec<u8>), String> {
+        self.ready(cx).await?;
+        let texts = self
+            .browser
+            .read_with(cx, |browser, cx| browser.eval::<Vec<Text>>(TEXTS, LIFT, cx))
+            .await
+            .map_err(|error| error.to_string())?;
+        let picture = self.preview(viewport, u32::MAX, cx).await?.image;
+        Ok((texts, picture.png().map_err(|error| error.to_string())?))
     }
 }
 

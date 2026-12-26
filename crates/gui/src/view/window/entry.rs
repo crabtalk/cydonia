@@ -21,6 +21,7 @@ use artifact::{
     board::{Page, View},
     design::Package,
     kind::Kind,
+    web::Viewport,
 };
 use bezel::{
     gpui::{App, Context, Entity, Window},
@@ -436,10 +437,12 @@ impl Cydonia {
             };
             // A PNG or PDF is rendered from a page on screen: offered where a
             // pane has the design open.
-            let rendered = self
-                .design_view_of(&design, cx)
-                .is_some()
-                .then_some(Cydonia::export_design_rendered as ExportRendered<Cydonia>);
+            let rendered = self.design_view_of(&design, cx).map(|view| {
+                (
+                    view.read(cx).viewport(cx),
+                    Cydonia::export_design_rendered as ExportRendered<Cydonia>,
+                )
+            });
             held.push(export_rows(design, None, rendered, Cydonia::export_design));
         }
         if let Row::Entry {
@@ -1005,11 +1008,11 @@ impl Cydonia {
 
 /// The Export submenu over design `entry`, or its artboard `artboard` alone,
 /// for a view that reaches the window through `reach`. `rendered` is offered
-/// where the view has the design open to render it from.
+/// where the view has the design open to render it from, at its viewport.
 pub(crate) fn export_rows<V: 'static>(
     entry: Entry,
     artboard: Option<String>,
-    rendered: Option<ExportRendered<V>>,
+    rendered: Option<(Viewport, ExportRendered<V>)>,
     reach: fn(&mut V, Entry, Option<String>, Package, &mut Window, &mut Context<V>),
 ) -> (Item, menu::Act<V>) {
     let mut rows: Vec<(Item, menu::Act<V>)> = [
@@ -1025,15 +1028,16 @@ pub(crate) fn export_rows<V: 'static>(
         })
     })
     .collect();
-    if let Some(rendered) = rendered {
-        rows.extend(
-            [("PNG…", Rendered::Png), ("PDF…", Rendered::Pdf)].map(|(label, format)| {
-                let (entry, artboard) = (entry.clone(), artboard.clone());
-                menu::row::<V>(Item::action(label), move |this, window, cx| {
+    if let Some((viewport, rendered)) = rendered {
+        rows.extend(Rendered::offered(viewport).iter().map(|&format| {
+            let (entry, artboard) = (entry.clone(), artboard.clone());
+            menu::row::<V>(
+                Item::action(format!("{}…", format.name())),
+                move |this, window, cx| {
                     rendered(this, entry.clone(), artboard.clone(), format, window, cx)
-                })
-            }),
-        );
+                },
+            )
+        }));
     }
     menu::submenu("Export", icons::arrows::Download, rows)
 }

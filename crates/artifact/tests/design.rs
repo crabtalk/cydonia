@@ -307,3 +307,77 @@ fn artboard_pages_join_into_one_pdf() {
     let one = page(300);
     assert_eq!(pdf::join(vec![one.clone()]).unwrap(), one);
 }
+
+/// A deck opens in a presentation app only where every part it names is
+/// there; its text is kept as text, its notes on their own slide alone.
+#[test]
+fn slides_are_written_as_a_whole_presentation() {
+    use cydonia_artifact::{
+        design::pptx::{self, Align, Run, Slide, Text},
+        web::Viewport,
+    };
+    use std::io::Read as _;
+    let slide = |title: &str, note: &str| Slide {
+        title: title.into(),
+        picture: vec![1, 2, 3],
+        texts: vec![Text {
+            x: 96.,
+            y: 48.,
+            width: 400.,
+            height: 60.,
+            wraps: false,
+            align: Align::Left,
+            leading: 1.,
+            runs: vec![Run {
+                text: "Ships & \u{1}lands".into(),
+                font: "Arial".into(),
+                size: 48.,
+                color: [255, 0, 16],
+                alpha: 1.,
+                bold: true,
+                italic: false,
+                underline: false,
+                strike: false,
+                spacing: 0.,
+            }],
+        }],
+        note: note.into(),
+    };
+    let slides = [slide("One", ""), slide("Two", "Say <this>")];
+    let bytes = pptx::write(Viewport::WIDESCREEN, &slides).unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let names: Vec<String> = archive
+        .file_names()
+        .map(|name| name.unwrap().into_owned())
+        .collect();
+    let mut read = |name: &str| {
+        let mut text = String::new();
+        archive
+            .by_name(name)
+            .unwrap()
+            .read_to_string(&mut text)
+            .unwrap();
+        text
+    };
+    for rels in names.iter().filter(|name| name.ends_with(".rels")) {
+        let base = Path::new(rels).parent().unwrap().parent().unwrap();
+        for target in read(rels).split("Target=\"").skip(1) {
+            let target = target.split('"').next().unwrap();
+            let named = match target.strip_prefix("../") {
+                Some(target) => base.parent().unwrap().join(target),
+                None => base.join(target),
+            };
+            assert!(
+                names.iter().any(|name| Path::new(name) == named),
+                "{rels} names {target}"
+            );
+        }
+    }
+    assert!(read("ppt/presentation.xml").contains(r#"cx="12192000" cy="6858000""#));
+    let page = read("ppt/slides/slide1.xml");
+    assert!(page.contains("<a:t>Ships &amp; lands</a:t>"));
+    assert!(page.contains(r#"sz="2400""#));
+    assert!(!names.contains(&"ppt/notesSlides/notesSlide1.xml".to_owned()));
+    assert!(read("ppt/notesSlides/notesSlide2.xml").contains("Say &lt;this&gt;"));
+    assert!(pptx::write(Viewport::WIDESCREEN, &[]).is_err());
+}

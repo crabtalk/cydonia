@@ -11,6 +11,8 @@ mod inline;
 #[cfg(feature = "store")]
 pub mod pdf;
 #[cfg(feature = "store")]
+pub mod pptx;
+#[cfg(feature = "store")]
 pub use export::Package;
 
 pub const DIR: &str = "designs";
@@ -50,6 +52,9 @@ pub struct Artboard {
     /// in the same row, or starts its row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub column: Option<u32>,
+    /// What its presenter says over it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
     /// Version of the files used to invalidate a rendered preview.
     #[serde(skip)]
     pub revision: Option<String>,
@@ -71,6 +76,7 @@ impl Artboard {
             title: title.into(),
             row: None,
             column: None,
+            note: String::new(),
             revision: None,
         }
     }
@@ -132,6 +138,13 @@ impl Design {
             before = Some(placed);
         }
         cells.into_iter().flatten().collect()
+    }
+
+    /// The artboards row by row, each row left to right.
+    pub fn in_order(&self) -> Vec<&Artboard> {
+        let mut placed: Vec<_> = self.cells().into_iter().zip(&self.artboards).collect();
+        placed.sort_by_key(|(cell, _)| *cell);
+        placed.into_iter().map(|(_, artboard)| artboard).collect()
     }
 
     /// Call artboard `id` `title`, trimmed.

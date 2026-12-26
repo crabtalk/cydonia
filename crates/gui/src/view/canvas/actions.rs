@@ -1,9 +1,9 @@
 use crate::view::{
     canvas::{CanvasView, GROUP_PADDING},
-    kit::{menu, web::viewport_items},
+    kit::{menu, web::viewport_rows},
     window::reach::InWindow,
 };
-use artifact::{canvas::web::Frame, web::Viewport};
+use artifact::canvas::web::Frame;
 use bezel::{
     gpui::{App, Focusable},
     ui::{icons, menu::Item},
@@ -162,16 +162,13 @@ impl CanvasView {
                 menu::submenu(
                     "Viewport",
                     icons::glyph::Monitor,
-                    viewport_items(current)
-                        .into_iter()
-                        .zip(Viewport::PRESETS)
-                        .map(|(item, viewport)| {
-                            let id = sized.clone();
-                            menu::row(item.disabled(read_only), move |this: &mut Self, _, cx| {
-                                this.set_web_viewport(&id, viewport, cx)
-                            })
-                        })
-                        .collect(),
+                    viewport_rows(
+                        current,
+                        read_only,
+                        move |this: &mut Self, viewport, _, cx| {
+                            this.set_web_viewport(&sized, viewport, cx)
+                        },
+                    ),
                 ),
                 menu::row(Item::action("Reload"), move |this: &mut Self, _, cx| {
                     this.pages.reload(&reloaded, cx)

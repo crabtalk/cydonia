@@ -272,3 +272,52 @@ fn a_reload_reads_the_revisions_of_the_shown_designs_it_names() {
     assert_eq!(revision(&mut runtime, 1), second);
     assert!(!revision(&mut runtime, 2).0);
 }
+
+/// A speaker note is saved with its artboard and goes with a copy of it.
+#[test]
+fn a_speaker_note_is_saved_and_copied() {
+    let scratch = Scratch::new("designs-note");
+    let mut runtime = Runtime::load();
+    runtime.open_project(scratch.path().to_path_buf());
+    let path = scratch.path().to_path_buf();
+    let made = runtime
+        .designs()
+        .create(path.clone(), "Talk".into())
+        .unwrap();
+    let first = runtime
+        .designs()
+        .add_artboard(path.clone(), made.id.clone(), "Opening".into(), None)
+        .unwrap();
+    let noted = |runtime: &mut Runtime, artboard: &str| {
+        runtime.designs().set_note(
+            path.clone(),
+            made.id.clone(),
+            artboard.into(),
+            "Welcome.\nThen start.".into(),
+        )
+    };
+    assert!(noted(&mut runtime, &first.id));
+    assert!(!noted(&mut runtime, "gone"));
+    runtime
+        .designs()
+        .copy_artboard(
+            path.clone(),
+            made.id.clone(),
+            first.id,
+            path.clone(),
+            made.id.clone(),
+            None,
+        )
+        .unwrap();
+
+    runtime.settle_writes();
+    let notes: Vec<_> = scratch
+        .store()
+        .design(&made.id)
+        .unwrap()
+        .artboards
+        .into_iter()
+        .map(|artboard| artboard.note)
+        .collect();
+    assert_eq!(notes, ["Welcome.\nThen start."; 2]);
+}

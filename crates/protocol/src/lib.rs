@@ -33,7 +33,7 @@ use window::{Act, Artboard, Page, Served, Shown, Viewed};
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 29;
+pub const VERSION: u32 = 30;
 
 pub mod agent;
 pub mod app;
@@ -673,6 +673,8 @@ cupola::service! {
         ) -> Result<Sheet, String>;
         /// Call the artboard `title`, trimmed; an empty title is refused.
         fn rename_artboard(project: PathBuf, design: String, artboard: String, title: String) -> Result<(), String>;
+        /// Give the artboard exactly `note` as its speaker note.
+        fn set_note(project: PathBuf, design: String, artboard: String, note: String) -> bool;
         /// Take the artboard out of the design, and its directory with its
         /// files.
         fn remove_artboard(project: PathBuf, design: String, artboard: String) -> Result<(), String>;

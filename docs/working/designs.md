@@ -15,8 +15,20 @@ images and scripts it loads.
 ## Reviewing
 
 Every artboard of a design is drawn at one viewport size: **Desktop** (1440 ×
-900), **Tablet** (768 × 1024) or **Phone** (390 × 844). A row is as tall as its
-tallest artboard.
+900), **Tablet** (768 × 1024) or **Phone** (390 × 844), or one of the sizes under
+**Slides** and **Social**. A row is as tall as its tallest artboard.
+
+| Size | Pixels |
+| --- | --- |
+| Slides › Widescreen | 1920 × 1080 (16:9) |
+| Slides › Standard | 1440 × 1080 (4:3) |
+| Social › Portrait | 1080 × 1350 (4:5) |
+| Social › Square | 1080 × 1080 (1:1) |
+| Social › Story | 1080 × 1920 (9:16) |
+
+On a screen size an artboard is as long as its content. On a slide or social
+size its picture is exactly that tall, and what is past the edge is cut off.
+Changing the size does not lay a page out again.
 
 | Do | How |
 | --- | --- |
@@ -26,11 +38,15 @@ tallest artboard.
 | Zoom to fit | ⇧1 |
 | Actual size | ⌘0 |
 | Use an artboard's live page | Double-click it, or **Expand** in its menu; Esc goes back to all of them |
+| Open the previous or next artboard, with one expanded | ← and →, or the arrows beside its number in the tools |
 
 Zoom halves and doubles from 2%. An expanded artboard is its page at the
 design's size, to click and type in; pinch to zoom it. **Open in browser** in
 an artboard's menu opens it in the system browser. A design reopens where you
 last looked at it.
+
+On a slide size, an expanded artboard has its speaker notes under it. Type to
+change them; they are saved as you pause.
 
 An artboard's title sits above it; double-click the title to rename it. An
 artboard's menu renames or deletes it too, and **New artboard** adds one. An
@@ -63,6 +79,13 @@ or one a script fetches as it runs, is not written in; the export says which.
 **PDF** renders each artboard at the design's size and makes its whole length
 one page, with the text kept as text, the pages in row-then-column order. It is
 offered where the design is open in a pane, which it renders the pages in.
+
+**PowerPoint** makes each artboard of a slide or social size a slide, in the same
+order, with its speaker notes. Text is written as text boxes to edit in
+PowerPoint, Keynote or Google Slides; everything else on the page is one picture
+behind them. Text that is rotated, clipped, filled with a gradient or drawn in
+an SVG stays in the picture. A font is named, not embedded: the system font is
+written as Helvetica Neue.
 
 ## Agents
 

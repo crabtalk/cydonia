@@ -18,6 +18,8 @@ use bezel::{
 };
 use std::path::Path;
 
+const VISUAL: &str = "New visual";
+
 /// What a "New …" choice makes.
 #[derive(Clone)]
 pub(crate) enum New {
@@ -110,38 +112,52 @@ pub(crate) fn offered(workspace: &Workspace, machine: Machine, home: Option<&Pat
     }
 }
 
-/// The menu rows for `offered`: "New session", or a submenu of agents where
-/// there is more than one, then a row a kind. `act` is what picking one does.
-/// A lone "New session" is [`New::Session`] of `None`.
+/// The menu rows for `offered`, by name: a row a kind, the canvas and the
+/// design in a "New visual" submenu where both are on, and "New session", a
+/// submenu of agents where there is more than one. `act` is what picking one
+/// does. A lone "New session" is [`New::Session`] of `None`.
 pub(crate) fn rows<V: 'static>(
     offered: Offered,
     act: impl Fn(New) -> Box<dyn Fn(&mut V, &mut Window, &mut Context<V>)>,
 ) -> Vec<(Item, Act<V>)> {
+    let entry = |label: &'static str, kind: New| {
+        menu::row(Item::action(label).with_icon(kind.icon()), act(kind))
+    };
     let mut rows = Vec::new();
-    if offered.sessions && offered.agents.len() > 1 {
-        let picks = offered
-            .agents
-            .into_iter()
-            .map(|(id, name, icon)| {
-                menu::row(
-                    Item::action(name).with_icon(icon),
-                    act(New::Session(Some(id))),
-                )
-            })
-            .collect();
+    if offered.sessions {
         let session = New::Session(None);
-        rows.push(menu::submenu(session.label(), session.icon(), picks));
-    } else if offered.sessions {
-        rows.push(entry(New::Session(None), &act));
+        let label = session.label();
+        let row = if offered.agents.len() > 1 {
+            let picks = offered
+                .agents
+                .into_iter()
+                .map(|(id, name, icon)| {
+                    menu::row(
+                        Item::action(name).with_icon(icon),
+                        act(New::Session(Some(id))),
+                    )
+                })
+                .collect();
+            menu::submenu(label, session.icon(), picks)
+        } else {
+            entry(label, session)
+        };
+        rows.push((label, row));
     }
-    rows.extend(offered.kinds.into_iter().map(|kind| entry(kind, &act)));
-    rows
-}
-
-fn entry<V: 'static>(
-    kind: New,
-    act: &impl Fn(New) -> Box<dyn Fn(&mut V, &mut Window, &mut Context<V>)>,
-) -> (Item, Act<V>) {
-    let item = Item::action(kind.label()).with_icon(kind.icon());
-    menu::row(item, act(kind))
+    let (mut visual, mut kinds): (Vec<New>, Vec<New>) = offered
+        .kinds
+        .into_iter()
+        .partition(|kind| matches!(kind, New::Canvas | New::Design));
+    if visual.len() > 1 {
+        let picks = vec![entry("Canvas", New::Canvas), entry("Design", New::Design)];
+        rows.push((VISUAL, menu::submenu(VISUAL, icons::shapes::Shapes, picks)));
+    } else {
+        kinds.append(&mut visual);
+    }
+    rows.extend(kinds.into_iter().map(|kind| {
+        let label = kind.label();
+        (label, entry(label, kind))
+    }));
+    rows.sort_by_key(|(label, _)| *label);
+    rows.into_iter().map(|(_, row)| row).collect()
 }

@@ -365,6 +365,30 @@ impl Workspace {
         })
     }
 
+    /// Give artboard `artboard` exactly `note`; answers whether it is there
+    /// to take one.
+    pub fn set_artboard_note(
+        &mut self,
+        entry: &Entry,
+        artboard: String,
+        note: String,
+        cx: &mut Context<Self>,
+    ) -> Task<bool> {
+        let Some(set) =
+            self.call_designs(entry, cx, |project, design| designs::Request::set_note {
+                project,
+                design,
+                artboard,
+                note,
+            })
+        else {
+            return Task::ready(false);
+        };
+        set.answered(self, cx, |_, set, _| {
+            matches!(set, designs::Response::set_note(true))
+        })
+    }
+
     pub fn remove_design_artboard(
         &mut self,
         entry: &Entry,

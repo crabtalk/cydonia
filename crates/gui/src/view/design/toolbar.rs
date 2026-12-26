@@ -1,15 +1,15 @@
 use crate::view::{
-    design::{DesignMenu, DesignView, GUTTER, Tool},
+    design::{DesignMenu, DesignView, GUTTER, NextArtboard, PreviousArtboard, Tool},
     kit::{
         canvas,
-        menu::MenuHost as _,
+        menu::{self, MenuHost as _},
         web::{self, ViewportLook as _},
     },
 };
 use artifact::{design::Design, web::Viewport};
 use bezel::{
     gpui::{Context, Div, Entity, Render, Task, WeakEntity, Window, div, prelude::*, px},
-    theme::{Glass, SurfaceStyle, Theme},
+    theme::{Glass, SurfaceStyle, TextStyle, Theme, Typeset as _},
     ui::{
         context_menu::{ContextMenu, Place},
         icons, surface,
@@ -17,6 +17,9 @@ use bezel::{
         widgets::{ButtonStyle, Buttons as _, Controls as _},
     },
 };
+
+/// How strongly a button that cannot act is drawn.
+const DISABLED: f32 = 0.35;
 
 pub(super) struct ViewportButton {
     owner: WeakEntity<DesignView>,
@@ -45,30 +48,21 @@ impl ViewportButton {
             (),
             Place::BelowEnd,
             |this, _, cx| {
-                (
-                    web::viewport_items(Some(this.source.read(cx).viewport)),
-                    Self::choose,
-                )
+                let current = this.source.read(cx).viewport;
+                menu::chooser(web::viewport_rows(Some(current), false, Self::choose))
             },
             window,
             cx,
         );
     }
 
-    fn choose(&mut self, path: &[usize], window: &mut Window, cx: &mut Context<Self>) {
-        let Some(preset) = path
-            .first()
-            .and_then(|index| Viewport::PRESETS.get(*index))
-            .copied()
-        else {
-            return;
-        };
+    fn choose(&mut self, viewport: Viewport, window: &mut Window, cx: &mut Context<Self>) {
         let _ = self.owner.update(cx, |view, cx| {
             view.defer_edit(
                 window,
                 cx,
                 move |workspace, entry, cx| {
-                    workspace.set_design_viewport(entry, preset, cx);
+                    workspace.set_design_viewport(entry, viewport, cx);
                     Task::ready(Ok(()))
                 },
                 |_, (), _| {},
@@ -207,6 +201,54 @@ impl DesignView {
             .children(tools)
             .child(canvas::tool_divider(theme))
             .child(add)
+            .children(self.steps(theme, cx))
+    }
+
+    /// The open artboard's place among them all, between the buttons that
+    /// open the one before and the one after.
+    fn steps(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let open = self.open.as_deref()?;
+        let record = self.source.read(cx);
+        let order = record.in_order();
+        let at = order.iter().position(|artboard| artboard.id == open)?;
+        let count = order.len();
+        let step = |id, icon, enabled: bool, by: isize| {
+            theme
+                .icon_button(icon, ButtonStyle::Ghost, None)
+                .id(id)
+                .when(!enabled, |button| button.opacity(DISABLED))
+                .when(enabled, |button| {
+                    button
+                        .on_click(cx.listener(move |this, _, window, cx| this.step(by, window, cx)))
+                })
+        };
+        let previous = step("design-previous", icons::arrows::ChevronLeft, at > 0, -1)
+            .with_tooltip(|window, cx| {
+                Tooltip::for_action("Previous artboard", &PreviousArtboard, window, cx)
+            });
+        let next = step(
+            "design-next",
+            icons::arrows::ChevronRight,
+            at + 1 < count,
+            1,
+        )
+        .with_tooltip(|window, cx| Tooltip::for_action("Next artboard", &NextArtboard, window, cx));
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .child(canvas::tool_divider(theme))
+                .child(previous)
+                .child(
+                    div()
+                        .min_w(px(44.))
+                        .text_center()
+                        .text_style(TextStyle::Callout)
+                        .text_color(theme.text_muted)
+                        .child(format!("{} / {count}", at + 1)),
+                )
+                .child(next),
+        )
     }
 
     /// The top right: the viewport, then the zoom, read as a percentage, that
