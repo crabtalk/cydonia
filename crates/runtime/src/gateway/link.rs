@@ -4,7 +4,10 @@ use crate::{
     agent::{mcp::McpServer, path},
     gateway::{Gateway, vault::Vault},
 };
-use artifact::{session::chat::AppCall, stamp};
+use artifact::{
+    session::chat::{AppCall, AppData},
+    stamp,
+};
 use axum::http::header;
 use protocol::app::Unopened;
 use rmcp::{
@@ -421,8 +424,7 @@ impl Link {
             tool: tool.name.to_string(),
             title: title(tool),
             page,
-            input,
-            result,
+            data: Some(AppData { input, result }),
         })
     }
 

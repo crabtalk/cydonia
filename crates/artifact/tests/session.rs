@@ -23,6 +23,20 @@ fn message_times_survive_round_trip_and_legacy_records_stay_readable() {
     assert!(matches!(&restored.items[0], ChatItem::User(text) if text == "Hello"));
 }
 
+#[test]
+fn a_session_filed_with_what_its_apps_answered_still_holds_it() {
+    let call = serde_json::json!({"App": {
+        "id": "1", "server": "up", "tool": "list", "title": "List", "page": "ui://up/list",
+        "input": "{}", "result": "{\"content\":[]}"
+    }});
+    let item: ChatItem = serde_json::from_value(call.clone()).unwrap();
+    let ChatItem::App(app) = &item else {
+        panic!("not an app's call");
+    };
+    assert_eq!(app.data.as_ref().unwrap().result, "{\"content\":[]}");
+    assert_eq!(serde_json::to_value(&item).unwrap(), call);
+}
+
 fn source() -> Record {
     serde_json::from_value(serde_json::json!({
         "id": "original", "agent": "claude", "session": "agent-original",

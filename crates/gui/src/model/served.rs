@@ -1,7 +1,7 @@
 //! The apps this machine's MCP servers have, and what opening each of their
 //! pages came to. An app of another machine's servers is not among them.
 
-use crate::model::{host::Host, project::Machine};
+use crate::model::{host::Host, pages::Pages, project::Machine};
 use artifact::session::chat::AppCall;
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use bezel::gpui::{App, AppContext as _, Context, Entity, Image, ImageFormat, Task};
@@ -172,6 +172,7 @@ impl Run {
                 {
                     return;
                 }
+                Pages::forget(Machine::Local, &this.server, cx);
                 this.stage = stage;
                 cx.notify();
             })

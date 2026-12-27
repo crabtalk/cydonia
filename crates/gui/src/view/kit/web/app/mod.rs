@@ -3,19 +3,27 @@
 //! Cydonia's but what [`AppFrame`] answers it.
 
 use crate::{
-    model::{host::Host, project::Machine, settings::Paint},
+    model::{
+        host::Host,
+        pages::{Address, Pages},
+        project::Machine,
+        settings::Paint,
+    },
     view::{
-        kit::{text, web::console::ConsoleLog},
+        kit::{
+            text,
+            web::{app::running::Running, console::ConsoleLog},
+        },
         window::menubar,
     },
 };
-use artifact::session::chat::AppCall;
+use artifact::session::chat::{AppCall, AppData};
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use bezel::{
     gpui::{
-        AnyElement, AsyncWindowContext, Bounds, Context, Entity, EventEmitter, Hsla, IntoElement,
-        Pixels, Render, SharedString, Subscription, Task, WeakEntity, Window, canvas, div,
-        prelude::*, px,
+        AnyElement, AsyncWindowContext, Bounds, Context, Entity, EntityId, EventEmitter, Hsla,
+        IntoElement, Pixels, Render, SharedString, Subscription, Task, WeakEntity, Window, canvas,
+        div, prelude::*, px,
     },
     theme::{ControlSize, Sizing as _, TextStyle, Theme, Typeset as _},
     ui::{
@@ -41,6 +49,8 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
+
+mod running;
 
 /// The page around an app's, and the script run ahead of the app's own.
 const HOST: &str = include_str!("host.html");
@@ -149,13 +159,25 @@ struct Asked {
     text: String,
 }
 
+/// What a page is started from.
+struct Loaded {
+    page: Rc<Page>,
+    data: AppData,
+}
+
 pub(crate) struct AppFrame {
     /// What the browser tools name the page by. No two frames are given one.
     pub(crate) id: u64,
     source: Source,
     fit: Fit,
-    /// The page once its server sent it, or why it did not.
-    page: Option<Result<Page, SharedString>>,
+    /// What the page is started from, or why it did not come. Dropped with the
+    /// running page.
+    loaded: Option<Result<Loaded, SharedString>>,
+    loading: bool,
+    /// Whether the page is to have a border, as it last said.
+    border: bool,
+    /// Lives for as long as the page is painted, and tells when it is not.
+    shown: Option<(EntityId, Subscription)>,
     browser: Option<Entity<WebView>>,
     /// Whether the page has said it is ready for what the host tells it.
     ready: bool,
@@ -341,7 +363,10 @@ impl AppFrame {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             source,
             fit,
-            page: None,
+            loaded: None,
+            loading: false,
+            border: true,
+            shown: None,
             browser: None,
             ready: false,
             height: HEIGHT,
@@ -363,32 +388,51 @@ impl AppFrame {
         frame
     }
 
-    /// Ask the server for the page.
+    /// Ask for the page, and for what its call answered.
     fn load(&mut self, cx: &mut Context<Self>) {
-        self.rest();
-        self.page = None;
-        self.says = None;
+        self.loaded = None;
+        self.loading = true;
         let source = &self.source;
-        let (server, project) = (source.call.server.clone(), source.project.clone());
-        let uri = source.call.page.clone();
-        let answer = Host::ask(cx, source.machine, move |ticket| apps::Request::page {
-            server,
-            project,
-            uri,
-            ticket,
+        let (machine, call) = (source.machine, &source.call);
+        let page = Pages::read(
+            Address {
+                machine,
+                server: call.server.clone(),
+                project: source.project.clone(),
+                uri: call.page.clone(),
+            },
+            cx,
+        );
+        let held = call.data.clone();
+        let asked = source.session.filter(|_| held.is_none()).map(|session| {
+            let call = call.id.clone();
+            Host::ask(cx, machine, move |ticket| apps::Request::data {
+                session,
+                call,
+                ticket,
+            })
         });
         self._load = cx.spawn(async move |this, cx| {
-            let page = match answer.await {
-                Ok(Event::Page { page, .. }) => page.map_err(SharedString::from),
-                _ => Err("its machine is not connected".into()),
+            let data = match (held, asked) {
+                (Some(data), _) => Ok(data),
+                (None, Some(asked)) => match asked.await {
+                    Ok(Event::Data { data, .. }) => data.map_err(SharedString::from),
+                    _ => Err("its machine is not connected".into()),
+                },
+                (None, None) => Err("what its tool answered was not kept".into()),
             };
+            let page = page.await;
+            let loaded = data.and_then(|data| Ok(Loaded { page: page?, data }));
             this.update(cx, |this, cx| {
-                this.page = Some(page);
+                this.loading = false;
+                if let Ok(loaded) = &loaded {
+                    this.border = loaded.page.border != Some(false);
+                }
+                this.loaded = Some(loaded);
                 cx.notify();
             })
             .ok();
         });
-        cx.notify();
     }
 
     /// The page and what it last said it shows, where it said.
@@ -424,9 +468,16 @@ impl AppFrame {
         self.browser.is_some()
     }
 
+    /// Whether the page may be stopped: it is off screen, with no message
+    /// waiting for the user.
+    fn may_rest(&self) -> bool {
+        self.shown.is_none() && !self.asks()
+    }
+
     /// Let go of the running page, keeping its height. It starts again the
     /// next time it is drawn.
-    pub(crate) fn rest(&mut self) {
+    fn rest(&mut self) {
+        self.loaded = None;
         self.browser = None;
         self.ready = false;
         self.places = false;
@@ -487,13 +538,34 @@ impl AppFrame {
                 WebViewEvent::Load(LoadState::Finished) => this.listen(window, cx),
                 WebViewEvent::Error(error) => {
                     this.rest();
-                    this.page = Some(Err(error.clone().into()));
+                    this.loaded = Some(Err(error.clone().into()));
                     cx.notify();
                 }
                 _ => {}
             },
         ));
         self.browser = Some(browser);
+        if self.fit == Fit::Column {
+            Running::note(cx.weak_entity(), cx);
+        }
+    }
+
+    /// Take the page as on screen until it is no longer painted.
+    fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // gpui drops the state of an element in the first frame that does not
+        // paint it.
+        let painted = window.use_keyed_state("painted", cx, |_, _| ());
+        let id = painted.entity_id();
+        if self.shown.as_ref().is_some_and(|(shown, _)| *shown == id) {
+            return;
+        }
+        let left = cx.observe_release(&painted, |this, _, cx| {
+            this.shown = None;
+            if this.fit == Fit::Column && this.is_live() {
+                Running::note(cx.weak_entity(), cx);
+            }
+        });
+        self.shown = Some((id, left));
     }
 
     /// Answer what the page posts, for as long as it runs.
@@ -566,8 +638,10 @@ impl AppFrame {
             ("ui/notifications/initialized", _) => {
                 self.ready = true;
                 let read = |text: &str| serde_json::from_str::<Value>(text).unwrap_or_default();
-                let call = &self.source.call;
-                let (input, result) = (read(&call.input), read(&call.result));
+                let Some(Ok(Loaded { data, .. })) = &self.loaded else {
+                    return;
+                };
+                let (input, result) = (read(&data.input), read(&data.result));
                 self.notify_page(
                     "ui/notifications/tool-input",
                     json!({ "arguments": input }),
@@ -1109,23 +1183,19 @@ fn scheme(theme: &Theme) -> &'static str {
 
 impl Render for AppFrame {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.browser.is_none()
-            && let Some(Ok(page)) = self.page.clone()
-        {
-            self.open(&page, window, cx);
+        self.show(window, cx);
+        if self.browser.is_none() {
+            match &self.loaded {
+                Some(Ok(Loaded { page, .. })) => self.open(&page.clone(), window, cx),
+                None if !self.loading => self.load(cx),
+                _ => {}
+            }
         }
         self.tell(cx);
         let theme = Theme::of(cx).clone();
         let column = self.fit == Fit::Column;
-        let border = column
-            && !matches!(
-                &self.page,
-                Some(Ok(Page {
-                    border: Some(false),
-                    ..
-                }))
-            );
-        let failed = match &self.page {
+        let border = column && self.border;
+        let failed = match &self.loaded {
             Some(Err(why)) => Some(why.clone()),
             _ => None,
         };
@@ -1147,7 +1217,10 @@ impl Render for AppFrame {
                         .control_size(ControlSize::Small)
                         .id("reload-app")
                         .flex_none()
-                        .on_click(cx.listener(|this, _, _, cx| this.load(cx))),
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.load(cx);
+                            cx.notify();
+                        })),
                 )
                 .into_any_element();
         }

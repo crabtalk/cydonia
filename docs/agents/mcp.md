@@ -209,11 +209,16 @@ the app's light or dark colors and is as tall as what it holds.
 - What it says it shows goes to the agent with your next messages — see
   [An app and your agents](../working/apps.md#an-app-and-your-agents).
 
-A session keeps the arguments and result, so its pages are there when it is
-opened again; the page itself is fetched from the server each time. A call that
-failed, or whose arguments and result are over 1 MB together, has no page. Six
-pages of a session run at once, besides those near the part on screen; one
-scrolled far away starts again when you come back to it.
+Each call's arguments and result are kept in a file beside the session's, under
+`.cydonia/sessions/<session>.apps/`, so its pages are there when the session is
+opened again. They are deleted with the session, and a fork has its own copy. The
+page itself is fetched from the server, once for all the calls that show it, and
+again when a new call is made or the server says it changed. A call that failed,
+or whose arguments and result are over 1 MB together, has no page.
+
+Six pages run at once across all your sessions, or as many as are on screen. The
+one longest off screen stops first, and starts again when you come back to it
+with the place it saved. One with a message waiting for you is not stopped.
 
 There are no pages on Linux: a call shows its result alone.
 

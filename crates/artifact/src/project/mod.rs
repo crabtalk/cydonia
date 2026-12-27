@@ -15,7 +15,7 @@ use crate::{
     canvas::{Canvas, Document as CanvasDocument},
     design::{Artboard, Design},
     kind::Kind,
-    session::{number::Number, record::Record, summary::Summary},
+    session::{chat::AppData, number::Number, record::Record, summary::Summary},
 };
 pub use root::Root;
 use sha2::{Digest as _, Sha256};
@@ -88,6 +88,13 @@ pub trait Project {
     /// Write the draft of session `id` alone, empty when there is none. Its
     /// record must already be written.
     fn save_draft(&self, id: &str, draft: &str) -> Result<()>;
+
+    /// What the app's call `call` of session `session` was made with and
+    /// answered.
+    fn app_data(&self, session: &str, call: &str) -> Result<AppData>;
+
+    /// Keep `data` as call `call`'s, until the session is taken out.
+    fn save_app_data(&self, session: &str, call: &str, data: &AppData) -> Result<()>;
 
     /// Take a session out, and retire its number.
     fn remove_session(&self, id: &str) -> Result<()>;

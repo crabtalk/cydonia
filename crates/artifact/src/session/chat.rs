@@ -71,6 +71,16 @@ pub struct AppCall {
     pub title: String,
     /// The page's `ui://` address on the server.
     pub page: String,
+    /// `None` in a session, whose project keeps it beside the session's file:
+    /// see [`crate::project::Project::app_data`]. A session filed before that
+    /// holds it here.
+    #[serde(flatten)]
+    pub data: Option<AppData>,
+}
+
+/// What an [`AppCall`]'s page is drawn from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppData {
     /// The arguments, as a JSON object.
     pub input: String,
     /// The `CallToolResult`, as JSON.

@@ -1,7 +1,9 @@
 //! A session as the window shows it: the runtime's [`State`], kept by applying
 //! the runtime's events, and what only drawing needs.
 
-use crate::model::{host::Host, media::Attachment, notify, project::Machine, terminal::Buffer};
+use crate::model::{
+    host::Host, media::Attachment, notify, pages::Pages, project::Machine, terminal::Buffer,
+};
 use artifact::session::{chat::ChatItem, mode::Mode};
 use bezel::{
     agent::orbs::engine::Frame,
@@ -156,6 +158,8 @@ impl ChatSession {
                     }
                 }
                 Event::Asked(_) => self.always = false,
+                // A call just made shows its server's page as it is now.
+                Event::AppCalled(call) => Pages::forget(self.session.machine, &call.server, cx),
                 Event::TurnEnded(_) | Event::Lost => self.review = true,
                 Event::Rewound(_) => {
                     self.epoch += 1;

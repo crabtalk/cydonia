@@ -7,6 +7,7 @@ use crate::{
     gateway::{Gateway, Place},
 };
 use anyhow::Context as _;
+use artifact::project::Project as _;
 use protocol::{
     app::{App, Event},
     apps::Handler,
@@ -76,6 +77,25 @@ impl Handler for Runtime {
                 Err(refused) => Err(refused.to_string()),
             };
             Event::Page { ticket, page }
+        });
+    }
+
+    fn data(&mut self, session: u64, call: String, ticket: u64) {
+        let (sender, wake) = (self.paged_apps.sender.clone(), self.paged_apps.wake.clone());
+        let filed = self
+            .sessions
+            .get(&session)
+            .and_then(|held| Some((held.store(), held.state.record.clone()?)));
+        // On the writer, after the write of a call just made.
+        self.writer.queue(move || {
+            let data = match filed {
+                Some((store, record)) => store
+                    .app_data(&record, &call)
+                    .map_err(|why| format!("what its tool answered cannot be read: {why}")),
+                None => Err("the session is gone".to_owned()),
+            };
+            let _ = sender.send(Event::Data { ticket, data });
+            wake.notify_one();
         });
     }
 

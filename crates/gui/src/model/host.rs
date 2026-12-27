@@ -288,7 +288,7 @@ pub struct Host {
     agents: Vec<(Machine, Roster)>,
     /// What this machine's MCP servers said of their apps, not yet taken by
     /// the workspace.
-    apps: Vec<app::Event>,
+    apps: Vec<(Machine, app::Event)>,
     /// The projects' events not yet taken by the workspace.
     projects: Vec<(Machine, project::Event)>,
     /// The tables' events not yet taken by the workspace.
@@ -656,8 +656,8 @@ impl Host {
         }
     }
 
-    /// Hand an `apps` event to the call waiting on its ticket, or keep this
-    /// machine's for the workspace.
+    /// Hand an `apps` event to the call waiting on its ticket, or keep it for
+    /// the workspace.
     fn take_app(&mut self, machine: Machine, event: app::Event) {
         match (event.ticket(), event) {
             (Some(ticket), event) => {
@@ -665,8 +665,7 @@ impl Host {
                     let _ = reply.send(event);
                 }
             }
-            (None, event) if machine == Machine::Local => self.apps.push(event),
-            _ => {}
+            (None, event) => self.apps.push((machine, event)),
         }
     }
 
@@ -1041,9 +1040,9 @@ impl Host {
         std::mem::take(&mut cx.global_mut::<Self>().agents)
     }
 
-    /// What this machine's MCP servers said of their apps since the last take,
-    /// oldest first.
-    pub fn take_apps(cx: &mut App) -> Vec<app::Event> {
+    /// What the MCP servers said of their apps since the last take, oldest
+    /// first, each with its machine.
+    pub fn take_apps(cx: &mut App) -> Vec<(Machine, app::Event)> {
         std::mem::take(&mut cx.global_mut::<Self>().apps)
     }
 

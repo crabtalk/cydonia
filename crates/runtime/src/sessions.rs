@@ -142,7 +142,7 @@ impl Held {
     }
 
     /// Where it is filed: its project's store.
-    fn store(&self) -> Project {
+    pub(crate) fn store(&self) -> Project {
         Project::new(&self.state.cwd)
     }
 
@@ -397,16 +397,27 @@ impl Runtime {
         }
     }
 
-    /// Show `call` in the session filed as `record`, where it is held.
-    fn app_called(&mut self, record: &str, call: Box<AppCall>) {
+    /// Show `call` in the session filed as `record`, where it is held, with
+    /// its data in a file of its own.
+    fn app_called(&mut self, record: &str, mut call: Box<AppCall>) {
         let id = self
             .sessions
             .iter()
             .find(|(_, held)| held.state.record.as_deref() == Some(record))
             .map(|(id, _)| *id);
-        if let Some(id) = id {
-            self.emit(id, Event::AppCalled(call));
+        let Some(id) = id else {
+            return;
+        };
+        if let (Some(data), Some(held)) = (call.data.take(), self.sessions.get(&id)) {
+            let (store, report) = (held.store(), self.report(id));
+            let (record, call) = (record.to_owned(), call.id.clone());
+            self.writer.queue(move || {
+                if let Err(error) = store.save_app_data(&record, &call, &data) {
+                    report.say(format!("Could not save what the app shows: {error}"));
+                }
+            });
         }
+        self.emit(id, Event::AppCalled(call));
     }
 
     fn mint(&mut self) -> u64 {
@@ -967,12 +978,35 @@ impl Handler for Runtime {
             held.state.entry.clone(),
             held.state.preferences.clone(),
         );
+        let calls: Vec<String> = record
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                ChatItem::App(call) if call.data.is_none() => Some(call.id.clone()),
+                _ => None,
+            })
+            .collect();
+        let (store, from) = (held.store(), held.state.record.clone());
         let id = self.mint();
         let mut state = State::restore(id, cwd, entry, record, choices);
         state.record = None;
         state.written = false;
         self.hold(id, state);
         self.flush(id);
+        let to = self.session(id).and_then(|state| state.record.clone());
+        if let (false, Some(from), Some(to)) = (calls.is_empty(), from, to) {
+            let report = self.report(id);
+            self.writer.queue(move || {
+                for call in calls {
+                    let copied = store
+                        .app_data(&from, &call)
+                        .and_then(|data| store.save_app_data(&to, &call, &data));
+                    if let Err(error) = copied {
+                        report.say(format!("Could not copy what an app shows: {error}"));
+                    }
+                }
+            });
+        }
         Some(id)
     }
 
