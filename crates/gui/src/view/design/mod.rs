@@ -221,6 +221,8 @@ struct Picture {
     asked: u32,
     /// `None` until the first is read.
     image: Option<Arc<RenderImage>>,
+    /// Whether the image is of the artboard before its files last changed.
+    stale: bool,
 }
 
 /// A page an export is rendering, drawn again as it changes — see
@@ -662,6 +664,7 @@ impl DesignView {
         let drawn = self
             .pictures
             .get(&key)
+            .filter(|held| !held.stale)
             .and_then(|held| held.image.clone())
             .filter(|image| image.size(0).width.0 as u32 > kept);
         let path = cx.global::<Previews>().path(&slot, &saved);
@@ -1016,6 +1019,41 @@ impl DesignView {
         });
     }
 
+    /// Hold the picture of an artboard whose files changed for its revision in
+    /// `revisions`, until that one has a picture of its own.
+    fn carry_pictures(&mut self, revisions: &[Revision]) {
+        for key in revisions {
+            if self.pictures.contains_key(key) {
+                continue;
+            }
+            let Some(old) = self
+                .pictures
+                .iter()
+                .find(|(held, picture)| held.same_page(key) && picture.image.is_some())
+                .map(|(held, _)| held.clone())
+            else {
+                continue;
+            };
+            if let Some(picture) = self.pictures.remove(&old) {
+                self.pictures.insert(
+                    key.clone(),
+                    Picture {
+                        asked: 0,
+                        stale: true,
+                        ..picture
+                    },
+                );
+            }
+        }
+    }
+
+    /// Let go of the picture held for `key`.
+    fn forget(&mut self, key: &Revision, cx: &mut App) {
+        if let Some(image) = self.pictures.remove(key).and_then(|held| held.image) {
+            cx.drop_image(image, None);
+        }
+    }
+
     /// Let go of every picture whose artboard `keep` refuses.
     fn free(&mut self, window: &mut Window, keep: impl Fn(&Revision) -> bool) {
         self.pictures.retain(|key, held| {
@@ -1100,7 +1138,7 @@ impl DesignView {
                 && self
                     .pictures
                     .get(key)
-                    .is_some_and(|held| held.image.is_some() && held.asked < drawn)
+                    .is_some_and(|held| held.image.is_some() && !held.stale && held.asked < drawn)
             {
                 sharper = Some((*artboard, key.clone(), drawn));
             }
@@ -1133,6 +1171,7 @@ impl DesignView {
             .or_insert(Picture {
                 asked: width,
                 image: None,
+                stale: false,
             })
             .asked = width;
         let read = Previews::read(cx, slot, width);
@@ -1141,11 +1180,7 @@ impl DesignView {
             let _ = this.update(cx, |this, cx| {
                 match image {
                     Some(image) => this.hold(&key, width, image, cx),
-                    None => {
-                        if let Some(old) = this.pictures.remove(&key).and_then(|held| held.image) {
-                            cx.drop_image(old, None);
-                        }
-                    }
+                    None => this.forget(&key, cx),
                 }
                 cx.notify();
             });
@@ -1157,9 +1192,11 @@ impl DesignView {
     fn hold(&mut self, key: &Revision, asked: u32, image: Arc<RenderImage>, cx: &mut App) {
         if let Some(held) = self.pictures.get_mut(key)
             && held.asked == asked
-            && let Some(old) = held.image.replace(image)
         {
-            cx.drop_image(old, None);
+            held.stale = false;
+            if let Some(old) = held.image.replace(image) {
+                cx.drop_image(old, None);
+            }
         }
     }
 
@@ -1230,6 +1267,8 @@ impl DesignView {
                 // Said over the design where the artboard still has a picture.
                 if self.saved(&key, cx).is_some() {
                     self.error = Some(error.clone());
+                } else {
+                    self.forget(&key, cx);
                 }
                 self.failed.insert(key, error);
                 return;
@@ -1254,6 +1293,7 @@ impl DesignView {
             let _ = this.update(cx, |this, cx| {
                 this.saving.remove(&key);
                 if let Err(error) = result {
+                    this.forget(&key, cx);
                     this.failed
                         .insert(key, format!("Cannot keep the preview: {error}"));
                 } else if let Some(held) = this.pictures.get_mut(&key) {
@@ -1351,6 +1391,7 @@ impl Render for DesignView {
             .iter()
             .filter_map(|artboard| self.revision(artboard, record.viewport))
             .collect();
+        self.carry_pictures(&revisions);
         self.free(window, |key| revisions.contains(key));
         self.failed.retain(|key, _| revisions.contains(key));
         self.reloading.retain(|key| revisions.contains(key));

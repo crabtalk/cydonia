@@ -57,10 +57,10 @@ artboard with no `index.html` yet says it is waiting for one.
 Zoomed out, an artboard is drawn as a picture of its page. Cydonia renders each
 page once and keeps the picture in `~/.config/cydonia/cache/previews/`, so a
 design opened again, after a restart too, shows at once. A page is rendered
-again when a file in its artboard's folder changes. **Reload preview** in an
-artboard's menu renders it again by hand, for a page that loads something from
-the web. The folder is held to 256 MB, the pictures unused longest going first;
-deleting it is safe.
+again when a file in its artboard's folder changes, and the picture before stays
+until the new one is ready. **Reload preview** in an artboard's menu renders it
+again by hand, for a page that loads something from the web. The folder is held
+to 256 MB, the pictures unused longest going first; deleting it is safe.
 
 ## Exporting
 

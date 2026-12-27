@@ -23,7 +23,8 @@ use std::{path::Path, rc::Rc, sync::Arc, time::Duration};
 
 const MAX_PREVIEW_PIXELS: f64 = 12_000_000.;
 const PREVIEW_HEIGHT: u32 = 8192;
-const DETAIL_STEP: u32 = 256;
+/// The step in a picture's width up to the one it is kept at.
+const READ_STEP: u32 = 256;
 const EVAL: Duration = Duration::from_secs(2);
 const LIFT: Duration = Duration::from_secs(10);
 const TEXTS: &str = include_str!("texts.js");
@@ -43,6 +44,12 @@ impl Revision {
             version,
             viewport: (viewport.width, viewport.height),
         }
+    }
+
+    /// Whether `other` is the same artboard at the same viewport, whatever its
+    /// files hold.
+    pub(super) fn same_page(&self, other: &Self) -> bool {
+        self.artboard == other.artboard && self.viewport == other.viewport
     }
 
     /// Where the picture of the artboard's page is kept, for a design in
@@ -273,12 +280,19 @@ pub(super) struct Widths {
 }
 
 impl Widths {
-    /// The width drawn at `zoom`, on a display of `scale_factor`.
+    /// The width drawn at `zoom`, on a display of `scale_factor`. Past the
+    /// width a picture is kept at, where each width is a render of the page,
+    /// it doubles.
     pub(super) fn drawn(&self, zoom: f32, scale_factor: f32) -> u32 {
         let viewport = self.viewport;
         let native_width = viewport.width as f32 * scale_factor;
         let wanted = (native_width * zoom).ceil() as u32;
-        let bucket = wanted.div_ceil(DETAIL_STEP).saturating_mul(DETAIL_STEP);
+        let base = viewport.width.min(previews::WIDTH);
+        let bucket = if wanted <= base {
+            wanted.next_multiple_of(READ_STEP).min(base)
+        } else {
+            base * wanted.div_ceil(base).next_power_of_two()
+        };
         self.limited(bucket.min(native_width.ceil() as u32))
     }
 
