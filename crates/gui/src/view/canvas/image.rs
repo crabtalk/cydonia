@@ -3,7 +3,10 @@ use crate::{
         mirror::{Mirror, Tracked},
         workspace::references,
     },
-    view::component::file::pictures::{Assets, Pictures},
+    view::{
+        component::file::pictures::{Assets, Pictures},
+        kit::picture::Decoded,
+    },
 };
 use bezel::gpui::{
     self, App, AppContext as _, Context, Entity, ObjectFit, Render, SharedString, Subscription,
@@ -92,8 +95,9 @@ impl Images {
 }
 
 impl Render for Image {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         img(self.path.clone())
+            .image_cache(&Decoded::of(cx))
             .size_full()
             .object_fit(ObjectFit::Contain)
     }

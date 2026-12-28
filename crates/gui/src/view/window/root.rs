@@ -37,8 +37,8 @@ use bezel::{
     gpui::{
         self, AnyElement, App, Axis, Bounds, Context, Div, DragMoveEvent, Empty, Entity,
         FocusHandle, Focusable, KeyBinding, KeyBindingContextPredicate, PathPromptOptions, Pixels,
-        Point, Render, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, actions,
-        div, point, prelude::*, px, size,
+        Point, Render, TitlebarOptions, WeakEntity, Window, WindowBounds, WindowHandle,
+        WindowOptions, actions, div, point, prelude::*, px, size,
     },
     motion::{Fade, Painter},
     theme::{TextStyle, Theme, Typeset, appearance},
@@ -553,8 +553,10 @@ pub struct Cydonia {
     pub(crate) history: crate::view::window::history::History,
     /// The composer each session drawn in a drawer types into, by the
     /// session's id — see [`Cydonia::session_transcript`].
-    pub(crate) session_cards:
-        std::collections::HashMap<SessionId, Entity<crate::view::component::composer::Composer>>,
+    pub(crate) session_cards: std::collections::HashMap<
+        SessionId,
+        WeakEntity<crate::view::component::composer::Composer>,
+    >,
     /// The tab the last press came down in: `None` for the library. Where a
     /// link opens — see [`Cydonia::open_reference`].
     pub(crate) pressed_pane: Option<Member>,

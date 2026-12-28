@@ -61,11 +61,16 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     rc::Rc,
+    time::{Duration, Instant},
 };
 
 /// Claimed on top of `TextField`, so `enter` files the card here and stays a
 /// newline in every other multi-line field.
 const KEY_CONTEXT: &str = "CydoniaCard";
+/// How long a card's parsed text is kept after it was last read, and how many
+/// are held before any is dropped.
+const DOC_KEPT: Duration = Duration::from_secs(60);
+const DOCS_MIN: usize = 256;
 
 const COLUMN_WIDTH: f32 = 272.;
 
@@ -446,9 +451,19 @@ pub struct Marks(RefCell<HashMap<String, Rc<RefCell<Frame>>>>);
 /// Parsed source and bounded lane previews, reused across scroll frames.
 /// Full documents remain available to the drawer and list.
 #[derive(Default)]
-pub struct Docs(RefCell<HashMap<String, CachedDoc>>);
+pub struct Docs(RefCell<Parsed>);
+
+/// Cards' texts, those not read for [`DOC_KEPT`] dropped each time what is
+/// held has doubled.
+#[derive(Default)]
+struct Parsed {
+    docs: HashMap<String, CachedDoc>,
+    /// How many are held before the next sweep.
+    room: usize,
+}
 
 struct CachedDoc {
+    read: Instant,
     full: Rc<markdown::Doc>,
     preview: Option<(Rc<markdown::Doc>, bool)>,
     title: Option<SharedString>,
@@ -456,25 +471,34 @@ struct CachedDoc {
 
 impl Docs {
     fn of(&self, text: &str) -> Rc<markdown::Doc> {
-        if let Some(cached) = self.0.borrow().get(text) {
+        let mut held = self.0.borrow_mut();
+        let now = Instant::now();
+        if let Some(cached) = held.docs.get_mut(text) {
+            cached.read = now;
             return cached.full.clone();
         }
-        self.0
-            .borrow_mut()
-            .entry(text.to_owned())
-            .or_insert_with(|| CachedDoc {
-                full: Rc::new(markdown::parse(text)),
+        if held.docs.len() >= held.room {
+            held.docs
+                .retain(|_, cached| now.duration_since(cached.read) < DOC_KEPT);
+            held.room = (held.docs.len() * 2).max(DOCS_MIN);
+        }
+        let full = Rc::new(markdown::parse(text));
+        held.docs.insert(
+            text.to_owned(),
+            CachedDoc {
+                read: now,
+                full: full.clone(),
                 preview: None,
                 title: None,
-            })
-            .full
-            .clone()
+            },
+        );
+        full
     }
 
     pub(crate) fn title(&self, text: &str) -> SharedString {
         self.of(text);
-        let mut docs = self.0.borrow_mut();
-        let cached = docs.get_mut(text).unwrap();
+        let mut held = self.0.borrow_mut();
+        let cached = held.docs.get_mut(text).unwrap();
         cached
             .title
             .get_or_insert_with(|| cached.full.title().into())
@@ -482,17 +506,16 @@ impl Docs {
     }
 
     fn preview(&self, text: &str) -> (Rc<markdown::Doc>, bool) {
-        if let Some(cached) = self.0.borrow_mut().get_mut(text) {
-            return cached
-                .preview
-                .get_or_insert_with(|| {
-                    let (doc, shortened) = preview_doc(&cached.full);
-                    (Rc::new(doc), shortened)
-                })
-                .clone();
-        }
         self.of(text);
-        self.preview(text)
+        let mut held = self.0.borrow_mut();
+        let cached = held.docs.get_mut(text).unwrap();
+        cached
+            .preview
+            .get_or_insert_with(|| {
+                let (doc, shortened) = preview_doc(&cached.full);
+                (Rc::new(doc), shortened)
+            })
+            .clone()
     }
 }
 

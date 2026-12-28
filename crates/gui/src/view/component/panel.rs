@@ -552,6 +552,17 @@ impl Panel {
         cx.notify();
     }
 
+    /// Let go of the browser tabs' pages. The tabs stay, and load again when
+    /// drawn.
+    #[cfg(not(target_os = "linux"))]
+    fn stop_browsers(&mut self, cx: &mut Context<Self>) {
+        for (_, tab) in self.ordered() {
+            if let Content::Browser(browser) = &tab.content {
+                browser.update(cx, |browser, cx| browser.close(cx));
+            }
+        }
+    }
+
     #[cfg(not(target_os = "linux"))]
     pub(crate) fn close_browsers(&mut self, cx: &mut Context<Self>) {
         if let Some(saved) = &mut self.restore_pending {
@@ -1291,10 +1302,15 @@ impl Cydonia {
         // nobody has saved, which no amount of closing may throw away.
         let reachable = self.panel_directories(cx);
         self.right_panels.retain(|cwd, panel| {
-            reachable.contains(cwd)
+            let kept = reachable.contains(cwd)
                 || panel.read(cx).ordered().any(
                     |(_, tab)| matches!(&tab.content, Content::File(file) if file.read(cx).dirty(cx)),
-                )
+                );
+            #[cfg(not(target_os = "linux"))]
+            if !kept {
+                panel.update(cx, |panel, cx| panel.stop_browsers(cx));
+            }
+            kept
         });
         self.changes =
             here.filter(|_| self.changes_open)

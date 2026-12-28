@@ -143,18 +143,19 @@ Three layers, from general to specific:
   on in each, and every tab's label with its `×`), `entry_picker` (the popover
   that finds an entry and answers its link), `link` (links to entries, and the
   `@` list in `link::mention`), `menu` (the rows and triggers every view's
-  `ContextMenu` is built from,
-  `MenuHost` over the menu a view holds, and the window's own menu: the launch
-  screen's), `new` (the "New …" choices), `orb` (the orb a turn in flight
-  wears), `pager` (the dots under a run of pages or images), `picker` (the frame
-  a picker draws over the window in: the palette's, and the folders `connect`
-  opens in), `rename` (the inline name field, and what it renames), `stamp` and
-  `text` (formatters, and `CardTitle`), `status` (the mark a session's status
-  stands in an icon slot as), `switch` (what an agent can be switched between:
-  its mode and config options), `title` (the title row over a pane or the
-  library: mark and name, then the view's tools), `watch` (the entities and
-  focus handles a view draws from, observed), `web` (what every web view
-  shares, and `web::app`, an MCP App's page).
+  `ContextMenu` is built from, `MenuHost` over the menu a view holds, and the
+  window's own menu: the launch screen's), `new` (the "New …" choices), `orb`
+  (the orb a turn in flight wears), `pager` (the dots under a run of pages or
+  images), `picker` (the frame a picker draws over the window in: the palette's,
+  and the folders `connect` opens in), `picture` (the limit on what decoded
+  pictures hold: an `img` of a file is given `image_cache(&Decoded::of(cx))`),
+  `rename` (the inline name field, and what it renames), `stamp` and `text`
+  (formatters, and `CardTitle`), `status` (the mark a session's status stands in
+  an icon slot as), `switch` (what an agent can be switched between: its mode
+  and config options), `title` (the title row over a pane or the library: mark
+  and name, then the view's tools), `watch` (the entities and focus handles a
+  view draws from, observed), `web` (what every web view shares, `web::app`, an
+  MCP App's page, and `web::running`, the limit on pages running off screen).
 - **`crates/gui/src/view/modals/`**: what goes over the window on its
   `ModalLayer`, raised from more than one screen: `agent` (an agent identity,
   new or kept), `confirm` (the delete question), `connect` (a remote project:
@@ -441,8 +442,8 @@ Rules:
   (`Project::save_app_data`), and the `AppFrame` asks for it with
   `apps::Handler::data` when it starts. A session filed before that holds it. An
   app's HTML is never in a session: the window holds one copy of each page
-  (`model::pages::Pages`), and `web::app::running` stops the sessions' pages past
-  the most that run at once.
+  (`model::pages::Pages`), and `web::running` stops the pages off screen,
+  canvases' among them, past the most that run at once.
 - What an app's page last said it shows is its `AppFrame`'s, in the window. The
   runtime asks for it with each prompt (`focus::Request::pages`) and gives it to
   the agent as the page's words. A page's message goes to the session it is in,

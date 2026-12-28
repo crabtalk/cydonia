@@ -9,6 +9,7 @@ use crate::{
         kit::{
             canvas::{self as canvas_kit, Zoom},
             menu::MenuHost,
+            web::running::{Runs, Shown},
         },
         window::{
             reach::InWindow,
@@ -103,6 +104,7 @@ pub(crate) struct CanvasView {
     zoom_corner: Entity<chrome::ZoomCorner>,
     error: Option<String>,
     pages: web::Frames,
+    shown: Shown,
     /// The hand is the tool: a drag anywhere pans.
     hand: bool,
     /// Where the hand's drag last was.
@@ -232,6 +234,7 @@ impl CanvasView {
             zoom_corner,
             error,
             pages,
+            shown: Shown::default(),
             hand: false,
             pan_from: None,
             shape: Shape::Rect,
@@ -378,8 +381,27 @@ impl Focusable for CanvasView {
         self.surface.read(cx).focus_handle(cx)
     }
 }
+impl Runs for CanvasView {
+    fn shown(&mut self) -> &mut Shown {
+        &mut self.shown
+    }
+
+    fn running(&self) -> usize {
+        self.pages.len()
+    }
+
+    fn may_rest(&self) -> bool {
+        !self.shown.is_some()
+    }
+
+    fn rest(&mut self) {
+        self.pages.clear();
+    }
+}
+
 impl Render for CanvasView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        Shown::track(self, window, cx);
         if self._events.is_none() {
             self._events = Some(cx.subscribe_in(
                 &self.surface,

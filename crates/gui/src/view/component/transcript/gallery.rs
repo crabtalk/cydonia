@@ -1,6 +1,9 @@
 use crate::{
     model::workspace::Workspace,
-    view::{component::image_preview::Preview, kit::pager},
+    view::{
+        component::image_preview::Preview,
+        kit::{pager, picture::Decoded},
+    },
 };
 use bezel::{
     gpui::{
@@ -93,6 +96,7 @@ impl Gallery {
 impl Render for Gallery {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let measured = self.width.clone();
+        let decoded = Decoded::of(cx);
         let theme = Theme::of(cx).clone();
         div()
             .w_full()
@@ -156,6 +160,7 @@ impl Render for Gallery {
                                         // `size_full` alone the height takes
                                         // the picture's own ratio and is cut.
                                         img(source.clone())
+                                            .image_cache(&decoded)
                                             .absolute()
                                             .inset_0()
                                             .size_full()

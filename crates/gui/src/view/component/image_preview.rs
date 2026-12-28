@@ -3,7 +3,7 @@ use crate::{
     model::workspace::Workspace,
     view::{
         component::file::pictures::{Assets, Pictures},
-        kit::pager,
+        kit::{pager, picture::Decoded},
     },
 };
 use bezel::{
@@ -232,6 +232,7 @@ impl Preview {
     }
 
     fn stage(&self, height: Pixels, cx: &mut Context<Self>) -> AnyElement {
+        let decoded = Decoded::of(cx);
         let frame = self.frame.clone();
         let size = frame.get();
         let zoomed = self.zoom > ZOOM_MIN;
@@ -308,7 +309,9 @@ impl Preview {
                             .left(relative(index as f32 - self.selected as f32))
                             .ml(px(self.drag))
                             .size_full();
-                        let picture = img(source.clone()).object_fit(ObjectFit::Contain);
+                        let picture = img(source.clone())
+                            .image_cache(&decoded)
+                            .object_fit(ObjectFit::Contain);
                         if zoomed && index == self.selected {
                             slide.child(
                                 picture

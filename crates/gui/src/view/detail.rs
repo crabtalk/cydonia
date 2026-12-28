@@ -32,7 +32,8 @@ use artifact::{kind::Kind, session::chat::ChatItem};
 use bezel::{
     gpui::{
         self, AnyElement, App, Axis, Context, Div, DragMoveEvent, Empty, FocusHandle,
-        Focusable as _, Pixels, Point, SharedString, Stateful, Window, div, prelude::*, px,
+        Focusable as _, Pixels, Point, SharedString, Stateful, WeakEntity, Window, div, prelude::*,
+        px,
     },
     motion::{Fade, Painter},
     theme::Theme,
@@ -317,7 +318,7 @@ impl Cydonia {
             .leaves
             .iter()
             .map(|pane| pane.read(cx).composer.clone())
-            .chain(self.session_cards.get(&id).cloned())
+            .chain(self.session_cards.get(&id).and_then(WeakEntity::upgrade))
             .filter(|composer| composer.read(cx).session() == Some(id))
             .collect();
         let Some(first) = composers.first() else {

@@ -17,6 +17,7 @@ pub mod new;
 pub mod orb;
 pub mod pager;
 pub mod picker;
+pub(crate) mod picture;
 pub mod rename;
 pub mod selection;
 pub mod stamp;

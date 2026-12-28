@@ -543,7 +543,7 @@ fn offscreen_lanes_do_not_build_markdown(cx: &mut TestAppContext) {
             .clone()
     });
     let max = scroll.max_offset();
-    let parsed = cx.update(|_, cx| root.read(cx).card_docs.0.borrow().len());
+    let parsed = cx.update(|_, cx| root.read(cx).card_docs.0.borrow().docs.len());
     assert!(
         parsed <= 22,
         "built {parsed} documents for a 700px viewport"
@@ -574,10 +574,11 @@ fn offscreen_lanes_do_not_build_markdown(cx: &mut TestAppContext) {
             .card_docs
             .0
             .borrow()
+            .docs
             .keys()
             .any(|text| text.starts_with("Lane 10 card 0"))
     }));
-    let parsed = cx.update(|_, cx| root.read(cx).card_docs.0.borrow().len());
+    let parsed = cx.update(|_, cx| root.read(cx).card_docs.0.borrow().docs.len());
     assert!(
         parsed <= 47,
         "built {parsed} documents after jumping across the board"
@@ -599,6 +600,7 @@ fn offscreen_lanes_do_not_build_markdown(cx: &mut TestAppContext) {
             .card_docs
             .0
             .borrow()
+            .docs
             .keys()
             .any(|text| text.starts_with("Lane 6 card 0"))),
         "growing the viewport builds newly visible lanes"
@@ -638,7 +640,7 @@ fn list_scroll_builds_visible_rows_and_keeps_its_extent(cx: &mut TestAppContext)
     });
     let max = scroll.max_offset();
     assert!(max.y > px(10000.));
-    let parsed = cx.update(|_, cx| root.read(cx).card_docs.0.borrow().len());
+    let parsed = cx.update(|_, cx| root.read(cx).card_docs.0.borrow().docs.len());
     assert!(
         parsed < 25,
         "built {parsed} documents for the first viewport"
@@ -653,10 +655,11 @@ fn list_scroll_builds_visible_rows_and_keeps_its_extent(cx: &mut TestAppContext)
             .card_docs
             .0
             .borrow()
+            .docs
             .keys()
             .any(|text| text.starts_with("List row 100\n"))
     }));
-    let parsed = cx.update(|_, cx| root.read(cx).card_docs.0.borrow().len());
+    let parsed = cx.update(|_, cx| root.read(cx).card_docs.0.borrow().docs.len());
     assert!(parsed < 50, "built {parsed} documents after jumping");
     for step in 1..=5 {
         cx.simulate_event(gpui::ScrollEvent {
@@ -726,6 +729,7 @@ fn list_window_tracks_group_folding_and_search(cx: &mut TestAppContext) {
             .card_docs
             .0
             .borrow()
+            .docs
             .contains_key("Second row 0")
     }));
     cx.update(|_, cx| {
@@ -747,6 +751,7 @@ fn list_window_tracks_group_folding_and_search(cx: &mut TestAppContext) {
             .card_docs
             .0
             .borrow()
+            .docs
             .contains_key("Second row 0")
     }));
     cx.update(|_, cx| {
@@ -766,6 +771,7 @@ fn list_window_tracks_group_folding_and_search(cx: &mut TestAppContext) {
             .card_docs
             .0
             .borrow()
+            .docs
             .contains_key("Hidden row 42")
     }));
 }
@@ -1075,6 +1081,7 @@ fn a_long_lane_builds_only_the_cards_on_screen(cx: &mut TestAppContext) {
                 .card_docs
                 .0
                 .borrow()
+                .docs
                 .keys()
                 .filter(|text| text.starts_with("Long card"))
                 .count()
