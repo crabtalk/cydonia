@@ -4,7 +4,10 @@ use crate::{
     agent::{mcp::McpServer, path},
     gateway::{Gateway, vault::Vault},
 };
-use artifact::{session::chat::AppCall, stamp};
+use artifact::{
+    session::chat::{AppCall, AppData},
+    stamp,
+};
 use axum::http::header;
 use protocol::app::Unopened;
 use rmcp::{
@@ -20,7 +23,7 @@ use rmcp::{
     },
     transport::{
         StreamableHttpClientTransport, TokioChildProcess,
-        auth::{AuthClient, AuthorizationManager},
+        auth::AuthClient,
         streamable_http_client::{
             AuthRequiredError, StreamableHttpClientTransportConfig, StreamableHttpError,
         },
@@ -421,8 +424,7 @@ impl Link {
             tool: tool.name.to_string(),
             title: title(tool),
             page,
-            input,
-            result,
+            data: Some(AppData { input, result }),
         })
     }
 
@@ -609,10 +611,7 @@ impl Client {
             && server.is_private()
             && vault.held().map_err(|why| failed(&why))?.is_some()
         {
-            let mut manager = AuthorizationManager::new(url)
-                .await
-                .map_err(|why| failed(&why))?;
-            manager.set_credential_store(vault);
+            let mut manager = vault.manager().await.map_err(|why| failed(&why))?;
             if manager
                 .initialize_from_store()
                 .await

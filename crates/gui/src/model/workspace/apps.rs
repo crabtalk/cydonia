@@ -5,12 +5,25 @@
 //! `use super::*`: these methods work on the same struct and reach the same
 //! names as the rest of it.
 use super::*;
-use crate::model::served::{self, ServedApp, ServedPage};
+use crate::model::{
+    pages::Pages,
+    served::{self, ServedApp, ServedPage},
+};
 use protocol::app;
 
 impl Workspace {
-    pub(super) fn apply_app(&mut self, event: app::Event, cx: &mut Context<Self>) {
-        if !served::SHOWN {
+    pub(super) fn apply_app(
+        &mut self,
+        machine: Machine,
+        event: app::Event,
+        cx: &mut Context<Self>,
+    ) {
+        match &event {
+            app::Event::Listed(_) => Pages::forget_all(machine, cx),
+            app::Event::Changed(server) => Pages::forget(machine, server, cx),
+            _ => {}
+        }
+        if !served::SHOWN || machine != Machine::Local {
             return;
         }
         match event {

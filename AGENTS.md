@@ -436,6 +436,13 @@ Rules:
   window's `browser` service. A web view evaluates in its main frame alone, and
   the app's page is a frame in it: a script goes through `app.run` in
   `host.html` to `guest.js`, which also reports the page's console.
+- A session holds an app's call without what it was made with and answered
+  (`AppCall::data`): the runtime writes that to a file of its own
+  (`Project::save_app_data`), and the `AppFrame` asks for it with
+  `apps::Handler::data` when it starts. A session filed before that holds it. An
+  app's HTML is never in a session: the window holds one copy of each page
+  (`model::pages::Pages`), and `web::app::running` stops the sessions' pages past
+  the most that run at once.
 - What an app's page last said it shows is its `AppFrame`'s, in the window. The
   runtime asks for it with each prompt (`focus::Request::pages`) and gives it to
   the agent as the page's words. A page's message goes to the session it is in,

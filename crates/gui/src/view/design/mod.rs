@@ -8,6 +8,7 @@ use crate::{
     },
     view::{
         design::{
+            note::NoteField,
             preview::{LiveArtboard, Preview, Revision, Widths},
             toolbar::ViewportButton,
         },
@@ -25,7 +26,10 @@ use crate::{
 };
 use artifact::{
     canvas::web::Source,
-    design::{Artboard, Cell, Design},
+    design::{
+        Artboard, Design,
+        pptx::{self, Slide},
+    },
     web::Viewport,
 };
 use bezel::{
@@ -51,6 +55,7 @@ use std::{
     time::Duration,
 };
 
+mod note;
 pub(crate) mod preview;
 mod surface;
 mod toolbar;
@@ -68,7 +73,10 @@ const MAX_MAGNIFICATION: f32 = 8.;
 const NEAR: f32 = 0.5;
 const PAN_EVAL: Duration = Duration::from_secs(1);
 
-actions!(design_view, [Back, SelectTool, HandTool]);
+actions!(
+    design_view,
+    [Back, SelectTool, HandTool, PreviousArtboard, NextArtboard]
+);
 
 pub(crate) fn bindings() -> Vec<KeyBinding> {
     let predicate = format!("{CONTEXT} && !{KEY_CONTEXT}");
@@ -88,6 +96,8 @@ pub(crate) fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new(actual, keys::ResetZoom, predicate),
         KeyBinding::new("v", SelectTool, predicate),
         KeyBinding::new("h", HandTool, predicate),
+        KeyBinding::new("left", PreviousArtboard, predicate),
+        KeyBinding::new("right", NextArtboard, predicate),
     ]
 }
 
@@ -97,6 +107,7 @@ pub(crate) struct DesignView {
     /// The design's directory, on its project's machine.
     folder: Option<PathBuf>,
     root: WeakEntity<Cydonia>,
+    workspace: Entity<Workspace>,
     focus: FocusHandle,
     open: Option<String>,
     /// The artboard opened last, which the one-artboard view goes back to.
@@ -104,6 +115,8 @@ pub(crate) struct DesignView {
     document: Entity<Document>,
     surface: Entity<Surface>,
     viewport_button: Entity<ViewportButton>,
+    /// The open slide's speaker note.
+    note: Option<Entity<NoteField>>,
     hover: Option<(Revision, LiveArtboard, Subscription)>,
     available: Size<gpui::Pixels>,
     /// The pictures of the artboards on screen and near it.
@@ -164,6 +177,42 @@ pub(crate) enum Rendered {
     Png,
     /// One PDF, an artboard a page.
     Pdf,
+    /// One PowerPoint file, an artboard a slide.
+    Pptx,
+}
+
+impl Rendered {
+    /// What a design at `viewport` is rendered to. A presentation's slides
+    /// are all one size, so only a design of a fixed height is one.
+    pub(crate) fn offered(viewport: Viewport) -> &'static [Self] {
+        match viewport.is_fixed() {
+            true => &[Self::Png, Self::Pdf, Self::Pptx],
+            false => &[Self::Png, Self::Pdf],
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Png => "PNG",
+            Self::Pdf => "PDF",
+            Self::Pptx => "PowerPoint",
+        }
+    }
+
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Pdf => "pdf",
+            Self::Pptx => "pptx",
+        }
+    }
+}
+
+/// An artboard's page, rendered for an export.
+enum Page {
+    /// Its PNG or PDF.
+    File(Vec<u8>),
+    Slide(Slide),
 }
 
 /// An artboard's picture as it is drawn.
@@ -172,6 +221,8 @@ struct Picture {
     asked: u32,
     /// `None` until the first is read.
     image: Option<Arc<RenderImage>>,
+    /// Whether the image is of the artboard before its files last changed.
+    stale: bool,
 }
 
 /// A page an export is rendering, drawn again as it changes — see
@@ -279,12 +330,14 @@ impl DesignView {
             source,
             folder,
             root,
+            workspace,
             focus: cx.focus_handle(),
             open: None,
             last_open: None,
             document,
             surface,
             viewport_button,
+            note: None,
             hover: None,
             available: size(px(0.), px(0.)),
             pictures: HashMap::new(),
@@ -354,6 +407,51 @@ impl DesignView {
         self.loading = None;
         window.focus(&self.focus, cx);
         cx.notify();
+    }
+
+    /// Open the artboard `by` places after the open one, in order.
+    pub(super) fn step(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = self.open.as_deref() else {
+            cx.propagate();
+            return;
+        };
+        let record = self.source.read(cx);
+        let order = record.in_order();
+        let next = order
+            .iter()
+            .position(|artboard| artboard.id == open)
+            .and_then(|at| order.get(at.checked_add_signed(by)?))
+            .map(|artboard| artboard.id.clone());
+        if let Some(id) = next {
+            self.expand(id, window, cx);
+        }
+    }
+
+    /// The speaker note of the artboard open, where it is a slide.
+    fn open_note(&mut self, record: &Design, cx: &mut Context<Self>) -> Option<Entity<NoteField>> {
+        let shown = self
+            .open
+            .as_ref()
+            .filter(|_| record.viewport.is_slide())
+            .and_then(|id| record.artboards.iter().find(|artboard| &artboard.id == id));
+        let Some(artboard) = shown else {
+            self.note = None;
+            return None;
+        };
+        if let Some(held) = &self.note
+            && held.read(cx).artboard == artboard.id
+        {
+            return Some(held.clone());
+        }
+        let (entry, source, workspace) = (
+            self.entry.clone(),
+            self.source.clone(),
+            self.workspace.clone(),
+        );
+        self.note
+            .insert(cx.new(|cx| NoteField::new(entry, artboard, source, workspace, cx)))
+            .clone()
+            .into()
     }
 
     /// Put the canvas's name field over artboard `id`'s title.
@@ -457,7 +555,7 @@ impl DesignView {
                     }
                 },
             ),
-            self.export_menu(Some(id.clone())),
+            self.export_menu(Some(id.clone()), cx),
             menu::row(Item::Separator, |_: &mut Self, _, _| {}),
             menu::row(
                 Item::action("Delete").with_icon(icons::files::Trash),
@@ -503,7 +601,7 @@ impl DesignView {
                 zoom(Zoom::To(1.)),
             ),
             menu::row(Item::Separator, |_: &mut Self, _, _| {}),
-            self.export_menu(None),
+            self.export_menu(None, cx),
         ];
         self.toggle_menu(
             DesignMenu::Design,
@@ -515,19 +613,26 @@ impl DesignView {
     }
 
     /// The Export submenu over the design, or its artboard `artboard` alone.
-    fn export_menu(&self, artboard: Option<String>) -> (Item, Act<Self>) {
+    fn export_menu(&self, artboard: Option<String>, cx: &App) -> (Item, Act<Self>) {
         export_rows(
             self.entry.clone(),
             artboard,
-            Some(|this: &mut Self, _, artboard, format, window, cx| {
-                this.export_rendered(artboard, format, window, cx)
-            }),
+            Some((
+                self.viewport(cx),
+                |this: &mut Self, _, artboard, format, window, cx| {
+                    this.export_rendered(artboard, format, window, cx)
+                },
+            )),
             |this: &mut Self, entry, artboard, package, window, cx| {
                 this.defer_window(window, cx, move |root, window, cx| {
                     root.export_design(entry, artboard, package, window, cx)
                 });
             },
         )
+    }
+
+    pub(crate) fn viewport(&self, cx: &App) -> Viewport {
+        self.source.read(cx).viewport
     }
 
     /// Artboard `id` as its files are now.
@@ -559,6 +664,7 @@ impl DesignView {
         let drawn = self
             .pictures
             .get(&key)
+            .filter(|held| !held.stale)
             .and_then(|held| held.image.clone())
             .filter(|image| image.size(0).width.0 as u32 > kept);
         let path = cx.global::<Previews>().path(&slot, &saved);
@@ -598,7 +704,8 @@ impl DesignView {
     /// Write the design — or its artboard `artboard` alone — rendered as
     /// `format` where the person picks: each artboard at the design's
     /// viewport, its whole length, in row-then-column order. A PDF is one
-    /// file, an artboard a page; PNGs are one file per artboard, named by
+    /// file, an artboard a page, and a PowerPoint file an artboard a slide,
+    /// with its speaker note; PNGs are one file per artboard, named by
     /// title in a folder picked where there is more than one. A failure is
     /// said in the window's error dialog.
     pub(crate) fn export_rendered(
@@ -615,25 +722,22 @@ impl DesignView {
         let Some(folder) = self.folder.clone() else {
             return;
         };
-        let mut boards: Vec<(Cell, Artboard)> = record
-            .cells()
+        let boards: Vec<Artboard> = record
+            .in_order()
             .into_iter()
-            .zip(record.artboards.iter().cloned())
-            .filter(|(_, board)| artboard.as_ref().is_none_or(|id| board.id == *id))
+            .filter(|board| artboard.as_ref().is_none_or(|id| board.id == *id))
+            .cloned()
             .collect();
-        boards.sort_by_key(|(cell, _)| (cell.row, cell.column));
         let title = match (format, &boards[..]) {
-            (Rendered::Png, [(_, board)]) => board.title.clone(),
-            (Rendered::Pdf, [(_, board), ..]) if artboard.is_some() => board.title.clone(),
+            (Rendered::Png, [board]) => board.title.clone(),
+            (Rendered::Pdf | Rendered::Pptx, [board, ..]) if artboard.is_some() => {
+                board.title.clone()
+            }
             _ => record.label().to_owned(),
-        };
-        let (extension, what) = match format {
-            Rendered::Png => ("png", "PNG"),
-            Rendered::Pdf => ("pdf", "PDF"),
         };
         let into_folder = matches!(format, Rendered::Png) && boards.len() > 1;
         let file = (!into_folder).then(|| {
-            let name = format!("{}.{extension}", text::file_name(&title));
+            let name = format!("{}.{}", text::file_name(&title), format.extension());
             cx.prompt_for_new_path(&folder, Some(&name))
         });
         let directory = into_folder.then(|| {
@@ -661,7 +765,7 @@ impl DesignView {
             };
             let mut rendered = Vec::new();
             let mut failed = None;
-            for (_, board) in boards {
+            for board in boards {
                 let page = async {
                     let live = this
                         .update_in(cx, |this, window, cx| {
@@ -680,17 +784,28 @@ impl DesignView {
                             .browser
                             .read_with(cx, |page, cx| page.pdf(cx))
                             .await
+                            .map(Page::File)
                             .map_err(|error| format!("{error:#}")),
                         Rendered::Png => live
                             .preview(viewport, u32::MAX, cx)
                             .await?
                             .image
                             .png()
+                            .map(Page::File)
                             .map_err(|error| error.to_string()),
+                        Rendered::Pptx => {
+                            let (texts, picture) = live.lifted(viewport, cx).await?;
+                            Ok(Page::Slide(Slide {
+                                title: board.title.clone(),
+                                picture,
+                                texts,
+                                note: board.note.clone(),
+                            }))
+                        }
                     }
                 };
                 match page.await {
-                    Ok(bytes) => rendered.push((board.title, bytes)),
+                    Ok(page) => rendered.push((board.title, page)),
                     Err(error) => {
                         failed = Some(format!("{}: {error}", board.title));
                         break;
@@ -706,15 +821,25 @@ impl DesignView {
                 None => {
                     cx.background_executor()
                         .spawn(async move {
+                            let (mut files, mut slides) = (Vec::new(), Vec::new());
+                            for (title, page) in rendered {
+                                match page {
+                                    Page::File(bytes) => files.push((title, bytes)),
+                                    Page::Slide(slide) => slides.push(slide),
+                                }
+                            }
                             match format {
                                 Rendered::Pdf => {
-                                    let pages = rendered.into_iter().map(|(_, page)| page);
+                                    let pages = files.into_iter().map(|(_, page)| page);
                                     let pdf = artifact::design::pdf::join(pages.collect())?;
                                     artifact::fs::save(&to, &pdf)?;
                                 }
+                                Rendered::Pptx => {
+                                    artifact::fs::save(&to, &pptx::write(viewport, &slides)?)?;
+                                }
                                 Rendered::Png if into_folder => {
                                     let mut taken = HashSet::new();
-                                    for (title, png) in rendered {
+                                    for (title, png) in files {
                                         let stem = text::file_name(&title);
                                         let name = (1..)
                                             .map(|n| match n {
@@ -727,7 +852,7 @@ impl DesignView {
                                     }
                                 }
                                 Rendered::Png => {
-                                    if let Some((_, png)) = rendered.into_iter().next() {
+                                    if let Some((_, png)) = files.into_iter().next() {
                                         artifact::fs::save(&to, &png)?;
                                     }
                                 }
@@ -741,7 +866,7 @@ impl DesignView {
                 let _ = this.update_in(cx, |this, window, cx| {
                     this.defer_window(window, cx, move |root, window, cx| {
                         root.show_error(
-                            format!("Cannot export {what}"),
+                            format!("Cannot export {}", format.name()),
                             format!("{error:#}"),
                             window,
                             cx,
@@ -894,6 +1019,41 @@ impl DesignView {
         });
     }
 
+    /// Hold the picture of an artboard whose files changed for its revision in
+    /// `revisions`, until that one has a picture of its own.
+    fn carry_pictures(&mut self, revisions: &[Revision]) {
+        for key in revisions {
+            if self.pictures.contains_key(key) {
+                continue;
+            }
+            let Some(old) = self
+                .pictures
+                .iter()
+                .find(|(held, picture)| held.same_page(key) && picture.image.is_some())
+                .map(|(held, _)| held.clone())
+            else {
+                continue;
+            };
+            if let Some(picture) = self.pictures.remove(&old) {
+                self.pictures.insert(
+                    key.clone(),
+                    Picture {
+                        asked: 0,
+                        stale: true,
+                        ..picture
+                    },
+                );
+            }
+        }
+    }
+
+    /// Let go of the picture held for `key`.
+    fn forget(&mut self, key: &Revision, cx: &mut App) {
+        if let Some(image) = self.pictures.remove(key).and_then(|held| held.image) {
+            cx.drop_image(image, None);
+        }
+    }
+
     /// Let go of every picture whose artboard `keep` refuses.
     fn free(&mut self, window: &mut Window, keep: impl Fn(&Revision) -> bool) {
         self.pictures.retain(|key, held| {
@@ -978,7 +1138,7 @@ impl DesignView {
                 && self
                     .pictures
                     .get(key)
-                    .is_some_and(|held| held.image.is_some() && held.asked < drawn)
+                    .is_some_and(|held| held.image.is_some() && !held.stale && held.asked < drawn)
             {
                 sharper = Some((*artboard, key.clone(), drawn));
             }
@@ -1011,6 +1171,7 @@ impl DesignView {
             .or_insert(Picture {
                 asked: width,
                 image: None,
+                stale: false,
             })
             .asked = width;
         let read = Previews::read(cx, slot, width);
@@ -1019,11 +1180,7 @@ impl DesignView {
             let _ = this.update(cx, |this, cx| {
                 match image {
                     Some(image) => this.hold(&key, width, image, cx),
-                    None => {
-                        if let Some(old) = this.pictures.remove(&key).and_then(|held| held.image) {
-                            cx.drop_image(old, None);
-                        }
-                    }
+                    None => this.forget(&key, cx),
                 }
                 cx.notify();
             });
@@ -1035,9 +1192,11 @@ impl DesignView {
     fn hold(&mut self, key: &Revision, asked: u32, image: Arc<RenderImage>, cx: &mut App) {
         if let Some(held) = self.pictures.get_mut(key)
             && held.asked == asked
-            && let Some(old) = held.image.replace(image)
         {
-            cx.drop_image(old, None);
+            held.stale = false;
+            if let Some(old) = held.image.replace(image) {
+                cx.drop_image(old, None);
+            }
         }
     }
 
@@ -1108,6 +1267,8 @@ impl DesignView {
                 // Said over the design where the artboard still has a picture.
                 if self.saved(&key, cx).is_some() {
                     self.error = Some(error.clone());
+                } else {
+                    self.forget(&key, cx);
                 }
                 self.failed.insert(key, error);
                 return;
@@ -1132,6 +1293,7 @@ impl DesignView {
             let _ = this.update(cx, |this, cx| {
                 this.saving.remove(&key);
                 if let Err(error) = result {
+                    this.forget(&key, cx);
                     this.failed
                         .insert(key, format!("Cannot keep the preview: {error}"));
                 } else if let Some(held) = this.pictures.get_mut(&key) {
@@ -1229,6 +1391,7 @@ impl Render for DesignView {
             .iter()
             .filter_map(|artboard| self.revision(artboard, record.viewport))
             .collect();
+        self.carry_pictures(&revisions);
         self.free(window, |key| revisions.contains(key));
         self.failed.retain(|key, _| revisions.contains(key));
         self.reloading.retain(|key| revisions.contains(key));
@@ -1243,6 +1406,7 @@ impl Render for DesignView {
             self.open = None;
             self.live = None;
         }
+        let note = self.open_note(&record, cx);
         let owner = cx.entity().downgrade();
         let measure = gpui::canvas(
             |bounds, _, _| bounds.size,
@@ -1335,6 +1499,10 @@ impl Render for DesignView {
             }))
             .on_action(cx.listener(|this, _: &SelectTool, _, cx| this.set_tool(Tool::Select, cx)))
             .on_action(cx.listener(|this, _: &HandTool, _, cx| this.set_tool(Tool::Hand, cx)))
+            .on_action(
+                cx.listener(|this, _: &PreviousArtboard, window, cx| this.step(-1, window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &NextArtboard, window, cx| this.step(1, window, cx)))
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 if event.keystroke.key == "space" && !this.space && this.focus.is_focused(window) {
                     this.space = true;
@@ -1391,6 +1559,7 @@ impl Render for DesignView {
                             .map(|job| preview::host(job.browser.clone())),
                     ),
             )
+            .children(note)
     }
 }
 

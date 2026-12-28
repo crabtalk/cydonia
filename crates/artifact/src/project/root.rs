@@ -84,6 +84,11 @@ impl Root {
         self.sessions_dir().join(format!("{id}.json"))
     }
 
+    /// Holds a file for each app's call in session `id`.
+    pub(crate) fn session_apps_dir(&self, id: &str) -> PathBuf {
+        self.sessions_dir().join(format!("{id}.apps"))
+    }
+
     /// Whether `dir` is the folder of a document filed here: an article's, a
     /// board's description, or a card's on one of its boards.
     pub fn files(&self, dir: &Path) -> bool {

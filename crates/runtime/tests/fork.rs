@@ -1,10 +1,14 @@
-use artifact::{session::chat::ChatItem, testing::Scratch};
+use artifact::{
+    project::Project as _,
+    session::chat::{AppData, ChatItem},
+    testing::Scratch,
+};
 use cydonia_runtime::{
     Runtime,
     agent::acp::{self, Event, Launch, Session},
     testing::agent,
 };
-use protocol::sessions::Handler as _;
+use protocol::{app, apps, sessions::Handler as _};
 use std::time::Duration;
 
 const AGENT: &str = r#"
@@ -192,4 +196,51 @@ fn an_empty_fork_is_saved_with_its_draft_before_any_prompt() {
     assert_eq!(restored.draft, "editable prompt");
     assert!(restored.fork.is_some());
     assert_eq!(restored.replay, Some(0));
+}
+
+#[test]
+fn a_fork_keeps_what_its_apps_show_once_the_original_is_deleted() {
+    let _home = Scratch::config_home("fork-apps");
+    let scratch = Scratch::new("fork-apps");
+    let store = scratch.store();
+    let data = AppData {
+        input: "{}".into(),
+        result: r#"{"content":[]}"#.into(),
+    };
+    let record = store.create_session().unwrap();
+    store.save_app_data(&record, "1", &data).unwrap();
+    let stored = serde_json::from_value(serde_json::json!({
+        "id": record, "agent": "test", "title": "", "name": null, "updated": 1,
+        "items": [
+            {"User": "list them"},
+            {"App": {"id": "1", "server": "up", "tool": "list", "title": "List", "page": "ui://up/list"}},
+            {"User": "again"},
+        ],
+    }))
+    .unwrap();
+    store.save_session(&stored).unwrap();
+    let mut runtime = Runtime::load();
+    let entry =
+        serde_json::from_value(serde_json::json!({ "id": "test", "name": "", "command": "false" }));
+    let original = runtime.restore(
+        scratch.path().to_path_buf(),
+        entry.unwrap(),
+        Ok(stored),
+        None,
+    );
+    let fork = runtime.fork(original, 2).unwrap();
+    runtime.delete(original);
+    runtime.settle_writes();
+    assert!(store.app_data(&record, "1").is_err());
+
+    apps::Handler::data(&mut runtime, fork, "1".into(), 1);
+    runtime.settle_writes();
+    runtime.poll();
+    assert_eq!(
+        runtime.take().apps,
+        [app::Event::Data {
+            ticket: 1,
+            data: Ok(data)
+        }]
+    );
 }

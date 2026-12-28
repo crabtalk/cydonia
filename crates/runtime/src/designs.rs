@@ -259,7 +259,7 @@ impl Handler for Designs {
         design: String,
         cell: Option<Cell>,
     ) -> Result<Artboard, String> {
-        let title = self
+        let original = self
             .held(&from, &from_design)?
             .artboards
             .into_iter()
@@ -270,15 +270,23 @@ impl Handler for Designs {
                     named: artboard.clone(),
                 }
                 .to_string()
-            })?
-            .title;
+            })?;
         let source = self
             .0
             .store(&from)?
             .design_dir(&from_design)
             .map_err(|error| error.to_string())?
             .join(&artboard);
-        let copy = self.add_artboard(project.clone(), design.clone(), title, cell)?;
+        let mut copy = self.add_artboard(project.clone(), design.clone(), original.title, cell)?;
+        if !original.note.is_empty() {
+            copy.note = original.note.clone();
+            self.set_note(
+                project.clone(),
+                design.clone(),
+                copy.id.clone(),
+                original.note,
+            );
+        }
         let target = self
             .0
             .store(&project)?
@@ -305,6 +313,26 @@ impl Handler for Designs {
             held.rename_artboard(&artboard, &title).is_ok()
         });
         Ok(())
+    }
+
+    fn set_note(
+        &mut self,
+        project: PathBuf,
+        design: String,
+        artboard: String,
+        note: String,
+    ) -> bool {
+        self.0
+            .write(&project, &design, true, move |held| {
+                match held.artboards.iter_mut().find(|at| at.id == artboard) {
+                    Some(at) => {
+                        at.note.clone_from(&note);
+                        true
+                    }
+                    None => false,
+                }
+            })
+            .is_some()
     }
 
     fn remove_artboard(

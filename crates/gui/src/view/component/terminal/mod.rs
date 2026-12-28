@@ -29,7 +29,7 @@ use bezel::{
         tooltip::{Tooltip, TooltipExt as _},
     },
 };
-use std::{path::Path, time::Duration};
+use std::{collections::HashSet, path::Path, time::Duration};
 use terminal::{
     emulator::{CursorShape, CursorStyle, KeyboardMode, SelectionType},
     view::{
@@ -37,6 +37,8 @@ use terminal::{
         SELECTION_DRAG_THRESHOLD, TerminalElement,
     },
 };
+
+mod ime;
 
 const CONTEXT: &str = "CydoniaTerminal";
 
@@ -175,6 +177,26 @@ pub fn bindings(cx: &App) -> Vec<KeyBinding> {
     ]
 }
 
+/// Whether `bytes` are no more than the text `key` types, which the platform's
+/// text input delivers itself. Shift is the one modifier every platform still
+/// inserts text under.
+fn is_text(key: &gpui::Keystroke, bytes: &[u8]) -> bool {
+    key.modifiers.is_subset_of(&gpui::Modifiers::shift())
+        && key
+            .key_char
+            .as_deref()
+            .is_some_and(|text| text.as_bytes() == bytes && !text.chars().any(char::is_control))
+}
+
+/// What a key is called on its press and its release alike, whichever way
+/// shift went between them.
+fn key_name(key: &gpui::Keystroke, layout: Option<&gpui::KeyLayout>) -> String {
+    match layout {
+        Some(layout) if key.key.chars().count() == 1 => layout.unshifted.clone(),
+        _ => key.key.clone(),
+    }
+}
+
 /// Option sends Meta using the base key, not its macOS alternate character.
 pub fn keystroke_bytes(
     key: &gpui::Keystroke,
@@ -218,6 +240,12 @@ pub struct Terminal {
 
     focus: FocusHandle,
     geometry: Option<GridGeometry>,
+    /// The row and column the program's cursor was last shown in.
+    cursor_cell: (usize, usize),
+    /// What an input method is composing, which the program has not been sent.
+    marked: Option<String>,
+    /// The keys down whose press the program was sent, by [`key_name`].
+    pressed_keys: HashSet<String>,
     /// Where the left button went down, until the pointer has travelled
     /// [`SELECTION_DRAG_THRESHOLD`] and the press becomes a selection.
     pressed: Option<gpui::Point<gpui::Pixels>>,
@@ -262,6 +290,9 @@ impl Terminal {
             focus: cx.focus_handle(),
             menu: ContextMenu::default(),
             geometry: None,
+            cursor_cell: (0, 0),
+            marked: None,
+            pressed_keys: HashSet::new(),
             pressed: None,
             selecting: false,
             drag: None,
@@ -294,53 +325,49 @@ impl Terminal {
         if self.menu.is_open() {
             return;
         }
-        let kind = if event.is_held {
+        let mode = self.buffer.read(cx).emulator.keyboard_mode();
+        // Only the kitty protocol tells a repeat from a press.
+        let kind = if event.is_held && mode.event_types {
             KeyEvent::Repeat
         } else {
             KeyEvent::Press
         };
-        self.send_key(&event.keystroke, event.layout.as_ref(), kind, cx);
-    }
-
-    fn key_up(&mut self, event: &gpui::KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        self.send_key(
-            &event.keystroke,
-            event.layout.as_ref(),
-            KeyEvent::Release,
-            cx,
-        );
-    }
-
-    /// Hand one key to the program. A release only encodes under the kitty
-    /// keyboard protocol, so off it this is a no-op.
-    fn send_key(
-        &mut self,
-        key: &gpui::Keystroke,
-        layout: Option<&gpui::KeyLayout>,
-        event: KeyEvent,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(bytes) = keystroke_bytes(
-            key,
-            layout,
-            self.buffer.read(cx).emulator.keyboard_mode(),
-            event,
-        ) else {
+        let (key, layout) = (&event.keystroke, event.layout.as_ref());
+        let Some(bytes) = keystroke_bytes(key, layout, mode, kind) else {
             return;
         };
-        // Letting a key go is not the user typing: it must not drop the
-        // selection or pull the view back to the live bottom.
-        if !matches!(event, KeyEvent::Release) {
-            self.buffer.update(cx, |buffer, cx| {
-                buffer.emulator.clear_selection();
-                buffer.emulator.scroll_to_bottom();
-                cx.notify();
-            });
-            // The next render starts the blink again, lit first.
-            self.blink = None;
+        self.pressed_keys.insert(key_name(key, layout));
+        if is_text(key, &bytes) {
+            return;
         }
-        self.buffer.read(cx).write(bytes);
+        self.typed(bytes, cx);
         cx.stop_propagation();
+    }
+
+    /// A release only encodes under the kitty keyboard protocol, so off it
+    /// nothing is sent.
+    fn key_up(&mut self, event: &gpui::KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let (key, layout) = (&event.keystroke, event.layout.as_ref());
+        if !self.pressed_keys.remove(&key_name(key, layout)) {
+            return;
+        }
+        let mode = self.buffer.read(cx).emulator.keyboard_mode();
+        if let Some(bytes) = keystroke_bytes(key, layout, mode, KeyEvent::Release) {
+            self.buffer.read(cx).write(bytes);
+            cx.stop_propagation();
+        }
+    }
+
+    /// Send the program what the user typed.
+    fn typed(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        self.buffer.update(cx, |buffer, cx| {
+            buffer.emulator.clear_selection();
+            buffer.emulator.scroll_to_bottom();
+            buffer.write(bytes);
+            cx.notify();
+        });
+        // The next render starts the blink again, lit first.
+        self.blink = None;
         cx.notify();
     }
 
@@ -548,6 +575,10 @@ impl Focusable for Terminal {
 impl Render for Terminal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus.is_focused(window);
+        if !focused {
+            self.marked = None;
+            self.pressed_keys.clear();
+        }
         let caret = caret_override(cx);
         // `None` while the program hides the cursor, which leaves the blink
         // where it is: a redraw hides and shows it many times a second.
@@ -572,7 +603,7 @@ impl Render for Terminal {
             move |geometry, cx| {
                 this.update(cx, |this, cx| {
                     this.geometry = Some(geometry);
-                    this.buffer.update(cx, |buffer, _| {
+                    let snapshot = this.buffer.update(cx, |buffer, _| {
                         buffer.resize(geometry.cols, geometry.rows);
                         buffer
                             .emulator
@@ -582,7 +613,11 @@ impl Render for Terminal {
                             cursor: buffer.emulator.cursor(),
                             images: this.images.placed(&buffer.emulator),
                         }
-                    })
+                    });
+                    if let Some(cursor) = snapshot.cursor {
+                        this.cursor_cell = (cursor.row, cursor.col);
+                    }
+                    snapshot
                 })
                 .ok()
             },
@@ -771,6 +806,18 @@ impl Render for Terminal {
                     cx.notify();
                 }))
                 .child(grid)
+                .child({
+                    let (terminal, focus) = (cx.entity(), self.focus.clone());
+                    gpui::canvas(
+                        |_, _, _| {},
+                        move |_, _, window, cx| {
+                            window.handle_input(&focus, ime::TerminalInput(terminal.clone()), cx);
+                            terminal.update(cx, |this, cx| this.paint_marked(window, cx));
+                        },
+                    )
+                    .absolute()
+                    .size_0()
+                })
                 .when(self.selecting, |panel| {
                     let owner = cx.entity().downgrade();
                     panel.child(
@@ -802,7 +849,7 @@ impl Render for Terminal {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/terminal.rs"]
+#[path = "../../../../tests/unit/terminal.rs"]
 mod tests;
 
 pub(crate) struct DirectoryChanged;

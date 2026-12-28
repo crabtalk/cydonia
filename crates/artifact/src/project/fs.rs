@@ -20,7 +20,7 @@ use crate::{
         self, Project as _, layout,
         root::{BOARDS, DIR, Root, SESSIONS},
     },
-    session::{index, number::Number, record::Record, summary::Summary},
+    session::{chat::AppData, index, number::Number, record::Record, summary::Summary},
     stamp,
 };
 use anyhow::Result;
@@ -553,6 +553,11 @@ impl Project {
     fn draft_file(&self, id: &str) -> PathBuf {
         self.sessions_dir().join(format!("{id}.draft"))
     }
+
+    fn app_data_file(&self, session: &str, call: &str) -> Result<PathBuf> {
+        let dir = self.session_apps_dir(component(session)?);
+        Ok(dir.join(format!("{}.json", component(call)?)))
+    }
 }
 
 impl std::ops::Deref for Project {
@@ -739,7 +744,19 @@ impl super::Project for Project {
     fn remove_session(&self, id: &str) -> super::Result<()> {
         std::fs::remove_file(self.session_file(id))?;
         let _ = std::fs::remove_file(self.draft_file(id));
+        let _ = std::fs::remove_dir_all(self.session_apps_dir(id));
         self.retire(Kind::Session, id)
+    }
+
+    fn app_data(&self, session: &str, call: &str) -> super::Result<AppData> {
+        let body = std::fs::read(self.app_data_file(session, call)?)?;
+        Ok(serde_json::from_slice(&body)?)
+    }
+
+    fn save_app_data(&self, session: &str, call: &str, data: &AppData) -> super::Result<()> {
+        let file = self.app_data_file(session, call)?;
+        crate::fs::save(&file, serde_json::to_vec(data)?)?;
+        Ok(())
     }
 
     fn canvases(&self) -> Vec<Canvas> {

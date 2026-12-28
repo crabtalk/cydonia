@@ -12,6 +12,11 @@ viewport width. A row is as tall as its tallest artboard. A reviewer can pan,
 zoom, drag an artboard to another cell, or expand an artboard to interact with
 it.
 
+A design at a slide size (1920 × 1080, 1440 × 1080) or a social size (1080 ×
+1350, 1080 × 1080, 1080 × 1920) shows each artboard at exactly that height, and
+cuts off what is past it. Read the viewport from `design_read` and fit the page
+to it.
+
 ## Lay out the canvas
 
 Give each flow its own row, and each step of the flow its own column, so a

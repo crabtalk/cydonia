@@ -1,7 +1,7 @@
 //! What the `apps` service answers: the apps a machine's MCP servers have, an
 //! app's page, and what its server says to the calls the page makes.
 
-use artifact::session::chat::AppCall;
+use artifact::session::chat::{AppCall, AppData};
 use serde::{Deserialize, Serialize};
 
 /// A server that has pages.
@@ -85,6 +85,11 @@ pub enum Event {
         ticket: u64,
         page: Result<Page, String>,
     },
+    /// What a session's call is drawn from, or why it cannot be read.
+    Data {
+        ticket: u64,
+        data: Result<AppData, String>,
+    },
     /// What a page saved of its place, as JSON, or why it cannot be read.
     Placed {
         ticket: u64,
@@ -111,6 +116,7 @@ impl Event {
             Self::Opened { ticket, .. }
             | Self::Kept { ticket, .. }
             | Self::Page { ticket, .. }
+            | Self::Data { ticket, .. }
             | Self::Placed { ticket, .. }
             | Self::PlaceSaved { ticket, .. }
             | Self::Answered { ticket, .. } => Some(*ticket),

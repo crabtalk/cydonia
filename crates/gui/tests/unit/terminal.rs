@@ -380,3 +380,76 @@ fn a_press_becomes_a_selection_only_past_the_drag_threshold(cx: &mut gpui::TestA
         );
     });
 }
+
+/// Run the platform's side of text input on the focused terminal.
+#[cfg(unix)]
+fn input(
+    view: &Entity<Terminal>,
+    cx: &mut gpui::VisualTestContext,
+    act: impl FnOnce(&mut ime::TerminalInput, &mut Window, &mut App),
+) {
+    let mut handler = ime::TerminalInput(view.clone());
+    cx.update(|window, cx| act(&mut handler, window, cx));
+    cx.run_until_parked();
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn composed_text_reaches_the_program_only_once_committed(cx: &mut gpui::TestAppContext) {
+    use bezel::gpui::InputHandler as _;
+
+    // The program's output wakes the pump from a thread of its own.
+    cx.executor().allow_parking();
+    cx.update(|cx| Theme::install(bezel::theme::Appearance::Dark, cx));
+    let launch = protocol::agent::Interactive {
+        command: "/bin/cat".into(),
+        args: Vec::new(),
+        env: Default::default(),
+    };
+    let buffer = cx.new(|cx| Buffer::agent(Machine::Local, Path::new("/tmp"), Some(&launch), cx));
+    let view = cx.new(|cx| Terminal::for_buffer(buffer, cx));
+    let window = cx.add_window({
+        let view = view.clone();
+        |window, cx| {
+            window.focus(&view.focus_handle(cx), cx);
+            crate::view::clipboard_tests::CopyRoot(view.into())
+        }
+    });
+    let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+    visual.run_until_parked();
+
+    input(&view, &mut visual, |handler, window, cx| {
+        handler.replace_and_mark_text_in_range(None, "ni hao", None, window, cx);
+        assert_eq!(handler.marked_text_range(window, cx), Some(0..6));
+        assert!(handler.bounds_for_range(0..0, window, cx).is_some());
+    });
+    input(&view, &mut visual, |handler, window, cx| {
+        handler.replace_text_in_range(None, "你好", window, cx);
+        assert_eq!(handler.marked_text_range(window, cx), None);
+        // The control character of a chord the terminal left alone.
+        handler.replace_text_in_range(None, "\u{3}", window, cx);
+    });
+    // Plain text goes through the platform's text input, and arrives once.
+    visual.simulate_keystrokes("a b");
+
+    let screen = |cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |view, cx| {
+            view.buffer
+                .read(cx)
+                .emulator
+                .lines()
+                .iter()
+                .flatten()
+                .map(|cell| cell.ch)
+                .filter(|ch| !ch.is_whitespace() && *ch != '\0')
+                .collect::<String>()
+        })
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !screen(&mut visual).ends_with('b') && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+        visual.executor().advance_clock(Duration::from_millis(10));
+        visual.run_until_parked();
+    }
+    assert_eq!(screen(&mut visual), "你好ab");
+}

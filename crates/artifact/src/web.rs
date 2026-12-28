@@ -26,7 +26,29 @@ impl Viewport {
         width: 390,
         height: 844,
     };
-    pub const PRESETS: [Self; 3] = [Self::DESKTOP, Self::TABLET, Self::PHONE];
+    pub const WIDESCREEN: Self = Self {
+        width: 1920,
+        height: 1080,
+    };
+    pub const STANDARD: Self = Self {
+        width: 1440,
+        height: 1080,
+    };
+    pub const PORTRAIT: Self = Self {
+        width: 1080,
+        height: 1350,
+    };
+    pub const SQUARE: Self = Self {
+        width: 1080,
+        height: 1080,
+    };
+    pub const STORY: Self = Self {
+        width: 1080,
+        height: 1920,
+    };
+    pub const SCREENS: [Self; 3] = [Self::DESKTOP, Self::TABLET, Self::PHONE];
+    pub const SLIDES: [Self; 2] = [Self::WIDESCREEN, Self::STANDARD];
+    pub const SOCIAL: [Self; 3] = [Self::PORTRAIT, Self::SQUARE, Self::STORY];
 
     /// The preset's name; `None` for any other size.
     pub fn name(self) -> Option<&'static str> {
@@ -34,8 +56,24 @@ impl Viewport {
             Self::DESKTOP => Some("Desktop"),
             Self::TABLET => Some("Tablet"),
             Self::PHONE => Some("Phone"),
+            Self::WIDESCREEN => Some("Widescreen"),
+            Self::STANDARD => Some("Standard"),
+            Self::PORTRAIT => Some("Portrait"),
+            Self::SQUARE => Some("Square"),
+            Self::STORY => Some("Story"),
             _ => None,
         }
+    }
+
+    /// Whether a page this size is a slide, which has speaker notes.
+    pub fn is_slide(self) -> bool {
+        Self::SLIDES.contains(&self)
+    }
+
+    /// Whether a page is exactly this tall, what is past its height cut off,
+    /// rather than as long as its content.
+    pub fn is_fixed(self) -> bool {
+        self.is_slide() || Self::SOCIAL.contains(&self)
     }
 }
 

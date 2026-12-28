@@ -1,4 +1,7 @@
-use artifact::{session::chat::ChatItem, testing::Scratch};
+use artifact::{
+    session::chat::{AppData, ChatItem},
+    testing::Scratch,
+};
 use axum::{
     Form, Json, Router,
     extract::{Request, State},
@@ -339,11 +342,14 @@ fn a_call_with_a_page_is_shown_in_its_session_and_the_page_calls_its_server() {
             panic!("the call is not in its session alone");
         };
         assert_eq!((shown.server.as_str(), shown.tool.as_str()), ("up", "echo"));
-        assert_eq!(shown.input, r#"{"a":1}"#);
-        let result: Value = serde_json::from_str(&shown.result).unwrap();
+        // The session holds the call, and what it answered is read apart.
+        assert_eq!(shown.data, None);
+        let (call, uri) = (shown.id.clone(), shown.page.clone());
+        let data = called(&mut runtime, id, &call).await.unwrap();
+        assert_eq!(data.input, r#"{"a":1}"#);
+        let result: Value = serde_json::from_str(&data.result).unwrap();
         assert_eq!(result["structuredContent"]["arguments"], json!({ "a": 1 }));
 
-        let uri = shown.page.clone();
         runtime.take();
         apps::Handler::page(&mut runtime, "up".into(), None, uri, 1);
         let Event::Page { ticket: 1, page } = answer(&mut runtime).await else {
@@ -398,6 +404,14 @@ fn a_call_with_a_page_is_shown_in_its_session_and_the_page_calls_its_server() {
         runtime.settle_writes();
         assert_eq!(kept(), 0);
     });
+}
+
+async fn called(runtime: &mut Runtime, session: u64, call: &str) -> Result<AppData, String> {
+    apps::Handler::data(runtime, session, call.into(), 5);
+    match answer(runtime).await {
+        Event::Data { ticket: 5, data } => data,
+        other => panic!("{other:?}"),
+    }
 }
 
 async fn save_place(
@@ -502,7 +516,7 @@ fn an_app_opens_by_hand_and_what_it_answered_is_kept() {
         assert_eq!(ask(&mut runtime, "page_only", false).await, None);
         assert_eq!(ask(&mut runtime, "issue", false).await, None);
         let opened = ask(&mut runtime, "echo", false).await.unwrap();
-        assert_eq!(opened.input, "{}");
+        assert_eq!(opened.data.as_ref().unwrap().input, "{}");
         assert_eq!(ask(&mut runtime, "echo", true).await, Some(opened.clone()));
 
         // One that saved its place is returned to, until it is opened again.

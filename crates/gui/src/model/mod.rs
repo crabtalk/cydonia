@@ -20,6 +20,7 @@ pub mod media;
 pub mod migrate;
 pub mod mirror;
 pub mod notify;
+pub mod pages;
 pub mod previews;
 pub mod prices;
 pub mod project;

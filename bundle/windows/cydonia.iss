@@ -2,7 +2,7 @@
 ;
 ;   ISCC /DVersion=0.1.4 bundle\windows\cydonia.iss
 ;
-; Run from the repository root after `cargo build --release`. Per-user, into
+; Run from the repository root after `cargo build --release --bin cydonia`. Per-user, into
 ; the directory the zip-based install.ps1 used to unpack to, so it upgrades
 ; those installs in place. install.ps1 now runs this installer silently.
 

@@ -109,8 +109,6 @@ pub(crate) const MARK_READING: f32 = 0.6;
 pub(crate) const MARK_VISIBLE: f32 = 0.38;
 pub(crate) const MARK_AWAY: f32 = 0.16;
 
-/// How many of a session's app pages run at once, past those on screen.
-const LIVE_PAGES: usize = 6;
 /// How many of a session's app pages its agent is told of.
 const TOLD_PAGES: usize = 4;
 
@@ -268,23 +266,6 @@ impl State {
         live.into_iter()
             .map(|(_, (page, _))| page.clone())
             .collect()
-    }
-
-    /// Let go of the running pages past [`LIVE_PAGES`], those farthest from
-    /// `items` first and none of them.
-    fn rest_pages(&self, items: &Range<usize>, cx: &mut App) {
-        let pages = self.pages.borrow();
-        let mut live: Vec<_> = pages
-            .iter()
-            .filter(|(_, (page, _))| page.read(cx).is_live())
-            .map(|(ix, (page, _))| (*ix, page.clone()))
-            .collect();
-        let past = live.len().saturating_sub(LIVE_PAGES);
-        live.retain(|(ix, _)| !items.contains(ix));
-        live.sort_by_key(|(ix, _)| std::cmp::Reverse(ix.abs_diff(items.start)));
-        for (_, page) in live.into_iter().take(past) {
-            page.update(cx, |page, _| page.rest());
-        }
     }
 
     /// Mark `hit` as the one the reader is on, and scroll its item into view.
@@ -1163,7 +1144,6 @@ fn render(
         move |range, window, cx| {
             let items = visible_rows.items_near(range);
             let _ = visible_view.update(cx, |view, cx| {
-                view.state.rest_pages(&items, cx);
                 view.state.selection.retain(|ix| items.contains(ix));
                 view.state.galleries.borrow_mut().retain(|ix, gallery| {
                     items.contains(ix) || gallery.read(cx).is_preview_open(cx)
