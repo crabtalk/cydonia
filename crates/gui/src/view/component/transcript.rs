@@ -734,6 +734,9 @@ impl SessionView {
         if drawn != Drawn::Pane {
             state.follow_tail();
         }
+        workspace
+            .update(cx, |workspace, cx| workspace.load_history(session, cx))
+            .detach();
         cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
         Self {
             session,

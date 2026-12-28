@@ -147,6 +147,10 @@ pub struct State {
     pub connection: Connection,
     pub mode: Mode,
     pub items: Vec<ChatItem>,
+    /// The items before this index are as the session's file holds them. Its
+    /// holder moves it past those it saves.
+    #[serde(skip)]
+    pub changed_from: usize,
     /// Whether the transcript is left on disk — see [`Event::HistoryLoaded`].
     pub history_unloaded: bool,
     /// [`State::preview`] as it stood when the history was unloaded.
@@ -326,6 +330,7 @@ impl State {
             connection: Connection::Idle,
             mode,
             items: Vec::new(),
+            changed_from: 0,
             history_unloaded: false,
             unloaded_preview: String::new(),
             fork: None,
@@ -366,6 +371,7 @@ impl State {
         Self {
             mode: record.mode,
             replay: record.replay,
+            changed_from: record.items.len(),
             items: record.items,
             fork: record.fork,
             draft: record.draft,
@@ -402,6 +408,11 @@ impl State {
 
     /// The session as its file holds it. The history must be loaded.
     pub fn to_record(&self) -> Record {
+        self.to_record_from(0)
+    }
+
+    /// [`Self::to_record`] holding only the items from `from` on.
+    pub fn to_record_from(&self, from: usize) -> Record {
         Record {
             number: self.number.clone(),
             id: self.record.clone().unwrap_or_default(),
@@ -419,7 +430,7 @@ impl State {
                 .as_secs(),
             closed: self.closed,
             labels: self.labels.clone(),
-            items: self.items.clone(),
+            items: self.items[from..].to_vec(),
             fork: self.fork.clone(),
             replay: self.replay,
             draft: self.draft.clone(),
@@ -588,6 +599,8 @@ impl State {
 
     /// Apply one change. Reads nothing but `self` and `event`.
     pub fn apply(&mut self, event: &Event) {
+        // Any event may add items, or go on with the last one.
+        self.changes(self.items.len().saturating_sub(1));
         match event {
             Event::Connecting => {
                 self.connection = Connection::Connecting;
@@ -689,6 +702,7 @@ impl State {
             }
             Event::Written => self.written = true,
             Event::Rewound(at) => {
+                self.changes(*at);
                 self.items.truncate(*at);
                 self.sent_at.retain(|ix, _| ix < at);
                 self.agent_session = None;
@@ -727,6 +741,7 @@ impl State {
                     replay,
                     draft,
                 } = history.as_ref().clone();
+                self.changed_from = items.len();
                 self.items = items;
                 self.sent_at = sent_at;
                 self.fork = fork;
@@ -751,6 +766,11 @@ impl State {
                 self.history_unloaded = true;
             }
         }
+    }
+
+    /// The items from `ix` on may no longer be as the file holds them.
+    fn changes(&mut self, ix: usize) {
+        self.changed_from = self.changed_from.min(ix);
     }
 
     fn apply_update(&mut self, update: &SessionUpdate) {
@@ -793,6 +813,7 @@ impl State {
                 ) else {
                     return;
                 };
+                self.changes(ix);
                 let ChatItem::Tool {
                     kind,
                     label,
@@ -903,12 +924,17 @@ impl State {
     }
 
     fn fail_running_tools(&mut self) {
-        for item in &mut self.items {
+        let mut first = None;
+        for (ix, item) in self.items.iter_mut().enumerate() {
             if let ChatItem::Tool { status, .. } = item
                 && *status == ToolStatus::Running
             {
                 *status = ToolStatus::Failure;
+                first.get_or_insert(ix);
             }
+        }
+        if let Some(first) = first {
+            self.changes(first);
         }
     }
 }

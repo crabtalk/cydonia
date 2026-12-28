@@ -228,13 +228,15 @@ Rules:
 - A session is the runtime's (`crates/runtime`, no GPUI): its state, its agent
   process and every change to it. A change is a `protocol::sessions` call
   through `model::host::Host::call`, which hands the events it made to the
-  session's `ChatSession`. A `ChatSession` changes
-  only by applying those events with `protocol::session::State::apply`; what
-  it holds beyond the state is for drawing. The runtime writes its files on
-  its own thread, and `Host` polls it when its `waker` is notified. A
-  session's record and its preferences are the runtime's: `delete` removes
-  both. So are the project's defaults for an agent, which `set_mode` and
-  `set_config` keep for a session that takes no identity's choices.
+  session's `ChatSession`. A `ChatSession` changes only by applying those events
+  with `protocol::session::State::apply`; what it holds beyond the state is for
+  drawing. A transcript is left on disk until `load_history` reads it, which
+  `SessionView` asks for when it is made. The runtime writes its files on its
+  own thread, a save adding what changed since the last to the session's
+  `.jsonl`, and `Host` polls it when its `waker` is notified. A session's record
+  and its preferences are the runtime's: `delete` removes both. So are the
+  project's defaults for an agent, which `set_mode` and `set_config` keep for a
+  session that takes no identity's choices.
 - Agent identities are the runtime's (`runtime::agents`), behind
   `protocol::agents::Handler`: held in memory, written to their machine's
   config directory, and announced whole as a `Roster`, with the programs they

@@ -1,7 +1,7 @@
-//! Writing a file whole.
+//! Writing a file whole, or a line at its end.
 
 use std::{
-    io::{self, Write as _},
+    io::{self, Read as _, Seek as _, Write as _},
     path::Path,
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -24,6 +24,31 @@ pub fn is_temporary(path: &Path) -> bool {
 /// directory is made where it is missing.
 pub fn save(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
     save_checked(path, contents, || Ok(()))
+}
+
+/// Add `line` to the end of the file at `path`, made where it is missing, and
+/// answer how long the file is. After a line cut short it starts one of its
+/// own.
+pub fn append_line(path: &Path, line: &str) -> io::Result<u64> {
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(path)?;
+    let mut added = Vec::with_capacity(line.len() + 2);
+    if file.metadata()?.len() > 0 {
+        let mut last = [0];
+        file.seek(io::SeekFrom::End(-1))?;
+        file.read_exact(&mut last)?;
+        if last != *b"\n" {
+            added.push(b'\n');
+        }
+    }
+    added.extend_from_slice(line.as_bytes());
+    added.push(b'\n');
+    file.write_all(&added)?;
+    file.sync_data()?;
+    Ok(file.metadata()?.len())
 }
 
 /// [`save`], readable and writable by its owner alone, on Unix from before

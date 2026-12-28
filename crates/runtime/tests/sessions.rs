@@ -15,13 +15,13 @@ use futures::FutureExt as _;
 use protocol::{
     agent::{Identity, Interactive},
     choices::Choices,
-    session::{Connection, Event, Opening, Standing, State},
+    session::{Connection, Event, Flight, Opening, Standing, State},
     sessions::Handler as _,
     team::Team,
     terminals,
 };
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -570,4 +570,78 @@ for line in sys.stdin:
     let told = std::fs::read_to_string(told).unwrap();
     assert!(told.contains("Reviewers"));
     assert!(told.contains("@bob"));
+}
+
+/// What a save writes is the items from `changed_from` on, over those the
+/// last save left.
+#[test]
+fn every_item_a_change_touches_is_in_the_next_save() {
+    let update =
+        |value: serde_json::Value| Event::Update(Box::new(serde_json::from_value(value).unwrap()));
+    let said = |kind: &str, text: &str| {
+        update(serde_json::json!({
+            "sessionUpdate": kind, "content": { "type": "text", "text": text }
+        }))
+    };
+    let tool = |id: &str| {
+        update(serde_json::json!({
+            "sessionUpdate": "tool_call", "toolCallId": id, "title": id, "status": "in_progress"
+        }))
+    };
+    let done = |id: &str| {
+        update(serde_json::json!({
+            "sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed"
+        }))
+    };
+    let prompted = |text: &str| Event::Prompted {
+        content: text.into(),
+        at: 1,
+        flight: Flight {
+            at: SystemTime::now(),
+            used: 0,
+        },
+    };
+    let events = [
+        prompted("one"),
+        said("agent_thought_chunk", "hm"),
+        said("agent_message_chunk", "a"),
+        said("agent_message_chunk", "b"),
+        tool("first"),
+        tool("second"),
+        said("agent_message_chunk", "c"),
+        done("first"),
+        Event::Stderr("x".into()),
+        Event::Stderr("y".into()),
+        said("agent_message_chunk", "d"),
+        Event::Lost,
+        prompted("two"),
+        said("agent_message_chunk", "e"),
+        Event::Rewound(4),
+        prompted("three"),
+        Event::TurnEnded(Ok(StopReason::Cancelled)),
+    ];
+    for every in 1..=3 {
+        let mut state = State::new(
+            1,
+            agent("/bin/false", &[]),
+            PathBuf::from("/"),
+            Mode::Gui,
+            Choices::default(),
+        );
+        let mut saved: Vec<ChatItem> = Vec::new();
+        for (ix, event) in events.iter().enumerate() {
+            state.apply(event);
+            if ix % every == 0 || ix + 1 == events.len() {
+                let from = state.changed_from;
+                saved.truncate(from);
+                saved.extend(state.to_record_from(from).items);
+                state.changed_from = state.items.len();
+                assert_eq!(
+                    serde_json::to_value(&saved).unwrap(),
+                    serde_json::to_value(&state.items).unwrap(),
+                    "after event {ix}, saving every {every}",
+                );
+            }
+        }
+    }
 }

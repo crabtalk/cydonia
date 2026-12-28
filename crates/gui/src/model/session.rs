@@ -4,7 +4,7 @@
 use crate::model::{
     host::Host, media::Attachment, notify, pages::Pages, project::Machine, terminal::Buffer,
 };
-use artifact::session::{chat::ChatItem, mode::Mode};
+use artifact::session::{chat, mode::Mode};
 use bezel::{
     agent::orbs::engine::Frame,
     gpui::{App, AppContext as _, Context, Entity, Subscription, Task},
@@ -203,15 +203,7 @@ impl ChatSession {
         if self.permission.is_some() {
             return Status::Asking;
         }
-        let asked = self
-            .items
-            .iter()
-            .rposition(|item| matches!(item, ChatItem::User(_)))
-            .map_or(0, |at| at + 1);
-        let failed = self.items[asked..]
-            .iter()
-            .any(|item| matches!(item, ChatItem::Notice { failed: true, .. }));
-        if failed || self.connection == Connection::Lost {
+        if chat::failed(&self.items) || self.connection == Connection::Lost {
             Status::Failed
         } else if self.streaming {
             Status::Working

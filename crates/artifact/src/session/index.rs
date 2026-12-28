@@ -1,5 +1,5 @@
 //! Session summaries kept in the project's `state.db`, a row per session file
-//! stamped with that file's length and modification time. A file whose stamp
+//! stamped with the length and modification time of it and its log. A file whose stamp
 //! no longer matches, or that has no row, is read whole and its row
 //! rewritten. Everything here can be rebuilt from the session files.
 
@@ -14,7 +14,7 @@ use std::{
 
 /// The shape of [`Summary`] the rows hold. A row of another shape, or one that
 /// no longer parses, is read as missing.
-const SHAPE: i64 = 1;
+const SHAPE: i64 = 2;
 
 const DDL: &str = "
 CREATE TABLE IF NOT EXISTS session_summaries (
@@ -26,8 +26,8 @@ CREATE TABLE IF NOT EXISTS session_summaries (
 );
 ";
 
-/// A session file's length and modification time, in nanoseconds since the
-/// epoch.
+/// The length of a session's file and log together, and when either was last
+/// written, in nanoseconds since the epoch.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Stamp {
     len: i64,
@@ -35,16 +35,26 @@ pub(crate) struct Stamp {
 }
 
 impl Stamp {
-    pub(crate) fn of(path: &Path) -> Option<Self> {
-        let metadata = std::fs::metadata(path).ok()?;
-        let modified = metadata
-            .modified()
-            .ok()?
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or(Duration::ZERO);
-        Some(Self {
-            len: i64::try_from(metadata.len()).ok()?,
-            modified: i64::try_from(modified.as_nanos()).ok()?,
+    pub(crate) fn of(file: &Path, log: &Path) -> Option<Self> {
+        let at = |path: &Path| {
+            let metadata = std::fs::metadata(path).ok()?;
+            let modified = metadata
+                .modified()
+                .ok()?
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or(Duration::ZERO);
+            Some(Self {
+                len: i64::try_from(metadata.len()).ok()?,
+                modified: i64::try_from(modified.as_nanos()).ok()?,
+            })
+        };
+        let file = at(file)?;
+        Some(match at(log) {
+            Some(log) => Self {
+                len: file.len + log.len,
+                modified: file.modified.max(log.modified),
+            },
+            None => file,
         })
     }
 }

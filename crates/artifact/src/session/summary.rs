@@ -26,6 +26,9 @@ pub struct Summary {
     pub sent_at: BTreeMap<usize, u64>,
     /// [`chat::preview`] of the transcript.
     pub preview: String,
+    /// [`chat::failed`] of the transcript.
+    #[serde(default)]
+    pub failed: bool,
 }
 
 impl Summary {
@@ -52,6 +55,7 @@ impl From<&Record> for Summary {
             labels: record.labels.clone(),
             sent_at: record.sent_at.clone(),
             preview: chat::preview(&record.items),
+            failed: chat::failed(&record.items),
         }
     }
 }

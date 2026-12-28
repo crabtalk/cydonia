@@ -85,6 +85,10 @@ pub trait Project {
     /// Write the record, and its [`Record::draft`] beside it.
     fn save_session(&self, record: &Record) -> Result<()>;
 
+    /// [`Self::save_session`] of `record` holding only its items from `from`
+    /// on, those before being as last saved.
+    fn extend_session(&self, record: &Record, from: usize) -> Result<()>;
+
     /// Write the draft of session `id` alone, empty when there is none. Its
     /// record must already be written.
     fn save_draft(&self, id: &str, draft: &str) -> Result<()>;

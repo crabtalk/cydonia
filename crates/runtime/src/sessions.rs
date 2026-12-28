@@ -15,6 +15,7 @@ use crate::{
     terminals::Terminal,
 };
 use artifact::{
+    kind::Kind,
     label,
     project::{Project as _, fs::Project},
     session::{
@@ -41,7 +42,11 @@ use protocol::{
 };
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, mpsc},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, SystemTime},
 };
 use tokio::{
@@ -125,6 +130,9 @@ pub(crate) struct Held {
     stale: bool,
     reply: Option<Reply<RequestPermissionResponse>>,
     waiters: Vec<Waiter>,
+    /// Set on the writer where a save failed, for the next to write the
+    /// session whole.
+    unsaved: Arc<AtomicBool>,
 }
 
 impl Held {
@@ -138,6 +146,7 @@ impl Held {
             stale: false,
             reply: None,
             waiters: Vec::new(),
+            unsaved: Arc::default(),
         }
     }
 
@@ -227,10 +236,12 @@ impl Runtime {
     /// and announce each. The agent is resolved by name among the agents
     /// `settings.toml` lists, last read by [`Self::reload_agents`]; a session
     /// whose agent is not among them holds a placeholder with its name and
-    /// id and no command, and cannot reconnect. An archived session's
-    /// transcript stays on disk.
+    /// id and no command, and cannot reconnect. Transcripts stay on disk until
+    /// [`Handler::load_history`], but for an unarchived session whose last
+    /// turn failed.
     pub(crate) fn restore_filed(&mut self, project: PathBuf, mut filed: Vec<Summary>) {
         let store = self.store(&project);
+        let kept = preferences::Kept::read(&project);
         let identities = self.roster.identities.clone();
         let mut outgrown: Vec<_> = filed
             .iter_mut()
@@ -277,7 +288,8 @@ impl Runtime {
                     let choices = identity.runs(&entry).then(|| identity.choices.clone());
                     (identity.id.clone(), choices)
                 });
-            let stored = match (!summary.closed)
+            let choices = kept.choices(&entry, Some(&summary.id));
+            let stored = match (summary.failed && !summary.closed)
                 .then(|| store.session(&summary.id))
                 .flatten()
             {
@@ -287,12 +299,44 @@ impl Runtime {
                 }
                 None => Err(summary),
             };
-            let session = self.restore(project.clone(), entry, stored, identity);
+            let session = self.restore_with(project.clone(), entry, stored, identity, choices);
             self.emit_project(project::Event::SessionHeld {
                 project: project.clone(),
                 session,
             });
         }
+    }
+
+    /// [`Handler::restore`], with the choices kept for the session read.
+    fn restore_with(
+        &mut self,
+        cwd: PathBuf,
+        entry: Agent,
+        stored: Result<Record, Summary>,
+        identity: Option<(String, Option<Choices>)>,
+        preferences: Choices,
+    ) -> u64 {
+        let id = self.mint();
+        let record = match &stored {
+            Ok(record) => record.id.clone(),
+            Err(summary) => summary.id.clone(),
+        };
+        let mut state = match stored {
+            Ok(record) => State::restore(id, cwd, entry, record, preferences),
+            Err(summary) => State::restore_unloaded(id, cwd, entry, summary, preferences),
+        };
+        state.former = self
+            .store(&state.cwd)
+            .former_sessions(&record)
+            .unwrap_or_default();
+        if let Some((identity, choices)) = identity {
+            state.identity = Some(identity);
+            if let Some(choices) = choices {
+                state.preferences = choices;
+            }
+        }
+        self.hold(id, state);
+        id
     }
 
     /// Number every held session still under a former handle of its identity
@@ -385,6 +429,7 @@ impl Runtime {
 
     /// Answer `reply` when this session settles: at once if it already has.
     pub fn wait(&mut self, id: u64, reply: Waiter) {
+        self.load_history(id);
         let Some(held) = self.held(id) else {
             let _ = reply.send(Err("the session is not open in Cydonia".to_owned()));
             return;
@@ -512,16 +557,35 @@ impl Runtime {
         }
     }
 
-    /// Write the transcript under the session's record, and its choices
-    /// beside it, on the writer. The history must be loaded.
+    /// Write what the session's record and transcript changed since the last
+    /// write, and its choices beside it, on the writer. The history must be
+    /// loaded.
     fn write(&mut self, id: u64) {
-        let Some(held) = self.sessions.get(&id) else {
+        let Some(held) = self.sessions.get_mut(&id) else {
             return;
         };
-        let (store, record, written) = (held.store(), held.state.to_record(), held.state.written);
+        let (store, written, unsaved) = (held.store(), held.state.written, held.unsaved.clone());
+        let filed = written
+            && held
+                .state
+                .record
+                .as_deref()
+                .and_then(|record| store.place(Kind::Session, record))
+                .is_some_and(|file| file.is_file());
+        let from = match unsaved.swap(false, Ordering::Relaxed) || !filed {
+            true => 0,
+            false => held.state.changed_from.min(held.state.items.len()),
+        };
+        let record = held.state.to_record_from(from);
+        held.state.changed_from = held.state.items.len();
         let report = self.report(id);
         self.writer.queue(move || {
-            if let Err(error) = store.save_session(&record) {
+            let saved = match from {
+                0 => store.save_session(&record),
+                from => store.extend_session(&record, from),
+            };
+            if let Err(error) = saved {
+                unsaved.store(true, Ordering::Relaxed);
                 report.say(format!("Could not save the session: {error}"));
             }
         });
@@ -942,28 +1006,12 @@ impl Handler for Runtime {
         stored: Result<Record, Summary>,
         identity: Option<(String, Option<Choices>)>,
     ) -> u64 {
-        let id = self.mint();
         let record = match &stored {
-            Ok(record) => record.id.clone(),
-            Err(summary) => summary.id.clone(),
+            Ok(record) => &record.id,
+            Err(summary) => &summary.id,
         };
-        let preferences = preferences::load(&cwd, &entry, Some(&record));
-        let mut state = match stored {
-            Ok(record) => State::restore(id, cwd, entry, record, preferences),
-            Err(summary) => State::restore_unloaded(id, cwd, entry, summary, preferences),
-        };
-        state.former = self
-            .store(&state.cwd)
-            .former_sessions(&record)
-            .unwrap_or_default();
-        if let Some((identity, choices)) = identity {
-            state.identity = Some(identity);
-            if let Some(choices) = choices {
-                state.preferences = choices;
-            }
-        }
-        self.hold(id, state);
-        id
+        let preferences = preferences::load(&cwd, &entry, Some(record));
+        self.restore_with(cwd, entry, stored, identity, preferences)
     }
 
     fn fork(&mut self, source: u64, before: usize) -> Option<u64> {
@@ -1327,6 +1375,7 @@ impl Handler for Runtime {
     }
 
     fn settled(&mut self, session: u64) -> Option<Settled> {
+        self.load_history(session);
         self.session(session)?.settled()
     }
 
