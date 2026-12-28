@@ -637,6 +637,13 @@ pub(crate) struct Reading {
     pub(crate) shown: std::ops::Range<usize>,
 }
 
+/// The find's hits, and the document and revision they were read at.
+struct Found {
+    document: gpui::EntityId,
+    revision: u64,
+    hits: Rc<Vec<markdown::Selection>>,
+}
+
 /// One pane's view of one article: its own editor over the article's shared
 /// document, scrolled where this pane left it, with the outline, the margin of
 /// comments and the menus it opens.
@@ -666,6 +673,7 @@ pub(crate) struct ArticleView {
     outline_hovered: bool,
     /// What the pane's find looks for in the document.
     find: Find,
+    found: RefCell<Option<Found>>,
     /// The picker the labels under the title open.
     labels: Labels,
     /// The comments button the tab's title row draws for it.
@@ -711,6 +719,7 @@ impl ArticleView {
             menu: ContextMenu::default(),
             outline_hovered: false,
             find: Find::default(),
+            found: RefCell::default(),
             labels: Labels::default(),
             _editor: None,
         }
@@ -1453,11 +1462,28 @@ impl ArticleView {
 
 impl ArticleView {
     /// Every hit of the find in the document, in document order.
-    fn find_hits(&self, cx: &App) -> Vec<markdown::Selection> {
-        match (&self.editor, self.find.query()) {
-            (Some(editor), Some(query)) => find::hits(editor.read(cx).doc(), &query),
-            _ => Vec::new(),
+    fn find_hits(&self, cx: &App) -> Rc<Vec<markdown::Selection>> {
+        let (Some(editor), Some(query)) = (&self.editor, self.find.query()) else {
+            return Rc::default();
+        };
+        let document = editor.read(cx).document();
+        let (id, revision) = (document.entity_id(), document.read(cx).revision());
+        if let Some(Found {
+            document,
+            revision: at,
+            hits,
+        }) = &*self.found.borrow()
+            && (*document, *at) == (id, revision)
+        {
+            return hits.clone();
         }
+        let hits = Rc::new(find::hits(editor.read(cx).doc(), &query));
+        self.found.replace(Some(Found {
+            document: id,
+            revision,
+            hits: hits.clone(),
+        }));
+        hits
     }
 
     /// Wash the find's hits, the current one set apart.
@@ -1477,6 +1503,7 @@ impl ArticleView {
 impl Searchable for ArticleView {
     fn set_find(&mut self, find: Find, cx: &mut Context<Self>) {
         self.find = find;
+        self.found.take();
         cx.notify();
     }
 

@@ -883,11 +883,10 @@ impl Cydonia {
             .flex_col()
             .child(view.clone())
             .child({
-                let height = view.read(cx).state.footer_height.clone();
                 crate::view::pane::footer::Band::new(self.workspace.clone(), Some(id)).render(
                     composer,
                     None,
-                    Some(height),
+                    Some(view.clone()),
                     cx,
                 )
             })

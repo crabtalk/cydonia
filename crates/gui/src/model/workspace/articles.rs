@@ -14,6 +14,9 @@ use protocol::{
     articles, editors,
 };
 
+/// How long typing in an article has to pause before what lists it is redrawn.
+const TYPED: std::time::Duration = std::time::Duration::from_millis(500);
+
 impl Workspace {
     /// A fresh document in the active project, opened as it lands — an empty
     /// article has nothing to look at but the caret.
@@ -550,8 +553,18 @@ impl Workspace {
             return;
         };
         let id = article.id.clone();
+        let reconciled = article.stale.is_some();
         article.send(event, cx);
-        self.keep_edited(Kind::Article, &id);
-        cx.notify();
+        if self.keep_edited(Kind::Article, &id) || reconciled {
+            cx.notify();
+        }
+        // What lists it shows when it was touched.
+        self.typed = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TYPED).await;
+            let _ = this.update(cx, |this, cx| {
+                this.typed = None;
+                cx.notify();
+            });
+        }));
     }
 }

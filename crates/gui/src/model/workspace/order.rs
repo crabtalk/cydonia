@@ -46,6 +46,27 @@ impl Workspace {
         self.rank_in(&self.pinned, project, showing, cx)
     }
 
+    /// Where the entry `showing` sits among the pins, and in the order its
+    /// project was left in: [`Self::pin_rank`] and [`Self::rank_of`], naming
+    /// the entry once.
+    pub fn ranks_of(
+        &self,
+        project: usize,
+        showing: Showing,
+        cx: &App,
+    ) -> (Option<usize>, Option<usize>) {
+        let Some(open) = self.projects.get(project) else {
+            return (None, None);
+        };
+        let Some(entry) = self.entry_of(project, showing, cx) else {
+            return (None, None);
+        };
+        let at = |ranks: &BTreeMap<ProjectId, Vec<state::Entry>>| {
+            ranks.get(&open.id)?.iter().position(|held| *held == entry)
+        };
+        (at(&self.pinned), at(&self.order))
+    }
+
     /// Where an entry sits in its project's list of `ranks`.
     fn rank_in(
         &self,

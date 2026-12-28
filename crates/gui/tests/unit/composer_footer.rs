@@ -19,11 +19,15 @@ struct FooterView {
 impl Render for FooterView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         self.reserved.set(self.measured.get());
-        div()
-            .relative()
-            .w(px(600.))
-            .h(px(500.))
-            .child(footer(self.composer.clone(), Some(self.measured.clone())))
+        let held = self.measured.clone();
+        div().relative().w(px(600.)).h(px(500.)).child(footer(
+            self.composer.clone(),
+            move |height, window, _| {
+                if held.replace(height) != height {
+                    window.request_animation_frame();
+                }
+            },
+        ))
     }
 }
 

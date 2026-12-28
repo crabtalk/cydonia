@@ -21,7 +21,7 @@ use artifact::session::{chat::PlanStatus, mode::Mode};
 use bezel::{
     gpui::{
         self, AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
-        IntoElement, Pixels, SharedString, Task, Window, div, prelude::*, px,
+        IntoElement, SharedString, Task, Window, div, prelude::*, px,
     },
     motion::{Fade, Painter},
     theme::{TextStyle, Theme, Typeset},
@@ -33,7 +33,7 @@ use bezel::{
 };
 use cydonia_acp::proto::PermissionOptionKind;
 use protocol::sessions;
-use std::{cell::Cell, rc::Rc};
+use std::rc::Rc;
 
 /// What a press on the band does.
 pub(crate) type Press = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -50,12 +50,13 @@ impl Band {
         Self { workspace, session }
     }
 
-    /// The band over `composer`, measured into `height`.
+    /// The band over `composer`, measured for the transcript `over` which it
+    /// floats.
     pub(crate) fn render<V: 'static>(
         &self,
         composer: Entity<composer::Composer>,
         press: Option<Press>,
-        height: Option<Rc<Cell<Pixels>>>,
+        over: Option<Entity<transcript::SessionView>>,
         cx: &Context<V>,
     ) -> AnyElement {
         footer(
@@ -71,7 +72,15 @@ impl Band {
                 .children(self.plan(cx))
                 .children(self.permission(cx))
                 .child(composer),
-            height,
+            move |height, window, cx| {
+                let Some(over) = &over else { return };
+                let held = &over.read(cx).state.footer_height;
+                if (held.replace(height) - height).abs() > px(0.5) {
+                    // The band is measured mid-draw, where a notify is dropped.
+                    let over = over.clone();
+                    window.on_next_frame(move |_, cx| over.update(cx, |_, cx| cx.notify()));
+                }
+            },
         )
         .into_any_element()
     }
@@ -292,13 +301,10 @@ impl Tab {
         {
             return div().into_any_element();
         }
-        let height = self
-            .session_shown(cx)
-            .map(|view| view.read(cx).state.footer_height.clone());
         Band::new(self.workspace.clone(), session).render(
             self.composer.clone(),
             self.press(),
-            height,
+            self.session_shown(cx),
             cx,
         )
     }
@@ -333,7 +339,11 @@ impl Tab {
         }
         let body = self
             .session_shown(cx)
-            .map(|view| view.into_any_element())
+            // The composer under it redraws the tab for its clock and its orb.
+            .map(|view| {
+                view.cached(gpui::StyleRefinement::default().flex_1().min_h_0())
+                    .into_any_element()
+            })
             .unwrap_or_else(|| div().flex_1().into_any_element());
         div()
             .relative()

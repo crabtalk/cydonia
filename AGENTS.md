@@ -461,9 +461,9 @@ Rules:
   field, its own label picker. The window's is the launch screen's alone. The
   rows of an entry's menu are built once, by `Cydonia::entry_rows`, for the
   `entry::Host` asking.
-- `Strip`, `Pane`, `Tab`, `Sidebar` and `Library` are drawn `.cached(...)`. A
-  cached view draws again only when it or a view inside it notifies. Notifying
-  an entity it read in `render` does not redraw it,
+- `Strip`, `Pane`, `Tab`, `Sidebar`, `Library` and a pane's `SessionView` are
+  drawn `.cached(...)`. A cached view draws again only when it or a view inside
+  it notifies. Notifying an entity it read in `render` does not redraw it,
   `window.request_animation_frame()` redraws only the view calling it, and
   `window.refresh()` is never how a change gets on screen.
 - A tab's content is one item view per entry, made the first time the tab shows

@@ -110,11 +110,6 @@ const CARD_TEXT_SCALE: f32 = TextStyle::Callout.size() / TextStyle::Body.size();
 
 const BLOCKED_CHIP_HEIGHT: f32 = 16.;
 
-/// When this window opened, for the one orb with nothing better to count from
-/// — see [`Cydonia::card_working`].
-static SINCE: std::sync::LazyLock<std::time::Instant> =
-    std::sync::LazyLock::new(std::time::Instant::now);
-
 actions!(cydonia_board, [CommitCard, DismissCard]);
 
 /// Keep one neighbouring lane ready on either side of the viewport.
@@ -837,6 +832,9 @@ pub(crate) struct BoardView {
     /// The pane's drawer as of the last render.
     shown: PaneState,
     watch: Watch,
+    /// A digest of each card's text, by card id, until a watched board
+    /// changes.
+    digests: RefCell<HashMap<String, u64>>,
     /// The open card's blocker picker.
     blockers: blockers::Blockers,
     /// The board's directory as the mirror tracks it, for a board on another
@@ -854,10 +852,6 @@ fn card_session<'a>(card: &Card, workspace: &'a Workspace, cx: &'a App) -> Optio
 /// A card's mark: the orb while it is busy, the linked session's `#number`
 /// while it is not, and nothing when no session is linked. A session stays
 /// linked after the tag is taken off, and one session tags many cards.
-///
-/// Read out of the model before the card is built — the sidebar's
-/// [`SessionRow`] rule, and for the same reason: the orb leases the frame
-/// clock, which wants the app mutably.
 fn card_working(card: &Card, chat: Option<&ChatSession>, marks: &Marks) -> Option<CardMark> {
     let session = chat.map(|chat| (chat.session, chat.label()));
     let number = chat.and_then(|chat| chat.number.clone());
@@ -868,7 +862,8 @@ fn card_working(card: &Card, chat: Option<&ChatSession>, marks: &Marks) -> Optio
             session,
             orb: orb::Working {
                 state: orb::of_text(&card.text),
-                since: SINCE.elapsed(),
+                since: Default::default(),
+                moving: false,
                 frame: chat.mark.clone(),
             },
         });
@@ -880,14 +875,14 @@ fn card_working(card: &Card, chat: Option<&ChatSession>, marks: &Marks) -> Optio
             session,
             orb: orb::Working::of(chat),
         }),
-        // Busy without a streaming session uses the board’s animation clock.
         None => Some(CardMark {
             busy: true,
             number,
             session,
             orb: orb::Working {
                 state: orb::of_text(&card.text),
-                since: SINCE.elapsed(),
+                since: Default::default(),
+                moving: false,
                 frame: marks.of(&card.id),
             },
         }),
@@ -901,7 +896,7 @@ fn card_orb<V: 'static>(
 ) -> AnyElement {
     let theme = Theme::of(cx).clone();
     let orb = match at.busy {
-        true => at.orb.draw(cx),
+        true => at.orb.into_any_element(),
         false => div()
             .text_style(TextStyle::Caption)
             .font_family(theme.font_mono.clone())
@@ -1423,6 +1418,7 @@ impl BoardView {
             find: Find::default(),
             shown: PaneState::default(),
             watch: Watch::default(),
+            digests: RefCell::default(),
             blockers: blockers::Blockers::default(),
             _tracked: tracked,
             _name: name,
@@ -3132,11 +3128,19 @@ impl BoardView {
                 .map(|card| match &editing {
                     Some(Editing::Card(at)) if at == card => LaneRow::Editor(Some(card.clone())),
                     _ => {
-                        let mut digest = std::hash::DefaultHasher::new();
-                        if let Some(card) = board.and_then(|board| board.card(card)) {
-                            std::hash::Hash::hash(&card.text, &mut digest);
-                        }
-                        LaneRow::Card(card.clone(), std::hash::Hasher::finish(&digest))
+                        let digest = || {
+                            let mut digest = std::hash::DefaultHasher::new();
+                            if let Some(card) = board.and_then(|board| board.card(card)) {
+                                std::hash::Hash::hash(&card.text, &mut digest);
+                            }
+                            std::hash::Hasher::finish(&digest)
+                        };
+                        let mut digests = self.digests.borrow_mut();
+                        let digest = match digests.get(card) {
+                            Some(digest) => *digest,
+                            None => *digests.entry(card.clone()).or_insert_with(digest),
+                        };
+                        LaneRow::Card(card.clone(), digest)
                     }
                 })
                 .collect()
@@ -3745,7 +3749,10 @@ impl Searchable for BoardView {
 impl Render for BoardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let watched = self.watched(cx);
-        self.watch.set(&watched, cx);
+        self.watch.set_in(&watched, window, cx, |this, _, _, cx| {
+            this.digests.borrow_mut().clear();
+            cx.notify();
+        });
         let me = cx.entity_id();
         self.shown = self
             .root

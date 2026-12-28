@@ -209,6 +209,8 @@ pub struct Workspace {
     pub skills: Entity<Skills>,
     /// The welcome project asked of the runtime and not opened yet.
     welcome: Option<ProjectId>,
+    /// Notifies once typing in an article pauses.
+    typed: Option<Task<()>>,
 }
 
 impl Workspace {
@@ -310,6 +312,7 @@ impl Workspace {
             served: Vec::new(),
             skills: cx.new(|_| Skills::default()),
             welcome,
+            typed: None,
         };
         let served = Host::local(cx, |runtime| runtime.apps());
         this.serve_apps(served, cx);

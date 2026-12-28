@@ -602,8 +602,8 @@ impl Cydonia {
     }
 
     /// What the model saying something changed asks of the window: the File
-    /// menu built again where the agents moved, the applied search read again,
-    /// and the composers pointed at what they are on.
+    /// menu built again where the agents moved, the applied search read again
+    /// after a turn, and the composers pointed at what they are on.
     fn model_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.watch_sessions(window, cx);
         self.sync_library(window, cx);
@@ -622,7 +622,8 @@ impl Cydonia {
             self.menu_agents = agents;
             menubar::refresh(cx);
         }
-        self.search.update(cx, crate::view::search::Search::refresh);
+        self.search
+            .update(cx, crate::view::search::Search::follow_sessions);
         let session = |this: &Self, cx: &App| {
             this.leaf()
                 .and_then(|leaf| leaf.read(cx).composer.read(cx).session())
@@ -1191,6 +1192,7 @@ impl Cydonia {
         // ended; the composer's placeholder, commands and busy state are all
         // read back from it rather than pushed by whoever caused the change.
         cx.observe_in(&workspace, window, |this, _, window, cx| {
+            this.search.update(cx, crate::view::search::Search::refresh);
             this.model_changed(window, cx)
         })
         .detach();

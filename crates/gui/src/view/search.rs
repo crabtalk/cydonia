@@ -31,6 +31,11 @@ pub(crate) struct Search {
     workspace: Entity<Workspace>,
     applied: Option<Applied>,
     task: Option<Task<()>>,
+    /// What is searched changed since the search under way was asked.
+    again: bool,
+    /// Every session's [`crate::model::session::ChatSession::said`], summed,
+    /// when they were last searched.
+    said: u64,
 }
 
 impl Search {
@@ -39,6 +44,8 @@ impl Search {
             workspace,
             applied: None,
             task: None,
+            again: false,
+            said: 0,
         }
     }
 
@@ -59,29 +66,60 @@ impl Search {
             found: Vec::new(),
             ready: false,
         });
+        self.task = None;
         self.refresh(cx);
         cx.notify();
     }
 
-    /// Search the open projects for the applied query again.
+    /// Search again where a turn has started or ended in a session since the
+    /// sessions were last searched.
+    pub(crate) fn follow_sessions(&mut self, cx: &mut Context<Self>) {
+        if self.applied.is_some() && self.said(cx) != self.said {
+            self.refresh(cx);
+        }
+    }
+
+    fn said(&self, cx: &App) -> u64 {
+        let workspace = self.workspace.read(cx);
+        workspace.chats(cx).map(|chat| chat.said).sum()
+    }
+
+    /// Search the open projects for the applied query again, once the search
+    /// under way has answered. Every session's file is read for one.
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
-        let Some(applied) = self.applied.as_mut() else {
+        let Some(applied) = self.applied.as_ref() else {
             return;
         };
+        self.said = self.said(cx);
+        if self.task.is_some() {
+            self.again = true;
+            return;
+        }
         let query = applied.query.clone();
         self.task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SETTLE).await;
-            let Ok(found) = this.update(cx, |_, cx| ask(&query, cx)) else {
-                return;
-            };
-            let found = found.await;
-            let _ = this.update(cx, |this, cx| {
-                if let Some(applied) = this.applied.as_mut() {
-                    applied.found = found;
-                    applied.ready = true;
+            loop {
+                cx.background_executor().timer(SETTLE).await;
+                let asked = this.update(cx, |this, cx| {
+                    this.again = false;
+                    ask(&query, cx)
+                });
+                let Ok(asked) = asked else { return };
+                let found = asked.await;
+                let again = this.update(cx, |this, cx| {
+                    if let Some(applied) = this.applied.as_mut() {
+                        applied.found = found;
+                        applied.ready = true;
+                    }
+                    if !this.again {
+                        this.task = None;
+                    }
+                    cx.notify();
+                    this.again
+                });
+                if !again.unwrap_or(false) {
+                    return;
                 }
-                cx.notify();
-            });
+            }
         }));
     }
 

@@ -50,6 +50,7 @@ use bezel::{
         Focusable as _, HitboxBehavior, Pixels, SharedString, Subscription, Task, WeakEntity,
         Window, canvas, div, prelude::*, px,
     },
+    motion::Painter,
     theme::{ControlSize, Sizing as _, TextStyle, Theme, Typeset, ink},
     ui::{
         icons, scroll,
@@ -108,6 +109,9 @@ const RAIL_PAD: f32 = 64.;
 pub(crate) const MARK_READING: f32 = 0.6;
 pub(crate) const MARK_VISIBLE: f32 = 0.38;
 pub(crate) const MARK_AWAY: f32 = 0.16;
+
+/// How long a turn's age claims its frame a second for, renewed by each one.
+const CLOCK_LEASE: Duration = Duration::from_millis(1500);
 
 /// How many of a session's app pages its agent is told of.
 const TOLD_PAGES: usize = 4;
@@ -168,6 +172,15 @@ const WORKING: [&str; 40] = [
     "Orchestrating",
 ];
 
+/// A message as it is drawn, and the text it was parsed from.
+#[derive(Clone)]
+struct Parsed {
+    text: Rc<str>,
+    doc: Rc<Doc>,
+    /// The pictures lifted out of a question, for its gallery.
+    images: Rc<[String]>,
+}
+
 /// Where a session view's scrollback sits, which of its zones are open and
 /// what is selected in it.
 #[derive(Default)]
@@ -178,6 +191,8 @@ pub struct State {
     /// The preview agent messages open their images in, made on first use.
     preview: RefCell<Option<bezel::gpui::Entity<super::image_preview::Preview>>>,
     list: bezel::ui::list::VariableList<Row>,
+    /// What the messages near the ones on screen parse to, by item index.
+    parsed: RefCell<HashMap<usize, Parsed>>,
     /// The rows [`render`] last listed.
     rows: RefCell<Rc<Rows>>,
     /// The row holding the selection, and the selected item.
@@ -266,6 +281,27 @@ impl State {
         live.into_iter()
             .map(|(_, (page, _))| page.clone())
             .collect()
+    }
+
+    /// Item `ix`, whose text is `text`, as it is drawn. Parsing a long message
+    /// costs milliseconds, and every frame draws the ones on screen.
+    fn parsed(&self, item: Option<&ChatItem>, ix: usize, text: &str) -> Parsed {
+        if let Some(held) = self.parsed.borrow().get(&ix)
+            && *held.text == *text
+        {
+            return held.clone();
+        }
+        let (doc, images) = match item {
+            Some(ChatItem::User(_)) => gallery::document(text),
+            _ => (markdown::parse(text), Vec::new()),
+        };
+        let parsed = Parsed {
+            text: text.into(),
+            doc: Rc::new(doc),
+            images: images.into(),
+        };
+        self.parsed.borrow_mut().insert(ix, parsed.clone());
+        parsed
     }
 
     /// Mark `hit` as the one the reader is on, and scroll its item into view.
@@ -399,11 +435,7 @@ impl State {
     pub fn copied(&self, chat: &ChatSession) -> Option<String> {
         let (ix, selection) = self.selection.held()?;
         let item = chat.items.get(ix)?;
-        let doc = if matches!(item, ChatItem::User(_)) {
-            gallery::document(item.text()?).0
-        } else {
-            markdown::parse(item.text()?)
-        };
+        let doc = self.parsed(Some(item), ix, item.text()?).doc;
         let text = selectable::copied(&doc, selection);
         (!text.is_empty()).then_some(text)
     }
@@ -465,6 +497,9 @@ fn document(item: &ChatItem) -> Option<Doc> {
     }
 }
 
+/// Where a find's hits are: each one's item, and where in it.
+type Hits = Rc<Vec<(usize, Selection)>>;
+
 /// Every hit of `query` in the transcript's prose, by item, in order. An
 /// item's source is checked before it is parsed.
 pub(crate) fn hits(items: &[ChatItem], query: &Query) -> Vec<(usize, Selection)> {
@@ -496,12 +531,7 @@ fn prose(
     window: &mut Window,
     cx: &mut Context<ChatSession>,
 ) -> AnyElement {
-    let doc = if matches!(chat.items.get(ix), Some(ChatItem::User(_))) {
-        gallery::document(text).0
-    } else {
-        markdown::parse(text)
-    };
-    let doc = Rc::new(doc);
+    let doc = hold.state.parsed(chat.items.get(ix), ix, text).doc;
     let layouts = hold.state.selection.layouts(ix);
     let washes = match hold.state.find.borrow().as_ref() {
         Some(query) => {
@@ -674,6 +704,8 @@ pub(crate) struct SessionView {
     pub(crate) state: State,
     /// What the pane's find looks for.
     find: Find,
+    /// The find's hits, and the [`ChatSession::revision`] they were read at.
+    found: RefCell<Option<(u64, Hits)>>,
     /// The session's [`ChatSession::epoch`] the state was built against.
     epoch: u64,
     watch: Watch,
@@ -714,6 +746,7 @@ impl SessionView {
             width: Rc::new(Cell::new(width)),
             state,
             find: Find::default(),
+            found: RefCell::default(),
             epoch,
             watch: Watch::default(),
         }
@@ -819,6 +852,25 @@ impl SessionView {
             .into_any_element()
     }
 
+    /// Every hit of the pane's find in the session.
+    fn found(&self, cx: &App) -> Hits {
+        let workspace = self.workspace.read(cx);
+        let Some(chat) = workspace.session(self.session, cx) else {
+            return Hits::default();
+        };
+        if let Some((revision, hits)) = &*self.found.borrow()
+            && *revision == chat.revision
+        {
+            return hits.clone();
+        }
+        let hits = match self.find.query() {
+            Some(query) => Rc::new(hits(&chat.items, &query)),
+            None => Hits::default(),
+        };
+        self.found.replace(Some((chat.revision, hits.clone())));
+        hits
+    }
+
     /// The turn the selection is in, from 0.
     pub(crate) fn selected_turn(&self, cx: &App) -> Option<usize> {
         let workspace = self.workspace.read(cx);
@@ -862,15 +914,12 @@ impl Searchable for SessionView {
             self.state.find_current = None;
         }
         self.find = find;
+        self.found.take();
         cx.notify();
     }
 
     fn hits(&self, cx: &App) -> usize {
-        let workspace = self.workspace.read(cx);
-        match (workspace.session(self.session, cx), self.find.query()) {
-            (Some(chat), Some(query)) => hits(&chat.items, &query).len(),
-            _ => 0,
-        }
+        self.found(cx).len()
     }
 
     fn reveal_hit(&mut self, cx: &mut Context<Self>) {
@@ -878,11 +927,7 @@ impl Searchable for SessionView {
         let Some(chat) = workspace.session(self.session, cx) else {
             return;
         };
-        let hits = self
-            .find
-            .query()
-            .map(|query| hits(&chat.items, &query))
-            .unwrap_or_default();
+        let hits = self.found(cx);
         let hit = self.find.current(hits.len()).map(|ix| hits[ix]);
         let rows = Rows::of(chat, &self.state, true);
         self.state.show_find(rows, hit);
@@ -978,8 +1023,7 @@ impl Render for SessionView {
                 let measured = self.width.clone();
                 div()
                     .relative()
-                    .flex_1()
-                    .min_h_0()
+                    .size_full()
                     .flex()
                     .flex_col()
                     .child(body)
@@ -1145,6 +1189,10 @@ fn render(
             let items = visible_rows.items_near(range);
             let _ = visible_view.update(cx, |view, cx| {
                 view.state.selection.retain(|ix| items.contains(ix));
+                view.state
+                    .parsed
+                    .borrow_mut()
+                    .retain(|ix, _| items.contains(ix));
                 view.state.galleries.borrow_mut().retain(|ix, gallery| {
                     items.contains(ix) || gallery.read(cx).is_preview_open(cx)
                 });
@@ -1669,7 +1717,7 @@ fn block(
     // A question with nothing after it yet, in the turn in flight: the word
     // and the orb stand under it, keeping the turn's room under themselves.
     let waiting = (running && rows.ends_turn(at) && matches!(row, Row::Asked(_)))
-        .then(|| working(chat, hold, rows.turns[turn].range.start, cx));
+        .then(|| working(chat, hold, rows.turns[turn].range.start, window, cx));
     div()
         // A column, which the question's bubble stands at the end of.
         .when(matches!(row, Row::Asked(_)), |row| row.flex().flex_col())
@@ -1737,7 +1785,7 @@ fn asked(
     cx: &mut Context<ChatSession>,
 ) -> AnyElement {
     let theme = Theme::of(cx).clone();
-    let (doc, images) = gallery::document(text);
+    let Parsed { doc, images, .. } = hold.state.parsed(chat.items.get(first), first, text);
     let gallery = (!images.is_empty()).then(|| {
         hold.state
             .galleries
@@ -1745,7 +1793,7 @@ fn asked(
             .entry(first)
             .or_insert_with(|| {
                 let workspace = hold.workspace.clone();
-                cx.new(|cx| gallery::Gallery::new(images, &chat.cwd, workspace, cx))
+                cx.new(|cx| gallery::Gallery::new(images.to_vec(), &chat.cwd, workspace, cx))
             })
             .clone()
     });
@@ -2276,30 +2324,33 @@ fn working(
     chat: &ChatSession,
     hold: &Hold,
     at: usize,
+    window: &mut Window,
     cx: &mut Context<ChatSession>,
 ) -> AnyElement {
+    // The turn's age is drawn beside the orb, which may be still.
+    Painter::from(window.current_view()).lease(1., CLOCK_LEASE, cx);
     let theme = Theme::of(cx).clone();
     let asked = chat
         .items
         .get(at)
         .and_then(ChatItem::text)
         .unwrap_or_default();
-    let (state, since) = (orb::of(chat), chat.elapsed().unwrap_or_default());
     div()
         .flex()
         .flex_row()
         .items_center()
         .gap(px(8.))
         .pb(px(28.))
-        .child(orb::draw(state, since, &hold.state.orb, cx))
+        .child(orb::Working {
+            frame: hold.state.orb.clone(),
+            ..orb::Working::of(chat)
+        })
         .child(
             div()
                 .text_style(TextStyle::Callout)
                 .text_color(theme.text_faint)
                 .child(format!("{}…", verb(asked))),
         )
-        // The clock keeps itself: the orb turns, so this row is repainted
-        // every frame whether or not the agent has said anything.
         .children(spend(chat, &theme))
         .into_any_element()
 }

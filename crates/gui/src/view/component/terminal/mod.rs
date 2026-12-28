@@ -258,7 +258,8 @@ pub struct Terminal {
 
     /// Which half of its blink the cursor is in.
     cursor_on: bool,
-    /// The blink, alive only while focused on a blinking cursor.
+    /// The blink, alive only while focused on a blinking cursor in the active
+    /// window.
     blink: Option<Task<()>>,
     /// The right-click menu, while the program is not reporting the mouse.
     menu: ContextMenu<Self>,
@@ -586,7 +587,7 @@ impl Render for Terminal {
             buffer.emulator.set_cursor_override(caret);
             buffer.emulator.cursor().map(|cursor| cursor.style.blinking)
         });
-        match (focused, blinking) {
+        match (focused && window.is_window_active(), blinking) {
             (true, None) => {}
             (true, Some(true)) => {
                 if self.blink.is_none() {
