@@ -47,6 +47,7 @@ pub enum Request {
     Write {
         #[serde(with = "crate::wire::bytes::path")]
         path: PathBuf,
+        #[serde(with = "crate::wire::bytes::raw")]
         bytes: Vec<u8>,
         expect: Expect,
     },
@@ -58,6 +59,7 @@ pub enum Response {
     List(Vec<Entry>),
     /// `cut` is whether the file holds more than `bytes`.
     Read {
+        #[serde(with = "crate::wire::bytes::raw")]
         bytes: Vec<u8>,
         cut: bool,
     },

@@ -229,10 +229,26 @@ impl Endpoint {
     /// it are never sent. Called while no connection is attached, or before
     /// one exchanges anything.
     pub(crate) fn reset(&self) {
+        self.restart(|peer| Some(peer.reset()));
+    }
+
+    /// Drops what is kept for a peer that has left too much of it
+    /// unacknowledged, or for too long, as [`Endpoint::reset`] does. The next
+    /// connection finds this side one started afresh.
+    fn lapse(&self) {
+        if self.peer.overdue() {
+            self.restart(Peer::lapse);
+        }
+    }
+
+    /// [`Endpoint::reset`], where `reset` answers the requests kept.
+    fn restart(&self, reset: impl FnOnce(&Peer) -> Option<Vec<u64>>) {
         let mut subscribers = self.subscribers.lock().unwrap();
         let waiting = {
             let mut calls = self.calls.lock().unwrap();
-            let kept = self.peer.reset();
+            let Some(kept) = reset(&self.peer) else {
+                return;
+            };
             calls.epoch += 1;
             let mut waiting = std::mem::take(&mut calls.waiting);
             let bound = std::mem::take(&mut calls.bound);
@@ -527,9 +543,16 @@ impl<S: Service> Emitter<S> {
     /// attached and resent like any envelope. Envelopes reach the other side
     /// in the order they were queued: an event emitted while a request's
     /// handler runs reaches it before that request's answer.
+    ///
+    /// Events not acknowledged are kept up to 16 MiB of them, or for ten
+    /// minutes, while no connection is attached or the one attached is
+    /// silent. Past that they are dropped, and the other side finds this one
+    /// started afresh when it attaches: its [`Events`] yield
+    /// [`Error::Restarted`].
     pub fn emit(&self, event: &S::Event) -> Result<(), Error> {
         let endpoint = self.endpoint.upgrade().ok_or(Error::Closed)?;
         let bytes = payload::encode(event)?;
+        endpoint.lapse();
         endpoint.peer.send(S::NAME, Kind::Event, bytes)?;
         Ok(())
     }

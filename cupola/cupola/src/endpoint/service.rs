@@ -39,7 +39,8 @@ pub trait Service: 'static {
 /// - `Service`, the unit struct implementing [`Service`] with `NAME`.
 /// - `Event` and `Snapshot`, aliases of the declared types.
 /// - `Request`, an enum with a variant per operation named as the operation,
-///   its arguments as fields (`Request::say { text }`), and `Snapshot`.
+///   its arguments as fields (`Request::say { text }`), and `Snapshot`. An
+///   attribute on an argument is on its field.
 /// - `Response`, an enum with a variant per operation named as the operation,
 ///   holding its output (`()` without `->`), and `Snapshot(Snapshot)`.
 /// - `Handler`, a trait with `fn say(&mut self, text: String) -> usize` per
@@ -76,7 +77,9 @@ macro_rules! service {
             type Snapshot = $snapshot:ty;
             $(
                 $(#[$op_meta:meta])*
-                fn $op:ident($($arg:ident: $arg_ty:ty),* $(,)?) $(-> $output:ty)?;
+                fn $op:ident(
+                    $($(#[$arg_meta:meta])* $arg:ident: $arg_ty:ty),* $(,)?
+                ) $(-> $output:ty)?;
             )*
         }
     ) => {
@@ -103,7 +106,7 @@ macro_rules! service {
             pub enum Request {
                 $(
                     $(#[$op_meta])*
-                    $op { $($arg: $arg_ty),* },
+                    $op { $($(#[$arg_meta])* $arg: $arg_ty),* },
                 )*
                 Snapshot,
             }

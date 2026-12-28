@@ -1,6 +1,6 @@
 //! Paths and OS strings as the bytes the platform names them by, for payloads
 //! that must carry names that are not UTF-8. The submodules are serde `with`
-//! modules for fields of those types.
+//! modules for fields of those types, and [`raw`] for bytes as they are.
 //!
 //! Off Unix, a name that is not UTF-8 is replaced lossily.
 
@@ -172,5 +172,50 @@ pub mod os_pairs {
                 .map(|(key, value)| (Platform::os_string(key), Platform::os_string(value)))
                 .collect()
         })
+    }
+}
+
+/// A `Vec<u8>` as MessagePack's byte string, a byte each. A `Vec<u8>` on its own
+/// is an array of integers, two bytes for each one over 127.
+pub mod raw {
+    use std::fmt;
+
+    use serde::{
+        Deserializer, Serializer,
+        de::{Error, SeqAccess, Visitor},
+    };
+
+    struct Bytes;
+
+    impl<'de> Visitor<'de> for Bytes {
+        type Value = Vec<u8>;
+
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("bytes")
+        }
+
+        fn visit_bytes<E: Error>(self, bytes: &[u8]) -> Result<Vec<u8>, E> {
+            Ok(bytes.to_vec())
+        }
+
+        fn visit_byte_buf<E: Error>(self, bytes: Vec<u8>) -> Result<Vec<u8>, E> {
+            Ok(bytes)
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<u8>, A::Error> {
+            let mut bytes = Vec::new();
+            while let Some(byte) = seq.next_element()? {
+                bytes.push(byte);
+            }
+            Ok(bytes)
+        }
+    }
+
+    pub fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bytes(bytes)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+        deserializer.deserialize_byte_buf(Bytes)
     }
 }

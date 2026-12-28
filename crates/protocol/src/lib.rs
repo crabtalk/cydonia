@@ -33,7 +33,7 @@ use window::{Act, Artboard, Page, Served, Shown, Viewed};
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 31;
+pub const VERSION: u32 = 32;
 
 pub mod agent;
 pub mod app;
@@ -556,7 +556,13 @@ cupola::service! {
         /// making its directory where it is missing. With `over`, the file
         /// is replaced only while its content hashes to `over`, as
         /// `artifact::project::version_of` hashes it.
-        fn write(path: PathBuf, bytes: Vec<u8>, over: Option<String>, ticket: u64);
+        fn write(
+            path: PathBuf,
+            #[serde(with = "cupola::wire::bytes::raw")]
+            bytes: Vec<u8>,
+            over: Option<String>,
+            ticket: u64
+        );
         /// The skills each of `harnesses` reads, over `projects`.
         fn skills(harnesses: Vec<Harness>, projects: Vec<PathBuf>, ticket: u64);
         /// Switch `skill` on or off in its agent's own settings, on the
