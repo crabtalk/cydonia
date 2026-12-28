@@ -281,19 +281,22 @@ Rules:
   its tables again.
 - Search across the open projects' entries is the runtime's
   (`runtime::search`): the window asks `projects::Handler::search` with
-  `Host::ask` and it answers from the files thread with the
+  `Host::ask` and it answers from the lookups thread with the
   `project::Event::Found` carrying its ticket; the MCP tools search on the
   calling thread through `rail::search`. Boards, canvases, designs and the
   articles a window holds open are searched as the runtime holds them,
   everything else, sessions included, off disk.
 - Token usage is the runtime's (`runtime::usage`): the Claude Code and Codex
   logs and each project's index of them in its `state.db`. The window asks
-  `projects::Handler::usage` with `Host::ask` and it answers from the files
+  `projects::Handler::usage` with `Host::ask` and it answers from the lookups
   thread with the `project::Event::Usage` carrying its ticket. The activity
   heatmap is counted from what the window holds, and costs from the window's
   price list.
-- Tables are the runtime's, behind `protocol::tables::Handler`: their SQLite
-  stores, one per project, every edit and their exports. A table's sheets are
+- Tables are the runtime's, behind `protocol::tables::Handler`, answered by
+  `runtime::tables::Tables` (`Runtime::tables`): their SQLite stores, one per
+  project, every edit and their exports. The window lists a project's tables
+  with `list_tables` as it opens and with `fetch_tables`, answered by a
+  `Listed` event from the tables thread, after. A table's sheets are
   tables of the store of their own, but for the one stored under the table's
   key, and `_cydonia_table_sheets` holds their ids, names and order. A
   `model::table::Table` holds the record of a table or of one of its sheets and
@@ -315,8 +318,7 @@ Rules:
   a page asked after its answer lands, and are dropped once it fails. Renaming
   and archiving a table are such writes too. The `Workspace` applies the tables'
   other events with the projects' (`Workspace::take_events`). The MCP table
-  tools ask the runtime through the rail, and their reads run on the tables
-  thread.
+  tools' calls, reads and writes alike, run on the tables thread.
 - Boards and their cards are the runtime's, behind
   `protocol::boards::Handler`, answered by `runtime::boards::Boards`
   (`Runtime::boards`) over a `runtime::shelves::Shelves`. Every write to a

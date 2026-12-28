@@ -18,6 +18,7 @@ fn table(cx: &mut gpui::TestAppContext, path: &Path, name: &str) -> String {
         Host::local(cx, |runtime| {
             let project = path.to_path_buf();
             let key = runtime
+                .tables()
                 .create_table(
                     project.clone(),
                     name.into(),
@@ -29,7 +30,7 @@ fn table(cx: &mut gpui::TestAppContext, path: &Path, name: &str) -> String {
                 )
                 .unwrap()
                 .key;
-            runtime.add_rows(project, key.clone(), 1).unwrap();
+            runtime.tables().add_rows(project, key.clone(), 1).unwrap();
             key
         })
     })
@@ -49,7 +50,7 @@ fn table_pages_survive_selecting_another_table(cx: &mut gpui::TestAppContext) {
             crate::model::project::Machine::Local,
             protocol::project::Project::new(path.clone()),
         ));
-        workspace.reload_tables(id, cx).detach();
+        workspace.list_tables(id, cx);
         let project = workspace.projects.last_mut().unwrap();
         project.table = project.table_ix(&first);
         project.load_table(project.table.unwrap(), cx);
@@ -73,7 +74,6 @@ fn table_pages_survive_selecting_another_table(cx: &mut gpui::TestAppContext) {
         );
         assert!(second.read(cx).window().is_some());
     });
-    std::fs::remove_dir_all(path).unwrap();
 }
 
 #[gpui::test]
@@ -96,13 +96,15 @@ fn table_archive_targets_its_project(cx: &mut gpui::TestAppContext) {
                 crate::model::project::Machine::Local,
                 protocol::project::Project::new(path.clone()),
             ));
-            workspace.reload_tables(id, cx).detach();
+            workspace.list_tables(id, cx);
         }
         let entry = workspace.table_member(1, 0).unwrap().into_entry().unwrap();
         workspace.archive_table(&entry, true, cx)
     });
-    cx.update(|cx| cx.global::<Host>().runtime.settle_tables());
-    cx.run_until_parked();
+    for _ in 0..2 {
+        cx.update(|cx| cx.global::<Host>().runtime.settle_tables());
+        cx.run_until_parked();
+    }
     assert_eq!(archived.now_or_never(), Some(Ok(())));
     workspace.update(cx, |workspace, cx| {
         assert!(
@@ -120,9 +122,6 @@ fn table_archive_targets_its_project(cx: &mut gpui::TestAppContext) {
                 .archived
         );
     });
-    for path in [first, second] {
-        std::fs::remove_dir_all(path).unwrap();
-    }
 }
 
 #[gpui::test]
@@ -138,7 +137,7 @@ fn editing_a_table_keeps_other_projects_and_loaded_pages_intact(cx: &mut gpui::T
         table(cx, path, "Tasks");
     }
     let settle = |cx: &mut gpui::TestAppContext| {
-        for _ in 0..2 {
+        for _ in 0..4 {
             cx.update(|cx| cx.global::<Host>().runtime.settle_tables());
             cx.run_until_parked();
         }
@@ -151,7 +150,7 @@ fn editing_a_table_keeps_other_projects_and_loaded_pages_intact(cx: &mut gpui::T
                 crate::model::project::Machine::Local,
                 protocol::project::Project::new(path.clone()),
             ));
-            workspace.reload_tables(id, cx).detach();
+            workspace.list_tables(id, cx);
             workspace.projects.last().unwrap().load_table(0, cx);
         }
         let entry = workspace.table_member(1, 0).unwrap().into_entry().unwrap();
@@ -197,9 +196,6 @@ fn editing_a_table_keeps_other_projects_and_loaded_pages_intact(cx: &mut gpui::T
             "Tasks"
         );
     });
-    for path in [first, second] {
-        std::fs::remove_dir_all(path).unwrap();
-    }
 }
 
 #[gpui::test]
@@ -223,7 +219,7 @@ fn queued_writes_are_drawn_before_they_are_answered(cx: &mut gpui::TestAppContex
             crate::model::project::Machine::Local,
             protocol::project::Project::new(path.clone()),
         ));
-        workspace.reload_tables(id, cx).detach();
+        workspace.list_tables(id, cx);
         workspace.projects.last().unwrap().load_table(0, cx);
         let entry = workspace.table_member(0, 0).unwrap().into_entry().unwrap();
         let source = workspace.table_entity(&entry).unwrap().clone();

@@ -35,7 +35,7 @@ const CHUNK: u64 = 1 << 20;
 
 /// The files thread, what it and the watches answered, and the watches.
 pub(crate) struct Files {
-    pub(crate) thread: Worker,
+    thread: Worker,
     answers: Answers<Event>,
     /// Each directory watched, as `watch` was given it, with how many
     /// watches are on it.
@@ -107,10 +107,11 @@ impl Files {
 }
 
 impl Runtime {
-    /// Block until the files thread has run everything asked of it so far.
-    /// What it answered waits for [`Runtime::poll`].
+    /// Block until the files thread and the lookups thread have run everything
+    /// asked of them so far. What they answered waits for [`Runtime::poll`].
     pub fn settle_files(&self) {
         self.files.thread.settle();
+        self.lookups.settle();
     }
 
     /// Put what the files thread and the watches answered in the outbox,

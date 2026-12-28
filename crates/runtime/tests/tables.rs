@@ -73,6 +73,7 @@ fn call(server: &mut Served, scratch: &Scratch, name: &str, args: Value) -> Answ
 /// A table `Tasks` with a text column `Name` and `rows` empty rows.
 fn tasks(runtime: &mut Runtime, project: PathBuf, rows: i64) -> String {
     let key = runtime
+        .tables()
         .create_table(
             project.clone(),
             "Tasks".into(),
@@ -84,7 +85,10 @@ fn tasks(runtime: &mut Runtime, project: PathBuf, rows: i64) -> String {
         )
         .unwrap()
         .key;
-    runtime.add_rows(project, key.clone(), rows).unwrap();
+    runtime
+        .tables()
+        .add_rows(project, key.clone(), rows)
+        .unwrap();
     runtime.take();
     key
 }
@@ -95,6 +99,7 @@ fn an_edit_is_applied_and_its_table_emitted_as_written() {
     let mut runtime = Runtime::load();
     let key = tasks(&mut runtime, project_home(&scratch), 1);
     runtime
+        .tables()
         .write_cells(
             project_home(&scratch),
             "Tasks".into(),
@@ -113,21 +118,24 @@ fn an_edit_is_applied_and_its_table_emitted_as_written() {
             if *project == project_home(&scratch) && table.key == key && table.rows == 1
     ));
     let page = runtime
+        .tables()
         .page(project_home(&scratch), key, None, 0, 10)
         .unwrap();
     assert_eq!(page.rows[0].cells[0], json!("Draft"));
 }
 
 #[test]
-fn a_page_asked_for_arrives_with_its_ticket_once_polled() {
+fn a_page_asked_for_arrives_with_its_ticket() {
     let scratch = Scratch::new("paged");
     let mut runtime = Runtime::load();
     let key = tasks(&mut runtime, project_home(&scratch), 5);
-    runtime.read_page(project_home(&scratch), key.clone(), None, 2, 2, 7);
-    runtime.read_page(project_home(&scratch), "Missing".into(), None, 0, 2, 8);
+    runtime
+        .tables()
+        .read_page(project_home(&scratch), key.clone(), None, 2, 2, 7);
+    runtime
+        .tables()
+        .read_page(project_home(&scratch), "Missing".into(), None, 0, 2, 8);
     runtime.settle_tables();
-    assert!(runtime.take().tables.is_empty());
-    runtime.poll();
     let events = runtime.take().tables;
     let [
         Event::Paged {
@@ -147,7 +155,7 @@ fn a_page_asked_for_arrives_with_its_ticket_once_polled() {
     };
     assert_eq!((page.total, page.offset, page.rows.len()), (5, 2, 2));
     assert_eq!(page.key, key);
-    runtime.read_more(
+    runtime.tables().read_more(
         project_home(&scratch),
         key,
         None,
@@ -156,8 +164,6 @@ fn a_page_asked_for_arrives_with_its_ticket_once_polled() {
         9,
     );
     runtime.settle_tables();
-    assert!(runtime.take().tables.is_empty());
-    runtime.poll();
     assert!(matches!(
         &runtime.take().tables[..],
         [Event::Continued { ticket: 9, rows: Ok(Some(rows)), .. }]
@@ -172,6 +178,7 @@ fn writes_asked_are_answered_in_order_with_the_revisions_they_moved_between() {
     let key = tasks(&mut runtime, project_home(&scratch), 1);
     let project = project_home(&scratch);
     let drawn = runtime
+        .tables()
         .page(project.clone(), key.clone(), None, 0, 10)
         .unwrap()
         .revision;
@@ -183,11 +190,13 @@ fn writes_asked_are_answered_in_order_with_the_revisions_they_moved_between() {
         }],
         revision: Some(revision),
     };
-    runtime.write_table(project.clone(), key.clone(), Write::AddRows(1), 1);
-    runtime.write_table(project.clone(), key.clone(), cell("Stale", drawn), 2);
+    runtime
+        .tables()
+        .write_table(project.clone(), key.clone(), Write::AddRows(1), 1);
+    runtime
+        .tables()
+        .write_table(project.clone(), key.clone(), cell("Stale", drawn), 2);
     runtime.settle_tables();
-    assert!(runtime.take().tables.is_empty());
-    runtime.poll();
     let events = runtime.take().tables;
     let [
         Event::Written {
@@ -202,14 +211,16 @@ fn writes_asked_are_answered_in_order_with_the_revisions_they_moved_between() {
     };
     assert_eq!((added.ticket, added.from, added.rows.len()), (1, drawn, 1));
     assert_eq!(table.rows, 2);
-    runtime.write_table(project.clone(), key.clone(), cell("Kept", added.to), 3);
+    runtime
+        .tables()
+        .write_table(project.clone(), key.clone(), cell("Kept", added.to), 3);
     runtime.settle_tables();
     runtime.poll();
     assert!(matches!(
         &runtime.take().tables[..],
         [Event::Written { answer: Some(answer), .. }] if answer.ticket == 3 && answer.from == added.to
     ));
-    let page = runtime.page(project, key, None, 0, 10).unwrap();
+    let page = runtime.tables().page(project, key, None, 0, 10).unwrap();
     assert_eq!(page.rows[0].cells[0], json!("Kept"));
 }
 
@@ -220,10 +231,14 @@ fn a_refused_edit_changes_nothing_and_emits_nothing() {
     let key = tasks(&mut runtime, project_home(&scratch), 1);
     let project = project_home(&scratch);
     let stale = runtime
+        .tables()
         .page(project.clone(), key.clone(), None, 0, 10)
         .unwrap()
         .revision;
-    runtime.add_rows(project.clone(), key.clone(), 1).unwrap();
+    runtime
+        .tables()
+        .add_rows(project.clone(), key.clone(), 1)
+        .unwrap();
     runtime.take();
     let edit = |value: &str| Edit {
         rowid: 1,
@@ -232,6 +247,7 @@ fn a_refused_edit_changes_nothing_and_emits_nothing() {
     };
     assert!(
         runtime
+            .tables()
             .write_cells(
                 project.clone(),
                 key.clone(),
@@ -242,6 +258,7 @@ fn a_refused_edit_changes_nothing_and_emits_nothing() {
     );
     assert!(
         runtime
+            .tables()
             .write_cells(
                 project.clone(),
                 key.clone(),
@@ -254,18 +271,22 @@ fn a_refused_edit_changes_nothing_and_emits_nothing() {
             .is_err()
     );
     assert!(runtime.take().tables.is_empty());
-    let page = runtime.page(project, key, None, 0, 10).unwrap();
+    let page = runtime.tables().page(project, key, None, 0, 10).unwrap();
     assert!(page.rows[0].cells[0].is_null());
 }
 
 #[test]
 fn a_project_with_no_table_database_lists_none_and_refuses_reads() {
     let scratch = Scratch::new("empty");
-    let mut runtime = Runtime::load();
+    let runtime = Runtime::load();
     let project = project_home(&scratch);
-    assert_eq!(runtime.list_tables(project.clone()), Ok(Vec::new()));
+    assert_eq!(
+        runtime.tables().list_tables(project.clone()),
+        Ok(Vec::new())
+    );
     assert!(
         runtime
+            .tables()
             .page(project.clone(), "Tasks".into(), None, 0, 1)
             .is_err()
     );
@@ -621,6 +642,7 @@ fn ranges_name_cells_in_the_sheets_own_order() {
     // Letters follow the columns' saved order.
     server
         .runtime
+        .tables()
         .move_column(
             project_home(&scratch),
             "outreach".into(),

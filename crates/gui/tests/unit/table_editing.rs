@@ -31,6 +31,7 @@ fn failed_table_edits_reopen_the_draft_and_failed_archives_keep_the_tab(
     let key = cx.update(|cx| {
         Host::local(cx, |runtime| {
             let key = runtime
+                .tables()
                 .create_table(
                     project.clone(),
                     "Tasks".into(),
@@ -42,13 +43,18 @@ fn failed_table_edits_reopen_the_draft_and_failed_archives_keep_the_tab(
                 )
                 .unwrap()
                 .key;
-            runtime.add_rows(project.clone(), key.clone(), 1).unwrap();
+            runtime
+                .tables()
+                .add_rows(project.clone(), key.clone(), 1)
+                .unwrap();
             key
         })
     });
     let first = |cx: &mut gpui::App| {
         Host::local(cx, |runtime| {
-            runtime.page(project.clone(), key.clone(), None, 0, 1)
+            runtime
+                .tables()
+                .page(project.clone(), key.clone(), None, 0, 1)
         })
         .unwrap()
         .rows[0]

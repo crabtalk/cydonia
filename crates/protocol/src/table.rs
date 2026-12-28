@@ -144,6 +144,12 @@ pub enum Event {
         project: PathBuf,
         key: String,
     },
+    /// The answer to `fetch_tables`: the tables, last written first.
+    Listed {
+        project: PathBuf,
+        ticket: u64,
+        tables: Result<Vec<Table>, String>,
+    },
     /// The answer to `read`, echoing what it asked.
     Paged {
         project: PathBuf,
@@ -173,7 +179,8 @@ impl Event {
     /// asked with a ticket.
     pub fn ticket(&self) -> Option<u64> {
         match self {
-            Self::Paged { ticket, .. }
+            Self::Listed { ticket, .. }
+            | Self::Paged { ticket, .. }
             | Self::Continued { ticket, .. }
             | Self::Refused { ticket, .. } => Some(*ticket),
             Self::Written {

@@ -220,14 +220,17 @@ impl Cydonia {
                 // faces a sibling: the gutter is centred on the seam, and the
                 // shares stay fractions of the whole split.
                 let half = px(root::card_gap(floating) / 2.);
-                let last = children.len() - 1;
                 for (ix, child) in children.iter().enumerate() {
                     path.push(ix);
                     let body = self.node(child, path, empty, window, cx);
                     path.pop();
                     let (before, after) = (
                         if ix > 0 { half } else { px(0.) },
-                        if ix < last { half } else { px(0.) },
+                        if ix + 1 < children.len() {
+                            half
+                        } else {
+                            px(0.)
+                        },
                     );
                     row = row.child(
                         div()

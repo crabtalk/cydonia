@@ -383,7 +383,6 @@ impl Runtime {
     pub fn poll(&mut self) -> bool {
         self.answer_tools();
         self.articles().write_paused();
-        self.take_paged();
         self.take_files();
         self.take_apps();
         self.take_answered();
