@@ -2,7 +2,7 @@
 
 use crate::gateway::vault::Vault;
 use anyhow::{Context as _, Result, anyhow};
-use rmcp::transport::auth::{AuthError, AuthorizationManager, AuthorizationRequest, OAuthState};
+use rmcp::transport::auth::{AuthError, AuthorizationRequest, OAuthState};
 use tokio::sync::oneshot;
 use url::Url;
 
@@ -42,9 +42,7 @@ impl Login {
         let vault = Vault {
             server: server.to_owned(),
         };
-        let mut manager = AuthorizationManager::new(server).await?;
-        manager.set_credential_store(vault.clone());
-        let mut oauth = OAuthState::Unauthorized(manager);
+        let mut oauth = OAuthState::Unauthorized(vault.clone().manager().await?);
         let mut request = AuthorizationRequest::new(callback)
             .with_client_name("Cydonia")
             .with_application_type("native")

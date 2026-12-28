@@ -3,12 +3,14 @@
 
 use crate::config;
 use anyhow::{Context as _, Result};
-use rmcp::transport::auth::{AuthError, CredentialStore, StoredCredentials};
+use rmcp::transport::auth::{
+    self, AuthError, AuthorizationManager, CredentialStore, StoredCredentials,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::{Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError},
 };
 
 /// Under the config directory. Readable by its owner alone.
@@ -63,6 +65,20 @@ pub(super) struct Vault {
 }
 
 impl Vault {
+    /// The server's OAuth, its sign-in kept here.
+    ///
+    /// `AuthorizationManager::new` refuses a name that resolves to a reserved
+    /// address. A proxy in fake-IP mode answers every name with one, in
+    /// `198.18.0.0/15`. The client used here connects to any address a name
+    /// resolves to, internal ones included.
+    pub(super) async fn manager(self) -> Result<AuthorizationManager, AuthError> {
+        let http = Arc::new(auth::default_oauth_http_client()?);
+        let mut manager =
+            AuthorizationManager::new_with_oauth_http_client(self.server.as_str(), http).await?;
+        manager.set_credential_store(self);
+        Ok(manager)
+    }
+
     pub(super) fn held(&self) -> Result<Option<StoredCredentials>> {
         Ok(Kept::read()?.sign_ins.remove(&self.server))
     }

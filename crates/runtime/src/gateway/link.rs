@@ -23,7 +23,7 @@ use rmcp::{
     },
     transport::{
         StreamableHttpClientTransport, TokioChildProcess,
-        auth::{AuthClient, AuthorizationManager},
+        auth::AuthClient,
         streamable_http_client::{
             AuthRequiredError, StreamableHttpClientTransportConfig, StreamableHttpError,
         },
@@ -611,10 +611,7 @@ impl Client {
             && server.is_private()
             && vault.held().map_err(|why| failed(&why))?.is_some()
         {
-            let mut manager = AuthorizationManager::new(url)
-                .await
-                .map_err(|why| failed(&why))?;
-            manager.set_credential_store(vault);
+            let mut manager = vault.manager().await.map_err(|why| failed(&why))?;
             if manager
                 .initialize_from_store()
                 .await
