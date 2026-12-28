@@ -2559,11 +2559,9 @@ dependencies = [
  "csv",
  "cupola",
  "cydonia-acp",
- "cydonia-acp-events",
  "cydonia-artifact",
  "cydonia-gui",
  "cydonia-mcp",
- "cydonia-prompts",
  "cydonia-protocol",
  "cydonia-runtime",
  "cydonia-server",
@@ -2590,14 +2588,12 @@ dependencies = [
  "unicode-segmentation",
  "ureq",
  "url",
- "uuid",
 ]
 
 [[package]]
 name = "cydonia-mcp"
 version = "0.2.22"
 dependencies = [
- "anyhow",
  "axum",
  "chrono",
  "cydonia-artifact",
@@ -2605,7 +2601,6 @@ dependencies = [
  "cydonia-prompts",
  "cydonia-protocol",
  "image",
- "regex",
  "serde",
  "serde_json",
  "sha2 0.10.9",

@@ -16,7 +16,6 @@ autotests = false
 test-support = ["artifact/test-support"]
 
 [dependencies]
-anyhow.workspace = true
 artifact = { workspace = true, features = ["store"] }
 protocol.workspace = true
 axum.workspace = true
@@ -24,10 +23,8 @@ chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 prompts.workspace = true
-regex.workspace = true
 tokio = { workspace = true, features = ["net", "process", "rt-multi-thread", "sync", "time"] }
 uuid = { workspace = true, features = ["v4"] }
-
 
 [dev-dependencies]
 mcp = { workspace = true, features = ["test-support"] }
