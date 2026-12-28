@@ -51,7 +51,7 @@ CUSTOMICON := 0000000000000000040000000000000000000000000000000000000000000000
 .PHONY: bundle dmg release tarball icon open clean
 
 bundle:
-	cargo build --profile $(PROFILE) $(CARGOOPT)
+	cargo build --bin cydonia --profile $(PROFILE) $(CARGOOPT)
 	rm -rf $(APP) $(ICONSET) $(MACICON)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
 	cp target/$(PROFILE)/cydonia $(APP)/Contents/MacOS/cydonia
