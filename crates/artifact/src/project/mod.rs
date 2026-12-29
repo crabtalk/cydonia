@@ -137,6 +137,9 @@ pub trait Project {
     /// What the files of the shot page at `dir`, from the film's directory,
     /// are now; `None` with no `index.html`.
     fn film_page_revision(&self, film: &str, dir: &std::path::Path) -> Option<String>;
+    /// What the sound files of film `film` are, as one version; `None` with
+    /// none.
+    fn film_sounds_revision(&self, film: &str) -> Option<String>;
 
     fn load_film_revisions(&self, film: &mut Film) {
         for shot in &mut film.shots {
@@ -146,6 +149,7 @@ pub trait Project {
                 next.revision = self.film_page_revision(&film.id, &dir);
             }
         }
+        film.sounds_revision = self.film_sounds_revision(&film.id);
         film.revisions_loaded = true;
     }
 

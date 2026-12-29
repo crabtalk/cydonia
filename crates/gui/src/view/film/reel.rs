@@ -11,14 +11,15 @@ use crate::{
     view::kit::web::{Navigation, WebPresentation as _},
 };
 use artifact::{
-    film::{self, Film},
+    film::{self, Film, sound},
     web::{self, Viewport},
 };
+use base64::{Engine as _, prelude::BASE64_STANDARD};
 use bezel::gpui::{
     App, AppContext as _, AsyncApp, Entity, Point, RenderImage, Subscription, Window,
 };
 use browser::{ConsoleLevel, Request, Response, WebView, WebViewEvent};
-use percent_encoding::percent_decode_str;
+use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use serde_json::json;
 use std::{
     cell::RefCell,
@@ -36,11 +37,13 @@ use url::Url;
 const HOST: &str = include_str!("host.html");
 /// What the page and its shots are served on, `cydonia-film://film/`. A shot
 /// is at `<version>/<shot>/<take>/`, so a changed one is read afresh, with
-/// everything beside it.
+/// everything beside it, and a sound at `<version>/sounds/`.
 const SCHEME: &str = "cydonia-film";
 /// How long a shot is given to load and draw.
 const DRAW: Duration = Duration::from_secs(12);
 const EVAL: Duration = Duration::from_secs(2);
+/// How long the film's sounds are given to be read and mixed.
+const MIX: Duration = Duration::from_secs(60);
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
@@ -70,6 +73,17 @@ pub(super) struct Element {
     pub(super) selector: String,
     /// What it says, cut short.
     pub(super) text: String,
+}
+
+/// What a sound's file holds.
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+pub(super) struct Recorded {
+    pub(super) seconds: f32,
+    /// How loud it is along it, from its start to its end, each out of its
+    /// loudest.
+    pub(super) peaks: Vec<f32>,
+    /// Why it does not play.
+    pub(super) error: Option<String>,
 }
 
 #[derive(Clone)]
@@ -159,7 +173,33 @@ impl Reel {
                 })
             })
             .collect();
-        json!({ "size": [film.size.width, film.size.height], "shots": shots }).to_string()
+        let captions: Vec<_> = film
+            .captions
+            .iter()
+            .filter(|caption| !caption.words.trim().is_empty())
+            .filter_map(|caption| {
+                let on = film.cue(caption)?;
+                Some(json!({ "start": on.start, "end": on.end, "words": caption.words }))
+            })
+            .collect();
+        let version = film.sounds_revision.as_deref().unwrap_or_default();
+        let sounds: Vec<_> = film
+            .soundtrack()
+            .map(|(sound, on)| {
+                let file = utf8_percent_encode(&sound.file, NON_ALPHANUMERIC);
+                json!({
+                    "src": format!("/{}-{version}/{}/{file}", self.id, sound::DIR),
+                    "file": sound.file, "kind": sound.kind.key(),
+                    "start": on.start, "end": on.end,
+                    "volume": sound.volume, "under": sound.under_voice,
+                })
+            })
+            .collect();
+        json!({
+            "size": [film.size.width, film.size.height], "shots": shots,
+            "captions": captions, "sounds": sounds,
+        })
+        .to_string()
     }
 
     /// Where the files of shot `ix`'s take are served, from the page's root.
@@ -174,6 +214,22 @@ impl Reel {
         self.trouble.borrow().get(&self.take(film, ix)).cloned()
     }
 
+    async fn load(&self, film: &Film, cx: &mut AsyncApp) -> Result<(), String> {
+        let spec = self.spec(film);
+        if *self.loaded.borrow() == spec {
+            return Ok(());
+        }
+        self.navigation.settled(&self.browser, cx).await?;
+        self.browser
+            .read_with(cx, |page, cx| {
+                page.eval::<bool>(&format!("film.load({spec})"), EVAL, cx)
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+        *self.loaded.borrow_mut() = spec;
+        Ok(())
+    }
+
     /// Draw `film` at `at` milliseconds, and answer once it is; `still` waits
     /// for its pictures too, for a snapshot, and fails where the shot there did
     /// not draw. What is asked last is drawn.
@@ -184,17 +240,7 @@ impl Reel {
         still: bool,
         cx: &mut AsyncApp,
     ) -> Result<(), String> {
-        let spec = self.spec(film);
-        if *self.loaded.borrow() != spec {
-            self.navigation.settled(&self.browser, cx).await?;
-            self.browser
-                .read_with(cx, |page, cx| {
-                    page.eval::<bool>(&format!("film.load({spec})"), EVAL, cx)
-                })
-                .await
-                .map_err(|error| error.to_string())?;
-            *self.loaded.borrow_mut() = spec;
-        }
+        self.load(film, cx).await?;
         self.browser
             .read_with(cx, |page, cx| {
                 page.eval_async::<Option<String>>(&format!("film.seek({at}, {still})"), DRAW, cx)
@@ -205,15 +251,62 @@ impl Reel {
             .map_or(Ok(()), Err)
     }
 
-    /// Play on from `at` milliseconds, which [`Self::show`] has drawn.
+    /// Play on from `at` milliseconds, which [`Self::show`] has drawn, with its
+    /// sounds; answers once it does.
     pub(super) async fn play(&self, at: u32, cx: &mut AsyncApp) -> Result<(), String> {
         self.browser
             .read_with(cx, |page, cx| {
-                page.eval::<bool>(&format!("film.play({at})"), EVAL, cx)
+                page.eval_async::<bool>(&format!("film.play({at})"), DRAW, cx)
             })
             .await
             .map(|_| ())
             .map_err(|error| error.to_string())
+    }
+
+    /// What the files of `film`'s soundtrack hold, by their names.
+    pub(super) async fn sounds(
+        &self,
+        film: &Film,
+        cx: &mut AsyncApp,
+    ) -> Result<HashMap<String, Recorded>, String> {
+        self.load(film, cx).await?;
+        let recorded = self
+            .browser
+            .read_with(cx, |page, cx| {
+                page.eval_async::<Vec<Recorded>>("film.sounds()", MIX, cx)
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+        let files = film.soundtrack().map(|(sound, _)| sound.file.clone());
+        Ok(files.zip(recorded).collect())
+    }
+
+    /// `film`'s sound from `at` milliseconds: `count` samples, 48,000 a
+    /// second, for each side, left before right. Fails where one of its sounds does
+    /// not play.
+    pub(super) async fn mix(
+        &self,
+        film: &Film,
+        at: u32,
+        count: u32,
+        cx: &mut AsyncApp,
+    ) -> Result<Vec<i16>, String> {
+        self.load(film, cx).await?;
+        let text = self
+            .browser
+            .read_with(cx, |page, cx| {
+                page.eval_async::<String>(&format!("film.mix({at}, {count})"), MIX, cx)
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+        let bytes = BASE64_STANDARD
+            .decode(text)
+            .map_err(|error| error.to_string())?;
+        let (samples, _) = bytes.as_chunks::<2>();
+        Ok(samples
+            .iter()
+            .map(|&pair| i16::from_le_bytes(pair))
+            .collect())
     }
 
     /// Mark the element at `at`, each a share of the picture's size, on the
@@ -280,7 +373,7 @@ impl Reel {
 
 /// What a URL of [`SCHEME`] names.
 struct Address {
-    /// `<version>/<shot>/<take>`.
+    /// `<version>/<shot>/<take>`, or `<version>/sounds`.
     take: String,
     /// The file, from the film's directory.
     file: PathBuf,
@@ -297,16 +390,20 @@ impl Address {
             .map(|part| Some(percent_decode_str(part).decode_utf8().ok()?.into_owned()))
             .collect::<Option<_>>()?;
         // A decoded part is one name, never a way out of the directory.
-        let sound = |part: &String| {
+        let safe = |part: &String| {
             !part.is_empty() && part != "." && part != ".." && !part.contains(['/', '\\', '\0'])
         };
-        if parts.len() < 4 || !parts.iter().all(sound) {
+        let within = match parts.get(1)?.as_str() {
+            sound::DIR => 2,
+            _ => 3,
+        };
+        if parts.len() <= within || !parts.iter().all(safe) {
             return None;
         }
         Some(Self {
-            take: parts[..3].join("/"),
+            take: parts[..within].join("/"),
             file: parts[1..].iter().collect(),
-            name: parts[3..].join("/"),
+            name: parts[within..].join("/"),
         })
     }
 }

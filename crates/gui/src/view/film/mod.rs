@@ -8,6 +8,7 @@ use crate::{
     },
     view::{
         film::{
+            clips::{Recordings, Wording},
             export::Exporting,
             reel::{Element, Folder},
             stage::Stage,
@@ -43,6 +44,7 @@ use bezel::{
 };
 use std::{cell::Cell, collections::HashSet, rc::Rc, time::Instant};
 
+mod clips;
 mod export;
 #[cfg(not(target_os = "linux"))]
 mod frames;
@@ -64,7 +66,10 @@ const CLOCK_WIDTH: f32 = 116.;
 const SHEET: f32 = 0.4;
 const LINE: &str = "film-line";
 
-actions!(film_view, [PlayPause, PreviousFrame, NextFrame, Dismiss]);
+actions!(
+    film_view,
+    [PlayPause, PreviousFrame, NextFrame, Dismiss, Remove]
+);
 
 pub(crate) fn bindings() -> Vec<KeyBinding> {
     let predicate = format!("{CONTEXT} && !{KEY_CONTEXT}");
@@ -74,6 +79,8 @@ pub(crate) fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("left", PreviousFrame, predicate),
         KeyBinding::new("right", NextFrame, predicate),
         KeyBinding::new("escape", Dismiss, predicate),
+        KeyBinding::new("backspace", Remove, predicate),
+        KeyBinding::new("delete", Remove, predicate),
     ]
 }
 
@@ -83,30 +90,47 @@ pub(crate) struct FilmView {
     root: WeakEntity<Cydonia>,
     workspace: Entity<Workspace>,
     focus: FocusHandle,
-    menu: ContextMenu<Self, ()>,
+    menu: ContextMenu<Self, Menu>,
     /// Where in the film it is, in milliseconds.
     at: u32,
     playing: Option<Playing>,
     /// Whether the storyboard is shown in the picture's place.
     board: bool,
-    /// The storyboard's selected shot, by its id.
-    selected: Option<String>,
+    selected: Option<Selected>,
     /// Whether the tracks are shown, under the bar.
     open: bool,
-    /// What is selected in the picture.
-    picked: Option<Element>,
     /// The shot whose two takes are shown in the picture's place, by its id.
     comparing: Option<String>,
     /// The takes offered that have been shown beside the old, by their ids.
     seen: HashSet<String>,
     stage: Stage,
     trim: Option<Trim>,
+    wording: Option<Wording>,
+    recorded: Option<Recordings>,
     order: drag::Domain<(), String>,
     /// Where the tracks are drawn, in the window.
     lane: Rc<Cell<Bounds<Pixels>>>,
     stills: Stills,
     exporting: Option<Exporting>,
     available: Size<Pixels>,
+}
+
+/// The one thing selected in a film.
+#[derive(Clone, PartialEq)]
+enum Selected {
+    Shot(String),
+    /// Something in the picture.
+    Element(Element),
+    Caption(String),
+    Sound(String),
+}
+
+/// Which of the view's menus is up.
+#[derive(Clone, PartialEq)]
+pub(crate) enum Menu {
+    Size,
+    /// A clip's, where it was pressed.
+    Clip,
 }
 
 /// A film playing on from a time.
@@ -178,7 +202,6 @@ impl FilmView {
             board: false,
             selected: None,
             open: false,
-            picked: None,
             comparing: None,
             seen: HashSet::new(),
             stage: Stage::default(),
@@ -187,6 +210,8 @@ impl FilmView {
                 drag::ghost_label("film-shot-ghost", "Move shot").into_any_element()
             }),
             lane: Rc::default(),
+            wording: None,
+            recorded: None,
             stills: Stills::default(),
             exporting: None,
             available: Size::default(),
@@ -216,6 +241,9 @@ impl FilmView {
         let mut film = film.clone();
         if let Some(trim) = &self.trim {
             trim.apply(&mut film);
+        }
+        if let Some(wording) = &self.wording {
+            wording.apply(&mut film, cx);
         }
         vec![film]
     }
@@ -263,7 +291,7 @@ impl FilmView {
         } else {
             self.board = false;
             let ended = self.at + FRAME >= length;
-            self.picked = None;
+            self.drop_element();
             self.playing = Some(Playing {
                 from: if ended { 0 } else { self.at },
                 lap: 0,
@@ -275,7 +303,7 @@ impl FilmView {
 
     fn seek(&mut self, at: u32, cx: &mut Context<Self>) {
         self.playing = None;
-        self.picked = None;
+        self.drop_element();
         self.at = at.min(self.length(cx).saturating_sub(1));
         cx.notify();
     }
@@ -289,7 +317,7 @@ impl FilmView {
     fn toggle_board(&mut self, cx: &mut Context<Self>) {
         self.pause();
         self.leave_comparison(cx);
-        self.picked = None;
+        self.drop_element();
         self.board = !self.board;
         self.drop_unseen();
         cx.notify();
@@ -301,22 +329,37 @@ impl FilmView {
         cx.notify();
     }
 
-    /// Let go of a selected shot that nothing on screen shows as selected.
+    /// Let go of what nothing on screen shows as selected.
     fn drop_unseen(&mut self) {
-        if !self.open && !self.board {
+        let shown = match &self.selected {
+            Some(Selected::Shot(_)) => self.open || self.board,
+            Some(Selected::Caption(_) | Selected::Sound(_)) => self.open,
+            Some(Selected::Element(_)) | None => true,
+        };
+        if !shown {
             self.selected = None;
         }
     }
 
+    /// Let go of what is selected in the picture, which is of its frame alone.
+    fn drop_element(&mut self) {
+        if matches!(self.selected, Some(Selected::Element(_))) {
+            self.selected = None;
+        }
+    }
+
+    fn shot_selected(&self, id: &str) -> bool {
+        matches!(&self.selected, Some(Selected::Shot(shot)) if shot == id)
+    }
+
     /// Take back one step: what is selected in the picture, the comparison,
-    /// or the selected shot.
+    /// or what is selected in the tracks.
     fn dismiss(&mut self, cx: &mut Context<Self>) {
-        if self.picked.take().is_some() {
-            self.stage.unmark(cx);
-        } else if self.comparing.is_some() {
-            self.leave_comparison(cx);
-        } else if self.selected.take().is_none() {
-            cx.propagate();
+        match self.selected.take() {
+            Some(Selected::Element(_)) => self.stage.unmark(cx),
+            Some(_) => {}
+            None if self.comparing.is_some() => self.leave_comparison(cx),
+            None => cx.propagate(),
         }
         cx.notify();
     }
@@ -342,26 +385,52 @@ impl FilmView {
                 named(ix)
             ));
         }
-        if let Some(Element { selector, text }) = &self.picked {
-            let ix = film.shot_at(self.at)?;
-            let (at, within) = (seconds(self.at), seconds(self.at - film.start(ix)));
-            let says = match text.is_empty() {
-                true => String::new(),
-                false => format!(", which says \u{201c}{text}\u{201d}"),
-            };
-            return Some(format!(
-                "in {}, the element `{selector}`{says}, {within} seconds into the shot and {at} into the film",
-                named(ix)
-            ));
+        match self.selected.as_ref()? {
+            Selected::Element(Element { selector, text }) => {
+                let ix = film.shot_at(self.at)?;
+                let (at, within) = (seconds(self.at), seconds(self.at - film.start(ix)));
+                let says = match text.is_empty() {
+                    true => String::new(),
+                    false => format!(", which says \u{201c}{text}\u{201d}"),
+                };
+                Some(format!(
+                    "in {}, the element `{selector}`{says}, {within} seconds into the shot and {at} into the film",
+                    named(ix)
+                ))
+            }
+            Selected::Shot(id) => {
+                let ix = ix_of(id)?;
+                let within = self
+                    .at
+                    .checked_sub(film.start(ix))
+                    .filter(|within| *within < film.shots[ix].length)
+                    .map(|within| format!(", {} seconds into it", seconds(within)))
+                    .unwrap_or_default();
+                Some(format!("{}{within}", named(ix)))
+            }
+            Selected::Caption(id) => {
+                let caption = film.captions.iter().find(|caption| caption.id == *id)?;
+                Some(format!(
+                    "in {}, the caption \u{201c}{}\u{201d}, from {} to {} seconds into the shot",
+                    named(ix_of(&caption.shot)?),
+                    caption.words,
+                    seconds(caption.start),
+                    seconds(caption.end)
+                ))
+            }
+            Selected::Sound(id) => {
+                let sound = film.sound(id)?;
+                let of = match &sound.shot {
+                    Some(shot) => format!("in {}, ", named(ix_of(shot)?)),
+                    None => String::new(),
+                };
+                Some(format!(
+                    "{of}the {} `{}` (sound id {id})",
+                    sound.kind.key(),
+                    sound.file
+                ))
+            }
         }
-        let ix = self.selected.as_ref().and_then(ix_of)?;
-        let within = self
-            .at
-            .checked_sub(film.start(ix))
-            .filter(|within| *within < film.shots[ix].length)
-            .map(|within| format!(", {} seconds into it", seconds(within)))
-            .unwrap_or_default();
-        Some(format!("{}{within}", named(ix)))
     }
 
     /// Select shot `ix` in the storyboard, or with `open` show it in the film.
@@ -377,7 +446,7 @@ impl FilmView {
             self.compare(id, cx);
             return;
         }
-        self.selected = Some(id);
+        self.selected = Some(Selected::Shot(id));
         self.drop_unseen();
         self.seek(start, cx);
     }
@@ -457,7 +526,7 @@ impl FilmView {
             .with_tooltip(|window, cx| Tooltip::text("Film size", window, cx))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.toggle_menu(
-                    (),
+                    Menu::Size,
                     Place::AboveEnd,
                     move |_, _, _| {
                         web::size_rows(
@@ -475,8 +544,8 @@ impl FilmView {
             div()
                 .relative()
                 .flex_none()
-                .child(self.menu_trigger(button, (), cx))
-                .children(self.menu_here(&(), "film-size-menu", window, cx)),
+                .child(self.menu_trigger(button, Menu::Size, cx))
+                .children(self.menu_here(&Menu::Size, "film-size-menu", window, cx)),
         )
         .when(!film.shots.is_empty() && self.comparing.is_none(), |row| {
             row.child(
@@ -566,13 +635,13 @@ impl FilmView {
 }
 
 impl MenuHost for FilmView {
-    type Key = ();
+    type Key = Menu;
 
-    fn menu(&self) -> &ContextMenu<Self, ()> {
+    fn menu(&self) -> &ContextMenu<Self, Menu> {
         &self.menu
     }
 
-    fn menu_mut(&mut self) -> &mut ContextMenu<Self, ()> {
+    fn menu_mut(&mut self) -> &mut ContextMenu<Self, Menu> {
         &mut self.menu
     }
 }
@@ -672,6 +741,7 @@ impl Render for FilmView {
             .on_action(cx.listener(|this, _: &PreviousFrame, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &NextFrame, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &Dismiss, _, cx| this.dismiss(cx)))
+            .on_action(cx.listener(|this, _: &Remove, window, cx| this.remove(window, cx)))
             .child(
                 div()
                     .flex_1()
@@ -701,5 +771,6 @@ impl Render for FilmView {
                         sheet.child(self.tracks(&shown[0], window, cx))
                     }),
             )
+            .children(self.menu_here(&Menu::Clip, "film-clip-menu", window, cx))
     }
 }

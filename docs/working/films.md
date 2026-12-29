@@ -7,11 +7,10 @@ A film is a list of shots, played in order. Each shot is an HTML page an agent
 writes, drawn for each moment of the film. **File › New Film** makes one. Films
 have a switch in [Features](../general/features.md), and Linux builds have none.
 
-A film has no sound.
-
 Each shot is a directory in the project,
 `.cydonia/films/<film>/<shot>/<take>/`, holding its `index.html` and the CSS,
-images, recordings and scripts it loads.
+images, recordings and scripts it loads. Its sound files are in
+`.cydonia/films/<film>/sounds/`.
 
 ## Making one
 
@@ -36,7 +35,9 @@ film.
 
 The tracks show the shots along a ruler, with a line where the film is. Click or
 drag on the ruler to go to a time, and click a shot to select it. The line's
-colour is **Playhead colour** in **Settings › Appearance**.
+colour is **Playhead colour** in **Settings › Appearance**. Under the shots there
+is a track for each of the captions, the voice, the music and the sound effects,
+while the film has any.
 
 A shot that did not draw says so in its place, with the reason, and is marked
 red on the line. The rest of the film still plays.
@@ -44,7 +45,8 @@ red on the line. The rest of the film still plays.
 ## Changing it
 
 Say what to change in a session. Select what you mean first: click something in
-the paused picture, or a shot in the tracks or the storyboard. The agent is told
+the paused picture, a shot in the tracks or the storyboard, or a caption or a
+sound in the tracks. The agent is told
 what is selected with your next message, and where in the film it is. Escape
 lets go of it.
 
@@ -60,9 +62,20 @@ By hand, in the tracks:
 | --- | --- |
 | Make a shot longer or shorter | Select it, then drag its end |
 | Move a shot | Drag it along the track |
+| Change a caption's words | Double-click it and type; Enter keeps them, Escape does not |
+| Make a sound louder or softer | Right-click it, then **Volume** |
+| Take out a caption or a sound | Select it, then Delete, or right-click it |
 
 A shot made longer than its page holds its last frame. One made shorter is cut
-off.
+off, with its captions and its sounds. Those move with their shot; music belongs
+to the whole film.
+
+## Sound
+
+Agents bring sound files; Cydonia neither records nor makes any. A film plays
+WAV, MP3 and M4A. A sound can be set to go softer while a voice is on. One whose
+file is missing or does not play is marked red in the tracks, and the film plays
+without it.
 
 ## Size
 
@@ -85,19 +98,23 @@ file.
 
 | Export | Writes |
 | --- | --- |
-| MP4 | The whole film at its own size, 30 frames a second, H.264. macOS only |
+| MP4 | The whole film at its own size, 30 frames a second, H.264 with AAC sound. macOS only |
+| MP4 without captions | The same, with no captions. There while the film has some |
 | This frame as PNG | The frame the film is on, at the film's size |
 
 The bar shows how much of an export is written, with a button to cancel it.
 Closing the film's tab cancels it too. A cancelled export leaves no file, and
-one that fails names the shot that did not draw.
+one that fails names the shot that did not draw or the sound that does not play.
 
 ## Agents
 
 Agents work films with `film_list`, `film_add`, `film_read`, `film_set_size`,
 `film_add_shot`, `film_change_shot`, `film_move_shot` and `film_remove_shot`,
 which takes the shot's files with it. `film_remake_shot` starts a new take of a
-shot, and `film_offer_take` shows it to you beside the old one. `film_add_shot` answers the path to write
+shot, and `film_offer_take` shows it to you beside the old one.
+`film_set_captions` sets a shot's captions, and `film_add_sound`,
+`film_change_sound` and `film_remove_sound` its sounds and the film's music.
+`film_add_shot` answers the path to write
 the page at, and `film_frames` shows the agent a frame, or a sheet of frames
 across a shot, for which the window must be open — see
 [MCP](../agents/mcp.md). The `film` resource agents are given says how a page

@@ -389,10 +389,14 @@ Rules:
   (`load_revisions`, `reload`). A shot is drawn by `view::film::reel::Reel`: one
   web view on `cydonia-film://film/`, whose own page, `host.html`, sets each
   shot's animations to a time and calls its `seek`. The shots' files are read
-  from the project's machine with `Host::read`, each request a read. The MCP
-  tools reach a film's frames through the window's `frames` service, which draws
+  from the project's machine with `Host::read`, each request a read. The page
+  draws the captions and mixes the sounds as well, by one `schedule`: played on
+  an `AudioContext`, whose clock the film then follows, and rendered in
+  stretches by `Reel::mix` for an export. A sound's file is in the film's
+  `sounds/`, and `Film::sounds_revision` covers them all. The MCP tools reach a film's frames through the window's `frames` service, which draws
   them on a `Reel` of its own. An export (`view::film::export`) draws every
-  frame on another and hands each to a `model::movie::Movie`, which writes the
+  frame on another and hands each, with the sound ahead of it, to a
+  `model::movie::Movie`, which writes the
   MP4 on its own thread, on macOS alone. A page that is pictured and not looked
   at is drawn by the window through `Cydonia::host_page`. What an agent makes
   of a shot the user has seen is its `next` take, which plays only beside the

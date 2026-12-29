@@ -3,7 +3,10 @@
 
 use crate::{
     model::settings::PLAYHEAD,
-    view::{film::FilmView, window::reach::InWindow as _},
+    view::{
+        film::{FilmView, Selected},
+        window::reach::InWindow as _,
+    },
 };
 use artifact::film::{Film, LENGTHS, Shot, ShotChange};
 use bezel::{
@@ -12,6 +15,7 @@ use bezel::{
         Empty, MouseButton, MouseDownEvent, Pixels, Point, Stateful, Window, div, img, prelude::*,
         px, relative,
     },
+    icons::Icon,
     theme::{TextStyle, Theme, Typeset as _},
     ui::{
         drag, icons,
@@ -75,6 +79,34 @@ impl Trim {
 /// to be made longer.
 fn span(film: &Film) -> u32 {
     (film.length() + film.length() / 24).max(SPAN)
+}
+
+/// A track `height` tall: its icon, then `lane`.
+pub(super) fn track(
+    glyph: impl Into<Icon>,
+    height: f32,
+    theme: &Theme,
+    lane: impl IntoElement,
+) -> Div {
+    div()
+        .flex_none()
+        .h(px(height))
+        .pr(px(END))
+        .flex()
+        .child(
+            div()
+                .flex_none()
+                .w(px(LABELS))
+                .pl(px(END))
+                .flex()
+                .items_center()
+                .child(
+                    icons::icon(glyph)
+                        .size(px(14.))
+                        .text_color(theme.text_faint),
+                ),
+        )
+        .child(div().flex_1().min_w_0().child(lane))
 }
 
 /// `7s`, `2.5s`.
@@ -174,11 +206,11 @@ impl FilmView {
         });
         div()
             .id("film-tracks-sheet")
-            .flex_1()
+            .relative()
+            .flex_initial()
             .min_h_0()
             .flex()
-            .pr(px(END))
-            .pb(px(10.))
+            .flex_col()
             .on_drag_move(cx.listener(|this, event: &DragMoveEvent<TrimDrag>, _, cx| {
                 let width = this.lane.get().size.width;
                 if let Some(trim) = &mut this.trim {
@@ -195,27 +227,27 @@ impl FilmView {
                 cx.listener(|this, _, window, cx| this.trimmed(window, cx)),
             )
             .child(
-                div().flex_none().w(px(LABELS)).pt(px(RULER_HEIGHT)).child(
-                    div()
-                        .h(px(NAME_HEIGHT + THUMB_HEIGHT))
-                        .pl(px(END))
-                        .flex()
-                        .items_center()
-                        .child(
-                            icons::icon(icons::multimedia::Film)
-                                .size(px(14.))
-                                .text_color(theme.text_faint),
-                        ),
-                ),
+                div()
+                    .flex_none()
+                    .pl(px(LABELS))
+                    .pr(px(END))
+                    .child(self.ruler(span, cx)),
             )
+            .child(track(
+                icons::multimedia::Film,
+                NAME_HEIGHT + THUMB_HEIGHT,
+                &theme,
+                shots,
+            ))
+            .child(self.rows(film, span, cx))
             .child(
                 div()
-                    .relative()
-                    .flex_1()
-                    .min_w_0()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(LABELS))
+                    .right(px(END))
                     .child(measure)
-                    .child(self.ruler(span, cx))
-                    .child(shots)
                     .children(trimmed)
                     .child(
                         div()
@@ -282,7 +314,7 @@ impl FilmView {
     }
 
     /// The time under `at`, in the window, on tracks of `span`.
-    fn time_at(&self, at: Point<Pixels>, span: u32) -> u32 {
+    pub(super) fn time_at(&self, at: Point<Pixels>, span: u32) -> u32 {
         let lane: Bounds<Pixels> = self.lane.get();
         (widgets::axis_fraction(at, lane, Axis::Horizontal, 0.) * span as f32) as u32
     }
@@ -290,7 +322,7 @@ impl FilmView {
     fn clip(&self, film: &Film, ix: usize, span: u32, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = Theme::of(cx).clone();
         let shot = &film.shots[ix];
-        let selected = self.selected.as_ref() == Some(&shot.id);
+        let selected = self.shot_selected(&shot.id);
         let failed = self.stage.trouble(film, ix).is_some();
         let width = self.lane.get().size.width * (shot.length as f32 / span as f32);
         let thumb = THUMB_HEIGHT * film.size.width as f32 / film.size.height as f32;
@@ -416,7 +448,7 @@ impl FilmView {
             return;
         }
         self.stage.unmark(cx);
-        self.selected = Some(id.to_owned());
+        self.selected = Some(Selected::Shot(id.to_owned()));
         self.seek(at, cx);
     }
 
@@ -455,7 +487,7 @@ impl FilmView {
             return;
         };
         let (entry, shot) = (self.entry.clone(), event.item.clone());
-        self.selected = Some(shot.clone());
+        self.selected = Some(Selected::Shot(shot.clone()));
         self.defer_window(window, cx, move |root, _, cx| {
             root.workspace.update(cx, |workspace, cx| {
                 workspace.move_shot(&entry, shot, to, cx)

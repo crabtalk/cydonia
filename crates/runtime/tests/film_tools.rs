@@ -97,6 +97,57 @@ fn a_shot_made_again_waits_for_a_choice() {
     assert_eq!(again["new_take"]["offered"], "");
 }
 
+/// An agent gives a shot its captions and a voice, and the film music, from
+/// files it has put in the film's sounds.
+#[test]
+fn a_film_is_given_captions_and_sounds() {
+    let scratch = crate::common::Scratch::new("film-sounds");
+    let server = scratch.server();
+    let root = scratch.path();
+    let call = |tool: &str, args: Value| structured(server.call(tool, args, Some(root)));
+    let film = call("film_add", json!({"title": "Launch"}));
+    let named = format!("#{}", film["number"]);
+    let shot = call(
+        "film_add_shot",
+        json!({"film": named, "title": "Cards", "seconds": 4}),
+    );
+    let said = call(
+        "film_set_captions",
+        json!({"film": named, "shot": shot["id"], "captions": [{"words": "Ask", "start": 0.5, "end": 2}]}),
+    );
+    assert_eq!(
+        said["captions"],
+        json!([{"words": "Ask", "start": 0.5, "end": 2.}])
+    );
+
+    let voice = json!({"film": named, "kind": "voice", "file": "a.wav", "shot": shot["id"], "start": 1, "seconds": 2});
+    assert!(
+        server
+            .call("film_add_sound", voice.clone(), Some(root))
+            .is_err()
+    );
+    let read = call("film_read", json!({"film": named}));
+    let sounds = root.join(read["sounds_path"].as_str().unwrap());
+    std::fs::write(sounds.join("a.wav"), "RIFF").unwrap();
+    let added = call("film_add_sound", voice);
+    let id = &added["sounds"][0]["id"];
+    let moved = call(
+        "film_change_sound",
+        json!({"film": named, "sound": id, "start": 0.5, "volume": 80}),
+    );
+    let sound = &moved["sounds"][0];
+    assert_eq!(
+        [&sound["start"], &sound["seconds"], &sound["volume"]],
+        [&json!(0.5), &json!(2.), &json!(80)]
+    );
+    let music = json!({"film": named, "kind": "music", "file": "a.wav", "shot": shot["id"]});
+    assert!(server.call("film_add_sound", music, Some(root)).is_err());
+
+    let left = call("film_remove_sound", json!({"film": named, "sound": id}));
+    assert_eq!(left["sounds"], json!([]));
+    assert!(sounds.join("a.wav").exists());
+}
+
 #[test]
 fn a_size_a_length_or_a_time_out_of_range_is_refused() {
     let scratch = crate::common::Scratch::new("film-tools-refused");

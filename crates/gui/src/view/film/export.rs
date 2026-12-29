@@ -28,6 +28,9 @@ use std::path::PathBuf;
 
 /// Wide enough for `Exporting 100%`, so that the bar beside it holds still.
 const LABEL_WIDTH: f32 = 104.;
+/// The frames the film's sound is mixed for at a time: ten seconds of them.
+#[cfg(target_os = "macos")]
+const MIXED: u32 = 300;
 
 /// What a film is written as.
 #[derive(Clone, Copy, PartialEq)]
@@ -35,6 +38,9 @@ enum Output {
     /// The whole film.
     #[cfg(target_os = "macos")]
     Movie,
+    /// The whole film, without its captions.
+    #[cfg(target_os = "macos")]
+    Uncaptioned,
     /// The frame it is on.
     Frame,
 }
@@ -43,6 +49,8 @@ impl Output {
     const OFFERED: &'static [Self] = &[
         #[cfg(target_os = "macos")]
         Self::Movie,
+        #[cfg(target_os = "macos")]
+        Self::Uncaptioned,
         Self::Frame,
     ];
 
@@ -50,14 +58,25 @@ impl Output {
         match self {
             #[cfg(target_os = "macos")]
             Self::Movie => "MP4…",
+            #[cfg(target_os = "macos")]
+            Self::Uncaptioned => "MP4 without captions…",
             Self::Frame => "This frame as PNG…",
+        }
+    }
+
+    /// Whether it is there to write of `film`.
+    fn fits(self, film: &Film) -> bool {
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::Uncaptioned => !film.captions.is_empty(),
+            _ => !film.shots.is_empty(),
         }
     }
 
     fn extension(self) -> &'static str {
         match self {
             #[cfg(target_os = "macos")]
-            Self::Movie => "mp4",
+            Self::Movie | Self::Uncaptioned => "mp4",
             Self::Frame => "png",
         }
     }
@@ -103,11 +122,13 @@ impl Exporting {
 impl FilmView {
     /// The Export submenu of the film's menu; `None` with no shots to write.
     pub(crate) fn export_menu(&self, cx: &App) -> Option<(Item, Act<Cydonia>)> {
-        if self.source.read(cx).shots.is_empty() {
+        let film = self.source.read(cx);
+        if film.shots.is_empty() {
             return None;
         }
         let rows = Output::OFFERED
             .iter()
+            .filter(|output| output.fits(film))
             .map(|&output| {
                 let entry = self.entry.clone();
                 menu::row::<Cydonia>(
@@ -131,7 +152,11 @@ impl FilmView {
             return;
         };
         self.pause();
-        let film = self.source.read(cx).clone();
+        let mut film = self.source.read(cx).clone();
+        #[cfg(target_os = "macos")]
+        if output == Output::Uncaptioned {
+            film.captions.clear();
+        }
         let at = self.film_time(cx);
         let name = format!("{}.{}", text::file_name(film.label()), output.extension());
         let picked = cx.prompt_for_new_path(&project.path, Some(&name));
@@ -202,12 +227,25 @@ async fn write(
                 .map_err(|error| error.to_string())
         }
         #[cfg(target_os = "macos")]
-        Output::Movie => {
-            use crate::model::movie::{Movie, RATE};
+        Output::Movie | Output::Uncaptioned => {
+            use crate::model::movie::{Movie, RATE, SAMPLES};
 
             let of = (u64::from(film.length()) * u64::from(RATE)).div_ceil(1000) as u32;
-            let mut movie = Movie::start(to, (film.size.width, film.size.height));
+            let sounding = film.soundtrack().next().is_some();
+            let each = SAMPLES / RATE;
+            let sound = sounding.then_some(of * each);
+            let mut movie = Movie::start(to, (film.size.width, film.size.height), sound);
+            // Frames whose sound the movie has.
+            let mut heard = 0;
             for frame in 0..of {
+                while sounding && heard < of.min(frame + MIXED) {
+                    let next = MIXED.min(of - heard);
+                    let from = heard / RATE * 1000;
+                    movie
+                        .sound(reel.mix(film, from, next * each, cx).await?)
+                        .await?;
+                    heard += next;
+                }
                 let at = (u64::from(frame) * 1000 / u64::from(RATE)) as u32;
                 movie.picture(reel.frame(film, at, cx).await?).await?;
                 this.update(cx, |this, cx| {

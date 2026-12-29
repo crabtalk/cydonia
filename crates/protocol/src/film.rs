@@ -18,6 +18,8 @@ pub struct Held {
     pub version: Option<String>,
     /// The revision of each of [`Film::takes`]' pages, once they are read.
     pub revisions: Option<Vec<Option<String>>>,
+    /// The version of its sound files, read with them.
+    pub sounds: Option<String>,
 }
 
 impl From<&Film> for Held {
@@ -31,6 +33,7 @@ impl From<&Film> for Held {
             revisions: film
                 .revisions_loaded
                 .then(|| film.takes().map(|take| take.revision.clone()).collect()),
+            sounds: film.sounds_revision.clone(),
         }
     }
 }
@@ -43,6 +46,7 @@ impl From<Held> for Film {
             touched: held.touched,
             version: held.version,
             revisions_loaded: held.revisions.is_some(),
+            sounds_revision: held.sounds,
             ..held.film
         };
         for (take, revision) in film.takes_mut().zip(held.revisions.into_iter().flatten()) {

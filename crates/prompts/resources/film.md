@@ -8,7 +8,7 @@ description: Make, check and revise a film from HTML shots.
 A film is a list of shots, played in order. Each shot is an HTML page that
 Cydonia draws for a given time, 30 frames a second. Use `film_list` to find
 films, `film_read` to read one by its stable reference, such as `#12`, and
-`film_add` to make one. Films have no sound.
+`film_add` to make one.
 
 ## Plan it first
 
@@ -61,12 +61,34 @@ where a shot needs randomness.
 A recording is a `<video src="demo.mp4">` with its file in the shot's directory.
 Cydonia sets its time as it does an animation's: it starts with the shot,
 `data-from="12.5"` starts it that many seconds in, and it holds its last frame
-once it ends. It plays without its sound. Never call `play()` or set
+once it ends. It plays without its own sound. Never call `play()` or set
 `currentTime` on one. H.264 in an MP4 or MOV plays on every machine.
 
 Keep fonts, images and data in the shot's directory rather than on the network.
 
 A shot has nothing to click: no buttons, links or players of its own.
+
+## Captions and sound
+
+`film_set_captions` sets every caption of a shot at once, each with its words
+and the seconds it is on. The film draws them over the foot of the picture, so
+keep the lowest fifth of a shot clear, or the lowest third of a `story`, and
+never draw captions in a page. A caption is one line of ten words at most, on for at
+least a second for every three words, and says what the voice says while there
+is one.
+
+For a sound, put its file in `sounds_path` from `film_read`, then call
+`film_add_sound`. Use WAV, MP3 or M4A files the user gave you or that are theirs
+to use. You are not given a tool that makes a voice or music: where the film
+needs one and there is no file, ask the user for it.
+
+- `voice` and `effect` belong to a `shot` and move with it. `start` is seconds
+  into the shot. They are cut off at its end, so make the shot long enough.
+- `music` belongs to the film. Give it `under_voice`, about a third of its
+  `volume`, so that a voice over it is heard.
+
+`film_frames` shows no sound. Work the times out from the files' lengths and the
+shots' `starts`, and tell the user what to listen for.
 
 ## Check it
 
@@ -93,8 +115,9 @@ Once the user has seen a shot and asks for a change, make it again:
    `Cards land one at a time`. The user sees both and keeps one. The other's
    files are deleted, so read the film again before the next change.
 
-The context of a message says what the user has selected: a shot, or something
-in its picture with a selector for it, and the time. "Too fast" is about that
+The context of a message says what the user has selected: a shot, something in
+its picture with a selector for it and the time, a caption, or a sound with its
+id for `film_change_sound`. "Too fast" is about that
 shot alone.
 
 `page_seconds` in `film_read` is there where the user made a shot longer or

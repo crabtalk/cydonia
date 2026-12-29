@@ -8,7 +8,7 @@ use crate::model::{
     workspace::{Entry, Member, Workspace},
 };
 use artifact::{
-    film::{Film, ShotChange},
+    film::{Film, ShotChange, sound::SoundChange},
     kind::Kind,
     web::Viewport,
 };
@@ -262,6 +262,58 @@ impl Workspace {
             })
         {
             chosen.detach();
+        }
+    }
+
+    /// Have caption `caption` say `words`, or take it out where they are
+    /// empty.
+    pub fn word_caption(
+        &mut self,
+        entry: &Entry,
+        caption: String,
+        words: String,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(worded) =
+            self.call_films(entry, cx, |project, film| films::Request::word_caption {
+                project,
+                film,
+                caption,
+                words,
+            })
+        {
+            worded.detach();
+        }
+    }
+
+    pub fn change_sound(
+        &mut self,
+        entry: &Entry,
+        sound: String,
+        change: SoundChange,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(changed) =
+            self.call_films(entry, cx, |project, film| films::Request::change_sound {
+                project,
+                film,
+                sound,
+                change,
+            })
+        {
+            changed.detach();
+        }
+    }
+
+    pub fn remove_sound(&mut self, entry: &Entry, sound: String, cx: &mut Context<Self>) {
+        if let Some(removed) =
+            self.call_films(entry, cx, |project, film| films::Request::remove_sound {
+                project,
+                film,
+                sound,
+            })
+        {
+            removed.detach();
         }
     }
 

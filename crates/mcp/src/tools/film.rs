@@ -4,7 +4,11 @@ use crate::{
     tools::{self, PROJECT},
 };
 use artifact::{
-    film::{self, Film, NewShot, ShotChange},
+    film::{
+        self, Film, NewShot, ShotChange,
+        caption::NewCaption,
+        sound::{self, Sound, SoundChange},
+    },
     kind::Kind,
     project::fs,
     web::Viewport,
@@ -62,12 +66,45 @@ const COUNT: Arg = Arg {
     about: "How many frames a shot's sheet holds, from its first to its last.",
 };
 
+const CAPTIONS: Arg = Arg {
+    name: "captions",
+    about: "Every caption of the shot, in order. Empty takes them off.",
+};
+const KIND: Arg = Arg {
+    name: "kind",
+    about: "voice or effect, which are in a shot, or music, which is the film's.",
+};
+const FILE: Arg = Arg {
+    name: "file",
+    about: "The file's name in sounds_path from film_read, where it must be already. WAV, MP3 or M4A.",
+};
+const SOUND: Arg = Arg {
+    name: "sound",
+    about: "Sound id from film_read.",
+};
+const START: Arg = Arg {
+    name: "start",
+    about: "Seconds into its shot it starts, or into the film for music.",
+};
+const LENGTH: Arg = Arg {
+    name: "seconds",
+    about: "How long it plays. To the end of its file where it is left out. Cut at the end of its shot, or of the film for music.",
+};
+const VOLUME: Arg = Arg {
+    name: "volume",
+    about: "Percent of the file's own level, from 0 to 200.",
+};
+const UNDER_VOICE: Arg = Arg {
+    name: "under_voice",
+    about: "Its volume while a voice is on, for music that is softer under one.",
+};
+
 /// The frames of a shot's sheet where a call names no count.
 const SHEET: u64 = 9;
 /// A frame at 30 a second, in milliseconds.
 const FRAME: u32 = 33;
 
-pub static TOOLS: [Tool; 11] = [
+pub static TOOLS: [Tool; 15] = [
     Tool {
         name: "film_add",
         description: "Create a film: shots in order, each an HTML page Cydonia draws for a given time. Widescreen unless a size is given.",
@@ -90,7 +127,7 @@ pub static TOOLS: [Tool; 11] = [
     },
     Tool {
         name: "film_read",
-        description: "Read a film's size, length and shots: each one's id, title, line, start, length and page path, and those of a new take being made of it.",
+        description: "Read a film's size, length, sounds and shots: each one's id, title, line, start, length, captions and page path, and those of a new take being made of it.",
         schema: |bound| tools::fields(bound, &[PROJECT, FILM]),
         writes: false,
         deletes: false,
@@ -166,8 +203,69 @@ pub static TOOLS: [Tool; 11] = [
         call: offer_take,
     },
     Tool {
+        name: "film_set_captions",
+        description: "Set the words shown over the bottom of a shot's picture, and when. The film draws them: leave them out of the shot's page.",
+        schema: |bound| {
+            let mut schema = tools::fields(bound, &[PROJECT, FILM, SHOT]);
+            tools::required(&mut schema, CAPTIONS, "array");
+            schema["properties"][CAPTIONS.name]["items"] = json!({
+                "type": "object",
+                "properties": {
+                    "words": {"type": "string"},
+                    "start": {"type": "number", "description": "Seconds into the shot."},
+                    "end": {"type": "number", "description": "Seconds into the shot."},
+                },
+                "required": ["words", "start", "end"],
+            });
+            schema
+        },
+        writes: true,
+        deletes: false,
+        call: set_captions,
+    },
+    Tool {
+        name: "film_add_sound",
+        description: "Play a sound file with a shot, or music with the film. Put the file in the film's sounds_path first.",
+        schema: |bound| {
+            let mut schema = tools::fields(bound, &[PROJECT, FILM, KIND, FILE]);
+            schema["properties"][KIND.name]["enum"] = json!(sound::Kind::ALL.map(sound::Kind::key));
+            tools::optional(&mut schema, SHOT, "string");
+            tools::defaulted(&mut schema, START, "number", json!(0));
+            tools::optional(&mut schema, LENGTH, "number");
+            tools::defaulted(&mut schema, VOLUME, "integer", json!(100));
+            tools::optional(&mut schema, UNDER_VOICE, "integer");
+            schema
+        },
+        writes: true,
+        deletes: false,
+        call: add_sound,
+    },
+    Tool {
+        name: "film_change_sound",
+        description: "Change when a sound plays or how loud it is. What is left out stays as it is.",
+        schema: |bound| {
+            let mut schema = tools::fields(bound, &[PROJECT, FILM, SOUND]);
+            tools::optional(&mut schema, START, "number");
+            tools::optional(&mut schema, LENGTH, "number");
+            tools::optional(&mut schema, VOLUME, "integer");
+            tools::optional(&mut schema, UNDER_VOICE, "integer");
+            schema
+        },
+        writes: true,
+        deletes: false,
+        call: change_sound,
+    },
+    Tool {
+        name: "film_remove_sound",
+        description: "Take a sound out of the film. Its file stays in the film's sounds.",
+        schema: |bound| tools::fields(bound, &[PROJECT, FILM, SOUND]),
+        writes: true,
+        deletes: false,
+        call: remove_sound,
+    },
+    Tool {
         name: "film_remove_shot",
-        description: "Remove a shot from the film, and its directory with its files.",
+        description: "Remove a shot from the film with its captions and sounds, and its directory with its files.",
         schema: |bound| tools::fields(bound, &[PROJECT, FILM, SHOT]),
         writes: true,
         deletes: true,
@@ -308,6 +406,83 @@ fn move_shot(args: Args<'_>) -> Outcome {
     read(args)
 }
 
+fn set_captions(args: Args<'_>) -> Outcome {
+    let (root, film) = find(&args)?;
+    let shot = args.text(SHOT)?.to_owned();
+    let invalid = || Trouble::Invalid("captions must be a list of {words, start, end}".into());
+    let captions = args
+        .value(CAPTIONS)
+        .and_then(Value::as_array)
+        .ok_or_else(invalid)?
+        .iter()
+        .map(|caption| {
+            let time = |name: &str| ms(&caption[name]);
+            Some(NewCaption {
+                words: caption["words"].as_str()?.to_owned(),
+                start: time("start")?,
+                end: time("end")?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(invalid)?;
+    let named = shot.clone();
+    rail::films(|films| films.set_captions(root, film.id, shot, captions))?
+        .map_err(Trouble::Refused)?;
+    read_shot(&args, &named)
+}
+
+fn add_sound(args: Args<'_>) -> Outcome {
+    let (root, film) = find(&args)?;
+    let kind = args.text(KIND)?;
+    let kind = sound::Kind::ALL
+        .into_iter()
+        .find(|held| held.key() == kind)
+        .ok_or_else(|| Trouble::Invalid(format!("{kind} is not a kind: {}", KIND.about)))?;
+    let start = milliseconds(&args, START)?.unwrap_or(0);
+    let sound = Sound {
+        id: String::new(),
+        kind,
+        file: args.text(FILE)?.to_owned(),
+        shot: args.maybe(SHOT).map(str::to_owned),
+        start,
+        end: milliseconds(&args, LENGTH)?.map(|length| start.saturating_add(length)),
+        volume: percent(&args, VOLUME)?.unwrap_or(100),
+        under_voice: percent(&args, UNDER_VOICE)?,
+    };
+    rail::films(|films| films.add_sound(root, film.id, sound))?.map_err(Trouble::Refused)?;
+    read(args)
+}
+
+fn change_sound(args: Args<'_>) -> Outcome {
+    let (root, film) = find(&args)?;
+    let id = args.text(SOUND)?.to_owned();
+    let held = film
+        .sound(&id)
+        .ok_or_else(|| Trouble::Refused(format!("no sound {id} in this film")))?;
+    let start = milliseconds(&args, START)?;
+    let from = start.unwrap_or(held.start);
+    // Moved, it plays for as long as it did.
+    let length = milliseconds(&args, LENGTH)?.or(held.end.map(|end| end - held.start));
+    let change = SoundChange {
+        start,
+        end: length.map(|length| from.saturating_add(length)),
+        volume: percent(&args, VOLUME)?,
+        under_voice: percent(&args, UNDER_VOICE)?,
+    };
+    rail::films(|films| films.change_sound(root, film.id, id, change))?
+        .map_err(Trouble::Refused)?;
+    read(args)
+}
+
+fn remove_sound(args: Args<'_>) -> Outcome {
+    let (root, film) = find(&args)?;
+    let id = args.text(SOUND)?.to_owned();
+    if !rail::films(|films| films.remove_sound(root, film.id, id.clone()))? {
+        return Err(Trouble::Refused(format!("no sound {id} in this film")));
+    }
+    read(args)
+}
+
 fn remove_shot(args: Args<'_>) -> Outcome {
     let (root, film) = find(&args)?;
     let shot = args.text(SHOT)?.to_owned();
@@ -401,12 +576,35 @@ fn sized(named: &str) -> Result<Viewport, Trouble> {
 fn milliseconds(args: &Args<'_>, arg: Arg) -> Result<Option<u32>, Trouble> {
     args.value(arg)
         .map(|value| {
-            value
-                .as_f64()
-                .map(|seconds| (seconds * 1000.).round())
-                .filter(|milliseconds| (0. ..=f64::from(u32::MAX)).contains(milliseconds))
-                .map(|milliseconds| milliseconds as u32)
+            ms(value)
                 .ok_or_else(|| Trouble::Invalid(format!("{} must be a number from 0", arg.name)))
+        })
+        .transpose()
+}
+
+/// Seconds as a call spells them, in milliseconds.
+fn ms(value: &Value) -> Option<u32> {
+    let milliseconds = (value.as_f64()? * 1000.).round();
+    (0. ..=f64::from(u32::MAX))
+        .contains(&milliseconds)
+        .then_some(milliseconds as u32)
+}
+
+/// The volume a call gave as `arg`.
+fn percent(args: &Args<'_>, arg: Arg) -> Result<Option<u32>, Trouble> {
+    args.value(arg)
+        .map(|value| {
+            value
+                .as_u64()
+                .and_then(|value| u32::try_from(value).ok())
+                .filter(|value| *value <= sound::LOUDEST)
+                .ok_or_else(|| {
+                    Trouble::Invalid(format!(
+                        "{} must be a whole number from 0 to {}",
+                        arg.name,
+                        sound::LOUDEST
+                    ))
+                })
         })
         .transpose()
 }
@@ -453,6 +651,20 @@ fn data(root: &Path, film: &Film) -> Result<Value, Trouble> {
                 "starts": seconds(film.start(ix)), "seconds": seconds(shot.length),
                 "path": dir.join(shot.path()), "fitted": shot.take.size == film.size,
             });
+            let captions: Vec<_> = film
+                .captions
+                .iter()
+                .filter(|caption| caption.shot == shot.id)
+                .map(|caption| {
+                    json!({
+                        "words": caption.words,
+                        "start": seconds(caption.start), "end": seconds(caption.end),
+                    })
+                })
+                .collect();
+            if !captions.is_empty() {
+                read["captions"] = json!(captions);
+            }
             if shot.take.length != shot.length {
                 read["page_seconds"] = json!(seconds(shot.take.length));
             }
@@ -466,7 +678,20 @@ fn data(root: &Path, film: &Film) -> Result<Value, Trouble> {
             read
         })
         .collect();
+    let sounds: Vec<_> = film
+        .sounds
+        .iter()
+        .map(|sound| {
+            json!({
+                "id": sound.id, "kind": sound.kind.key(), "file": sound.file, "shot": sound.shot,
+                "start": seconds(sound.start),
+                "seconds": sound.end.map(|end| seconds(end - sound.start)),
+                "volume": sound.volume, "under_voice": sound.under_voice,
+            })
+        })
+        .collect();
     Ok(json!({
+        "sounds_path": dir.join(sound::DIR), "sounds": sounds,
         "number": film.number, "id": film.id, "title": film.label(),
         "archived": film.archived, "labels": film.labels,
         "size": key(film.size), "width": film.size.width, "height": film.size.height,

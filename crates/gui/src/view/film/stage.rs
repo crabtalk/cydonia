@@ -2,7 +2,7 @@
 //! beside the old one, and what is selected in the picture.
 
 use crate::view::{
-    film::{FilmView, Playing, reel::Reel},
+    film::{FilmView, Playing, Selected, clips::Recordings, reel::Reel},
     kit::web,
     window::reach::InWindow as _,
 };
@@ -91,7 +91,6 @@ impl FilmView {
         self.seen.insert(take);
         self.board = false;
         self.selected = None;
-        self.picked = None;
         self.comparing = Some(id);
         self.at = 0;
         cx.notify();
@@ -185,7 +184,7 @@ impl FilmView {
             .collect();
         let changed = |asked: &Asked| asked.films != specs;
         if self.stage.asked.as_ref().is_some_and(changed) {
-            self.picked = None;
+            self.drop_element();
             // Played on from where it is once the film changes under it.
             if let Some(Playing { lap, .. }) = self.playing {
                 self.playing = Some(Playing {
@@ -204,6 +203,11 @@ impl FilmView {
         if self.stage.asked.as_ref() == Some(&asked) {
             return;
         }
+        let unheard = films
+            .first()
+            .filter(|_| self.comparing.is_none())
+            .filter(|film| self.recorded.as_ref().is_none_or(|held| !held.covers(film)))
+            .cloned();
         let (at, playing, films) = (asked.at, asked.playing.is_some(), films.to_vec());
         self.stage.asked = Some(asked);
         self.stage.pointing = None;
@@ -235,6 +239,14 @@ impl FilmView {
                 }
                 cx.notify();
             });
+            if let (Some(film), Some(reel)) = (unheard, reels.first())
+                && let Ok(files) = reel.sounds(&film, cx).await
+            {
+                let _ = this.update(cx, |this, cx| {
+                    this.recorded = Some(Recordings::of(&film, files));
+                    cx.notify();
+                });
+            }
         }));
     }
 
@@ -247,7 +259,7 @@ impl FilmView {
             let found = reel.point(share, line, faint, cx).await;
             if !faint {
                 let _ = this.update(cx, |this, cx| {
-                    this.picked = found;
+                    this.selected = found.map(Selected::Element);
                     cx.notify();
                 });
             }
@@ -296,12 +308,14 @@ impl FilmView {
                         }),
                     )
                     .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                        if this.playing.is_none() && this.picked.is_none() {
+                        let picked = matches!(this.selected, Some(Selected::Element(_)));
+                        if this.playing.is_none() && !picked {
                             this.point(pointed(event.position), FAINT * scale, true, cx);
                         }
                     }))
                     .on_hover(cx.listener(|this, over: &bool, _, cx| {
-                        if !over && this.picked.is_none() {
+                        let picked = matches!(this.selected, Some(Selected::Element(_)));
+                        if !over && !picked {
                             this.stage.unmark(cx);
                         }
                     })),

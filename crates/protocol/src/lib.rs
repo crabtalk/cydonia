@@ -9,7 +9,11 @@ use artifact::{
     board::{Landed, View},
     canvas::Document,
     design::{Artboard as Sheet, Cell},
-    film::{NewShot, Shot, ShotChange},
+    film::{
+        NewShot, Shot, ShotChange,
+        caption::NewCaption,
+        sound::{Sound, SoundChange},
+    },
     kind::Kind,
     session::{mode::Mode as SessionMode, record::Record, summary::Summary},
     table::{
@@ -34,7 +38,7 @@ use window::{Act, Artboard, Page, Selected, Served, Shown, Viewed};
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 34;
+pub const VERSION: u32 = 35;
 
 pub mod agent;
 pub mod app;
@@ -744,7 +748,18 @@ cupola::service! {
         /// Settle the shot's next take `take`: play it from now on, with
         /// `new`, or keep the one before. The other's files are deleted.
         fn choose_take(project: PathBuf, film: String, shot: String, take: String, new: bool) -> Result<(), String>;
-        /// Take the shot out of the film, and its directory with its files.
+        /// Give the shot exactly `captions`.
+        fn set_captions(project: PathBuf, film: String, shot: String, captions: Vec<NewCaption>) -> Result<(), String>;
+        /// Have a caption say `words`, or take it out where they are empty.
+        fn word_caption(project: PathBuf, film: String, caption: String, words: String) -> bool;
+        /// Add `sound`, whose file is in the film's sounds already, under an
+        /// id of its own; answers it.
+        fn add_sound(project: PathBuf, film: String, sound: Sound) -> Result<Sound, String>;
+        fn change_sound(project: PathBuf, film: String, sound: String, change: SoundChange) -> Result<(), String>;
+        /// Take a sound out of the film. Its file stays.
+        fn remove_sound(project: PathBuf, film: String, sound: String) -> bool;
+        /// Take the shot out of the film with its captions and its sounds,
+        /// and its directory with its files.
         fn remove_shot(project: PathBuf, film: String, shot: String) -> Result<(), String>;
         /// Delete the film and its shots' files.
         fn remove(project: PathBuf, film: String) -> bool;

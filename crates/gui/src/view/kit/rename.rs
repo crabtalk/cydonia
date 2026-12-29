@@ -13,10 +13,10 @@ use artifact::kind::Kind;
 use bezel::{
     gpui::{
         self, App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseButton,
-        Subscription, Task, Window, actions, div, prelude::*,
+        SharedString, Subscription, Task, Window, actions, div, prelude::*,
     },
     theme::{TextStyle, Theme, Typeset},
-    ui::input::{Case, TextField},
+    ui::input::{Case, FieldEvent, TextField},
 };
 
 /// Claimed on the field so `enter` keeps the name and `escape` drops it.
@@ -270,15 +270,34 @@ impl Focusable for NameField {
 
 impl NameField {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
-        Self {
-            error: None,
-            field: cx.new(|cx| {
-                TextField::new(cx)
-                    .with_frame(false)
-                    .with_key_context(RENAME_CONTEXT)
-                    .with_placeholder("name this session…")
-            }),
-        }
+        Self::styled("name this session…", TextStyle::Body, cx)
+    }
+
+    /// A field set in `style`, saying `placeholder` while it is empty.
+    pub(crate) fn styled(
+        placeholder: &'static str,
+        style: TextStyle,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let field = cx.new(|cx| {
+            TextField::new(cx)
+                .with_frame(false)
+                .with_metrics(style.into())
+                .with_key_context(RENAME_CONTEXT)
+                .with_placeholder(placeholder)
+        });
+        cx.subscribe(&field, |_, _, event, cx| {
+            if matches!(event, FieldEvent::Changed(_)) {
+                cx.notify();
+            }
+        })
+        .detach();
+        Self { error: None, field }
+    }
+
+    /// What is typed so far. The field notifies as it changes.
+    pub(crate) fn text(&self, cx: &App) -> SharedString {
+        self.field.read(cx).content().clone()
     }
 
     /// Put `label` in the field, in `case`, and take the caret to it.

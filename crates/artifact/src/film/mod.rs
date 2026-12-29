@@ -1,13 +1,21 @@
 //! A film: shots in order, each an HTML page drawn for a given time.
 //!
 //! A shot's page is in `<film>/<shot>/<take>/`, one directory per version of
-//! it.
+//! it. Sound files are in `<film>/sounds/`.
 
-use crate::{error::Error, stamp, web::Viewport};
+use crate::{
+    error::Error,
+    film::{caption::Caption, sound::Sound},
+    stamp,
+    web::Viewport,
+};
 #[cfg(feature = "store")]
 use crate::{label, project};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::{ops::Range, path::PathBuf};
+
+pub mod caption;
+pub mod sound;
 
 pub const DIR: &str = "films";
 pub const FILE: &str = "film.toml";
@@ -27,12 +35,19 @@ pub struct Film {
     pub size: Viewport,
     /// In the order they play.
     pub shots: Vec<Shot>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub captions: Vec<Caption>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sounds: Vec<Sound>,
     #[serde(skip)]
     pub number: Option<u64>,
     #[serde(skip)]
     pub version: Option<String>,
     #[serde(skip)]
     pub touched: u128,
+    /// Version of the files in [`sound::DIR`], read with the shots'.
+    #[serde(skip)]
+    pub sounds_revision: Option<String>,
     #[serde(skip)]
     pub revisions_loaded: bool,
 }
@@ -46,9 +61,12 @@ impl Default for Film {
             archived: false,
             size: Viewport::WIDESCREEN,
             shots: Vec::new(),
+            captions: Vec::new(),
+            sounds: Vec::new(),
             number: None,
             version: None,
             touched: 0,
+            sounds_revision: None,
             revisions_loaded: false,
         }
     }
@@ -156,6 +174,15 @@ impl ShotChange {
             timed: self.timed,
         })
     }
+}
+
+/// `start` to `end`, each from the start of `limits`, cut at its end.
+fn within(limits: &Range<u32>, start: u32, end: Option<u32>) -> Option<Range<u32>> {
+    let from = limits.start.saturating_add(start);
+    let to = end.map_or(limits.end, |end| {
+        limits.start.saturating_add(end).min(limits.end)
+    });
+    (from < to).then_some(from..to)
 }
 
 fn title(title: &str) -> Result<String, Error> {
@@ -266,7 +293,8 @@ impl Film {
     }
 
     /// Shot `id` as it plays and as its next take would, each a film of its
-    /// own, both as long as the longer; `None` where it has no next take.
+    /// own, both as long as the longer, with its captions; its voice and its
+    /// effects are in the first alone; `None` where it has no next take.
     pub fn compared(&self, id: &str) -> Option<[Self; 2]> {
         let shot = self.shot(id)?;
         let next = shot.next.as_ref()?;
@@ -281,12 +309,19 @@ impl Film {
                 next: None,
                 ..shot.clone()
             }],
+            sounds: self
+                .sounds
+                .iter()
+                .filter(|sound| sound.shot.is_some())
+                .cloned()
+                .collect(),
             ..self.clone()
         };
-        Some([
-            alone(&shot.take, shot.take.length.min(shot.length)),
-            alone(next, next.length),
-        ])
+        let after = Self {
+            sounds: Vec::new(),
+            ..alone(next, next.length)
+        };
+        Some([alone(&shot.take, shot.take.length.min(shot.length)), after])
     }
 
     /// Every take, in the order of the shots, one's next after it.
@@ -301,6 +336,42 @@ impl Film {
         self.shots
             .iter_mut()
             .flat_map(|shot| [&mut shot.take].into_iter().chain(&mut shot.next))
+    }
+
+    /// Take shot `id` out, with its captions and its sounds; `false` where it
+    /// is not here.
+    pub fn remove_shot(&mut self, id: &str) -> bool {
+        let held = self.shots.len();
+        self.shots.retain(|shot| shot.id != id);
+        self.captions.retain(|caption| caption.shot != id);
+        self.sounds
+            .retain(|sound| sound.shot.as_deref() != Some(id));
+        self.shots.len() < held
+    }
+
+    /// Where shot `id` is in the film, from its start to its end.
+    pub fn range(&self, id: &str) -> Option<Range<u32>> {
+        let ix = self.shots.iter().position(|shot| shot.id == id)?;
+        let start = self.start(ix);
+        Some(start..start + self.shots[ix].length)
+    }
+
+    /// When `caption` is on, in the film's time, cut at its shot's end;
+    /// `None` where none of it is.
+    pub fn cue(&self, caption: &Caption) -> Option<Range<u32>> {
+        let shot = self.range(&caption.shot)?;
+        within(&shot, caption.start, Some(caption.end))
+    }
+
+    /// When `sound` may play, in the film's time, cut at its shot's end or
+    /// the film's; `None` where none of it does. One whose file is shorter
+    /// ends sooner.
+    pub fn plays(&self, sound: &Sound) -> Option<Range<u32>> {
+        let limits = match &sound.shot {
+            Some(shot) => self.range(shot)?,
+            None => 0..self.length(),
+        };
+        within(&limits, sound.start, sound.end)
     }
 
     /// Put shot `id` at place `to` of the order, or last where that is past

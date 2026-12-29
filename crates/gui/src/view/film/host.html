@@ -20,9 +20,29 @@
   iframe.shown {
     visibility: visible;
   }
-  #mark {
+  #captions {
     position: absolute;
     z-index: 1;
+    left: 0;
+    right: 0;
+    text-align: center;
+    font-family: system-ui, sans-serif;
+    line-height: 1.3;
+    pointer-events: none;
+  }
+  #captions span {
+    display: inline-block;
+    box-sizing: border-box;
+    max-width: 90%;
+    background: rgba(20, 16, 14, 0.86);
+    color: #fff;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+  }
+  #mark {
+    position: absolute;
+    z-index: 2;
     box-sizing: border-box;
     border-style: solid;
     border-color: #0a84ff;
@@ -31,7 +51,8 @@
 </style>
 <script>
   // Draws a film at a time, each shot's page in a frame of its own. Shots are
-  // on this page's origin, so that their time is set from here.
+  // on this page's origin, so that their time is set from here. Its captions
+  // are drawn over them, and its sounds played with them.
   window.film = (() => {
     let size = [1920, 1080];
     let shots = [];
@@ -55,6 +76,146 @@
       frame.style.width = `${shot.width}px`;
       frame.style.height = `${shot.height}px`;
       frame.style.transform = `translate(${left}px, ${top}px) scale(${scale})`;
+    };
+
+    let captions = [];
+    const words = document.createElement("span");
+    const under = document.createElement("div");
+    under.id = "captions";
+    under.append(words);
+    under.hidden = true;
+
+    // Sized to the film's shorter side, and clear of what a phone's apps lay
+    // over the foot of a tall film.
+    const dress = () => {
+      const unit = Math.min(...size) / 720;
+      const tall = size[1] / size[0] > 1.6;
+      under.style.bottom = `${(tall ? 270 : 38) * unit}px`;
+      words.style.fontSize = `${36 * unit}px`;
+      words.style.padding = `${10 * unit}px ${24 * unit}px`;
+      words.style.borderRadius = `${14 * unit}px`;
+    };
+
+    const caption = (ms) => {
+      const on = captions.filter((caption) => ms >= caption.start && ms < caption.end);
+      words.textContent = on.map((caption) => caption.words).join("\n");
+      under.hidden = !on.length;
+    };
+
+    let sounds = [];
+    // Every sound is mixed at this rate, in samples a second.
+    const RATE = 48000;
+    // How long a sound cut short takes to go quiet, and one that is softer
+    // under a voice to go down before it and up after, in seconds.
+    const CUT = 0.01;
+    const DOWN = 0.25;
+    const UP = 0.4;
+    // Voices closer than this are one, for what is under them.
+    const PAUSE = 1;
+    // How long the sounds are given to be read, and the computer's sound to
+    // start, before the film plays without them, in milliseconds.
+    const READ = 8000;
+    const START = 500;
+    // What the sounds' files hold, by their address.
+    const decoded = new Map();
+
+    const decode = ({ src, file }) => {
+      let got = decoded.get(src);
+      if (!got) {
+        got = (async () => {
+          const answer = await fetch(src);
+          if (!answer.ok) throw new Error(`${file} is missing from the film's sounds`);
+          const bytes = await answer.arrayBuffer();
+          try {
+            return await new OfflineAudioContext(2, 1, RATE).decodeAudioData(bytes);
+          } catch {
+            throw new Error(`${file} is not a sound this computer plays`);
+          }
+        })();
+        got.catch(() => {});
+        decoded.set(src, got);
+      }
+      return got;
+    };
+
+    // `sound` as it is heard, in seconds of the film.
+    const hear = async (sound) => {
+      const buffer = await decode(sound);
+      const start = sound.start / 1000;
+      const cut = sound.end / 1000 < start + buffer.duration;
+      return { ...sound, buffer, start, cut, end: cut ? sound.end / 1000 : start + buffer.duration };
+    };
+
+    // Have `param` follow `points`, each a time of the film and a value, from
+    // the film's `from` at `when`.
+    const follow = (param, points, from, when) => {
+      const next = points.findIndex(([time]) => time > from);
+      const [before, after] = [points.at(next < 0 ? -1 : Math.max(next - 1, 0)), points[Math.max(next, 0)]];
+      const share = next > 0 ? (from - before[0]) / (after[0] - before[0]) : 0;
+      param.setValueAtTime(before[1] + (after[1] - before[1]) * share, when);
+      if (next < 0) return;
+      for (const [time, value] of points.slice(next)) param.linearRampToValueAtTime(value, when + time - from);
+    };
+
+    // Start `heard` on `context` at `when`, from the film's `from`, both in
+    // seconds; answers what plays.
+    const schedule = (context, heard, from, when) => {
+      const voices = [];
+      for (const { start, end } of heard.filter((sound) => sound.kind === "voice").sort((a, b) => a.start - b.start)) {
+        const last = voices.at(-1);
+        if (last && start - last[1] < PAUSE) last[1] = Math.max(last[1], end);
+        else voices.push([start, end]);
+      }
+      return heard
+        .filter((sound) => sound.end > from)
+        .map((sound) => {
+          const source = context.createBufferSource();
+          source.buffer = sound.buffer;
+          const level = context.createGain();
+          const [plain, soft] = [sound.volume, sound.under ?? sound.volume].map((volume) => volume / 100);
+          const dips = voices.flatMap(([start, end]) => [
+            [start - DOWN, plain],
+            [start, soft],
+            [end, soft],
+            [end + UP, plain],
+          ]);
+          follow(level.gain, [[-PAUSE, plain], ...dips], from, when);
+          const edge = context.createGain();
+          const last = sound.cut
+            ? [
+                [Math.max(sound.end - CUT, sound.start), 1],
+                [sound.end, 0],
+              ]
+            : [];
+          follow(edge.gain, [[sound.start - PAUSE, 1], ...last], from, when);
+          source.connect(level).connect(edge).connect(context.destination);
+          const into = Math.max(from - sound.start, 0);
+          source.start(when + Math.max(sound.start - from, 0), into, sound.end - sound.start - into);
+          return source;
+        });
+    };
+
+    let speaker = null;
+    let playing = [];
+    const silence = () => {
+      for (const source of playing) source.stop();
+      playing = [];
+      if (speaker?.state === "running") speaker.suspend().catch(() => {});
+    };
+
+    // Play the sounds from `ms`; answers the time since, by the clock they
+    // play by, or `null` where nothing sounds. `run` is the play they are for.
+    const listen = async (ms, run) => {
+      const late = (within) => new Promise((done) => setTimeout(done, within));
+      const read = await Promise.race([Promise.allSettled(sounds.map(hear)), late(READ)]);
+      const heard = (read ?? []).flatMap((sound) => sound.value ?? []);
+      if (clock !== run || !heard.length) return null;
+      speaker ??= new AudioContext({ sampleRate: RATE });
+      await Promise.race([speaker.resume().catch(() => {}), late(START)]);
+      if (clock !== run || speaker.state !== "running") return null;
+      const when = speaker.currentTime + 0.05;
+      playing = schedule(speaker, heard, ms / 1000, when);
+      return () => Math.max(speaker.currentTime - when - (speaker.outputLatency || 0), 0) * 1000;
     };
 
     const painted = (page) =>
@@ -220,6 +381,7 @@
       }
       shown = frame;
       frame.classList.add("shown");
+      caption(ms);
       return failed;
     };
 
@@ -232,20 +394,20 @@
 
     // The element at `x`, `y`, each a share of the film's size: the innermost
     // that is a box of its own, and not one that fills the picture.
-    const under = (x, y) => {
+    const found = (x, y) => {
       const page = shown?.contentDocument;
       if (!page) return null;
       const box = shown.getBoundingClientRect();
       const scale = box.width / shown.offsetWidth;
       const at = [(x * size[0] - box.left) / scale, (y * size[1] - box.top) / scale];
-      let found = page.elementFromPoint(...at);
-      while (found?.parentElement && page.defaultView.getComputedStyle(found).display === "inline")
-        found = found.parentElement;
-      if (!found || found === page.body || found === page.documentElement) return null;
-      const own = found.getBoundingClientRect();
+      let element = page.elementFromPoint(...at);
+      while (element?.parentElement && page.defaultView.getComputedStyle(element).display === "inline")
+        element = element.parentElement;
+      if (!element || element === page.body || element === page.documentElement) return null;
+      const own = element.getBoundingClientRect();
       if (own.width * own.height > 0.9 * shown.offsetWidth * shown.offsetHeight) return null;
       const rect = [own.left * scale + box.left, own.top * scale + box.top, own.width * scale, own.height * scale];
-      return { found, rect };
+      return { element, rect };
     };
 
     // `element` as a selector its page finds it by.
@@ -263,21 +425,33 @@
       return parts.join(" > ");
     };
 
+    const end = () => {
+      clock = null;
+      silence();
+    };
+
     const tick = async () => {
       const run = clock;
       if (!run) return;
-      const ms = run.from + performance.now() - run.began;
+      const ms = run.from + run.since();
       await seek(Math.min(ms, length() - 1), false, true);
       if (clock !== run) return;
-      if (ms >= length()) clock = null;
+      if (ms >= length()) end();
       else requestAnimationFrame(tick);
     };
 
     return {
       load(spec) {
         unmark();
+        end();
         size = spec.size;
         shots = spec.shots;
+        captions = spec.captions;
+        sounds = spec.sounds;
+        dress();
+        document.body.append(under);
+        const files = new Set(sounds.map((sound) => sound.src));
+        for (const src of decoded.keys()) if (!files.has(src)) decoded.delete(src);
         const srcs = new Set(shots.map((shot) => shot.src));
         for (const [src, frame] of held) {
           if (srcs.has(src)) continue;
@@ -288,26 +462,72 @@
         return true;
       },
       seek(ms, still = false) {
-        clock = null;
+        end();
         unmark();
         return seek(ms, still);
       },
-      // Play from `ms` until the end, `seek` or `pause`.
-      play(ms) {
+      // Play from `ms` until the end, `seek` or `pause`; answers once it does.
+      async play(ms) {
         unmark();
-        clock = { from: ms, began: performance.now() };
+        end();
+        const run = { from: ms };
+        clock = run;
+        const since = await listen(ms, run);
+        if (clock !== run) return false;
+        const began = performance.now();
+        run.since = since ?? (() => performance.now() - began);
         requestAnimationFrame(tick);
         return true;
       },
       pause() {
-        clock = null;
+        end();
         return true;
+      },
+      // How each sound's file is: its length in seconds and how loud it is
+      // along it, out of its loudest, or why it does not play.
+      sounds() {
+        const measure = async (sound) => {
+          try {
+            const buffer = await decode(sound);
+            const samples = buffer.getChannelData(0);
+            const count = Math.min(Math.max(Math.round(buffer.duration * 9), 2), 600);
+            const each = samples.length / count;
+            const peaks = Array.from({ length: count }, (_, ix) => {
+              let peak = 0;
+              for (let at = Math.floor(ix * each); at < (ix + 1) * each; at += 4)
+                peak = Math.max(peak, Math.abs(samples[at] ?? 0));
+              return peak;
+            });
+            const loudest = Math.max(...peaks) || 1;
+            return { seconds: buffer.duration, peaks: peaks.map((peak) => peak / loudest), error: null };
+          } catch (error) {
+            return { seconds: 0, peaks: [], error: error.message };
+          }
+        };
+        return Promise.all(sounds.map(measure));
+      },
+      // The film's sound from `ms` for `count` samples, 48,000 a second, as
+      // base64 of 16-bit samples, left then right.
+      async mix(ms, count) {
+        const heard = await Promise.all(sounds.map(hear));
+        const context = new OfflineAudioContext(2, count, RATE);
+        schedule(context, heard, ms / 1000, 0);
+        const mixed = await context.startRendering();
+        const sides = [mixed.getChannelData(0), mixed.getChannelData(1)];
+        const samples = new Int16Array(count * 2);
+        for (let at = 0; at < samples.length; at++)
+          samples[at] = Math.round(Math.max(-1, Math.min(1, sides[at % 2][at >> 1])) * 32767);
+        const bytes = new Uint8Array(samples.buffer);
+        let text = "";
+        for (let at = 0; at < bytes.length; at += 0x8000)
+          text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+        return btoa(text);
       },
       // Mark the element at `x`, `y`, each a share of the film's size, and
       // answer what it is; nothing marked and `null` where there is none.
       // `width` is a line's, in the film's pixels; `faint` for one pointed at.
       point(x, y, width, faint) {
-        const at = under(x, y);
+        const at = found(x, y);
         unmark();
         if (!at) return null;
         const [left, top, wide, high] = at.rect;
@@ -323,8 +543,8 @@
           opacity: faint ? 0.55 : 1,
         });
         document.body.append(mark);
-        const text = at.found.textContent.trim().replace(/\s+/g, " ").slice(0, 120);
-        return { selector: selector(at.found), text };
+        const text = at.element.textContent.trim().replace(/\s+/g, " ").slice(0, 120);
+        return { selector: selector(at.element), text };
       },
       unmark() {
         unmark();

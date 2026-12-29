@@ -4,8 +4,12 @@
 use crate::shelves::{Kept, Note, Shelves, disk::Disk};
 use artifact::{
     error::Error,
-    film::{self, Film, NewShot, Shot, ShotChange, Take},
-    label,
+    film::{
+        self, Film, NewShot, Shot, ShotChange, Take,
+        caption::NewCaption,
+        sound::{Sound, SoundChange},
+    },
+    id, label,
     project::{Project as _, fs},
     web::Viewport,
 };
@@ -55,6 +59,7 @@ impl Kept for Film {
     fn holds_the_same(&self, other: &Self) -> bool {
         self.version == other.version
             && self.revisions_loaded == other.revisions_loaded
+            && self.sounds_revision == other.sounds_revision
             && self
                 .takes()
                 .map(|take| &take.revision)
@@ -391,6 +396,93 @@ impl Handler for Films {
         Ok(())
     }
 
+    fn set_captions(
+        &mut self,
+        project: PathBuf,
+        film: String,
+        shot: String,
+        captions: Vec<NewCaption>,
+    ) -> Result<(), String> {
+        let captions = captions
+            .into_iter()
+            .map(NewCaption::checked)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?;
+        self.holding(&project, &film, &shot)?;
+        self.write(&project, &film, move |held| {
+            held.set_captions(&shot, &captions)
+        });
+        Ok(())
+    }
+
+    fn word_caption(
+        &mut self,
+        project: PathBuf,
+        film: String,
+        caption: String,
+        words: String,
+    ) -> bool {
+        self.write(&project, &film, move |held| {
+            held.word_caption(&caption, &words)
+        })
+    }
+
+    fn add_sound(&mut self, project: PathBuf, film: String, sound: Sound) -> Result<Sound, String> {
+        let mut sound = sound.checked().map_err(|error| error.to_string())?;
+        if let Some(shot) = &sound.shot {
+            self.holding(&project, &film, shot)?;
+        }
+        let held = self.0.get(&project, &film).ok_or_else(|| gone(&film))?;
+        sound.id = id::suffixed(&id::mint(), |id| held.sound(id).is_some());
+        let file = self
+            .0
+            .store(&project)?
+            .film_dir(&film)
+            .map_err(|error| error.to_string())?
+            .join(film::sound::DIR)
+            .join(&sound.file);
+        if !file.is_file() {
+            return Err(format!("{} is not in the film's sounds", sound.file));
+        }
+        let added = sound.clone();
+        self.write(&project, &film, move |held| {
+            if held.sound(&added.id).is_none() {
+                held.sounds.push(added.clone());
+            }
+            true
+        });
+        Ok(sound)
+    }
+
+    fn change_sound(
+        &mut self,
+        project: PathBuf,
+        film: String,
+        sound: String,
+        change: SoundChange,
+    ) -> Result<(), String> {
+        let held = self.0.get(&project, &film).ok_or_else(|| gone(&film))?;
+        let mut changed = held
+            .sound(&sound)
+            .cloned()
+            .ok_or_else(|| format!("sound {sound} is no longer in the film"))?;
+        changed.change(&change);
+        changed.checked().map_err(|error| error.to_string())?;
+        self.write(&project, &film, move |held| {
+            let at = held.sounds.iter_mut().find(|held| held.id == sound);
+            at.map(|sound| sound.change(&change)).is_some()
+        });
+        Ok(())
+    }
+
+    fn remove_sound(&mut self, project: PathBuf, film: String, sound: String) -> bool {
+        self.write(&project, &film, move |held| {
+            let had = held.sounds.len();
+            held.sounds.retain(|held| held.id != sound);
+            held.sounds.len() < had
+        })
+    }
+
     fn remove_shot(&mut self, project: PathBuf, film: String, shot: String) -> Result<(), String> {
         let held = self.holding(&project, &film, &shot)?;
         let dir = self
@@ -400,7 +492,7 @@ impl Handler for Films {
             .map_err(|error| error.to_string())?
             .join(held.id);
         self.write(&project, &film, move |held| {
-            held.shots.retain(|at| at.id != shot);
+            held.remove_shot(&shot);
             true
         });
         self.0.after(move || {

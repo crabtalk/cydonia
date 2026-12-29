@@ -1,5 +1,9 @@
 use cydonia_artifact::{
-    film::{Film, LENGTHS, NewShot, Shot, ShotChange, Take},
+    film::{
+        Film, LENGTHS, NewShot, Shot, ShotChange, Take,
+        caption::NewCaption,
+        sound::{Kind, LOUDEST, Sound},
+    },
     project::Project as _,
     testing::Scratch,
     web::Viewport,
@@ -90,6 +94,105 @@ fn a_next_take_is_timed_apart_and_takes_the_shot_over_once_chosen() {
     let shot = &film.shots[1];
     assert_eq!((shot.length, shot.take.id.as_str()), (900, "2"));
     assert!(shot.next.is_none() && shot.take.note.is_empty());
+}
+
+#[test]
+fn captions_and_sounds_move_with_their_shot_and_are_cut_at_its_end() {
+    let mut film = film(&[1000, 500]);
+    let words = |start, end| NewCaption {
+        start,
+        end,
+        words: "Ask".into(),
+    };
+    assert!(film.set_captions("1", &[words(100, 300), words(300, 900), words(500, 700)]));
+    assert!(!film.set_captions("gone", &[]));
+    let sound = |kind, shot: Option<&str>, end| Sound {
+        id: format!("{kind:?}"),
+        kind,
+        file: "a.wav".into(),
+        shot: shot.map(str::to_owned),
+        start: 200,
+        end,
+        volume: 100,
+        under_voice: None,
+    };
+    film.sounds = vec![
+        sound(Kind::Voice, Some("1"), None),
+        sound(Kind::Effect, Some("1"), Some(400)),
+        sound(Kind::Music, None, None),
+    ];
+    let cues = |film: &Film| {
+        film.captions
+            .iter()
+            .map(|held| film.cue(held))
+            .collect::<Vec<_>>()
+    };
+    let plays = |film: &Film| film.soundtrack().map(|(_, on)| on).collect::<Vec<_>>();
+    assert_eq!(cues(&film), [Some(1100..1300), Some(1300..1500), None]);
+    assert_eq!(plays(&film), [1200..1500, 1200..1400, 200..1500]);
+
+    film.move_shot("1", 0);
+    assert_eq!(cues(&film), [Some(100..300), Some(300..500), None]);
+    assert_eq!(plays(&film), [200..500, 200..400, 200..1500]);
+
+    assert!(film.remove_shot("1"));
+    assert!(film.captions.is_empty());
+    assert_eq!(plays(&film).pop(), Some(200..1000));
+}
+
+#[test]
+fn a_sound_outside_the_films_own_or_out_of_place_is_refused() {
+    let music = Sound {
+        id: String::new(),
+        kind: Kind::Music,
+        file: "a.wav".into(),
+        shot: None,
+        start: 0,
+        end: None,
+        volume: LOUDEST,
+        under_voice: None,
+    };
+    assert!(music.clone().checked().is_ok());
+    for file in ["", "..", "../a.wav", "/a.wav"] {
+        let file = file.to_owned();
+        assert!(
+            Sound {
+                file,
+                ..music.clone()
+            }
+            .checked()
+            .is_err()
+        );
+    }
+    let shot = Some("1".to_owned());
+    assert!(
+        Sound {
+            shot,
+            ..music.clone()
+        }
+        .checked()
+        .is_err()
+    );
+    let kind = Kind::Voice;
+    assert!(
+        Sound {
+            kind,
+            ..music.clone()
+        }
+        .checked()
+        .is_err()
+    );
+    let volume = LOUDEST + 1;
+    assert!(
+        Sound {
+            volume,
+            ..music.clone()
+        }
+        .checked()
+        .is_err()
+    );
+    let end = Some(0);
+    assert!(Sound { end, ..music }.checked().is_err());
 }
 
 #[test]

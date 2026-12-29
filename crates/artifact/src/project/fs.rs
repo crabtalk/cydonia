@@ -1020,6 +1020,7 @@ impl super::Project for Project {
             title: title.into(),
             ..Film::default()
         };
+        std::fs::create_dir_all(dir.join(&film.id).join(film::sound::DIR))?;
         film.number = Some(self.number(Kind::Film, &film.id)?);
         self.save_film(&mut film)?;
         Ok(film)
@@ -1027,6 +1028,10 @@ impl super::Project for Project {
 
     fn film_page_revision(&self, film: &str, dir: &Path) -> Option<String> {
         page_revision(&self.film_dir(film).ok()?.join(dir))
+    }
+
+    fn film_sounds_revision(&self, film: &str) -> Option<String> {
+        files_revision(&self.film_dir(film).ok()?.join(film::sound::DIR))
     }
 
     fn save_film(&self, film: &mut Film) -> super::Result<()> {
@@ -1351,10 +1356,15 @@ fn page_revision(dir: &Path) -> Option<String> {
     if !dir.join(design::INDEX).is_file() {
         return None;
     }
+    files_revision(dir)
+}
+
+/// What names the content of the files under `dir`; `None` with none.
+fn files_revision(dir: &Path) -> Option<String> {
     let mut files = Vec::new();
     page_files(dir, dir, &mut files);
     files.sort_unstable();
-    Some(project::version(format!("{files:?}").as_bytes()))
+    (!files.is_empty()).then(|| project::version(format!("{files:?}").as_bytes()))
 }
 
 /// Refuse with [`crate::error::Error::Stale`] where `file` is no longer at

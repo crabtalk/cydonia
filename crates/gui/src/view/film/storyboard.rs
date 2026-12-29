@@ -149,7 +149,7 @@ impl FilmView {
     fn cell(&self, film: &Film, ix: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(cx).clone();
         let shot = &film.shots[ix];
-        let selected = self.selected.as_ref() == Some(&shot.id);
+        let selected = self.shot_selected(&shot.id);
         let still = self.stills.image(&shot.id);
         let failed = self.stills.failed.get(&shot.id).map(|(_, said)| said);
         let said = match (&shot.take.revision, failed) {
@@ -237,6 +237,9 @@ impl FilmView {
         let Some(folder) = self.folder(cx) else {
             return;
         };
+        let mut film = film.clone();
+        film.captions.clear();
+        let film = &film;
         let mut missing = Vec::new();
         for wanted in (0..film.shots.len()).filter_map(|ix| Wanted::of(film, ix, &folder)) {
             let shot = &wanted.shot;

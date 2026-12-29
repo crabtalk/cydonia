@@ -42,6 +42,14 @@ pub enum Error {
     #[error("a shot is between 0.1 and 600 seconds long")]
     ShotLength,
 
+    #[error("a caption needs words, and an end after its start")]
+    Caption,
+
+    #[error(
+        "a sound is a file's name, in a shot unless it is music, with an end after its start and a volume of 200 at most"
+    )]
+    Sound,
+
     #[error("{key} is another board's key here")]
     KeyTaken { key: String },
 
