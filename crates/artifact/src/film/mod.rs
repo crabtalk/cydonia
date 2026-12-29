@@ -324,6 +324,25 @@ impl Film {
         Some([alone(&shot.take, shot.take.length.min(shot.length)), after])
     }
 
+    /// It as a new film `id`, titled `title` and `size`, with the takes that
+    /// play.
+    pub fn copied(&self, id: String, title: &str, size: Viewport) -> Self {
+        let shots = self.shots.iter().map(|shot| Shot {
+            next: None,
+            ..shot.clone()
+        });
+        Self {
+            id,
+            title: title.into(),
+            size,
+            labels: self.labels.clone(),
+            shots: shots.collect(),
+            captions: self.captions.clone(),
+            sounds: self.sounds.clone(),
+            ..Self::default()
+        }
+    }
+
     /// Every take, in the order of the shots, one's next after it.
     pub fn takes(&self) -> impl Iterator<Item = &Take> {
         self.shots

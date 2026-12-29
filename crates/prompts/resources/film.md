@@ -73,9 +73,9 @@ A shot has nothing to click: no buttons, links or players of its own.
 `film_set_captions` sets every caption of a shot at once, each with its words
 and the seconds it is on. The film draws them over the foot of the picture, so
 keep the lowest fifth of a shot clear, or the lowest third of a `story`, and
-never draw captions in a page. A caption is one line of ten words at most, on for at
-least a second for every three words, and says what the voice says while there
-is one.
+never draw captions in a page. A caption is one line of ten words at most, on
+for at least a second for every three words, and says what the voice says while
+there is one.
 
 For a sound, put its file in `sounds_path` from `film_read`, then call
 `film_add_sound`. Use WAV, MP3 or M4A files the user gave you or that are theirs
@@ -130,7 +130,25 @@ place, and `film_remove_shot` to take it out with its files. The first and last
 frames of neighbouring shots sit beside each other: keep a cut clean by matching
 or clearly changing the background.
 
-`film_set_size` changes the whole film. Its shots then stay laid out for the
-size they were made at, scaled to cover the new one and cropped, with `fitted`
-false. Lay each one out again for the new `width` and `height`, then call
-`film_change_shot` with `fitted` set.
+## Another size
+
+For a version of a film at another size, such as one for phones, make a copy
+with `film_copy` and leave the first alone: the two then have their own timing
+and words. Use `film_set_size` only where the user wants the film itself
+changed.
+
+Either way the shots stay laid out for the size they were made at, scaled to
+cover the new one and cropped, with `fitted` false. For each shot:
+
+1. Lay the page out again for the new `width` and `height`. In a copy, edit the
+   files in place, at the path from `film_read`; nobody has seen them yet. In a
+   film the user has seen, make the shot again as above.
+2. Call `film_change_shot` with `fitted` set.
+3. Look at it with `film_frames`. Nothing may be cut off, and text must be as
+   easy to read as it was: a `story` is watched on a phone, so set type larger
+   and stack what stood side by side.
+
+In a `story`, phone apps lay their own buttons over the lowest quarter and the
+top tenth. Captions already sit above them; keep what matters out of both. Make
+captions shorter where one runs past two lines, and shots shorter where the
+first film took its time.

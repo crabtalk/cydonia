@@ -54,7 +54,7 @@ A client on MCP 2026-07-28 that supports the tasks extension (`io.modelcontextpr
 | Tables | `table_list`, `table_create`, `table_read`, `table_query`, `table_rename`, `table_write_column`, `table_insert`, `table_write_cells`, `table_delete_rows`, `table_delete_column`, `table_delete`, `table_add_sheet`, `table_rename_sheet`, `table_delete_sheet` |
 | Canvases | `canvas_add`, `canvas_read`, `canvas_edit` |
 | Designs | `design_list`, `design_add`, `design_read`, `design_add_artboard`, `design_move_artboard`, `design_rename_artboard`, `design_remove_artboard` |
-| Films | `film_list`, `film_add`, `film_read`, `film_set_size`, `film_add_shot`, `film_change_shot`, `film_move_shot`, `film_remake_shot`, `film_offer_take`, `film_set_captions`, `film_add_sound`, `film_change_sound`, `film_remove_sound`, `film_remove_shot`, `film_frames` |
+| Films | `film_list`, `film_add`, `film_read`, `film_copy`, `film_set_size`, `film_add_shot`, `film_change_shot`, `film_move_shot`, `film_remake_shot`, `film_offer_take`, `film_set_captions`, `film_add_sound`, `film_change_sound`, `film_remove_sound`, `film_remove_shot`, `film_frames` |
 | Sessions | `session_send`, `session_wait`, `session_read`, `session_search`, `session_rename` |
 | Workspace | `workspace_focus` |
 | MCP servers | `mcp_servers`, `mcp_refresh`, `mcp_add` |

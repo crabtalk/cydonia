@@ -208,6 +208,30 @@ impl Handler for Films {
         Ok(Held::from(&film))
     }
 
+    fn copy(
+        &mut self,
+        project: PathBuf,
+        film: String,
+        title: String,
+        size: Viewport,
+    ) -> Result<Held, String> {
+        if !Viewport::FILMS.contains(&size) {
+            return Err(format!("{size} is not a film's size"));
+        }
+        let held = self
+            .0
+            .get(&project, &film)
+            .cloned()
+            .ok_or_else(|| gone(&film))?;
+        let copied = self
+            .0
+            .store(&project)?
+            .copy_film(&held, &title, size)
+            .map_err(|error| error.to_string())?;
+        self.0.add(&project, copied.clone())?;
+        Ok(Held::from(&copied))
+    }
+
     fn rename(&mut self, project: PathBuf, film: String, title: String) -> bool {
         self.write(&project, &film, move |held| {
             held.title = title.clone();

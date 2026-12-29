@@ -104,7 +104,7 @@ const SHEET: u64 = 9;
 /// A frame at 30 a second, in milliseconds.
 const FRAME: u32 = 33;
 
-pub static TOOLS: [Tool; 15] = [
+pub static TOOLS: [Tool; 16] = [
     Tool {
         name: "film_add",
         description: "Create a film: shots in order, each an HTML page Cydonia draws for a given time. Widescreen unless a size is given.",
@@ -132,6 +132,18 @@ pub static TOOLS: [Tool; 15] = [
         writes: false,
         deletes: false,
         call: read,
+    },
+    Tool {
+        name: "film_copy",
+        description: "Make a second film out of one, at another size, with its own copy of every shot, caption and sound. The first stays as it is.",
+        schema: |bound| {
+            let mut schema = tools::fields(bound, &[PROJECT, FILM, TITLE, SIZE]);
+            offer_size(&mut schema);
+            schema
+        },
+        writes: true,
+        deletes: false,
+        call: copy,
     },
     Tool {
         name: "film_set_size",
@@ -322,6 +334,15 @@ fn list(args: Args<'_>) -> Outcome {
 fn read(args: Args<'_>) -> Outcome {
     let (root, film) = find(&args)?;
     answer(&root, &film)
+}
+
+fn copy(args: Args<'_>) -> Outcome {
+    let (root, film) = find(&args)?;
+    let size = sized(args.text(SIZE)?)?;
+    let (project, title) = (root.clone(), args.text(TITLE)?.to_owned());
+    let copied = rail::films(|films| films.copy(project, film.id, title, size))?
+        .map_err(Trouble::Refused)?;
+    answer(&root, &copied.into())
 }
 
 fn set_size(args: Args<'_>) -> Outcome {

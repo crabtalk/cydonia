@@ -148,6 +148,66 @@ fn a_film_is_given_captions_and_sounds() {
     assert!(sounds.join("a.wav").exists());
 }
 
+/// A copy at another size has files of its own, without the takes nobody
+/// chose, and changes apart from the first.
+#[test]
+fn a_film_copied_at_another_size_leaves_the_first_alone() {
+    let scratch = crate::common::Scratch::new("film-copy");
+    let server = scratch.server();
+    let root = scratch.path();
+    let call = |tool: &str, args: Value| structured(server.call(tool, args, Some(root)));
+    let film = call("film_add", json!({"title": "Launch"}));
+    let named = format!("#{}", film["number"]);
+    let shot = call(
+        "film_add_shot",
+        json!({"film": named, "title": "Cards", "seconds": 4}),
+    );
+    let page = root.join(shot["path"].as_str().unwrap());
+    std::fs::write(&page, "wide").unwrap();
+    call(
+        "film_set_captions",
+        json!({"film": named, "shot": shot["id"], "captions": [{"words": "Ask", "start": 0, "end": 2}]}),
+    );
+    let sounds = root.join(film["sounds_path"].as_str().unwrap());
+    std::fs::write(sounds.join("a.wav"), "RIFF").unwrap();
+    call(
+        "film_add_sound",
+        json!({"film": named, "kind": "music", "file": "a.wav"}),
+    );
+    call(
+        "film_remake_shot",
+        json!({"film": named, "shot": shot["id"]}),
+    );
+    let first = call("film_read", json!({"film": named}));
+
+    let copy = call(
+        "film_copy",
+        json!({"film": named, "title": "Launch, phone", "size": "story"}),
+    );
+    assert_ne!(copy["number"], film["number"]);
+    assert_eq!([&copy["width"], &copy["height"]], [1080, 1920]);
+    let made = &copy["shots"][0];
+    assert_eq!(made["fitted"], json!(false));
+    assert!(made.get("new_take").is_none());
+    let own = root.join(made["path"].as_str().unwrap());
+    assert_eq!(std::fs::read_to_string(&own).unwrap(), "wide");
+    let heard = root.join(copy["sounds_path"].as_str().unwrap());
+    assert!(heard.join("a.wav").exists());
+
+    std::fs::write(&own, "tall").unwrap();
+    let phone = format!("#{}", copy["number"]);
+    call(
+        "film_set_captions",
+        json!({"film": phone, "shot": made["id"], "captions": []}),
+    );
+    call(
+        "film_remove_sound",
+        json!({"film": phone, "sound": copy["sounds"][0]["id"]}),
+    );
+    assert_eq!(std::fs::read_to_string(&page).unwrap(), "wide");
+    assert_eq!(call("film_read", json!({"film": named})), first);
+}
+
 #[test]
 fn a_size_a_length_or_a_time_out_of_range_is_refused() {
     let scratch = crate::common::Scratch::new("film-tools-refused");

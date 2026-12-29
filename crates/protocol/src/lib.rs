@@ -38,7 +38,7 @@ use window::{Act, Artboard, Page, Selected, Served, Shown, Viewed};
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 35;
+pub const VERSION: u32 = 36;
 
 pub mod agent;
 pub mod app;
@@ -724,6 +724,9 @@ cupola::service! {
         fn list(project: PathBuf) -> Result<Vec<film::Held>, String>;
         fn read(project: PathBuf, film: String) -> Option<film::Held>;
         fn create(project: PathBuf, title: String) -> Result<film::Held, String>;
+        /// Make a film of its own that plays what `film` does, titled `title`
+        /// and `size`, one of [`Viewport::FILMS`].
+        fn copy(project: PathBuf, film: String, title: String, size: Viewport) -> Result<film::Held, String>;
         fn rename(project: PathBuf, film: String, title: String) -> bool;
         /// Give the film exactly `labels`, normalised.
         fn label(project: PathBuf, film: String, labels: Vec<String>) -> bool;

@@ -91,6 +91,12 @@ The size button at the end of the bar sets the size of the whole film.
 A shot stays laid out for the size it was made at. In a film of another size it
 is scaled to fill the picture and cropped, until an agent lays it out again.
 
+For a phone version of a film you keep, ask an agent for one: "make a phone
+version of `#12`". It makes a second film from a copy of the first and lays the
+shots out again. The two then change apart, each with its own timing, words and
+sounds. Captions sit higher in a Story film, clear of what phone apps lay over
+the bottom.
+
 ## Exporting
 
 **Export** in the film's menu, while a pane has the film open, writes it to a
@@ -108,14 +114,13 @@ one that fails names the shot that did not draw or the sound that does not play.
 
 ## Agents
 
-Agents work films with `film_list`, `film_add`, `film_read`, `film_set_size`,
-`film_add_shot`, `film_change_shot`, `film_move_shot` and `film_remove_shot`,
-which takes the shot's files with it. `film_remake_shot` starts a new take of a
-shot, and `film_offer_take` shows it to you beside the old one.
-`film_set_captions` sets a shot's captions, and `film_add_sound`,
+Agents work films with `film_list`, `film_add`, `film_read`, `film_copy`,
+`film_set_size`, `film_add_shot`, `film_change_shot`, `film_move_shot` and
+`film_remove_shot`, which takes the shot's files with it. `film_remake_shot`
+starts a new take of a shot, and `film_offer_take` shows it to you beside the
+old one. `film_set_captions` sets a shot's captions, and `film_add_sound`,
 `film_change_sound` and `film_remove_sound` its sounds and the film's music.
-`film_add_shot` answers the path to write
-the page at, and `film_frames` shows the agent a frame, or a sheet of frames
-across a shot, for which the window must be open — see
-[MCP](../agents/mcp.md). The `film` resource agents are given says how a page
-follows the film's time.
+`film_add_shot` answers the path to write the page at, and `film_frames` shows
+the agent a frame, or a sheet of frames across a shot, for which the window must
+be open — see [MCP](../agents/mcp.md). The `film` resource agents are given says
+how a page follows the film's time.

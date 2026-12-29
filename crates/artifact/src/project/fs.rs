@@ -24,6 +24,7 @@ use crate::{
     },
     session::{chat::AppData, index, number::Number, record::Record, summary::Summary},
     stamp,
+    web::Viewport,
 };
 use anyhow::Result;
 use notify::{RecursiveMode, Watcher as _};
@@ -506,6 +507,32 @@ impl Project {
         let take = reserve_directory(&dir)?;
         document::copy_dir(&dir.join(component(from)?), &dir.join(&take))?;
         Ok(take)
+    }
+
+    /// Make a film of its own, titled `title` and `size`, that plays what
+    /// `film` does, from copies of its files. Takes not chosen are left out.
+    pub fn copy_film(&self, film: &Film, title: &str, size: Viewport) -> super::Result<Film> {
+        let from = self.film_dir(&film.id)?;
+        let films = self.init()?.join(film::DIR);
+        let id = reserve_directory(&films)?;
+        let to = films.join(&id);
+        let copied = film.copied(id, title, size);
+        let dirs = copied.shots.iter().map(film::Shot::dir);
+        let made = dirs
+            .chain([film::sound::DIR.into()])
+            .filter(|dir| from.join(dir).is_dir())
+            .try_for_each(|dir| document::copy_dir(&from.join(&dir), &to.join(&dir)))
+            .map_err(Into::into)
+            .and_then(|()| {
+                let mut copied = copied;
+                copied.number = Some(self.number(Kind::Film, &copied.id)?);
+                self.save_film(&mut copied)?;
+                Ok(copied)
+            });
+        if made.is_err() {
+            let _ = std::fs::remove_dir_all(&to);
+        }
+        made
     }
 
     fn entry_files(&self, dir: &str, filename: &str) -> Vec<(String, PathBuf)> {
