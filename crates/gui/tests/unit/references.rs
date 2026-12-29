@@ -223,3 +223,55 @@ fn an_agent_is_named_by_the_handle_it_had(cx: &mut gpui::TestAppContext) {
         }
     });
 }
+
+/// `@crab#11` lists the session of that number first, whichever open project
+/// its agent works in, and an archived one for its exact number alone.
+#[gpui::test]
+fn an_agents_sessions_are_listed_by_number(cx: &mut gpui::TestAppContext) {
+    let scratch = Scratch::config_home("session-mentions");
+    let (here, there) = (scratch.project("one"), scratch.project("two"));
+    let workspace = cx.new(|cx| Workspace::new(Settings::default(), State::default(), cx));
+    workspace.update(cx, |workspace, cx| {
+        let identity = Identity::new("Crab", there.clone(), "test", Default::default());
+        let id = workspace
+            .create_identity(Machine::Local, identity, cx)
+            .now_or_never()
+            .unwrap()
+            .unwrap();
+        let store = fs::Project::new(&there);
+        for n in 1..=11 {
+            let session = store.create_session().unwrap();
+            store.number_agent_session("crab", &session).unwrap();
+            let record = serde_json::from_value(serde_json::json!({
+                "id": session, "agent": "test", "title": "t",
+                "name": null, "updated": n, "items": [], "identity": id, "closed": n == 2,
+            }))
+            .unwrap();
+            store.save_session(&record).unwrap();
+        }
+        workspace.open_project(there.clone(), cx);
+        workspace.open_project(here.clone(), cx);
+        workspace.active = workspace.projects.iter().position(|open| open.path == here);
+        assert!(workspace.active.is_some());
+    });
+    cx.update(|cx| {
+        Workspace::install(&workspace, cx);
+        let listed = |query: &str| -> Vec<String> {
+            mention::source(query, cx)
+                .into_iter()
+                .map(|row| match row.insertion {
+                    editor::MentionInsertion::Chip(url) => url,
+                    editor::MentionInsertion::Text(text) => text,
+                })
+                .collect()
+        };
+        let link = |n: u64| Number::agent("crab", n).reference(Some("two"), None).link();
+        assert_eq!(listed("crab#11"), [link(11)]);
+        assert_eq!(listed("two@crab#11"), [link(11)]);
+        assert!(listed("one@crab#11").is_empty());
+        assert_eq!(listed("crab#1")[0], link(1));
+        assert_eq!(listed("crab#1").len(), 3);
+        assert_eq!(listed("crab#2"), [link(2)]);
+        assert_eq!(listed("crab#").len(), 10);
+    });
+}

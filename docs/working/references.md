@@ -62,7 +62,12 @@ Sessions made before agents numbered their own keep the number they had, such as
 - Archived entries come after every other match, unless named exactly.
 - With nothing typed, `@` lists the agents and then this project's entries.
 
-Picking an agent writes it as a chip. `@claude#` lists that agent's sessions, newest first. `#` opens nothing, so `#142` for a GitHub issue stays as you typed it.
+Picking an agent writes it as a chip. `@claude#` lists that agent's sessions,
+newest first, and what you type after the `#` narrows them by number or title:
+`@claude#11` leads with its eleventh session. This project's sessions come
+before another's; `@cydonia@claude#11` lists those of the project `cydonia`
+alone. An archived session is listed only for its exact number. `#` opens
+nothing, so `#142` for a GitHub issue stays as you typed it.
 
 Start with a kind's prefix to list that kind alone:
 
