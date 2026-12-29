@@ -7,6 +7,7 @@ use crate::{
         film::{
             FilmView, GUTTER,
             reel::{Folder, Reel},
+            tracks,
         },
         kit::web,
     },
@@ -17,8 +18,8 @@ use artifact::{
 };
 use bezel::{
     gpui::{
-        AnyElement, App, ClickEvent, Context, FontWeight, RenderImage, Subscription, Task, Window,
-        div, img, prelude::*, px,
+        AnyElement, App, ClickEvent, Context, FontWeight, ObjectFit, RenderImage, Subscription,
+        Task, Window, div, img, prelude::*, px,
     },
     theme::{TextStyle, Theme, Typeset as _},
     ui::scroll::{self, Axes},
@@ -74,7 +75,7 @@ impl Wanted {
     fn of(film: &Film, ix: usize, folder: &Folder) -> Option<Self> {
         let shot = &film.shots[ix];
         let page = shot.take.revision.as_ref()?;
-        let (length, size) = (shot.length, shot.take.size);
+        let (length, size) = (shot.length.min(shot.take.length), shot.take.size);
         Some(Self {
             ix,
             shot: shot.id.clone(),
@@ -100,6 +101,11 @@ impl Stills {
     pub(super) fn host(&self) -> Option<AnyElement> {
         let capture = self.capture.as_ref()?;
         Some(web::host(capture.reel.browser.clone()).into_any_element())
+    }
+
+    /// The still of shot `shot`, once it is read.
+    pub(super) fn image(&self, shot: &str) -> Option<Arc<RenderImage>> {
+        self.held.get(shot)?.image.clone()
     }
 
     fn hold(&mut self, shot: String, still: Still, cx: &mut App) {
@@ -144,11 +150,7 @@ impl FilmView {
         let theme = Theme::of(cx).clone();
         let shot = &film.shots[ix];
         let selected = self.selected.as_ref() == Some(&shot.id);
-        let still = self
-            .stills
-            .held
-            .get(&shot.id)
-            .and_then(|still| still.image.clone());
+        let still = self.stills.image(&shot.id);
         let failed = self.stills.failed.get(&shot.id).map(|(_, said)| said);
         let said = match (&shot.take.revision, failed) {
             (None, _) if film.revisions_loaded => Some("No page yet".to_owned()),
@@ -192,7 +194,9 @@ impl FilmView {
                                 .text_color(theme.text_muted)
                                 .child(said),
                         ),
-                        (None, Some(still)) => frame.child(img(still).size_full()),
+                        (None, Some(still)) => {
+                            frame.child(img(still).size_full().object_fit(ObjectFit::Cover))
+                        }
                         (None, None) => frame,
                     }),
             )
@@ -201,7 +205,9 @@ impl FilmView {
                     .mt(px(6.))
                     .flex()
                     .gap(px(6.))
+                    .items_center()
                     .text_style(TextStyle::Callout)
+                    .children(tracks::mark(shot, &theme))
                     .child(
                         div()
                             .flex_1()
@@ -227,7 +233,7 @@ impl FilmView {
 
     /// Read the stills kept of the film's shots, and make those that are not,
     /// or were made of a shot before it changed.
-    fn read_stills(&mut self, film: &Film, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn read_stills(&mut self, film: &Film, window: &mut Window, cx: &mut Context<Self>) {
         let Some(folder) = self.folder(cx) else {
             return;
         };

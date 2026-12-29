@@ -4,7 +4,7 @@ use crate::{
     tools::{self, PROJECT},
 };
 use artifact::{
-    film::{Film, NewShot, ShotChange},
+    film::{self, Film, NewShot, ShotChange},
     kind::Kind,
     project::fs,
     web::Viewport,
@@ -45,6 +45,14 @@ const FITTED: Arg = Arg {
     name: "fitted",
     about: "Set once the shot's page is laid out for the film's size as it is now.",
 };
+const NOTE: Arg = Arg {
+    name: "note",
+    about: "What is different in the new take, in a few words, such as Cards land one at a time.",
+};
+const NEW_TAKE: Arg = Arg {
+    name: "new_take",
+    about: "Draw the shot named as it is in its new take.",
+};
 const TIME: Arg = Arg {
     name: "time",
     about: "Seconds into the film, or into the shot where one is named, for one frame.",
@@ -59,7 +67,7 @@ const SHEET: u64 = 9;
 /// A frame at 30 a second, in milliseconds.
 const FRAME: u32 = 33;
 
-pub static TOOLS: [Tool; 9] = [
+pub static TOOLS: [Tool; 11] = [
     Tool {
         name: "film_add",
         description: "Create a film: shots in order, each an HTML page Cydonia draws for a given time. Widescreen unless a size is given.",
@@ -82,7 +90,7 @@ pub static TOOLS: [Tool; 9] = [
     },
     Tool {
         name: "film_read",
-        description: "Read a film's size, length and shots: each one's id, title, line, start, length and page path.",
+        description: "Read a film's size, length and shots: each one's id, title, line, start, length and page path, and those of a new take being made of it.",
         schema: |bound| tools::fields(bound, &[PROJECT, FILM]),
         writes: false,
         deletes: false,
@@ -116,7 +124,7 @@ pub static TOOLS: [Tool; 9] = [
     },
     Tool {
         name: "film_change_shot",
-        description: "Change a shot's title, line or length, or mark it laid out for the film's size. What is left out stays as it is.",
+        description: "Change a shot's title, line or length, or mark it laid out for the film's size. Where a new take is being made, the length and the mark are the new take's. What is left out stays as it is.",
         schema: |bound| {
             let mut schema = tools::fields(bound, &[PROJECT, FILM, SHOT]);
             tools::optional(&mut schema, TITLE, "string");
@@ -142,6 +150,22 @@ pub static TOOLS: [Tool; 9] = [
         call: move_shot,
     },
     Tool {
+        name: "film_remake_shot",
+        description: "Start a new take of a shot the user has seen, to change it while the old one goes on playing. Returns the path of the new take's page, a copy of the old one to edit. Offer it with film_offer_take once it is right.",
+        schema: |bound| tools::fields(bound, &[PROJECT, FILM, SHOT]),
+        writes: true,
+        deletes: false,
+        call: remake_shot,
+    },
+    Tool {
+        name: "film_offer_take",
+        description: "Show the user a shot's new take beside the old one, to keep one of them. The other's files are then deleted.",
+        schema: |bound| tools::fields(bound, &[PROJECT, FILM, SHOT, NOTE]),
+        writes: true,
+        deletes: false,
+        call: offer_take,
+    },
+    Tool {
         name: "film_remove_shot",
         description: "Remove a shot from the film, and its directory with its files.",
         schema: |bound| tools::fields(bound, &[PROJECT, FILM, SHOT]),
@@ -157,6 +181,7 @@ pub static TOOLS: [Tool; 9] = [
             tools::optional(&mut schema, TIME, "number");
             tools::optional(&mut schema, SHOT, "string");
             tools::defaulted(&mut schema, COUNT, "integer", json!(SHEET));
+            tools::optional(&mut schema, NEW_TAKE, "boolean");
             schema["properties"][COUNT.name]["minimum"] = json!(2);
             schema["properties"][COUNT.name]["maximum"] = json!(MAX_FRAMES);
             schema
@@ -221,16 +246,37 @@ fn add_shot(args: Args<'_>) -> Outcome {
     let (project, id) = (root.clone(), film.id.clone());
     let shot =
         rail::films(|films| films.add_shot(project, id, shot, at))?.map_err(Trouble::Refused)?;
-    let (root, film) = find(&args)?;
+    read_shot(&args, &shot.id)
+}
+
+/// Shot `id` of the film a call names, as [`data`] has it.
+fn read_shot(args: &Args<'_>, id: &str) -> Outcome {
+    let (root, film) = find(args)?;
     let read = data(&root, &film)?;
-    let added = read["shots"]
+    let shot = read["shots"]
         .as_array()
         .into_iter()
         .flatten()
-        .find(|held| held["id"] == shot.id)
+        .find(|held| held["id"] == id)
         .cloned()
-        .ok_or_else(|| Trouble::Refused(format!("shot {} was removed", shot.id)))?;
-    Ok(said(added))
+        .ok_or_else(|| Trouble::Refused(format!("shot {id} was removed")))?;
+    Ok(said(shot))
+}
+
+fn remake_shot(args: Args<'_>) -> Outcome {
+    let (root, film) = find(&args)?;
+    let shot = args.text(SHOT)?.to_owned();
+    let made =
+        rail::films(|films| films.remake_shot(root, film.id, shot))?.map_err(Trouble::Refused)?;
+    read_shot(&args, &made.id)
+}
+
+fn offer_take(args: Args<'_>) -> Outcome {
+    let (root, film) = find(&args)?;
+    let shot = args.text(SHOT)?.to_owned();
+    let (named, note) = (shot.clone(), args.text(NOTE)?.to_owned());
+    rail::films(|films| films.offer_take(root, film.id, shot, note))?.map_err(Trouble::Refused)?;
+    read_shot(&args, &named)
 }
 
 fn change_shot(args: Args<'_>) -> Outcome {
@@ -240,6 +286,7 @@ fn change_shot(args: Args<'_>) -> Outcome {
         line: args.maybe(LINE).map(str::to_owned),
         length: milliseconds(&args, SECONDS)?,
         fitted: args.boolean(FITTED, false)?,
+        timed: args.value(SECONDS).is_some(),
     };
     if change == ShotChange::default() {
         return Err(Trouble::Invalid(
@@ -269,8 +316,17 @@ fn remove_shot(args: Args<'_>) -> Outcome {
 }
 
 fn frames(args: Args<'_>) -> Outcome {
-    let (root, film) = find(&args)?;
+    let (root, mut film) = find(&args)?;
     let time = milliseconds(&args, TIME)?;
+    let trying = match args.boolean(NEW_TAKE, false)? {
+        true => Some(args.text(SHOT)?.to_owned()),
+        false => None,
+    };
+    if let Some(shot) = &trying {
+        film = film
+            .trying(shot)
+            .ok_or_else(|| Trouble::Refused(format!("shot {shot} has no new take")))?;
+    }
     let shot = args
         .maybe(SHOT)
         .map(|id| {
@@ -313,7 +369,12 @@ fn frames(args: Args<'_>) -> Outcome {
             ));
         }
     };
-    rail::frames(tools::on_the_rail(&root)?.to_path_buf(), film.id, at)
+    rail::frames(
+        tools::on_the_rail(&root)?.to_path_buf(),
+        film.id,
+        trying,
+        at,
+    )
 }
 
 /// Offer [`SIZE`], the films' sizes as the schema's `enum`.
@@ -387,11 +448,22 @@ fn data(root: &Path, film: &Film) -> Result<Value, Trouble> {
         .iter()
         .enumerate()
         .map(|(ix, shot)| {
-            json!({
+            let mut read = json!({
                 "id": shot.id, "place": ix + 1, "title": shot.title, "line": shot.line,
                 "starts": seconds(film.start(ix)), "seconds": seconds(shot.length),
                 "path": dir.join(shot.path()), "fitted": shot.take.size == film.size,
-            })
+            });
+            if shot.take.length != shot.length {
+                read["page_seconds"] = json!(seconds(shot.take.length));
+            }
+            if let Some(next) = &shot.next {
+                read["new_take"] = json!({
+                    "path": dir.join(shot.dir_of(next)).join(film::INDEX),
+                    "seconds": seconds(next.length), "fitted": next.size == film.size,
+                    "offered": next.note,
+                });
+            }
+            read
         })
         .collect();
     Ok(json!({

@@ -499,6 +499,15 @@ impl Project {
         Ok((shot, take))
     }
 
+    /// Make the directory of another take of shot `shot` of film `film`, with
+    /// the files of take `from`; answers its id.
+    pub fn copy_take(&self, film: &str, shot: &str, from: &str) -> super::Result<String> {
+        let dir = self.film_dir(film)?.join(component(shot)?);
+        let take = reserve_directory(&dir)?;
+        document::copy_dir(&dir.join(component(from)?), &dir.join(&take))?;
+        Ok(take)
+    }
+
     fn entry_files(&self, dir: &str, filename: &str) -> Vec<(String, PathBuf)> {
         let Ok(entries) = std::fs::read_dir(self.cydonia().join(dir)) else {
             return Vec::new();

@@ -78,8 +78,31 @@ not draw. Check every shot you wrote or changed before handing the film back.
 
 ## Change it
 
-Edit a shot's files at the path from `film_read`, so the shot keeps its id. Use
-`film_change_shot` for its title, line or length, `film_move_shot` for its
+While you make the first cut, edit a shot's files in place, at the path from
+`film_read`.
+
+Once the user has seen a shot and asks for a change, make it again:
+
+1. `film_remake_shot` starts a new take and answers its path in `new_take`, with
+   a copy of the shot's files. The old take goes on playing.
+2. Edit the copy, and nothing in the other shots. Where the change needs more or
+   less time, call `film_change_shot` with `seconds`: while a new take is being
+   made the length is the new take's.
+3. Look at it with `film_frames`, the `shot` and `new_take` set.
+4. `film_offer_take` with a `note` of a few words on what is different, such as
+   `Cards land one at a time`. The user sees both and keeps one. The other's
+   files are deleted, so read the film again before the next change.
+
+The context of a message says what the user has selected: a shot, or something
+in its picture with a selector for it, and the time. "Too fast" is about that
+shot alone.
+
+`page_seconds` in `film_read` is there where the user made a shot longer or
+shorter by hand: its page was made for that many seconds, and holds its last
+frame or is cut off. Time the page for the shot's `seconds` when you next change
+it.
+
+Use `film_change_shot` for its title, line or length, `film_move_shot` for its
 place, and `film_remove_shot` to take it out with its files. The first and last
 frames of neighbouring shots sit beside each other: keep a cut clean by matching
 or clearly changing the background.

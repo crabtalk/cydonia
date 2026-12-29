@@ -16,7 +16,7 @@ pub struct Held {
     pub touched: u128,
     /// The version a save of it is checked against.
     pub version: Option<String>,
-    /// The revision of each shot's page, in shot order, once they are read.
+    /// The revision of each of [`Film::takes`]' pages, once they are read.
     pub revisions: Option<Vec<Option<String>>>,
 }
 
@@ -28,12 +28,9 @@ impl From<&Film> for Held {
             number: film.number,
             touched: film.touched,
             version: film.version.clone(),
-            revisions: film.revisions_loaded.then(|| {
-                film.shots
-                    .iter()
-                    .map(|shot| shot.take.revision.clone())
-                    .collect()
-            }),
+            revisions: film
+                .revisions_loaded
+                .then(|| film.takes().map(|take| take.revision.clone()).collect()),
         }
     }
 }
@@ -48,12 +45,8 @@ impl From<Held> for Film {
             revisions_loaded: held.revisions.is_some(),
             ..held.film
         };
-        for (shot, revision) in film
-            .shots
-            .iter_mut()
-            .zip(held.revisions.into_iter().flatten())
-        {
-            shot.take.revision = revision;
+        for (take, revision) in film.takes_mut().zip(held.revisions.into_iter().flatten()) {
+            take.revision = revision;
         }
         film
     }

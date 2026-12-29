@@ -70,6 +70,56 @@ fn a_shot_is_added_with_its_directory_and_removed_with_it() {
     );
 }
 
+/// The take not chosen goes with its files.
+#[test]
+fn a_chosen_take_is_the_only_one_left() {
+    let scratch = Scratch::new("films");
+    let path = scratch.path().to_path_buf();
+    let mut runtime = Runtime::load();
+    runtime.open_project(path.clone());
+    let mut films = runtime.films();
+    let made = films.create(path.clone(), "Launch".into()).unwrap().id;
+    let first = films
+        .add_shot(path.clone(), made.clone(), shot("Claim"), None)
+        .unwrap();
+    drop(films);
+    let choose = |runtime: &mut Runtime, new| {
+        let mut films = runtime.films();
+        let held = films
+            .remake_shot(path.clone(), made.clone(), first.id.clone())
+            .unwrap();
+        let next = held.next.unwrap().id;
+        films
+            .choose_take(
+                path.clone(),
+                made.clone(),
+                first.id.clone(),
+                next.clone(),
+                new,
+            )
+            .unwrap();
+        let again = (path.clone(), made.clone(), first.id.clone(), next.clone());
+        assert!(
+            films
+                .choose_take(again.0, again.1, again.2, again.3, new)
+                .is_err()
+        );
+        drop(films);
+        runtime.settle_writes();
+        let dir = scratch.store().film_dir(&made).unwrap().join(&first.id);
+        let left: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        (next, left)
+    };
+    let (_, left) = choose(&mut runtime, false);
+    assert_eq!(left, std::slice::from_ref(&first.take.id));
+    let (new, left) = choose(&mut runtime, true);
+    assert_eq!(left, std::slice::from_ref(&new));
+    assert_eq!(held(&mut runtime, &scratch, &made).shots[0].take.id, new);
+}
+
 /// A write over another writer's is made again on the film as disk holds it.
 #[test]
 fn a_write_keeps_what_another_writer_saved() {

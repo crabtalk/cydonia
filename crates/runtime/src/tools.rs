@@ -141,12 +141,14 @@ impl Hand {
             Request::Frames(Frames {
                 project,
                 film,
+                trying,
                 at,
                 reply,
             }) => {
                 let asked = self.windows.call::<frames::Service>(frames::Request::draw {
                     project,
                     film,
+                    trying,
                     at,
                 });
                 Self::reply::<frames::Service, _>(asked, reply, |response| match response {

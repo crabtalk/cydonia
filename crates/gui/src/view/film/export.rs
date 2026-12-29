@@ -132,7 +132,7 @@ impl FilmView {
         };
         self.pause();
         let film = self.source.read(cx).clone();
-        let at = self.at;
+        let at = self.film_time(cx);
         let name = format!("{}.{}", text::file_name(film.label()), output.extension());
         let picked = cx.prompt_for_new_path(&project.path, Some(&name));
         cx.spawn_in(window, async move |this, cx| {

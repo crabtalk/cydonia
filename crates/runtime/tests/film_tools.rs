@@ -56,6 +56,47 @@ fn a_film_is_made_shot_by_shot() {
     assert!(!page.exists() && !page.parent().unwrap().exists());
 }
 
+/// A shot is made again beside the one that plays, which stays until the
+/// user chooses.
+#[test]
+fn a_shot_made_again_waits_for_a_choice() {
+    let scratch = crate::common::Scratch::new("film-takes");
+    let server = scratch.server();
+    let root = scratch.path();
+    let call = |tool: &str, args: Value| structured(server.call(tool, args, Some(root)));
+    let film = call("film_add", json!({"title": "Launch"}));
+    let named = format!("#{}", film["number"]);
+    let shot = call(
+        "film_add_shot",
+        json!({"film": named, "title": "Cards", "seconds": 2}),
+    );
+    let page = root.join(shot["path"].as_str().unwrap());
+    std::fs::write(&page, "fast").unwrap();
+    let args = json!({"film": named, "shot": shot["id"]});
+    let offer = json!({"film": named, "shot": shot["id"], "note": "Slower"});
+    assert!(
+        server
+            .call("film_offer_take", offer.clone(), Some(root))
+            .is_err()
+    );
+
+    let remade = call("film_remake_shot", args.clone());
+    let new = root.join(remade["new_take"]["path"].as_str().unwrap());
+    assert_eq!(std::fs::read_to_string(&new).unwrap(), "fast");
+    assert_ne!(new, page);
+    let timed = call(
+        "film_change_shot",
+        json!({"film": named, "shot": shot["id"], "seconds": 5}),
+    );
+    assert_eq!(timed["seconds"], json!(2.));
+    assert_eq!(timed["shots"][0]["new_take"]["seconds"], json!(5.));
+    let offered = call("film_offer_take", offer);
+    assert_eq!(offered["new_take"]["offered"], "Slower");
+    let again = call("film_remake_shot", args);
+    assert_eq!(again["new_take"]["path"], remade["new_take"]["path"]);
+    assert_eq!(again["new_take"]["offered"], "");
+}
+
 #[test]
 fn a_size_a_length_or_a_time_out_of_range_is_refused() {
     let scratch = crate::common::Scratch::new("film-tools-refused");

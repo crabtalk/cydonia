@@ -61,9 +61,14 @@ pub struct Shot {
     /// What the shot is for, in a sentence.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub line: String,
-    /// How long it plays, in milliseconds.
+    /// How long it plays, in milliseconds. Past its take's length the last
+    /// frame is held.
     pub length: u32,
+    /// The one that plays.
     pub take: Take,
+    /// One made to replace it, until it is chosen or let go.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<Take>,
 }
 
 /// One version of a shot's page.
@@ -73,6 +78,12 @@ pub struct Take {
     /// The size its page is laid out for. In a film of another size it is
     /// scaled to cover the frame and cropped.
     pub size: Viewport,
+    /// How long its page was made to play, in milliseconds.
+    pub length: u32,
+    /// What is different in it from the one that plays, in a few words. Empty
+    /// until it is ready to be chosen.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
     /// Version of the files used to invalidate what was drawn of them.
     #[serde(skip)]
     pub revision: Option<String>,
@@ -92,8 +103,12 @@ pub struct ShotChange {
     pub title: Option<String>,
     pub line: Option<String>,
     pub length: Option<u32>,
-    /// Its page is now laid out for the film's size.
+    /// The page being worked on, the next take's where there is one, is now
+    /// laid out for the film's size.
     pub fitted: bool,
+    /// `length` is what the page being worked on is now made to play for. The
+    /// next take's is the shot's once it is chosen.
+    pub timed: bool,
 }
 
 impl Shot {
@@ -104,7 +119,17 @@ impl Shot {
 
     /// The directory of its page, from the film's.
     pub fn dir(&self) -> PathBuf {
-        PathBuf::from(&self.id).join(&self.take.id)
+        self.dir_of(&self.take)
+    }
+
+    /// The directory of `take`'s page, from the film's.
+    pub fn dir_of(&self, take: &Take) -> PathBuf {
+        PathBuf::from(&self.id).join(&take.id)
+    }
+
+    /// The take that waits for a choice.
+    pub fn offered(&self) -> Option<&Take> {
+        self.next.as_ref().filter(|take| !take.note.is_empty())
     }
 }
 
@@ -128,6 +153,7 @@ impl ShotChange {
             line: self.line.map(|line| line.trim().to_owned()),
             length: self.length.map(length).transpose()?,
             fitted: self.fitted,
+            timed: self.timed,
         })
     }
 }
@@ -199,12 +225,82 @@ impl Film {
             shot.line.clone_from(line);
         }
         if let Some(length) = change.length {
-            shot.length = length;
+            match shot.next.as_mut().filter(|_| change.timed) {
+                Some(next) => next.length = length,
+                None => {
+                    shot.length = length;
+                    if change.timed {
+                        shot.take.length = length;
+                    }
+                }
+            }
         }
         if change.fitted {
-            shot.take.size = size;
+            shot.next.as_mut().unwrap_or(&mut shot.take).size = size;
         }
         true
+    }
+
+    /// Settle shot `id`'s next take `take`: it plays from now on, with `new`,
+    /// or the one before stays. `false` where the shot has no such take.
+    pub fn choose(&mut self, id: &str, take: &str, new: bool) -> bool {
+        let Some(shot) = self.shots.iter_mut().find(|shot| shot.id == id) else {
+            return false;
+        };
+        let Some(mut next) = shot.next.take_if(|next| next.id == take) else {
+            return false;
+        };
+        if new {
+            next.note.clear();
+            shot.length = next.length;
+            shot.take = next;
+        }
+        true
+    }
+
+    /// The film with shot `id`'s next take playing; `None` where it has none.
+    pub fn trying(&self, id: &str) -> Option<Self> {
+        let next = self.shot(id)?.next.as_ref()?.id.clone();
+        let mut film = self.clone();
+        film.choose(id, &next, true).then_some(film)
+    }
+
+    /// Shot `id` as it plays and as its next take would, each a film of its
+    /// own, both as long as the longer; `None` where it has no next take.
+    pub fn compared(&self, id: &str) -> Option<[Self; 2]> {
+        let shot = self.shot(id)?;
+        let next = shot.next.as_ref()?;
+        let length = shot.length.max(next.length);
+        let alone = |take: &Take, made: u32| Self {
+            shots: vec![Shot {
+                length,
+                take: Take {
+                    length: made,
+                    ..take.clone()
+                },
+                next: None,
+                ..shot.clone()
+            }],
+            ..self.clone()
+        };
+        Some([
+            alone(&shot.take, shot.take.length.min(shot.length)),
+            alone(next, next.length),
+        ])
+    }
+
+    /// Every take, in the order of the shots, one's next after it.
+    pub fn takes(&self) -> impl Iterator<Item = &Take> {
+        self.shots
+            .iter()
+            .flat_map(|shot| [&shot.take].into_iter().chain(&shot.next))
+    }
+
+    /// [`Self::takes`], to be changed.
+    pub fn takes_mut(&mut self) -> impl Iterator<Item = &mut Take> {
+        self.shots
+            .iter_mut()
+            .flat_map(|shot| [&mut shot.take].into_iter().chain(&mut shot.next))
     }
 
     /// Put shot `id` at place `to` of the order, or last where that is past

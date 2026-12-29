@@ -9,8 +9,10 @@ use crate::{
     view::{
         film::{
             export::Exporting,
-            reel::{Folder, Reel},
+            reel::{Element, Folder},
+            stage::Stage,
             storyboard::Stills,
+            tracks::Trim,
         },
         kit::{
             layout,
@@ -26,26 +28,28 @@ use crate::{
 use artifact::{film::Film, web::Viewport};
 use bezel::{
     gpui::{
-        self, AnyElement, App, Context, DragMoveEvent, Empty, Entity, FocusHandle, Focusable,
-        KeyBinding, MouseButton, MouseDownEvent, Pixels, Render, Size, Subscription, Task,
-        WeakEntity, Window, actions, div, prelude::*, px, relative,
+        self, AnyElement, App, Bounds, Context, DragMoveEvent, Empty, Entity, FocusHandle,
+        Focusable, KeyBinding, MouseButton, MouseDownEvent, Pixels, Render, Size, WeakEntity,
+        Window, actions, div, prelude::*, px, relative,
     },
     theme::{TextStyle, Theme, Typeset as _},
     ui::{
         context_menu::{ContextMenu, Place},
-        icons,
+        drag, icons,
         input::KEY_CONTEXT,
         tooltip::{Tooltip, TooltipExt as _},
         widgets::{self, ButtonStyle, Buttons as _, Content as _, Controls as _, SliderDrag},
     },
 };
-use std::{rc::Rc, time::Instant};
+use std::{cell::Cell, collections::HashSet, rc::Rc, time::Instant};
 
 mod export;
 #[cfg(not(target_os = "linux"))]
 mod frames;
 mod reel;
+mod stage;
 mod storyboard;
+mod tracks;
 
 const CONTEXT: &str = "Film";
 /// A frame at 30 a second, in milliseconds.
@@ -56,9 +60,11 @@ const GUTTER: f32 = 16.;
 /// Wide enough for the longest film's clock, so that what is after it holds
 /// still.
 const CLOCK_WIDTH: f32 = 116.;
+/// The most of the pane the bar and the tracks take.
+const SHEET: f32 = 0.4;
 const LINE: &str = "film-line";
 
-actions!(film_view, [PlayPause, PreviousFrame, NextFrame]);
+actions!(film_view, [PlayPause, PreviousFrame, NextFrame, Dismiss]);
 
 pub(crate) fn bindings() -> Vec<KeyBinding> {
     let predicate = format!("{CONTEXT} && !{KEY_CONTEXT}");
@@ -67,6 +73,7 @@ pub(crate) fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new("space", PlayPause, predicate),
         KeyBinding::new("left", PreviousFrame, predicate),
         KeyBinding::new("right", NextFrame, predicate),
+        KeyBinding::new("escape", Dismiss, predicate),
     ]
 }
 
@@ -84,10 +91,19 @@ pub(crate) struct FilmView {
     board: bool,
     /// The storyboard's selected shot, by its id.
     selected: Option<String>,
-    page: Option<Result<(Reel, Subscription), String>>,
-    /// What the page was last asked to show.
-    asked: Option<Asked>,
-    drawing: Option<Task<()>>,
+    /// Whether the tracks are shown, under the bar.
+    open: bool,
+    /// What is selected in the picture.
+    picked: Option<Element>,
+    /// The shot whose two takes are shown in the picture's place, by its id.
+    comparing: Option<String>,
+    /// The takes offered that have been shown beside the old, by their ids.
+    seen: HashSet<String>,
+    stage: Stage,
+    trim: Option<Trim>,
+    order: drag::Domain<(), String>,
+    /// Where the tracks are drawn, in the window.
+    lane: Rc<Cell<Bounds<Pixels>>>,
     stills: Stills,
     exporting: Option<Exporting>,
     available: Size<Pixels>,
@@ -96,15 +112,10 @@ pub(crate) struct FilmView {
 /// A film playing on from a time.
 struct Playing {
     from: u32,
+    /// Counts up each time a comparison starts over.
+    lap: u32,
     /// When the page started; `None` until the first frame is drawn.
     began: Option<Instant>,
-}
-
-#[derive(PartialEq)]
-struct Asked {
-    film: String,
-    at: u32,
-    playing: bool,
 }
 
 impl Cydonia {
@@ -147,17 +158,15 @@ impl FilmView {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&source, |this, _, cx| {
-            if matches!(this.page, Some(Err(_))) {
-                this.page = None;
-                this.asked = None;
-            }
+            this.stage.retry();
+            this.settle_offers(cx);
             cx.notify();
         })
         .detach();
         cx.on_release(|this: &mut Self, cx| this.stills.clear(cx))
             .detach();
         cx.global_mut::<Previews>().load();
-        Self {
+        let mut this = Self {
             entry,
             source,
             root,
@@ -168,21 +177,28 @@ impl FilmView {
             playing: None,
             board: false,
             selected: None,
-            page: None,
-            asked: None,
-            drawing: None,
+            open: false,
+            picked: None,
+            comparing: None,
+            seen: HashSet::new(),
+            stage: Stage::default(),
+            trim: None,
+            order: drag::Domain::with_ghost(|_, _, _| {
+                drag::ghost_label("film-shot-ghost", "Move shot").into_any_element()
+            }),
+            lane: Rc::default(),
             stills: Stills::default(),
             exporting: None,
             available: Size::default(),
-        }
+        };
+        this.settle_offers(cx);
+        this
     }
 
     /// Stop its pages. They start again the next time it is drawn.
     pub(crate) fn park(&mut self) {
         self.pause();
-        self.page = None;
-        self.asked = None;
-        self.drawing = None;
+        self.stage = Stage::default();
         self.stills.rest();
     }
 
@@ -191,14 +207,43 @@ impl FilmView {
         Folder::of(&self.entry, self.workspace.read(cx))
     }
 
-    /// Where the film is now.
+    /// What is on screen: the film, or a shot's two takes side by side.
+    fn shown(&self, cx: &App) -> Vec<Film> {
+        let film = self.source.read(cx);
+        if let Some(takes) = self.comparing.as_ref().and_then(|shot| film.compared(shot)) {
+            return takes.into();
+        }
+        let mut film = film.clone();
+        if let Some(trim) = &self.trim {
+            trim.apply(&mut film);
+        }
+        vec![film]
+    }
+
+    /// How long what is on screen plays, in milliseconds.
+    fn length(&self, cx: &App) -> u32 {
+        self.shown(cx).first().map_or(0, Film::length)
+    }
+
+    /// Where the film itself is, a comparison's shot counted from its start.
+    fn film_time(&self, cx: &App) -> u32 {
+        let film = self.source.read(cx);
+        let start = self.comparing.as_ref().map_or(0, |shot| {
+            let ix = film.shots.iter().position(|held| held.id == *shot);
+            ix.map_or(0, |ix| film.start(ix))
+        });
+        (start + self.at).min(film.length().saturating_sub(1))
+    }
+
+    /// Where it is now.
     fn position(&self) -> u32 {
         match &self.playing {
             Some(Playing {
                 from,
                 began: Some(began),
+                ..
             }) => from.saturating_add(began.elapsed().as_millis() as u32),
-            Some(Playing { from, began: None }) => *from,
+            Some(Playing { from, .. }) => *from,
             None => self.at,
         }
     }
@@ -209,7 +254,7 @@ impl FilmView {
     }
 
     fn play_pause(&mut self, cx: &mut Context<Self>) {
-        let length = self.source.read(cx).length();
+        let length = self.length(cx);
         if length == 0 {
             return;
         }
@@ -218,8 +263,10 @@ impl FilmView {
         } else {
             self.board = false;
             let ended = self.at + FRAME >= length;
+            self.picked = None;
             self.playing = Some(Playing {
                 from: if ended { 0 } else { self.at },
+                lap: 0,
                 began: None,
             });
         }
@@ -228,7 +275,8 @@ impl FilmView {
 
     fn seek(&mut self, at: u32, cx: &mut Context<Self>) {
         self.playing = None;
-        self.at = at.min(self.source.read(cx).length().saturating_sub(1));
+        self.picked = None;
+        self.at = at.min(self.length(cx).saturating_sub(1));
         cx.notify();
     }
 
@@ -240,8 +288,80 @@ impl FilmView {
 
     fn toggle_board(&mut self, cx: &mut Context<Self>) {
         self.pause();
+        self.leave_comparison(cx);
+        self.picked = None;
         self.board = !self.board;
+        self.drop_unseen();
         cx.notify();
+    }
+
+    fn toggle_tracks(&mut self, cx: &mut Context<Self>) {
+        self.open = !self.open;
+        self.drop_unseen();
+        cx.notify();
+    }
+
+    /// Let go of a selected shot that nothing on screen shows as selected.
+    fn drop_unseen(&mut self) {
+        if !self.open && !self.board {
+            self.selected = None;
+        }
+    }
+
+    /// Take back one step: what is selected in the picture, the comparison,
+    /// or the selected shot.
+    fn dismiss(&mut self, cx: &mut Context<Self>) {
+        if self.picked.take().is_some() {
+            self.stage.unmark(cx);
+        } else if self.comparing.is_some() {
+            self.leave_comparison(cx);
+        } else if self.selected.take().is_none() {
+            cx.propagate();
+        }
+        cx.notify();
+    }
+
+    /// What is selected, as an agent is told it.
+    pub(crate) fn selection(&self, cx: &App) -> Option<String> {
+        let film = self.source.read(cx);
+        let seconds = |ms: u32| f64::from(ms / 10) / 100.;
+        let named = |ix: usize| {
+            let shot = &film.shots[ix];
+            format!(
+                "shot {} \u{201c}{}\u{201d} (id {})",
+                ix + 1,
+                shot.title,
+                shot.id
+            )
+        };
+        let ix_of = |id: &String| film.shots.iter().position(|shot| shot.id == *id);
+        if let Some(ix) = self.comparing.as_ref().and_then(ix_of) {
+            let at = seconds(self.at);
+            return Some(format!(
+                "{}, its new take beside the old one, {at} seconds in",
+                named(ix)
+            ));
+        }
+        if let Some(Element { selector, text }) = &self.picked {
+            let ix = film.shot_at(self.at)?;
+            let (at, within) = (seconds(self.at), seconds(self.at - film.start(ix)));
+            let says = match text.is_empty() {
+                true => String::new(),
+                false => format!(", which says \u{201c}{text}\u{201d}"),
+            };
+            return Some(format!(
+                "in {}, the element `{selector}`{says}, {within} seconds into the shot and {at} into the film",
+                named(ix)
+            ));
+        }
+        let ix = self.selected.as_ref().and_then(ix_of)?;
+        let within = self
+            .at
+            .checked_sub(film.start(ix))
+            .filter(|within| *within < film.shots[ix].length)
+            .map(|within| format!(", {} seconds into it", seconds(within)))
+            .unwrap_or_default();
+        Some(format!("{}{within}", named(ix)))
     }
 
     /// Select shot `ix` in the storyboard, or with `open` show it in the film.
@@ -251,8 +371,14 @@ impl FilmView {
             return;
         };
         let start = film.start(ix);
-        self.selected = Some(shot.id.clone());
+        let (id, offered) = (shot.id.clone(), shot.offered().is_some());
         self.board = !open;
+        if open && offered {
+            self.compare(id, cx);
+            return;
+        }
+        self.selected = Some(id);
+        self.drop_unseen();
         self.seek(start, cx);
     }
 
@@ -265,134 +391,10 @@ impl FilmView {
         });
     }
 
-    /// Have the page show what the view is on.
-    fn draw(&mut self, film: &Film, window: &mut Window, cx: &mut Context<Self>) {
-        let size = film.size;
-        let page = self.page.take().unwrap_or_else(|| {
-            let folder = self
-                .folder(cx)
-                .ok_or_else(|| "The film's project is closed".to_owned())?;
-            let reel = Reel::open(folder, size, false, window, cx)?;
-            // Drawn again as the page changes: it is put in the window by the
-            // paint after it is built, and answers no script before that.
-            let redraw = cx.observe(&reel.browser, |_, _, cx| cx.notify());
-            Ok((reel, redraw))
-        });
-        let page = page.and_then(|(reel, redraw)| {
-            reel.present(size, window, cx)?;
-            Ok((reel, redraw))
-        });
-        if let Ok((reel, _)) = &page {
-            let reel = reel.clone();
-            self.ask(reel, film, cx);
-        }
-        self.page = Some(page);
-    }
-
-    fn ask(&mut self, reel: Reel, film: &Film, cx: &mut Context<Self>) {
-        let spec = reel.spec(film);
-        // Played on from where it is once the film changes under it.
-        if self.asked.as_ref().is_some_and(|asked| asked.film != spec) && self.playing.is_some() {
-            self.playing = Some(Playing {
-                from: self.position(),
-                began: None,
-            });
-        }
-        let asked = Asked {
-            film: spec,
-            at: self
-                .playing
-                .as_ref()
-                .map_or(self.at, |playing| playing.from),
-            playing: self.playing.is_some(),
-        };
-        if self.asked.as_ref() == Some(&asked) {
-            return;
-        }
-        let (at, playing, film) = (asked.at, asked.playing, film.clone());
-        self.asked = Some(asked);
-        self.drawing = Some(cx.spawn(async move |this, cx| {
-            let mut drawn = reel.show(&film, at, false, cx).await;
-            if drawn.is_ok() && playing {
-                drawn = reel.play(at, cx).await;
-            }
-            let _ = this.update(cx, |this, cx| {
-                match drawn {
-                    Ok(()) => {
-                        if let Some(playing) = &mut this.playing {
-                            playing.began = Some(Instant::now());
-                        }
-                    }
-                    Err(error) => {
-                        this.playing = None;
-                        this.page = Some(Err(error));
-                    }
-                }
-                cx.notify();
-            });
-        }));
-    }
-
-    /// The picture, with why its shot did not draw over it.
-    fn picture(&self, film: &Film, cx: &mut Context<Self>) -> AnyElement {
-        let theme = Theme::of(cx).clone();
-        let fit = web::fit(film.size, self.available);
-        let (page, trouble) = match &self.page {
-            Some(Ok((reel, _))) => {
-                let ix = film.shot_at(self.at);
-                let trouble = ix.and_then(|ix| Some((ix, reel.trouble(film, ix)?)));
-                (Some(reel.browser.clone()), trouble)
-            }
-            _ => (None, None),
-        };
-        let trouble = match (&self.page, trouble) {
-            (Some(Err(error)), _) => Some(("The film didn't draw".to_owned(), error.clone())),
-            (_, Some((ix, said))) => Some((format!("Shot {} didn't draw", ix + 1), said)),
-            _ => None,
-        };
-        div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .id("film-picture")
-                    .relative()
-                    .w(fit.width)
-                    .h(fit.height)
-                    .bg(gpui::black())
-                    .children(page)
-                    .children(trouble.map(|(title, said)| {
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .bg(theme.bg)
-                            .child(bezel::ui::cover::cover())
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(theme.empty_state(icons::glyph::TriangleAlert, title, said))
-                    }))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                            if this.playing.is_some() {
-                                this.pause();
-                                cx.notify();
-                            }
-                        }),
-                    ),
-            )
-            .into_any_element()
-    }
-
     fn bar(&mut self, film: &Film, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::of(cx).clone();
         let length = film.length();
-        let row = layout::sheet(div(), &theme)
-            .relative()
-            .rounded_t(px(Theme::control_radius()))
+        let row = div()
             .flex_none()
             .h(px(BAR_HEIGHT))
             .px(px(8.))
@@ -432,7 +434,10 @@ impl FilmView {
                         .child(div().text_color(theme.text).child(clock(self.at)))
                         .child(format!("/ {}", clock(length))),
                 )
-                .child(self.line(film, cx))
+                .child(match self.open && self.comparing.is_none() {
+                    true => div().flex_1().into_any_element(),
+                    false => self.line(film, cx).into_any_element(),
+                })
                 .child(
                     match self.board {
                         true => theme.tinted_icon_button(icons::glyph::LayoutGrid, theme.accent),
@@ -473,19 +478,44 @@ impl FilmView {
                 .child(self.menu_trigger(button, (), cx))
                 .children(self.menu_here(&(), "film-size-menu", window, cx)),
         )
+        .when(!film.shots.is_empty() && self.comparing.is_none(), |row| {
+            row.child(
+                theme
+                    .icon_button(
+                        match self.open {
+                            true => icons::arrows::ChevronDown,
+                            false => icons::arrows::ChevronUp,
+                        },
+                        ButtonStyle::Ghost,
+                        None,
+                    )
+                    .id("film-tracks")
+                    .with_tooltip({
+                        let said = match self.open {
+                            true => "Hide tracks",
+                            false => "Show tracks",
+                        };
+                        move |window, cx| Tooltip::text(said, window, cx)
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_tracks(cx))),
+            )
+        })
         .into_any_element()
     }
 
     /// Where the film is, on a line of its length, with the shots that did not
-    /// draw marked on it.
+    /// draw, and those with a new take to choose, marked on it.
     fn line(&self, film: &Film, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(cx).clone();
         let length = film.length().max(1);
         let share = move |ms: u32| ms as f32 / length as f32;
-        let failed: Vec<_> = match &self.page {
-            Some(Ok((reel, _))) => (0..film.shots.len())
-                .filter(|&ix| reel.trouble(film, ix).is_some())
-                .map(|ix| {
+        let marked: Vec<_> = (0..film.shots.len())
+            .filter_map(|ix| {
+                let tint = match self.stage.trouble(film, ix) {
+                    Some(_) => theme.danger,
+                    None => film.shots[ix].offered().map(|_| theme.accent)?,
+                };
+                Some(
                     div()
                         .absolute()
                         .top(px(6.))
@@ -493,11 +523,10 @@ impl FilmView {
                         .rounded_full()
                         .left(relative(share(film.start(ix))))
                         .w(relative(share(film.shots[ix].length)))
-                        .bg(theme.danger)
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
+                        .bg(tint),
+                )
+            })
+            .collect();
         let bounds = Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
         let measured = bounds.clone();
         div()
@@ -511,7 +540,7 @@ impl FilmView {
                     .absolute()
                     .inset_0(),
             )
-            .children(failed)
+            .children(marked)
             .child(theme.slider(share(self.at)))
             .on_mouse_down(
                 MouseButton::Left,
@@ -570,10 +599,23 @@ impl Render for FilmView {
                     .update(cx, |workspace, cx| workspace.load_film(&entry, cx));
             });
         }
-        let length = film.length();
-        let position = self.position();
+        let shown = self.shown(cx);
+        let length = shown.first().map_or(0, Film::length);
+        let mut position = self.position();
         if position >= length {
-            self.playing = None;
+            // A comparison goes round until it is paused.
+            self.playing = self
+                .playing
+                .take()
+                .filter(|_| self.comparing.is_some())
+                .map(|playing| Playing {
+                    from: 0,
+                    lap: playing.lap + 1,
+                    began: None,
+                });
+            if self.playing.is_some() {
+                position = 0;
+            }
         }
         self.at = position.min(length.saturating_sub(1));
         if self.playing.is_some() {
@@ -598,7 +640,7 @@ impl Render for FilmView {
         .inset_0();
         let empty = film.shots.is_empty();
         let body = if empty {
-            self.page = None;
+            self.stage = Stage::default();
             theme
                 .empty_state(
                     icons::multimedia::Clapperboard,
@@ -611,9 +653,12 @@ impl Render for FilmView {
             self.storyboard(&film, window, cx)
         } else {
             if film.revisions_loaded {
-                self.draw(&film, window, cx);
+                self.draw(&shown, window, cx);
             }
-            self.picture(&film, cx)
+            match self.comparing.is_some() {
+                true => self.comparison(&shown, cx),
+                false => self.picture(&shown[0], cx),
+            }
         };
         let boxed = !empty && !self.board;
         div()
@@ -626,6 +671,7 @@ impl Render for FilmView {
             .on_action(cx.listener(|this, _: &PlayPause, _, cx| this.play_pause(cx)))
             .on_action(cx.listener(|this, _: &PreviousFrame, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &NextFrame, _, cx| this.step(1, cx)))
+            .on_action(cx.listener(|this, _: &Dismiss, _, cx| this.dismiss(cx)))
             .child(
                 div()
                     .flex_1()
@@ -642,6 +688,18 @@ impl Render for FilmView {
                             .children(self.stills.host()),
                     ),
             )
-            .child(self.bar(&film, window, cx))
+            .child(
+                layout::sheet(div(), &theme)
+                    .relative()
+                    .rounded_t(px(Theme::control_radius()))
+                    .flex_none()
+                    .max_h(relative(SHEET))
+                    .flex()
+                    .flex_col()
+                    .child(self.bar(shown.first().unwrap_or(&film), window, cx))
+                    .when(self.open && !empty && self.comparing.is_none(), |sheet| {
+                        sheet.child(self.tracks(&shown[0], window, cx))
+                    }),
+            )
     }
 }

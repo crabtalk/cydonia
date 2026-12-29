@@ -20,6 +20,14 @@
   iframe.shown {
     visibility: visible;
   }
+  #mark {
+    position: absolute;
+    z-index: 1;
+    box-sizing: border-box;
+    border-style: solid;
+    border-color: #0a84ff;
+    pointer-events: none;
+  }
 </style>
 <script>
   // Draws a film at a time, each shot's page in a frame of its own. Shots are
@@ -185,7 +193,8 @@
       if (mine !== turn) return null;
       const page = frame.contentDocument;
       if (!page) return "Its page did not load";
-      const time = Math.min(Math.max(ms - shot.start, 0), shot.length);
+      // Past what the page was made to play it holds its last frame.
+      const time = Math.min(Math.max(ms - shot.start, 0), shot.made);
       let failed = null;
       try {
         stop(page, time);
@@ -214,6 +223,46 @@
       return failed;
     };
 
+    // What is marked in the shot shown.
+    let mark = null;
+    const unmark = () => {
+      mark?.remove();
+      mark = null;
+    };
+
+    // The element at `x`, `y`, each a share of the film's size: the innermost
+    // that is a box of its own, and not one that fills the picture.
+    const under = (x, y) => {
+      const page = shown?.contentDocument;
+      if (!page) return null;
+      const box = shown.getBoundingClientRect();
+      const scale = box.width / shown.offsetWidth;
+      const at = [(x * size[0] - box.left) / scale, (y * size[1] - box.top) / scale];
+      let found = page.elementFromPoint(...at);
+      while (found?.parentElement && page.defaultView.getComputedStyle(found).display === "inline")
+        found = found.parentElement;
+      if (!found || found === page.body || found === page.documentElement) return null;
+      const own = found.getBoundingClientRect();
+      if (own.width * own.height > 0.9 * shown.offsetWidth * shown.offsetHeight) return null;
+      const rect = [own.left * scale + box.left, own.top * scale + box.top, own.width * scale, own.height * scale];
+      return { found, rect };
+    };
+
+    // `element` as a selector its page finds it by.
+    const selector = (element) => {
+      const parts = [];
+      for (let at = element; at && at !== at.ownerDocument.body; at = at.parentElement) {
+        if (at.id) {
+          parts.unshift(`#${CSS.escape(at.id)}`);
+          break;
+        }
+        const tag = at.localName;
+        const like = [...(at.parentElement?.children ?? [])].filter((other) => other.localName === tag);
+        parts.unshift(like.length > 1 ? `${tag}:nth-of-type(${like.indexOf(at) + 1})` : tag);
+      }
+      return parts.join(" > ");
+    };
+
     const tick = async () => {
       const run = clock;
       if (!run) return;
@@ -226,6 +275,7 @@
 
     return {
       load(spec) {
+        unmark();
         size = spec.size;
         shots = spec.shots;
         const srcs = new Set(shots.map((shot) => shot.src));
@@ -239,16 +289,45 @@
       },
       seek(ms, still = false) {
         clock = null;
+        unmark();
         return seek(ms, still);
       },
       // Play from `ms` until the end, `seek` or `pause`.
       play(ms) {
+        unmark();
         clock = { from: ms, began: performance.now() };
         requestAnimationFrame(tick);
         return true;
       },
       pause() {
         clock = null;
+        return true;
+      },
+      // Mark the element at `x`, `y`, each a share of the film's size, and
+      // answer what it is; nothing marked and `null` where there is none.
+      // `width` is a line's, in the film's pixels; `faint` for one pointed at.
+      point(x, y, width, faint) {
+        const at = under(x, y);
+        unmark();
+        if (!at) return null;
+        const [left, top, wide, high] = at.rect;
+        mark = document.createElement("div");
+        mark.id = "mark";
+        Object.assign(mark.style, {
+          left: `${left - 2 * width}px`,
+          top: `${top - 2 * width}px`,
+          width: `${wide + 4 * width}px`,
+          height: `${high + 4 * width}px`,
+          borderWidth: `${width}px`,
+          borderRadius: `${3 * width}px`,
+          opacity: faint ? 0.55 : 1,
+        });
+        document.body.append(mark);
+        const text = at.found.textContent.trim().replace(/\s+/g, " ").slice(0, 120);
+        return { selector: selector(at.found), text };
+      },
+      unmark() {
+        unmark();
         return true;
       },
     };

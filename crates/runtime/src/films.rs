@@ -56,10 +56,9 @@ impl Kept for Film {
         self.version == other.version
             && self.revisions_loaded == other.revisions_loaded
             && self
-                .shots
-                .iter()
-                .map(|shot| &shot.take.revision)
-                .eq(other.shots.iter().map(|shot| &shot.take.revision))
+                .takes()
+                .map(|take| &take.revision)
+                .eq(other.takes().map(|take| &take.revision))
     }
 
     fn read(store: &fs::Project, id: &str) -> Option<Self> {
@@ -260,8 +259,11 @@ impl Handler for Films {
             take: Take {
                 id: take,
                 size,
+                length,
+                note: String::new(),
                 revision: None,
             },
+            next: None,
         };
         let added = shot.clone();
         self.write(&project, &film, move |held| {
@@ -296,6 +298,96 @@ impl Handler for Films {
     ) -> Result<(), String> {
         self.holding(&project, &film, &shot)?;
         self.write(&project, &film, move |held| held.move_shot(&shot, to));
+        Ok(())
+    }
+
+    fn remake_shot(
+        &mut self,
+        project: PathBuf,
+        film: String,
+        shot: String,
+    ) -> Result<Shot, String> {
+        let mut held = self.holding(&project, &film, &shot)?;
+        let next = match held.next.take() {
+            Some(next) => Take {
+                note: String::new(),
+                ..next
+            },
+            None => Take {
+                id: self
+                    .0
+                    .store(&project)?
+                    .copy_take(&film, &shot, &held.take.id)
+                    .map_err(|error| error.to_string())?,
+                revision: None,
+                ..held.take.clone()
+            },
+        };
+        held.next = Some(next.clone());
+        self.write(&project, &film, move |film| {
+            let Some(shot) = film.shots.iter_mut().find(|held| held.id == shot) else {
+                return false;
+            };
+            shot.next = Some(next.clone());
+            true
+        });
+        Ok(held)
+    }
+
+    fn offer_take(
+        &mut self,
+        project: PathBuf,
+        film: String,
+        shot: String,
+        note: String,
+    ) -> Result<(), String> {
+        let note = note.trim().to_owned();
+        if note.is_empty() {
+            return Err("say what is different in it".into());
+        }
+        if self.holding(&project, &film, &shot)?.next.is_none() {
+            return Err(format!("shot {shot} is not being made again"));
+        }
+        self.write(&project, &film, move |film| {
+            let next = film
+                .shots
+                .iter_mut()
+                .find(|held| held.id == shot)
+                .and_then(|shot| shot.next.as_mut());
+            let Some(next) = next else {
+                return false;
+            };
+            next.note.clone_from(&note);
+            true
+        });
+        Ok(())
+    }
+
+    fn choose_take(
+        &mut self,
+        project: PathBuf,
+        film: String,
+        shot: String,
+        take: String,
+        new: bool,
+    ) -> Result<(), String> {
+        let held = self.holding(&project, &film, &shot)?;
+        let left = match (held.next, new) {
+            (Some(next), true) if next.id == take => held.take.id,
+            (Some(next), false) if next.id == take => next.id,
+            _ => return Err(format!("take {take} of shot {shot} is no longer there")),
+        };
+        let dir = self
+            .0
+            .store(&project)?
+            .film_dir(&film)
+            .map_err(|error| error.to_string())?
+            .join(&shot)
+            .join(left);
+        self.write(&project, &film, move |film| film.choose(&shot, &take, new));
+        self.0.after(move || {
+            let _ = std::fs::remove_dir_all(dir);
+        });
         Ok(())
     }
 

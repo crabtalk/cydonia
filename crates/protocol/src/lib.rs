@@ -29,12 +29,12 @@ use skills::{Harness, Skill};
 use std::path::PathBuf;
 use table::{Listing, Sort};
 use team::Team;
-use window::{Act, Artboard, Page, Served, Shown, Viewed};
+use window::{Act, Artboard, Page, Selected, Served, Shown, Viewed};
 
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 33;
+pub const VERSION: u32 = 34;
 
 pub mod agent;
 pub mod app;
@@ -734,6 +734,16 @@ cupola::service! {
         /// Put the shot at place `to` of the order, or last where that is
         /// past the end.
         fn move_shot(project: PathBuf, film: String, shot: String, to: usize) -> Result<(), String>;
+        /// Start another take of the shot, with the files of the one that
+        /// plays; answers the shot. One already started is gone on with, and
+        /// is ready no more.
+        fn remake_shot(project: PathBuf, film: String, shot: String) -> Result<Shot, String>;
+        /// The shot's next take is ready to be chosen; `note` says what is
+        /// different in it.
+        fn offer_take(project: PathBuf, film: String, shot: String, note: String) -> Result<(), String>;
+        /// Settle the shot's next take `take`: play it from now on, with
+        /// `new`, or keep the one before. The other's files are deleted.
+        fn choose_take(project: PathBuf, film: String, shot: String, take: String, new: bool) -> Result<(), String>;
         /// Take the shot out of the film, and its directory with its files.
         fn remove_shot(project: PathBuf, film: String, shot: String) -> Result<(), String>;
         /// Delete the film and its shots' files.
@@ -881,9 +891,10 @@ cupola::service! {
         type Snapshot = ();
         /// Film `film` of the project at `project` as it shows at each of
         /// `at`, in milliseconds: one picture for one, else a sheet of them,
-        /// left to right and top to bottom. Refused past
+        /// left to right and top to bottom. With `trying`, as it would with
+        /// that shot's next take playing. Refused past
         /// [`window::MAX_FRAMES`].
-        fn draw(project: PathBuf, film: String, at: Vec<u32>) -> Result<Page, String>;
+        fn draw(project: PathBuf, film: String, trying: Option<String>, at: Vec<u32>) -> Result<Page, String>;
     }
 }
 
@@ -929,6 +940,9 @@ cupola::service! {
         /// that said what they show: the ones on screen in a tab of their own,
         /// and the latest in the session.
         fn pages(session: u64) -> Vec<Viewed>;
+        /// What the user has selected in the entries on screen, of the
+        /// machine that asks.
+        fn selected() -> Vec<Selected>;
         /// Bring the project at `project` to the front, opening it where it
         /// is not open.
         fn front(project: PathBuf);

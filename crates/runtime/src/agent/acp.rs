@@ -458,6 +458,7 @@ impl Session {
         number: Option<Number>,
         team: Option<String>,
         pages: Option<Answer<focus::Service>>,
+        selected: Option<Answer<focus::Service>>,
     ) {
         let capabilities = &self.init.agent_capabilities.prompt_capabilities;
         let pictures = match capabilities.image {
@@ -476,13 +477,17 @@ impl Session {
         let history_fork = self.history_fork.clone();
         let bridge = self.bridge.clone();
         runtime().spawn(async move {
-            let pages = match pages {
-                Some(pages) => match tokio::time::timeout(PAGES, pages).await {
-                    Ok(Ok(focus::Response::pages(pages))) => pages,
-                    _ => Vec::new(),
-                },
-                None => Vec::new(),
+            let answered = async |asked: Option<Answer<focus::Service>>| {
+                tokio::time::timeout(PAGES, asked?).await.ok()?.ok()
             };
+            let mut open = context::Open::default();
+            let (pages, selected) = tokio::join!(answered(pages), answered(selected));
+            if let Some(focus::Response::pages(pages)) = pages {
+                open.pages = pages;
+            }
+            if let Some(focus::Response::selected(selected)) = selected {
+                open.selected = selected;
+            }
             // The context asks a window what it shows, which may answer on
             // the thread this was called from.
             let mut blocks = tokio::task::spawn_blocking(move || {
@@ -490,7 +495,7 @@ impl Session {
                     &cwd,
                     number.as_ref(),
                     team.as_deref(),
-                    &pages,
+                    &open,
                     built_in_mcp,
                     embedded,
                     vec![message],

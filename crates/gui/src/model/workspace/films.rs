@@ -7,7 +7,11 @@ use crate::model::{
     project::{HeldFilm, Machine},
     workspace::{Entry, Member, Workspace},
 };
-use artifact::{film::Film, kind::Kind, web::Viewport};
+use artifact::{
+    film::{Film, ShotChange},
+    kind::Kind,
+    web::Viewport,
+};
 use bezel::gpui::{Context, Entity, Task};
 use protocol::{film::Event, films};
 use std::{collections::HashMap, path::PathBuf};
@@ -201,6 +205,63 @@ impl Workspace {
             size,
         }) {
             set.detach();
+        }
+    }
+
+    /// Have shot `shot` play for `length` milliseconds. Its page stays as it
+    /// was made.
+    pub fn set_shot_length(
+        &mut self,
+        entry: &Entry,
+        shot: String,
+        length: u32,
+        cx: &mut Context<Self>,
+    ) {
+        let change = ShotChange {
+            length: Some(length),
+            ..ShotChange::default()
+        };
+        if let Some(set) = self.call_films(entry, cx, |project, film| films::Request::change_shot {
+            project,
+            film,
+            shot,
+            change,
+        }) {
+            set.detach();
+        }
+    }
+
+    pub fn move_shot(&mut self, entry: &Entry, shot: String, to: usize, cx: &mut Context<Self>) {
+        if let Some(moved) = self.call_films(entry, cx, |project, film| films::Request::move_shot {
+            project,
+            film,
+            shot,
+            to,
+        }) {
+            moved.detach();
+        }
+    }
+
+    /// Settle shot `shot`'s next take `take`: play it, with `new`, or keep
+    /// the one before.
+    pub fn choose_take(
+        &mut self,
+        entry: &Entry,
+        shot: String,
+        take: String,
+        new: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(chosen) =
+            self.call_films(entry, cx, |project, film| films::Request::choose_take {
+                project,
+                film,
+                shot,
+                take,
+                new,
+            })
+        {
+            chosen.detach();
         }
     }
 

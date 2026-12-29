@@ -229,10 +229,11 @@ pub struct Browse {
 }
 
 /// Film `film` of the project at `project` as it shows at each of `at`, in
-/// milliseconds.
+/// milliseconds; with `trying`, as with that shot's next take playing.
 pub struct Frames {
     pub project: PathBuf,
     pub film: String,
+    pub trying: Option<String>,
     pub at: Vec<u32>,
     /// The pictures, or why there are none.
     pub reply: mpsc::Sender<Result<Page, String>>,
@@ -666,12 +667,18 @@ pub(crate) fn browse(project: PathBuf, target: PageTarget, act: Act) -> Result<A
 }
 
 /// Film `film` of the project at `project` as it shows at each of `at`, in
-/// milliseconds.
-pub(crate) fn frames(project: PathBuf, film: String, at: Vec<u32>) -> Result<Answer, Trouble> {
+/// milliseconds; with `trying`, as with that shot's next take playing.
+pub(crate) fn frames(
+    project: PathBuf,
+    film: String,
+    trying: Option<String>,
+    at: Vec<u32>,
+) -> Result<Answer, Trouble> {
     pictured(|reply| {
         Request::Frames(Frames {
             project,
             film,
+            trying,
             at,
             reply,
         })

@@ -17,6 +17,9 @@ use std::{collections::BTreeMap, path::PathBuf};
 /// role to Title3's. Applied when settings are read as well as by the control.
 pub const TEXT_SIZE: (f32, f32) = (11., 17.);
 
+/// The colour of a film's playhead where none is set.
+pub const PLAYHEAD: Paint = Paint::Named(SystemColor::Red);
+
 /// What content text may be set to, in points.
 pub const CONTENT_TEXT_SIZE: (f32, f32) = (8., 40.);
 
@@ -250,6 +253,10 @@ pub struct Appearance {
     /// The caret's colour. Unset, or not a colour, keeps the palette's.
     #[serde(deserialize_with = "paint_or_unset")]
     pub caret: Option<Paint>,
+    /// The line that says where a film is, over its tracks. Unset, or not a
+    /// colour, is [`PLAYHEAD`].
+    #[serde(deserialize_with = "paint_or_unset")]
+    pub playhead: Option<Paint>,
     pub caret_shape: CaretShape,
     pub caret_height: CaretHeight,
     /// A block caret shows outlined while its window is inactive; off, it
@@ -513,6 +520,7 @@ impl Default for Appearance {
             search: None,
             comment_color: None,
             caret: None,
+            playhead: None,
             caret_shape: CaretShape::default(),
             caret_height: CaretHeight::default(),
             hollow_caret: true,
@@ -1199,6 +1207,7 @@ fn write_appearance(doc: &mut toml_edit::DocumentMut, appearance: &Appearance) -
         ("search", appearance.search),
         ("comment_color", appearance.comment_color),
         ("caret", appearance.caret),
+        ("playhead", appearance.playhead),
     ] {
         match color {
             Some(color) => held[key] = toml_edit::value(color.key()),

@@ -53,7 +53,7 @@ use bezel::{
 use futures::StreamExt as _;
 use protocol::{
     focus, servers,
-    window::{Shown, Viewed},
+    window::{Selected, Shown, Viewed},
 };
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
@@ -832,6 +832,9 @@ impl Cydonia {
                         };
                         focus::Response::pages(this.viewed(session, cx))
                     }
+                    focus::Request::selected {} => {
+                        focus::Response::selected(this.selected(machine, cx))
+                    }
                     focus::Request::front { project } => {
                         this.workspace.update(cx, |workspace, cx| {
                             workspace.open_project_on(machine, project, cx)
@@ -904,6 +907,31 @@ impl Cydonia {
                 // A lone entry beside a focused chat is still the one in front.
                 entry.focused |= lone;
                 entry
+            })
+            .collect()
+    }
+
+    /// What is selected in the entries of `machine`'s projects on screen.
+    fn selected(&self, machine: Machine, cx: &App) -> Vec<Selected> {
+        let fronts = self
+            .arrangement(cx)
+            .map(|space| space.tree.fronts())
+            .unwrap_or_default();
+        let workspace = self.workspace.read(cx);
+        self.leaves
+            .iter()
+            .filter(|leaf| fronts.contains(&leaf.read(cx).entry))
+            .filter_map(|leaf| {
+                let view = leaf.read(cx).film_shown(cx)?.read(cx);
+                if workspace.machine_of(view.entry.project) != machine {
+                    return None;
+                }
+                Some(Selected {
+                    project: workspace.path_of(view.entry.project).to_path_buf(),
+                    kind: view.entry.kind,
+                    number: workspace.film_entity(&view.entry)?.read(cx).number,
+                    what: view.selection(cx)?,
+                })
             })
             .collect()
     }

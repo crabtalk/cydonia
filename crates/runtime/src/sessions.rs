@@ -720,7 +720,11 @@ impl Runtime {
             .windows
             .call::<focus::Service>(focus::Request::pages { session: id })
             .ok();
-        live.prompt(&content, held.state.number.clone(), team, pages);
+        let selected = self
+            .windows
+            .call::<focus::Service>(focus::Request::selected {})
+            .ok();
+        live.prompt(&content, held.state.number.clone(), team, pages, selected);
         let flight = Flight {
             at: SystemTime::now(),
             used: held.state.usage.map_or(0, |usage| usage.used),

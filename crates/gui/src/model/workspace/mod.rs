@@ -545,6 +545,7 @@ impl Workspace {
             search: self.settings.appearance.search,
             comment_color: self.settings.appearance.comment_color,
             caret: self.settings.appearance.caret,
+            playhead: self.settings.appearance.playhead,
             caret_shape: self.settings.appearance.caret_shape,
             caret_height: self.settings.appearance.caret_height,
             hollow_caret: self.settings.appearance.hollow_caret,
@@ -1191,6 +1192,13 @@ impl Workspace {
     pub fn set_search(&mut self, value: Option<settings::Paint>, cx: &mut Context<Self>) {
         self.settings.appearance.search = value;
         crate::model::palette::Washes::of(&self.settings.appearance).install();
+        self.save_appearance();
+        cx.refresh_windows();
+        cx.notify();
+    }
+
+    pub fn set_playhead(&mut self, value: Option<settings::Paint>, cx: &mut Context<Self>) {
+        self.settings.appearance.playhead = value;
         self.save_appearance();
         cx.refresh_windows();
         cx.notify();

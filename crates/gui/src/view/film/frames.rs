@@ -38,9 +38,15 @@ impl Cydonia {
         cx.spawn(async move |this, cx| {
             while let Some((machine, request, reply)) = asks.next().await {
                 let answer = match request {
-                    frames::Request::draw { project, film, at } => frames::Response::draw(
-                        draw(&this, window, machine, &project, film, at, cx).await,
-                    ),
+                    frames::Request::draw {
+                        project,
+                        film,
+                        trying,
+                        at,
+                    } => {
+                        let drawn = draw(&this, window, machine, &project, film, trying, at, cx);
+                        frames::Response::draw(drawn.await)
+                    }
                     frames::Request::Snapshot => frames::Response::Snapshot(()),
                 };
                 let _ = reply.send(Ok(answer));
@@ -52,13 +58,15 @@ impl Cydonia {
         .detach();
     }
 
-    /// Film `id` of `machine`'s project at `project`, and a page of its own
-    /// to draw it on, hosted by the window.
+    /// Film `id` of `machine`'s project at `project`, with shot `trying`'s
+    /// next take playing where one is named, and a page of its own to draw it
+    /// on, hosted by the window.
     fn frames_page(
         &mut self,
         machine: Machine,
         project: &Path,
         id: String,
+        trying: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(Film, Reel), String> {
@@ -74,8 +82,11 @@ impl Cydonia {
         let film = workspace
             .film_entity(&entry)
             .ok_or("the film is no longer available")?
-            .read(cx)
-            .clone();
+            .read(cx);
+        let film = match trying {
+            Some(shot) => film.trying(shot).ok_or("the shot has no new take")?,
+            None => film.clone(),
+        };
         let folder = Folder::of(&entry, workspace).ok_or("the film's project is closed")?;
         let reel = Reel::open(folder, film.size, true, window, cx)?;
         self.host_page(&reel.browser, cx);
@@ -83,12 +94,14 @@ impl Cydonia {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn draw(
     this: &WeakEntity<Cydonia>,
     window: AnyWindowHandle,
     machine: Machine,
     project: &Path,
     film: String,
+    trying: Option<String>,
     at: Vec<u32>,
     cx: &mut AsyncApp,
 ) -> Result<Page, String> {
@@ -98,7 +111,7 @@ async fn draw(
     let (film, reel) = window
         .update(cx, |_, window, cx| {
             this.update(cx, |this, cx| {
-                this.frames_page(machine, project, film, window, cx)
+                this.frames_page(machine, project, film, trying.as_deref(), window, cx)
             })
         })
         .map_err(|error| error.to_string())?

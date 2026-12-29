@@ -141,6 +141,10 @@ pub trait Project {
     fn load_film_revisions(&self, film: &mut Film) {
         for shot in &mut film.shots {
             shot.take.revision = self.film_page_revision(&film.id, &shot.dir());
+            let next = shot.next.as_ref().map(|next| shot.dir_of(next));
+            if let (Some(next), Some(dir)) = (&mut shot.next, next) {
+                next.revision = self.film_page_revision(&film.id, &dir);
+            }
         }
         film.revisions_loaded = true;
     }

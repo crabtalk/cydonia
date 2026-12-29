@@ -394,7 +394,11 @@ Rules:
   them on a `Reel` of its own. An export (`view::film::export`) draws every
   frame on another and hands each to a `model::movie::Movie`, which writes the
   MP4 on its own thread, on macOS alone. A page that is pictured and not looked
-  at is drawn by the window through `Cydonia::host_page`.
+  at is drawn by the window through `Cydonia::host_page`. What an agent makes
+  of a shot the user has seen is its `next` take, which plays only beside the
+  old one until `choose_take` settles it. What is selected in a film
+  (`FilmView::selection`) goes with each prompt, which the runtime asks the
+  window for with `focus::Request::selected`.
 - What only a window can do is a window service in `cydonia-protocol`
   (`browser`, `artboards`, `frames`, `terminals`, `focus`, `editors`, `servers`)
   the window answers and the runtime calls through `runtime::windows::Windows`:

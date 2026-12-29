@@ -14,7 +14,9 @@ use artifact::{
     film::{self, Film},
     web::{self, Viewport},
 };
-use bezel::gpui::{App, AppContext as _, AsyncApp, Entity, RenderImage, Subscription, Window};
+use bezel::gpui::{
+    App, AppContext as _, AsyncApp, Entity, Point, RenderImage, Subscription, Window,
+};
 use browser::{ConsoleLevel, Request, Response, WebView, WebViewEvent};
 use percent_encoding::percent_decode_str;
 use serde_json::json;
@@ -59,6 +61,15 @@ impl Folder {
             path: project.root().film_dir(&entry.id).ok()?,
         })
     }
+}
+
+/// Something in a shot's picture.
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+pub(super) struct Element {
+    /// What its page finds it by.
+    pub(super) selector: String,
+    /// What it says, cut short.
+    pub(super) text: String,
 }
 
 #[derive(Clone)]
@@ -143,7 +154,7 @@ impl Reel {
                 let shot = &film.shots[ix];
                 json!({
                     "src": format!("/{}/{}", self.take(film, ix), film::INDEX),
-                    "start": film.start(ix), "length": shot.length,
+                    "start": film.start(ix), "length": shot.length, "made": shot.take.length,
                     "width": shot.take.size.width, "height": shot.take.size.height,
                 })
             })
@@ -203,6 +214,34 @@ impl Reel {
             .await
             .map(|_| ())
             .map_err(|error| error.to_string())
+    }
+
+    /// Mark the element at `at`, each a share of the picture's size, on the
+    /// frame shown, and answer what it is; `None`, with nothing marked, where
+    /// there is none. `line` is the mark's width in the film's pixels, and
+    /// `faint` marks one only pointed at.
+    pub(super) async fn point(
+        &self,
+        at: Point<f32>,
+        line: f32,
+        faint: bool,
+        cx: &mut AsyncApp,
+    ) -> Option<Element> {
+        self.browser
+            .read_with(cx, |page, cx| {
+                let point = format!("film.point({}, {}, {line}, {faint})", at.x, at.y);
+                page.eval::<Option<Element>>(&point, EVAL, cx)
+            })
+            .await
+            .ok()?
+    }
+
+    /// Take the mark [`Self::point`] made off.
+    pub(super) fn unmark(&self, cx: &mut App) {
+        let unmarked = self
+            .browser
+            .update(cx, |page, cx| page.eval::<bool>("film.unmark()", EVAL, cx));
+        cx.spawn(async move |_| unmarked.await.ok()).detach();
     }
 
     /// `film` at `at` milliseconds, at its own size. A failure names the shot.

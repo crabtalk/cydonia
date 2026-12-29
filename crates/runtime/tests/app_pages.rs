@@ -1,12 +1,18 @@
-//! What the app pages the user has open say, as an agent is told it.
+//! What the user has open and selected, as an agent is told it.
 
 use artifact::{
+    kind::Kind,
     session::{chat::ChatItem, mode::Mode},
     testing::Scratch,
 };
 use cydonia_runtime::{Runtime, agent::acp, testing::agent};
 use futures::FutureExt as _;
-use protocol::{focus, session::Opening, sessions::Handler as _, window::Viewed};
+use protocol::{
+    focus,
+    session::Opening,
+    sessions::Handler as _,
+    window::{Selected, Viewed},
+};
 use std::time::Duration;
 
 /// Answers a prompt with the blocks after its first.
@@ -33,7 +39,7 @@ for line in sys.stdin:
 "#;
 
 #[test]
-fn a_prompt_carries_what_the_open_app_pages_say() {
+fn a_prompt_carries_what_is_open_and_selected() {
     let scratch = Scratch::config_home("app-pages");
     acp::runtime().block_on(async {
         let mut runtime = Runtime::load();
@@ -44,6 +50,12 @@ fn a_prompt_carries_what_the_open_app_pages_say() {
                     server: "tracker".into(),
                     title: "My issues".into(),
                     says: "TRK-218 is open".into(),
+                }]),
+                focus::Request::selected {} => focus::Response::selected(vec![Selected {
+                    project: "/projects/launch".into(),
+                    kind: Kind::Film,
+                    number: Some(12),
+                    what: "shot 3, Cards".into(),
                 }]),
                 _ => focus::Response::shown(Vec::new()),
             };
@@ -76,7 +88,13 @@ fn a_prompt_carries_what_the_open_app_pages_say() {
             panic!("no turn");
         };
         assert_eq!(sent, "take this one");
-        for said in ["tracker", "My issues", "TRK-218 is open"] {
+        for said in [
+            "tracker",
+            "My issues",
+            "TRK-218 is open",
+            "film #12",
+            "shot 3, Cards",
+        ] {
             assert!(told.contains(said), "{told}");
         }
     });

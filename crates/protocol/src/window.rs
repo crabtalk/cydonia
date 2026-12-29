@@ -47,6 +47,16 @@ pub struct Viewed {
     pub says: String,
 }
 
+/// What the user has selected in an entry the window is showing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Selected {
+    pub project: PathBuf,
+    pub kind: Kind,
+    pub number: Option<u64>,
+    /// What it is, and where in the entry.
+    pub what: String,
+}
+
 /// What a tool asks of a page.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Act {

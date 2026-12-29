@@ -14,8 +14,11 @@ fn film(lengths: &[u32]) -> Film {
         take: Take {
             id: "1".into(),
             size: Viewport::WIDESCREEN,
+            length,
+            note: String::new(),
             revision: None,
         },
+        next: None,
     });
     Film {
         shots: shots.collect(),
@@ -58,6 +61,35 @@ fn a_shot_is_changed_in_the_parts_named_and_moved() {
     assert!(!film.move_shot("gone", 0));
     let order: Vec<_> = film.shots.iter().map(|shot| shot.id.as_str()).collect();
     assert_eq!(order, ["2", "1", "0"]);
+}
+
+#[test]
+fn a_next_take_is_timed_apart_and_takes_the_shot_over_once_chosen() {
+    let mut film = film(&[1000, 500]);
+    let next = Take {
+        id: "2".into(),
+        note: "Slower".into(),
+        ..film.shots[1].take.clone()
+    };
+    film.shots[1].next = Some(next);
+    let timed = ShotChange {
+        length: Some(900),
+        timed: true,
+        ..ShotChange::default()
+    };
+    assert!(film.change("1", &timed));
+    assert_eq!(film.length(), 1500);
+    assert_eq!(film.trying("1").unwrap().length(), 1900);
+    assert!(film.trying("0").is_none());
+    assert!(!film.choose("1", "gone", true));
+
+    let mut kept = film.clone();
+    assert!(kept.choose("1", "2", false));
+    assert_eq!((kept.length(), kept.shots[1].take.id.as_str()), (1500, "1"));
+    assert!(film.choose("1", "2", true));
+    let shot = &film.shots[1];
+    assert_eq!((shot.length, shot.take.id.as_str()), (900, "2"));
+    assert!(shot.next.is_none() && shot.take.note.is_empty());
 }
 
 #[test]
