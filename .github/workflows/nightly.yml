@@ -199,3 +199,8 @@ jobs:
             gh release create nightly --prerelease --title "$title" --notes-file notes.md --verify-tag
           fi
           gh release upload nightly dist/* --clobber
+          while IFS= read -r asset; do
+            if [ -n "$asset" ] && [ ! -e "dist/$asset" ]; then
+              gh release delete-asset nightly "$asset" --yes
+            fi
+          done < <(gh release view nightly --json assets --jq '.assets[].name')

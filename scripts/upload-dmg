@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Upload the built macOS DMG to a GitHub release, retrying until it succeeds.
+# Usage: scripts/upload-dmg <version>
+set -euo pipefail
+trap 'exit 130' INT TERM
+
+version="${1:?usage: scripts/upload-dmg <version>}"
+version="${version#v}"
+dmg="$(dirname -- "$0")/../target/bundle/cydonia-$version-$(uname -m).dmg"
+[[ -f "$dmg" ]] || { echo "upload-dmg: missing $dmg" >&2; exit 1; }
+
+attempt=1
+until gh release upload "v$version" "$dmg" --clobber; do
+    echo "upload-dmg: attempt $attempt failed, retrying..." >&2
+    attempt=$((attempt + 1))
+done
+echo "upload-dmg: uploaded $(basename -- "$dmg") to v$version (attempt $attempt)"
