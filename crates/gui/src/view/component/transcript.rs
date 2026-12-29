@@ -46,9 +46,9 @@ use bezel::ui::tooltip::TooltipExt as _;
 use bezel::{
     agent::orbs::engine::Frame,
     gpui::{
-        AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, Empty, Entity,
-        Focusable as _, HitboxBehavior, Pixels, SharedString, Subscription, Task, WeakEntity,
-        Window, canvas, div, prelude::*, px,
+        AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, Div, ElementId, Empty,
+        Entity, Focusable as _, HitboxBehavior, Pixels, SharedString, Stateful, Subscription, Task,
+        WeakEntity, Window, canvas, div, prelude::*, px,
     },
     motion::Painter,
     theme::{ControlSize, Sizing as _, TextStyle, Theme, Typeset, ink},
@@ -213,6 +213,9 @@ pub struct State {
     pub(crate) footer_height: Rc<Cell<Pixels>>,
     /// Which runs of work are open, keyed by the run's first item index.
     work: HashMap<usize, Takeover>,
+    /// Which apps' pages are open, by item index. The last of a turn is until
+    /// the user says otherwise, and those before it are not.
+    apps: HashMap<usize, Takeover>,
     /// Tool items whose output is showing, and thoughts that are open, by item
     /// index.
     output: HashSet<usize>,
@@ -246,6 +249,19 @@ impl State {
         self.list
             .state
             .set_follow_mode(bezel::gpui::FollowMode::Tail);
+    }
+
+    /// Whether the page of the app at item `ix` is open: `auto` until the user
+    /// opens or closes it.
+    fn app_open(&self, ix: usize, auto: bool) -> bool {
+        self.apps.get(&ix).copied().unwrap_or_default().get(auto)
+    }
+
+    /// Open the page of the app at item `ix`, or close it.
+    fn set_app_open(&mut self, ix: usize, open: bool) {
+        let mut set = Takeover::default();
+        set.toggle(!open);
+        self.apps.insert(ix, set);
     }
 
     /// Scroll the stream by `delta`, down where it is positive, as a wheel
@@ -1665,12 +1681,22 @@ fn block(
                 .opacity(0.65)
                 .child(prose(chat, hold, ix, text, window, cx))
                 .into_any_element(),
-            ChatItem::App(call) => page(chat, hold, ix, call, window, cx),
             ChatItem::Process { command, output } => {
                 let (command, output) = (command.clone(), output.clone());
                 process(hold, ix, &command, &output, cx)
             }
             _ => div().into_any_element(),
+        },
+        Row::App(ix) => match &chat.items[ix] {
+            ChatItem::App(call) => {
+                let open = rows.rows.get(at + 1) == Some(&Row::Page(ix));
+                app_header(hold, ix, call, open, cx)
+            }
+            _ => Empty.into_any_element(),
+        },
+        Row::Page(ix) => match &chat.items[ix] {
+            ChatItem::App(call) => page(chat, hold, ix, call, window, cx),
+            _ => Empty.into_any_element(),
         },
         Row::Work(start) => {
             let span = rows.spans[at].clone();
@@ -1724,12 +1750,46 @@ fn block(
     div()
         // A column, which the question's bubble stands at the end of.
         .when(matches!(row, Row::Asked(_)), |row| row.flex().flex_col())
-        .when(!opens, |row| row.pt(px(10.)))
+        .when(!opens, |drawn| {
+            drawn.pt(px(if matches!(row, Row::Page(_)) { 4. } else { 10. }))
+        })
         .when(rows.ends_turn(at) && waiting.is_none(), |row| {
             row.pb(px(28.))
         })
         .child(drawn)
         .children(waiting.map(|waiting| div().pt(px(28.)).child(waiting)))
+        .into_any_element()
+}
+
+/// What an app's page is called and whose it is, and a chevron to fold it.
+fn app_header(
+    hold: &Hold,
+    ix: usize,
+    call: &AppCall,
+    open: bool,
+    cx: &mut Context<ChatSession>,
+) -> AnyElement {
+    let theme = Theme::of(cx).clone();
+    let label = div()
+        .min_w_0()
+        .flex()
+        .gap(px(6.))
+        .child(div().min_w_0().truncate().child(call.title.clone()))
+        .child(
+            div()
+                .flex_none()
+                .text_color(theme.text_faint)
+                .child(call.server.clone()),
+        );
+    let view = hold.view.clone();
+    fold_header(("app", ix), label, open, &theme)
+        .on_click(move |_, _, cx| {
+            view.update(cx, |view, cx| {
+                view.state.set_app_open(ix, !open);
+                cx.notify();
+            })
+            .ok();
+        })
         .into_any_element()
 }
 
@@ -1759,6 +1819,13 @@ fn page(
             FrameEvent::Scrolled(by) => {
                 view.update(cx, |view, cx| {
                     view.state.scroll_by(*by);
+                    cx.notify();
+                })
+                .ok();
+            }
+            FrameEvent::Asked => {
+                view.update(cx, |view, cx| {
+                    view.state.set_app_open(ix, true);
                     cx.notify();
                 })
                 .ok();
@@ -2015,6 +2082,36 @@ fn interim(item: &ChatItem) -> bool {
     }
 }
 
+/// A chevron and `label`, over what they open.
+fn fold_header(
+    id: impl Into<ElementId>,
+    label: impl IntoElement,
+    open: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .self_start()
+        .max_w_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.))
+        .px(px(4.))
+        .py(px(5.))
+        .rounded(px(Theme::control_radius()))
+        .cursor_pointer()
+        .hover(|el| el.bg(theme.element_hover))
+        .child(theme.disclosure(open))
+        .child(
+            div()
+                .min_w_0()
+                .text_style(TextStyle::Callout)
+                .text_color(theme.text_muted)
+                .child(label),
+        )
+}
+
 /// How much happened, and a chevron to see it. `at` is the run's first item,
 /// which is what its open state is keyed by.
 fn work_header(
@@ -2030,18 +2127,7 @@ fn work_header(
         0 => "Thought".to_owned(),
         n => format!("Worked · {}", text::count(n, "step", "steps")),
     };
-    div()
-        .id(("work", at))
-        .self_start()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(6.))
-        .px(px(4.))
-        .py(px(5.))
-        .rounded(px(Theme::control_radius()))
-        .cursor_pointer()
-        .hover(|el| el.bg(theme.element_hover))
+    fold_header(("work", at), label, open, &theme)
         .on_click({
             let view = hold.view.clone();
             move |_, _, cx| {
@@ -2052,13 +2138,6 @@ fn work_header(
                 .ok();
             }
         })
-        .child(theme.disclosure(open))
-        .child(
-            div()
-                .text_style(TextStyle::Callout)
-                .text_color(theme.text_muted)
-                .child(label),
-        )
         .into_any_element()
 }
 

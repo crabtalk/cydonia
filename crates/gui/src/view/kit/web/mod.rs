@@ -29,6 +29,7 @@ const PAINTED: &str = "Promise.all([...document.images]
 pub(crate) mod app;
 pub(crate) mod console;
 pub(crate) mod running;
+pub(crate) mod stills;
 
 #[derive(Clone, Default)]
 pub(crate) struct Navigation(Rc<Cell<bool>>);

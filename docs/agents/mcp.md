@@ -198,6 +198,10 @@ can give a tool a page. When an agent's call of that tool succeeds, the page is
 drawn under the call in the session, showing its arguments and result. It takes
 the app's light or dark colors and is as tall as what it holds.
 
+Click the page's name to fold it, and again to open it. Where a turn drew
+several, the last is open and the ones before it are folded, until you open or
+fold them yourself. A folded page opens when it has a message waiting for you.
+
 - A page reaches the web addresses it declares and no others. It cannot reach
   Cydonia, your files or another server's pages.
 - It can call its own server's tools, but for those the server keeps for agents.
@@ -219,6 +223,9 @@ or whose arguments and result are over 1 MB together, has no page.
 Six pages run at once across all your sessions, or as many as are on screen. The
 one longest off screen stops first, and starts again when you come back to it
 with the place it saved. One with a message waiting for you is not stopped.
+While a page starts again, such as after you switch spaces, its last picture is
+drawn in its place. Pictures are kept until you quit Cydonia, and are not
+written to disk.
 
 There are no pages on Linux: a call shows its result alone.
 

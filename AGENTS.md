@@ -155,7 +155,8 @@ Three layers, from general to specific:
   and config options), `title` (the title row over a pane or the library: mark
   and name, then the view's tools), `watch` (the entities and focus handles a
   view draws from, observed), `web` (what every web view shares, `web::app`, an
-  MCP App's page, and `web::running`, the limit on pages running off screen).
+  MCP App's page, `web::running`, the limit on pages running off screen, and
+  `web::stills`, the last picture of each app's page, in memory alone).
 - **`crates/gui/src/view/modals/`**: what goes over the window on its
   `ModalLayer`, raised from more than one screen: `agent` (an agent identity,
   new or kept), `confirm` (the delete question), `connect` (a remote project:
