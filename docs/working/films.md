@@ -54,7 +54,9 @@ An agent changes a shot by making it again. The old one plays until the new one
 is ready, marked in the tracks and the storyboard while it is worked on. Then
 the two are shown side by side, playing in step. **Keep the new shot** and **Go
 back to this** each keep one and delete the other's files. Escape leaves the
-choice for later; click the shot in the tracks to come back to it.
+choice for later; click the shot in the tracks to come back to it. To stop
+waiting for a new one, right-click the shot and choose **Discard New Version**;
+its files are deleted.
 
 By hand, in the tracks:
 

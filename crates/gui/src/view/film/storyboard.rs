@@ -157,8 +157,7 @@ impl FilmView {
             (_, Some(said)) => Some(said.clone()),
             _ => None,
         };
-        div()
-            .id(("film-shot", ix))
+        self.with_shot_menu(div().id(("film-shot", ix)), shot, cx)
             .min_w_0()
             .flex()
             .flex_col()

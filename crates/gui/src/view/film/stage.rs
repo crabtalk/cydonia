@@ -136,9 +136,21 @@ impl FilmView {
             .comparing
             .as_ref()
             .and_then(|shot| Some((shot.clone(), film.shot(shot)?.next.as_ref()?.id.clone())));
-        let Some((shot, take)) = take else {
-            return;
-        };
+        if let Some((shot, take)) = take {
+            self.settle(shot, take, new, window, cx);
+        }
+    }
+
+    /// Have `shot` play its next take `take` from now on, with `new`, or go
+    /// without it.
+    pub(super) fn settle(
+        &mut self,
+        shot: String,
+        take: String,
+        new: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let entry = self.entry.clone();
         self.defer_window(window, cx, move |root, _, cx| {
             root.workspace.update(cx, |workspace, cx| {

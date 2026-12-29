@@ -4,7 +4,8 @@
 use crate::{
     model::settings::PLAYHEAD,
     view::{
-        film::{FilmView, Selected},
+        film::{FilmView, Menu, Selected},
+        kit::menu::{self, MenuHost as _},
         window::reach::InWindow as _,
     },
 };
@@ -18,7 +19,9 @@ use bezel::{
     icons::Icon,
     theme::{TextStyle, Theme, Typeset as _},
     ui::{
+        context_menu::Place,
         drag, icons,
+        menu::Item,
         tooltip::{Tooltip, TooltipExt as _},
         widgets::{self, SliderDrag},
     },
@@ -334,8 +337,7 @@ impl FilmView {
         });
         let held = shot.length.saturating_sub(shot.take.length) as f32 / shot.length as f32;
         let id = shot.id.clone();
-        div()
-            .id(("film-clip", ix))
+        self.with_shot_menu(div().id(("film-clip", ix)), shot, cx)
             .relative()
             .flex_none()
             .w(relative(shot.length as f32 / span as f32))
@@ -396,6 +398,36 @@ impl FilmView {
                 this.pick_clip(&id, at, cx);
             }))
             .when(selected, |clip| clip.child(self.edge(film, ix, span, cx)))
+    }
+
+    /// `drawn`, which shows `shot`, with the shot's menu while it has a next
+    /// take.
+    pub(super) fn with_shot_menu(
+        &self,
+        drawn: Stateful<Div>,
+        shot: &Shot,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let Some(take) = shot.next.as_ref().map(|next| next.id.clone()) else {
+            return drawn;
+        };
+        let shot = shot.id.clone();
+        drawn.on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                this.stage.unmark(cx);
+                this.selected = Some(Selected::Shot(shot.clone()));
+                let (shot, take) = (shot.clone(), take.clone());
+                let discard = menu::row(
+                    Item::action("Discard New Version").with_icon(icons::files::Trash),
+                    move |this: &mut Self, window, cx| {
+                        this.settle(shot.clone(), take.clone(), false, window, cx)
+                    },
+                );
+                let at = Place::At(event.position);
+                this.toggle_menu(Menu::Clip, at, |_, _, _| vec![discard], window, cx);
+            }),
+        )
     }
 
     /// The selected shot's end, dragged to set its length.
