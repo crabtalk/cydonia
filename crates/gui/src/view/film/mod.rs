@@ -8,6 +8,7 @@ use crate::{
     },
     view::{
         film::{
+            export::Exporting,
             reel::{Folder, Reel},
             storyboard::Stills,
         },
@@ -40,6 +41,7 @@ use bezel::{
 };
 use std::{rc::Rc, time::Instant};
 
+mod export;
 #[cfg(not(target_os = "linux"))]
 mod frames;
 mod reel;
@@ -87,6 +89,7 @@ pub(crate) struct FilmView {
     asked: Option<Asked>,
     drawing: Option<Task<()>>,
     stills: Stills,
+    exporting: Option<Exporting>,
     available: Size<Pixels>,
 }
 
@@ -169,6 +172,7 @@ impl FilmView {
             asked: None,
             drawing: None,
             stills: Stills::default(),
+            exporting: None,
             available: Size::default(),
         }
     }
@@ -268,7 +272,7 @@ impl FilmView {
             let folder = self
                 .folder(cx)
                 .ok_or_else(|| "The film's project is closed".to_owned())?;
-            let reel = Reel::open(folder, size, window, cx)?;
+            let reel = Reel::open(folder, size, false, window, cx)?;
             // Drawn again as the page changes: it is put in the window by the
             // paint after it is built, and answers no script before that.
             let redraw = cx.observe(&reel.browser, |_, _, cx| cx.notify());
@@ -395,6 +399,9 @@ impl FilmView {
             .flex()
             .items_center()
             .gap(px(6.));
+        if let Some(exporting) = &self.exporting {
+            return row.children(exporting.bar(&theme, cx)).into_any_element();
+        }
         let row = match film.shots.is_empty() {
             true => row.child(div().flex_1()),
             false => row

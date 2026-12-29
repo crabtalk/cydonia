@@ -31,7 +31,7 @@ use std::{
 /// How far into a shot its still is, in hundredths: past what comes in, and
 /// before what goes out.
 const AT: u32 = 72;
-/// The widest a still is read, in pixels.
+/// How wide a still is made and read, in pixels.
 const WIDTH: u32 = 640;
 const GAP: f32 = 12.;
 /// Narrower than this the storyboard has a column less.
@@ -274,7 +274,7 @@ impl FilmView {
         let pinned = (0..film.shots.len())
             .filter_map(|ix| Some(Wanted::of(film, ix, &folder)?.slot))
             .collect();
-        match Reel::open(folder, film.size, window, cx) {
+        match Reel::open(folder, film.size, true, window, cx) {
             Ok(reel) => self.make_stills(reel, film.clone(), missing, pinned, cx),
             Err(error) => {
                 for wanted in missing {
@@ -297,7 +297,7 @@ impl FilmView {
         let page = reel.clone();
         let task = cx.spawn(async move |this, cx| {
             for wanted in missing {
-                let made = match page.picture(&film, wanted.ix, wanted.at, cx).await {
+                let made = match page.picture(&film, wanted.ix, wanted.at, WIDTH, cx).await {
                     Ok(image) => {
                         let saved = Saved {
                             revision: wanted.revision.clone(),

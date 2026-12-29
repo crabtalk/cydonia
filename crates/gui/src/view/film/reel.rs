@@ -75,9 +75,12 @@ pub(super) struct Reel {
 }
 
 impl Reel {
+    /// The page of a film `size` in `folder`; `offscreen` for one that is
+    /// pictured and not looked at. The window draws it all the same.
     pub(super) fn open(
         folder: Folder,
         size: Viewport,
+        offscreen: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> Result<Self, String> {
@@ -87,6 +90,11 @@ impl Reel {
                 .with_console()
         });
         browser.present(size, false, window, cx)?;
+        if offscreen {
+            browser
+                .update(cx, |page, cx| page.set_offscreen(true, window, cx))
+                .map_err(|error| error.to_string())?;
+        }
         let navigation = Navigation::default();
         let trouble = Rc::<RefCell<HashMap<String, String>>>::default();
         let (load, troubled) = (navigation.clone(), trouble.clone());
@@ -156,7 +164,8 @@ impl Reel {
     }
 
     /// Draw `film` at `at` milliseconds, and answer once it is; `still` waits
-    /// for its pictures too, for a snapshot. What is asked last is drawn.
+    /// for its pictures too, for a snapshot, and fails where the shot there did
+    /// not draw. What is asked last is drawn.
     pub(super) async fn show(
         &self,
         film: &Film,
@@ -164,9 +173,9 @@ impl Reel {
         still: bool,
         cx: &mut AsyncApp,
     ) -> Result<(), String> {
-        self.navigation.settled(&self.browser, cx).await?;
         let spec = self.spec(film);
         if *self.loaded.borrow() != spec {
+            self.navigation.settled(&self.browser, cx).await?;
             self.browser
                 .read_with(cx, |page, cx| {
                     page.eval::<bool>(&format!("film.load({spec})"), EVAL, cx)
@@ -180,8 +189,9 @@ impl Reel {
                 page.eval_async::<Option<String>>(&format!("film.seek({at}, {still})"), DRAW, cx)
             })
             .await
-            .map_err(|error| error.to_string())?;
-        Ok(())
+            .map_err(|error| error.to_string())?
+            .filter(|_| still)
+            .map_or(Ok(()), Err)
     }
 
     /// Play on from `at` milliseconds, which [`Self::show`] has drawn.
@@ -195,21 +205,36 @@ impl Reel {
             .map_err(|error| error.to_string())
     }
 
-    /// Shot `ix` of `film` at `at` milliseconds of the film, or why it did
-    /// not draw.
+    /// `film` at `at` milliseconds, at its own size. A failure names the shot.
+    pub(super) async fn frame(
+        &self,
+        film: &Film,
+        at: u32,
+        cx: &mut AsyncApp,
+    ) -> Result<Arc<RenderImage>, String> {
+        let ix = film.shot_at(at).ok_or("The film has no shots")?;
+        self.picture(film, ix, at, film.size.width, cx)
+            .await
+            .map_err(|error| format!("Shot {}, {}: {error}", ix + 1, film.shots[ix].title))
+    }
+
+    /// Shot `ix` of `film` at `at` milliseconds of the film, `width` pixels
+    /// wide, or why it did not draw.
     pub(super) async fn picture(
         &self,
         film: &Film,
         ix: usize,
         at: u32,
+        width: u32,
         cx: &mut AsyncApp,
     ) -> Result<Arc<RenderImage>, String> {
-        self.show(film, at, true, cx).await?;
+        let shown = self.show(film, at, true, cx).await;
         if let Some(trouble) = self.trouble(film, ix) {
             return Err(trouble);
         }
+        shown?;
         self.browser
-            .read_with(cx, |page, cx| page.snapshot(cx))
+            .read_with(cx, |page, cx| page.snapshot_at(width, cx))
             .await
     }
 }

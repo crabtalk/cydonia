@@ -164,7 +164,7 @@ impl Default for Features {
     fn default() -> Self {
         Self {
             sessions: true,
-            films: false,
+            films: true,
             panel: Panel::default(),
         }
     }

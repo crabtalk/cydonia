@@ -86,7 +86,7 @@ sessions = true
 boards = true
 canvases = true
 designs = true   # no effect on Linux
-films = false    # no effect on Linux
+films = true     # no effect on Linux
 tables = false
 
 [features.panel]

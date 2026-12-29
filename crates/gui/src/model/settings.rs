@@ -811,7 +811,7 @@ impl Default for Features {
             boards: true,
             canvases: true,
             designs: Feature::Designs.available(),
-            films: false,
+            films: true,
             tables: false,
             panel: PanelTabs::default(),
         }

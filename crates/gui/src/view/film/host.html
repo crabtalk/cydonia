@@ -54,6 +54,81 @@
         .then(() => page.fonts.ready)
         .catch(() => {});
 
+    // How far a playing recording may be from the film's time, in seconds.
+    const DRIFT = 0.12;
+    // Half a frame, so that a time on the edge of two is in the later one.
+    const HALF = 1 / 60;
+    // How long a recording is given to show the frame it is set to.
+    const SHOWN = 1500;
+
+    // A recording is played from memory: the engine seeks in what it holds
+    // whole, and not in what this page's scheme answers.
+    const record = async (video) => {
+      const src = video.currentSrc || video.src || video.querySelector("source")?.src;
+      video.autoplay = false;
+      video.loop = false;
+      video.muted = true;
+      video.controls = false;
+      video.playsInline = true;
+      video.preload = "auto";
+      video.pause();
+      if (!src) return;
+      video.named = decodeURIComponent(src.split("/").pop());
+      const answer = await fetch(src);
+      if (!answer.ok) throw new Error(`${video.named} did not load`);
+      const file = URL.createObjectURL(await answer.blob());
+      await new Promise((done, failed) => {
+        video.onloadeddata = done;
+        video.onerror = () => failed(new Error(`${video.named} is not a recording this computer plays`));
+        video.src = file;
+        video.load();
+      });
+      video.held = file;
+    };
+
+    // Where `video` is `t` seconds into its shot; it holds its last frame.
+    const within = (video, t) =>
+      Math.max(0, Math.min((Number(video.dataset.from) || 0) + t + HALF, video.duration - HALF));
+
+    // Have `video` show its frame at `t`, and wait until it is on screen: an
+    // engine says a seek is done before the frame is.
+    const show = async (video, t) => {
+      if (!video.held) return;
+      video.pause();
+      const to = within(video, t);
+      if (video.shown === to) return;
+      video.shown = undefined;
+      const drawn = new Promise((done, failed) => {
+        if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(done);
+        else video.addEventListener("seeked", done, { once: true });
+        const late = () => failed(new Error(`${video.named} did not show its frame at ${to.toFixed(2)} s`));
+        setTimeout(late, SHOWN);
+      });
+      video.currentTime = to;
+      await drawn;
+      video.shown = to;
+    };
+
+    // Let `video` run with the film from `t`.
+    const run = (video, t) => {
+      if (!video.held) return;
+      video.shown = undefined;
+      const to = within(video, t);
+      const over = to >= video.duration - HALF;
+      if (over ? !video.paused || video.currentTime < to : Math.abs(video.currentTime - to) > DRIFT)
+        video.currentTime = to;
+      if (over) video.pause();
+      else if (video.paused) video.play().catch(() => {});
+    };
+
+    const recordings = (page) => [...page.querySelectorAll("video")];
+
+    const release = (frame) => {
+      const page = frame.contentDocument;
+      for (const video of page ? recordings(page) : []) if (video.held) URL.revokeObjectURL(video.held);
+      frame.remove();
+    };
+
     const hold = (shot) => {
       let frame = held.get(shot.src);
       if (!frame) {
@@ -62,8 +137,10 @@
         frame.ready = new Promise((done) => {
           frame.onload = () => {
             const page = frame.contentDocument;
-            if (page) painted(page).then(done);
-            else done();
+            if (!page) return done();
+            Promise.all([painted(page), ...recordings(page).map(record)])
+              .catch((error) => frame.contentWindow.console.error(error.message))
+              .then(done);
           };
         });
         held.set(shot.src, frame);
@@ -81,7 +158,7 @@
       }
       for (const [src, frame] of held) {
         if (keep.has(src)) continue;
-        frame.remove();
+        release(frame);
         held.delete(src);
       }
     };
@@ -93,10 +170,11 @@
       }
     };
 
-    // Draw the film at `ms`; answers why the shot there did not draw, which
-    // is logged on the shot's own console too. A later call takes the place of
-    // one still waiting.
-    const seek = async (ms, still) => {
+    // Draw the film at `ms`; answers why the shot there did not draw. What
+    // its own script threw is logged on the shot's console too. A later call takes the place of
+    // one still waiting. `playing` lets recordings run, where they are
+    // otherwise shown at the frame of `ms`.
+    const seek = async (ms, still, playing) => {
       const mine = ++turn;
       const ix = at(ms);
       if (ix < 0) return null;
@@ -107,20 +185,30 @@
       if (mine !== turn) return null;
       const page = frame.contentDocument;
       if (!page) return "Its page did not load";
-      const within = Math.min(Math.max(ms - shot.start, 0), shot.length);
+      const time = Math.min(Math.max(ms - shot.start, 0), shot.length);
       let failed = null;
       try {
-        stop(page, within);
-        await frame.contentWindow.seek?.(within / 1000);
+        stop(page, time);
+        await frame.contentWindow.seek?.(time / 1000);
         // Those `seek` started.
-        stop(page, within);
+        stop(page, time);
       } catch (error) {
         failed = `${error?.message ?? error}`;
         frame.contentWindow.console.error(failed);
       }
+      const drawn = playing ? run : show;
+      try {
+        await Promise.all(recordings(page).map((video) => drawn(video, time / 1000)));
+      } catch (error) {
+        failed ??= error.message;
+      }
       if (still) await painted(page);
       if (mine !== turn) return null;
-      if (shown !== frame) shown?.classList.remove("shown");
+      if (shown !== frame) {
+        shown?.classList.remove("shown");
+        const before = shown?.contentDocument;
+        for (const video of before ? recordings(before) : []) video.pause();
+      }
       shown = frame;
       frame.classList.add("shown");
       return failed;
@@ -130,7 +218,7 @@
       const run = clock;
       if (!run) return;
       const ms = run.from + performance.now() - run.began;
-      await seek(Math.min(ms, length() - 1));
+      await seek(Math.min(ms, length() - 1), false, true);
       if (clock !== run) return;
       if (ms >= length()) clock = null;
       else requestAnimationFrame(tick);
@@ -144,7 +232,7 @@
         for (const [src, frame] of held) {
           if (srcs.has(src)) continue;
           if (frame === shown) shown = null;
-          frame.remove();
+          release(frame);
           held.delete(src);
         }
         return true;

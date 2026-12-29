@@ -44,6 +44,11 @@ lopdf = { git = "https://github.com/crabtalk/lopdf", branch = "main", default-fe
 markdown = { version = "0.3.5", package = "bezel-markdown", default-features = false }
 mcp = { version = "0.2.0", path = "crates/mcp", package = "cydonia-mcp", default-features = false }
 notify = "8"
+objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "AVAssetWriter", "AVAssetWriterInput", "AVMediaFormat", "AVVideoSettings", "objc2-core-media", "objc2-core-video"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFString"] }
+objc2-core-media = { version = "0.3.2", default-features = false, features = ["std", "CMTime"] }
+objc2-core-video = { version = "0.3.2", default-features = false, features = ["std", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferPool", "CVReturn"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSDictionary", "NSError", "NSString", "NSURL", "NSValue"] }
 percent-encoding = "2"
 portable-pty = "0.9"
 postcard = { version = "1", default-features = false, features = ["use-std"] }
@@ -85,3 +90,17 @@ lto = "fat"
 codegen-units = 1
 strip = "symbols"
 
+[patch.crates-io]
+bezel-agent = { path = "../bezel/crates/agent" }
+bezel = { path = "../bezel/crates/bezel" }
+bezel-browser = { path = "../bezel/crates/browser" }
+bezel-canvas = { path = "../bezel/crates/canvas" }
+bezel-editor = { path = "../bezel/crates/editor" }
+bezel-icons = { path = "../bezel/crates/icons" }
+bezel-markdown = { path = "../bezel/crates/markdown" }
+bezel-mermaid = { path = "../bezel/crates/mermaid" }
+bezel-motion = { path = "../bezel/crates/motion" }
+bezel-syntax = { path = "../bezel/crates/syntax" }
+bezel-terminal = { path = "../bezel/crates/terminal" }
+bezel-theme = { path = "../bezel/crates/theme" }
+bezel-ui = { path = "../bezel/crates/ui" }

@@ -19,6 +19,8 @@ pub mod machines;
 pub mod media;
 pub mod migrate;
 pub mod mirror;
+#[cfg(target_os = "macos")]
+pub mod movie;
 pub mod notify;
 pub mod pages;
 pub mod previews;

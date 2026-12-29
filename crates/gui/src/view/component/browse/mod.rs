@@ -338,7 +338,7 @@ impl Cydonia {
         artboard: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<(LiveArtboard, bool), String> {
+    ) -> Result<LiveArtboard, String> {
         let project = self
             .workspace
             .update(cx, |workspace, _| workspace.intern(machine, project));
@@ -372,7 +372,7 @@ impl Cydonia {
                     && view.entry.project == project
                     && let Some(live) = view.live_artboard(&artboard.id, design.viewport, cx)
                 {
-                    return Ok((live, false));
+                    return Ok(live);
                 }
             }
         }
@@ -380,9 +380,8 @@ impl Cydonia {
             .place(Kind::Design, id)
             .ok_or("design directory is unavailable")?;
         let live = preview::open(&folder, artboard, design.viewport, false, window, cx)?;
-        self.tool_pages.push(live.browser.clone());
-        cx.notify();
-        Ok((live, true))
+        self.host_page(&live.browser, cx);
+        Ok(live)
     }
 
     /// Have the mirror track design `id` of `machine`'s project at
@@ -487,7 +486,7 @@ async fn on_artboard(
                     .await
                     .map_err(|_| "the design's files did not arrive".to_owned())?;
             }
-            let (live, temporary) = window
+            let live = window
                 .update(cx, |_, window, cx| {
                     this.update(cx, |this, cx| {
                         this.design_artboard(machine, project, &design, &artboard, window, cx)
@@ -497,7 +496,7 @@ async fn on_artboard(
                 .map_err(|error| error.to_string())??;
             let address = format!("design #{number}, artboard {artboard}");
             let page = Live::from(live.browser.clone());
-            let answer = match live.ready(cx).await {
+            match live.ready(cx).await {
                 Err(error) => Err(error),
                 Ok(()) => match act {
                     Act::Console { levels, since } => check_page(&page, cx)
@@ -505,14 +504,7 @@ async fn on_artboard(
                         .map(|_| Page::said(live.console.borrow().read(&levels, since))),
                     act => on_page(&address, &page, act, cx).await,
                 },
-            };
-            if temporary {
-                let _ = this.update(cx, |this, cx| {
-                    this.tool_pages.retain(|page| *page != live.browser);
-                    cx.notify();
-                });
             }
-            answer
         }
     }
 }

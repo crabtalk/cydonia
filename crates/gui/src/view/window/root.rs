@@ -485,7 +485,9 @@ fn stepped(at: Option<usize>, len: usize, step: isize) -> Option<usize> {
 /// [`Tab`]'s.
 pub struct Cydonia {
     pub(crate) workspace: Entity<Workspace>,
-    pub(crate) tool_pages: Vec<Entity<browser::WebView>>,
+    /// The pages drawn out of sight for what holds them — see
+    /// [`Self::host_page`].
+    hosted: Vec<WeakEntity<browser::WebView>>,
     /// A tab for every entry the open space holds and every entry of the
     /// window's strip, and which of them has the focus. Empty where no tab is
     /// open.
@@ -598,6 +600,20 @@ pub struct Cydonia {
 }
 
 impl Cydonia {
+    /// Have the window draw `page` out of sight for as long as something else
+    /// holds it. A page is built, answers scripts and is pictured only in a
+    /// window.
+    pub(crate) fn host_page(&mut self, page: &Entity<browser::WebView>, cx: &mut Context<Self>) {
+        self.hosted.push(page.downgrade());
+        cx.observe(page, |_, _, cx| cx.notify()).detach();
+        cx.observe_release(page, |this, _, cx| {
+            this.hosted.retain(|page| page.upgrade().is_some());
+            cx.notify();
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// The tab with the focus — what a command without a tab of its own acts
     /// on, and what the sidebar lights. Nothing where no tab is open.
     pub(crate) fn leaf(&self) -> Option<&Entity<Tab>> {
@@ -1250,7 +1266,7 @@ impl Cydonia {
             meter: cx.new(Stats::new),
             meter_at: Floating::new(Painter::of(cx)),
             workspace,
-            tool_pages: Vec::new(),
+            hosted: Vec::new(),
             leaves: Vec::new(),
             panes: Vec::new(),
             session_watches: Watch::default(),
@@ -1814,7 +1830,12 @@ impl Render for Cydonia {
                 root.child(self.sidebar_column(window, cx))
             })
             .child(self.detail(window, cx))
-            .children(self.tool_pages.iter().cloned().map(web::host))
+            .children(
+                self.hosted
+                    .iter()
+                    .filter_map(WeakEntity::upgrade)
+                    .map(web::host),
+            )
             // Rides on the seam between the sidebar and the detail column
             // rather than sitting in flow, so neither gives up a column.
             // Floating, the seam is the chrome between them.

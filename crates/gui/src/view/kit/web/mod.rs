@@ -52,8 +52,8 @@ impl Navigation {
         self.0.get() && !page.is_loading() && page.can_evaluate()
     }
 
-    /// Answered once `browser`'s page is loaded and what it loaded is ready
-    /// to be drawn, so that a snapshot holds it.
+    /// Answered once `browser`'s page is loaded and laid out, and what it
+    /// loaded is ready to be drawn, so that a snapshot holds it.
     pub(crate) async fn settled(
         &self,
         browser: &Entity<WebView>,
@@ -67,8 +67,17 @@ impl Navigation {
                 }
                 Ok(self.ready(page))
             })?;
+            // The paint after the one that builds a page puts it in the
+            // window: until then it has no width, and no picture is taken of
+            // it.
             if ready {
-                break;
+                let wide = browser
+                    .read_with(cx, |page, cx| page.eval::<f64>("innerWidth", EVAL, cx))
+                    .await
+                    .map_err(|error| error.to_string())?;
+                if wide > 0. {
+                    break;
+                }
             }
             if waited >= WAIT {
                 return Err("The page took too long to load".into());
@@ -203,7 +212,7 @@ where
             menu::row(
                 Item::action(viewport.title())
                     .with_icon(viewport.icon())
-                    .with_inline_description(viewport.to_string())
+                    .with_trailing(viewport.to_string())
                     .checked(current == Some(viewport))
                     .disabled(disabled),
                 move |this: &mut V, window, cx| pick(this, viewport, window, cx),

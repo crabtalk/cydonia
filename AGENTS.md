@@ -391,7 +391,10 @@ Rules:
   shot's animations to a time and calls its `seek`. The shots' files are read
   from the project's machine with `Host::read`, each request a read. The MCP
   tools reach a film's frames through the window's `frames` service, which draws
-  them on a `Reel` of its own.
+  them on a `Reel` of its own. An export (`view::film::export`) draws every
+  frame on another and hands each to a `model::movie::Movie`, which writes the
+  MP4 on its own thread, on macOS alone. A page that is pictured and not looked
+  at is drawn by the window through `Cydonia::host_page`.
 - What only a window can do is a window service in `cydonia-protocol`
   (`browser`, `artboards`, `frames`, `terminals`, `focus`, `editors`, `servers`)
   the window answers and the runtime calls through `runtime::windows::Windows`:

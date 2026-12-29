@@ -55,8 +55,14 @@ A frame is drawn from its time alone. Frames are drawn in any order, and more
 than once, so `seek` works out the whole picture from `t` and keeps nothing from
 the call before. These do not follow the film's time and must not drive a shot:
 `setTimeout`, `setInterval`, `requestAnimationFrame`, `Date`,
-`performance.now()`, `Math.random()`, live data, and `<video>`. Use a fixed list
-of numbers where a shot needs randomness.
+`performance.now()`, `Math.random()` and live data. Use a fixed list of numbers
+where a shot needs randomness.
+
+A recording is a `<video src="demo.mp4">` with its file in the shot's directory.
+Cydonia sets its time as it does an animation's: it starts with the shot,
+`data-from="12.5"` starts it that many seconds in, and it holds its last frame
+once it ends. It plays without its sound. Never call `play()` or set
+`currentTime` on one. H.264 in an MP4 or MOV plays on every machine.
 
 Keep fonts, images and data in the shot's directory rather than on the network.
 

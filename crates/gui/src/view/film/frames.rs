@@ -19,7 +19,7 @@ use protocol::{
     frames,
     window::{Image, MAX_FRAMES, Page},
 };
-use std::{fmt::Write as _, path::Path, sync::Arc};
+use std::{fmt::Write as _, path::Path};
 
 /// The longest side of a frame on its own, and of one in a sheet, in pixels.
 const LONE: u32 = 1280;
@@ -77,9 +77,8 @@ impl Cydonia {
             .read(cx)
             .clone();
         let folder = Folder::of(&entry, workspace).ok_or("the film's project is closed")?;
-        let reel = Reel::open(folder, film.size, window, cx)?;
-        self.tool_pages.push(reel.browser.clone());
-        cx.notify();
+        let reel = Reel::open(folder, film.size, true, window, cx)?;
+        self.host_page(&reel.browser, cx);
         Ok((film, reel))
     }
 }
@@ -104,12 +103,7 @@ async fn draw(
         })
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())??;
-    let drawn = pictures(&film, &reel, &at, cx).await;
-    let _ = this.update(cx, |this, cx| {
-        this.tool_pages.retain(|page| *page != reel.browser);
-        cx.notify();
-    });
-    drawn
+    pictures(&film, &reel, &at, cx).await
 }
 
 /// The film's picture at each of `at`: one, or a sheet of them. A frame that
@@ -131,14 +125,10 @@ async fn pictures(film: &Film, reel: &Reel, at: &[u32], cx: &mut AsyncApp) -> Re
             shot + 1,
             film.shots[shot].title
         );
-        match reel.picture(film, shot, ms, cx).await {
+        match reel.picture(film, shot, ms, size.0, cx).await {
             Ok(picture) => {
                 let _ = writeln!(said, "{name}");
-                let frame = cx
-                    .background_executor()
-                    .spawn(async move { narrowed(&picture, size) })
-                    .await?;
-                frames.push(Some(frame));
+                frames.push(Some(raster(&picture)?));
             }
             Err(error) => {
                 let _ = writeln!(said, "{name}: did not draw. {error}");
@@ -169,13 +159,12 @@ fn scaled(size: Viewport, longest: u32) -> (u32, u32) {
     (size.width * longest / side, size.height * longest / side)
 }
 
-/// `picture` at `width` and `height`, in the order of its own channels.
-fn narrowed(picture: &Arc<RenderImage>, (width, height): (u32, u32)) -> Result<RgbaImage, String> {
+/// `picture`'s pixels, in the order of its own channels.
+fn raster(picture: &RenderImage) -> Result<RgbaImage, String> {
     let size = picture.size(0);
     let pixels = picture.as_bytes(0).unwrap_or_default().to_vec();
-    let picture = RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, pixels)
-        .ok_or("the frame has invalid dimensions")?;
-    Ok(imageops::thumbnail(&picture, width, height))
+    RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, pixels)
+        .ok_or_else(|| "the frame has invalid dimensions".to_owned())
 }
 
 /// `frames` laid out left to right and top to bottom, each `size`.

@@ -5,14 +5,13 @@ description: Short films an agent makes from HTML shots, played and looked over 
 
 A film is a list of shots, played in order. Each shot is an HTML page an agent
 writes, drawn for each moment of the film. **File › New Film** makes one. Films
-are off until `films` is on in [Features](../general/features.md), and Linux
-builds have none.
+have a switch in [Features](../general/features.md), and Linux builds have none.
 
-A film has no sound, and is not exported.
+A film has no sound.
 
 Each shot is a directory in the project,
 `.cydonia/films/<film>/<shot>/<take>/`, holding its `index.html` and the CSS,
-images and scripts it loads.
+images, recordings and scripts it loads.
 
 ## Making one
 
@@ -50,6 +49,20 @@ The size button at the end of the bar sets the size of the whole film.
 
 A shot stays laid out for the size it was made at. In a film of another size it
 is scaled to fill the picture and cropped, until an agent lays it out again.
+
+## Exporting
+
+**Export** in the film's menu, while a pane has the film open, writes it to a
+file.
+
+| Export | Writes |
+| --- | --- |
+| MP4 | The whole film at its own size, 30 frames a second, H.264. macOS only |
+| This frame as PNG | The frame the film is on, at the film's size |
+
+The bar shows how much of an export is written, with a button to cancel it.
+Closing the film's tab cancels it too. A cancelled export leaves no file, and
+one that fails names the shot that did not draw.
 
 ## Agents
 

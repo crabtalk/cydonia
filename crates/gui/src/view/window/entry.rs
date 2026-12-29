@@ -11,6 +11,7 @@ use crate::{
     view::{
         article::TogglePlainText,
         design::{DesignView, Rendered},
+        film::FilmView,
         keymap::{self, Command},
         kit::{menu, rename::Renaming, stamp, text},
         sidebar::{Group, Lit, Row},
@@ -434,6 +435,22 @@ impl Cydonia {
                 )
             });
             held.push(export_rows(design, None, rendered, Cydonia::export_design));
+        }
+        if let Row::Entry {
+            project,
+            showing: Showing::Film(id),
+        } = entry
+        {
+            let film = Entry {
+                project: *project,
+                kind: Kind::Film,
+                id: id.clone(),
+            };
+            // Drawn from the frame and with the progress of a pane that has
+            // the film open.
+            if let Some(view) = self.film_view_of(&film, cx) {
+                held.extend(view.read(cx).export_menu(cx));
+            }
         }
         if let Row::Entry {
             project,
@@ -982,6 +999,14 @@ impl Cydonia {
         self.leaves
             .iter()
             .filter_map(|leaf| leaf.read(cx).design_shown(cx))
+            .find(|view| view.read(cx).entry == *entry)
+    }
+
+    /// The view a pane has film `entry` open in.
+    pub(crate) fn film_view_of(&self, entry: &Entry, cx: &App) -> Option<Entity<FilmView>> {
+        self.leaves
+            .iter()
+            .filter_map(|leaf| leaf.read(cx).film_shown(cx))
             .find(|view| view.read(cx).entry == *entry)
     }
 

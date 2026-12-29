@@ -12,7 +12,7 @@ sessions = true          # agent conversations
 boards = true            # cards in columns
 canvases = true          # spatial layouts
 designs = true           # live HTML artboards
-films = false            # shots played as a film
+films = true             # shots played as a film
 tables = false           # structured records
 ```
 
@@ -22,7 +22,7 @@ tables = false           # structured records
 | `boards` | on | [Boards](../working/boards.md): cards in columns or as a list |
 | `canvases` | on | [Canvases](../working/canvases.md) in the sidebar and library, and canvas creation and import |
 | `designs` | on | [Designs](../working/designs.md) and their artboards |
-| `films` | off | [Films](../working/films.md), and the film tools and guide agents are given |
+| `films` | on | [Films](../working/films.md), and the film tools and guide agents are given |
 | `tables` | off | [Tables](../working/tables.md): structured records |
 
 A session is the only thing that starts an agent, and an agent is a package
