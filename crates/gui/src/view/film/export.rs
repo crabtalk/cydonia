@@ -73,6 +73,18 @@ impl Output {
         }
     }
 
+    /// What it writes of `film`.
+    fn of(self, film: &Film) -> Film {
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::Uncaptioned => Film {
+                captions: Vec::new(),
+                ..film.clone()
+            },
+            _ => film.clone(),
+        }
+    }
+
     fn extension(self) -> &'static str {
         match self {
             #[cfg(target_os = "macos")]
@@ -152,11 +164,7 @@ impl FilmView {
             return;
         };
         self.pause();
-        let mut film = self.source.read(cx).clone();
-        #[cfg(target_os = "macos")]
-        if output == Output::Uncaptioned {
-            film.captions.clear();
-        }
+        let film = output.of(self.source.read(cx));
         let at = self.film_time(cx);
         let name = format!("{}.{}", text::file_name(film.label()), output.extension());
         let picked = cx.prompt_for_new_path(&project.path, Some(&name));
