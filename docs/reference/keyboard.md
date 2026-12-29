@@ -38,6 +38,9 @@ space.
 
 A press in a pane gives it the focus, and Esc gives the focus back to the window; the terminal, an article's editor and the composer take Esc themselves. While the focus is in a pane holding a stack, ⌃⇥ and ⇧⌃⇥ step through the stack. Anywhere else they step through the tabs ⌘1–9 pick: the window's tabs, or with **Spaces in sidebar** on the spaces, in the order the sidebar lists them. A tab brought forward from the keyboard takes the focus into its pane, as a press on it does.
 
+A film in front has keys of its own: Space plays and pauses it, and ← and → step
+a frame.
+
 ## Changing one
 
 **Settings › Shortcuts** records a chord rather than taking it typed, so what

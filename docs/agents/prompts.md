@@ -25,7 +25,7 @@ An MCP client connecting to Cydonia's [server](./mcp.md) receives the workspace 
 
 ## As MCP resources
 
-The catalog lists these by name and description; an agent reads one through `resources/read` when its task needs it. `browser` leaves the catalog while the browser tools are switched off.
+The catalog lists these by name and description; an agent reads one through `resources/read` when its task needs it. `browser` leaves the catalog while the browser tools are switched off, and `film` while films are.
 
 Each one is also a skill of one file under the MCP skills extension (`io.modelcontextprotocol/skills`): a client on MCP 2026-07-28 that supports it finds them through `skills/list` and `skills/get`, with each file's SHA-256 digest, and loads one when its task needs it. Claude Code names them `cydonia:markdown`, `cydonia:browser` and so on. A resource read at its old `cydonia://resources/<name>` address is still answered.
 
@@ -35,4 +35,5 @@ Each one is also a skill of one file under the MCP skills extension (`io.modelco
 | `skill://browser/SKILL.md` | Driving the in-app browser | [`browser.md`](https://github.com/crabtalk/cydonia/blob/main/crates/prompts/resources/browser.md) |
 | `skill://canvas/SKILL.md` | Canvas nodes and edges, and editing them | [`canvas.md`](https://github.com/crabtalk/cydonia/blob/main/crates/prompts/resources/canvas.md) |
 | `skill://design/SKILL.md` | Creating, checking and revising design artboards | [`design.md`](https://github.com/crabtalk/cydonia/blob/main/crates/prompts/resources/design.md) |
+| `skill://film/SKILL.md` | Making, checking and revising a film from HTML shots | [`film.md`](https://github.com/crabtalk/cydonia/blob/main/crates/prompts/resources/film.md) |
 | `skill://apps/SKILL.md` | Building an MCP App and adding it to Cydonia | [`apps.md`](https://github.com/crabtalk/cydonia/blob/main/crates/prompts/resources/apps.md) |

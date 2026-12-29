@@ -1,7 +1,7 @@
 use crate::machine::Machine;
 use cupola::{Attachment, Error, Handle, Server, Service};
 use futures::{FutureExt as _, future};
-use protocol::{artboards, browser, editors, focus, terminals, window::Served, windows};
+use protocol::{artboards, browser, editors, focus, frames, terminals, window::Served, windows};
 use runtime::windows::{Controller, Windows};
 
 impl Machine {
@@ -13,6 +13,7 @@ impl Machine {
         let spawner = server.spawner();
         let browser = server.service::<browser::Service>();
         let artboards = server.service::<artboards::Service>();
+        let frames = server.service::<frames::Service>();
         let terminals = server.service::<terminals::Service>();
         let focus = server.service::<focus::Service>();
         let editors = server.service::<editors::Service>();
@@ -26,6 +27,7 @@ impl Machine {
                             Served::Artboards => {
                                 forward(&windows, controller, &artboards, &attachment)
                             }
+                            Served::Frames => forward(&windows, controller, &frames, &attachment),
                             Served::Terminals => {
                                 forward(&windows, controller, &terminals, &attachment)
                             }

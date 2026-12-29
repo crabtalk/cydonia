@@ -174,6 +174,7 @@ pub(crate) fn kind_icon(kind: Kind) -> Icon {
         Kind::Board => icons::development::SquareKanban.into(),
         Kind::Article => icons::files::FileText.into(),
         Kind::Design => icons::layout::LayoutGrid.into(),
+        Kind::Film => icons::multimedia::Clapperboard.into(),
         Kind::Canvas => icons::layout::PanelsTopLeft.into(),
         Kind::Table => icons::files::Table2.into(),
         Kind::App => icons::development::AppWindow.into(),
@@ -222,7 +223,7 @@ pub(crate) fn card_icon(member: &Member, workspace: &Workspace, cx: &App) -> Ico
     match member.kind() {
         Kind::Board => icons::glyph::Kanban.into(),
         Kind::Article => icons::glyph::TextAlignStart.into(),
-        Kind::Session | Kind::Table | Kind::App | Kind::Canvas | Kind::Design => {
+        Kind::Session | Kind::Table | Kind::App | Kind::Canvas | Kind::Design | Kind::Film => {
             entry_icon(member, workspace, cx)
         }
     }

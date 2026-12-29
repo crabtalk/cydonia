@@ -330,6 +330,7 @@ pub(crate) fn slash_items(workspace: &Workspace) -> Vec<SlashItem> {
         ),
         (workspace.settings.features.canvases, Kind::Canvas, "Canvas"),
         (workspace.settings.features.designs, Kind::Design, "Design"),
+        (workspace.settings.features.films, Kind::Film, "Film"),
         (
             workspace.settings.features.tables,
             Kind::Table,

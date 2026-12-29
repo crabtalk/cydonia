@@ -1,6 +1,6 @@
 //! The controllers attached to the runtime — windows, on this machine or on
 //! another — and the window services each answers: `browser`, `artboards`,
-//! `terminals` and `focus` in `cydonia-protocol`.
+//! `frames`, `terminals` and `focus` in `cydonia-protocol`.
 //!
 //! A call goes to the controller that serves its service and was active most
 //! recently. A controller that does not serve it is never asked; with none

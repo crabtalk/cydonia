@@ -76,6 +76,17 @@ pub struct Mcp {
     pub browser_act: bool,
 }
 
+/// What `[features]` lets the MCP tools do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Gates {
+    /// Whether the tools are served, and sessions opened.
+    pub(crate) sessions: bool,
+    /// Whether the browser tools are offered.
+    pub(crate) browser: bool,
+    /// Whether the film tools are offered.
+    pub(crate) films: bool,
+}
+
 /// The parts of the file the runtime reads.
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -114,6 +125,7 @@ struct BrowserTable {
 #[serde(default)]
 struct Features {
     sessions: bool,
+    films: bool,
     panel: Panel,
 }
 
@@ -152,6 +164,7 @@ impl Default for Features {
     fn default() -> Self {
         Self {
             sessions: true,
+            films: false,
             panel: Panel::default(),
         }
     }
@@ -194,10 +207,12 @@ impl File {
         }
     }
 
-    /// Whether `[features]` lets the tools be served, and the browser tools
-    /// be offered.
-    pub(crate) fn gates(&self) -> (bool, bool) {
-        (self.features.sessions, self.features.panel.browser)
+    pub(crate) fn gates(&self) -> Gates {
+        Gates {
+            sessions: self.features.sessions,
+            browser: self.features.panel.browser,
+            films: self.features.films,
+        }
     }
 
     pub(crate) fn board_view(&self) -> View {

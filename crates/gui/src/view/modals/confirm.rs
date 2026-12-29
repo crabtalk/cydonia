@@ -529,6 +529,10 @@ impl Cydonia {
                 showing: Showing::Design(id),
                 ..
             } => at(Some(format!(".cydonia/designs/{id}/"))),
+            Row::Entry {
+                showing: Showing::Film(id),
+                ..
+            } => at(Some(format!(".cydonia/films/{id}/"))),
             // Dropped out of the database rather than unlinked: the file is
             // where to look, not what goes.
             Row::Entry {

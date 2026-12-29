@@ -5,6 +5,7 @@ use crate::{
     board::Board,
     canvas::Canvas,
     design::Design,
+    film::Film,
     kind::Kind,
     project::{Project, fs},
     session::{number::Number, summary::Summary},
@@ -345,6 +346,17 @@ impl Entry {
         }
     }
 
+    fn film(number: u64, film: Film) -> Self {
+        Self {
+            number,
+            title: film.label().to_owned(),
+            kind: Kind::Film,
+            id: film.id,
+            archived: film.archived,
+            labels: film.labels,
+        }
+    }
+
     fn session(number: u64, session: Summary) -> Self {
         Self {
             number,
@@ -400,6 +412,9 @@ pub fn catalog(store: &impl Project) -> Result<Vec<Entry>> {
             design,
         ));
     }
+    for film in store.films() {
+        entries.push(Entry::film(store.number(Kind::Film, &film.id)?, film));
+    }
     for session in store.sessions() {
         // A session named through its agent has no number among the entries.
         let Some(Number { agent: None, n }) =
@@ -434,6 +449,7 @@ pub fn find(project: &Path, number: u64) -> Result<Option<Entry>> {
             Kind::Design => store
                 .design(&id)
                 .map(|design| Entry::design(number, design)),
+            Kind::Film => store.film(&id).map(|film| Entry::film(number, film)),
             Kind::Session => store
                 .session(&id)
                 .filter(|record| record.number == Some(Number::project(number)))
@@ -470,6 +486,11 @@ pub fn open(store: &impl Project, entry: &Entry) -> Result<Option<serde_json::Va
             store
                 .design(&entry.id)
                 .ok_or_else(|| anyhow::anyhow!("design no longer exists"))?,
+        )?,
+        Kind::Film => serde_json::to_value(
+            store
+                .film(&entry.id)
+                .ok_or_else(|| anyhow::anyhow!("film no longer exists"))?,
         )?,
         Kind::Article => serde_json::json!({"markdown": store.read_article(&entry.id)?}),
         Kind::Board => serde_json::to_value(

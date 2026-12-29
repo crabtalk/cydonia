@@ -8,6 +8,7 @@ mod canvas_web;
 mod comments;
 mod design;
 mod entry;
+mod film;
 mod id;
 mod key;
 mod layout;

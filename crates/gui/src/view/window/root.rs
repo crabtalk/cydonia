@@ -17,8 +17,7 @@ use crate::{
             meter,
             terminal::TerminalPanel,
         },
-        design::preview,
-        kit::{menu::Menu, new, watch::Watch},
+        kit::{menu::Menu, new, watch::Watch, web},
         pane::{Pane, Tab},
         settings,
         sidebar::{Group, Row, Sidebar},
@@ -130,6 +129,7 @@ actions!(
         NewArticle,
         NewCanvas,
         NewDesign,
+        NewFilm,
         ImportCanvas,
         NewTable,
         OpenProject,
@@ -485,7 +485,7 @@ fn stepped(at: Option<usize>, len: usize, step: isize) -> Option<usize> {
 /// [`Tab`]'s.
 pub struct Cydonia {
     pub(crate) workspace: Entity<Workspace>,
-    pub(crate) browser_tool_page: Option<Entity<browser::WebView>>,
+    pub(crate) tool_pages: Vec<Entity<browser::WebView>>,
     /// A tab for every entry the open space holds and every entry of the
     /// window's strip, and which of them has the focus. Empty where no tab is
     /// open.
@@ -1158,6 +1158,10 @@ impl Cydonia {
                 .read(cx)
                 .design_shown(cx)
                 .map(|view| view.read(cx).focus_handle(cx)),
+            Showing::Film(_) => leaf
+                .read(cx)
+                .film_shown(cx)
+                .map(|view| view.read(cx).focus_handle(cx)),
             Showing::Canvas(_) => leaf
                 .read(cx)
                 .canvas_shown(cx)
@@ -1246,7 +1250,7 @@ impl Cydonia {
             meter: cx.new(Stats::new),
             meter_at: Floating::new(Painter::of(cx)),
             workspace,
-            browser_tool_page: None,
+            tool_pages: Vec::new(),
             leaves: Vec::new(),
             panes: Vec::new(),
             session_watches: Watch::default(),
@@ -1331,6 +1335,8 @@ impl Cydonia {
         this.sync_composer(cx);
         #[cfg(not(target_os = "linux"))]
         this.take_browser(window, cx);
+        #[cfg(not(target_os = "linux"))]
+        this.take_frames(window, cx);
         #[cfg(unix)]
         this.take_prompts(window, cx);
         #[cfg(unix)]
@@ -1808,7 +1814,7 @@ impl Render for Cydonia {
                 root.child(self.sidebar_column(window, cx))
             })
             .child(self.detail(window, cx))
-            .children(self.browser_tool_page.clone().map(preview::host))
+            .children(self.tool_pages.iter().cloned().map(web::host))
             // Rides on the seam between the sidebar and the detail column
             // rather than sitting in flow, so neither gives up a column.
             // Floating, the seam is the chrome between them.

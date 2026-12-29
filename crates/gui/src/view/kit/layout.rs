@@ -4,8 +4,8 @@
 use crate::model::workspace::Workspace;
 use bezel::{
     gpui::{
-        AnyElement, App, ClickEvent, Div, ElementId, Entity, SharedString, Stateful, Window, div,
-        prelude::*, px,
+        AnyElement, App, BoxShadow, ClickEvent, Div, ElementId, Entity, SharedString, Stateful,
+        Window, div, hsla, point, prelude::*, px,
     },
     theme::Theme,
     ui::{tabs, widgets::Controls},
@@ -19,6 +19,23 @@ const LAYOUT_INSET: f32 = 3.;
 
 /// The window layouts the picker offers, in its order: flat, then floating.
 const LAYOUTS: [(bool, &str); 2] = [(false, "Flat"), (true, "Floating")];
+
+/// `element` as a sheet standing on its pane's foot, over what is above it.
+pub(crate) fn sheet<E: Styled>(element: E, theme: &Theme) -> E {
+    element
+        .bg(theme.surface_raised)
+        .border_t_1()
+        .border_l_1()
+        .border_r_1()
+        .border_color(theme.border)
+        .shadow(vec![BoxShadow {
+            color: hsla(0., 0., 0., 0.12),
+            offset: point(px(0.), px(-4.)),
+            blur_radius: px(16.),
+            spread_radius: px(-4.),
+            inset: false,
+        }])
+}
 
 /// A tab's label with its `×`, shown on hover and running `on_close`, where
 /// the layout puts it: trailing, flat. `key` is the tab's own.

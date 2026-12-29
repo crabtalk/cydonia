@@ -15,7 +15,7 @@ use crate::{
         kit::{
             canvas::{self as canvas_kit, Zoom},
             menu::{self, Act, MenuHost},
-            text,
+            text, web,
         },
         window::{
             entry::export_rows,
@@ -919,7 +919,7 @@ impl DesignView {
     /// before it is magnified.
     fn fitted_scale(&self, cx: &App) -> f32 {
         let viewport = self.source.read(cx).viewport;
-        preview::fit(viewport, self.available).width.as_f32() / viewport.width as f32
+        web::fit(viewport, self.available).width.as_f32() / viewport.width as f32
     }
 
     /// The scale the zoom reads: the open artboard's page against its own
@@ -1449,7 +1449,7 @@ impl Render for DesignView {
             match self.live.as_ref().map(|(_, live)| live) {
                 Some(Ok(live)) => {
                     let browser = live.browser.clone();
-                    let fit = preview::fit(record.viewport, self.available);
+                    let fit = web::fit(record.viewport, self.available);
                     let review = div()
                         .border_1()
                         .border_color(theme.border)
@@ -1551,12 +1551,12 @@ impl Render for DesignView {
                     .children(
                         self.loading
                             .as_ref()
-                            .map(|job| preview::host(job.browser.clone())),
+                            .map(|job| web::host(job.browser.clone())),
                     )
                     .children(
                         self.printing
                             .as_ref()
-                            .map(|job| preview::host(job.browser.clone())),
+                            .map(|job| web::host(job.browser.clone())),
                     ),
             )
             .children(note)

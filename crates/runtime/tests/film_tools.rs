@@ -1,0 +1,78 @@
+use mcp::testing::structured;
+use serde_json::{Value, json};
+
+fn shots(film: &Value, field: &str) -> Vec<Value> {
+    let shots = film["shots"].as_array().unwrap();
+    shots.iter().map(|shot| shot[field].clone()).collect()
+}
+
+/// An agent makes a film, orders and times its shots, and is told where each
+/// page goes and when it starts.
+#[test]
+fn a_film_is_made_shot_by_shot() {
+    let scratch = crate::common::Scratch::new("film-tools");
+    let server = scratch.server();
+    let root = scratch.path();
+    let call = |tool: &str, args: Value| structured(server.call(tool, args, Some(root)));
+    let film = call("film_add", json!({"title": "Launch", "size": "square"}));
+    let named = format!("#{}", film["number"]);
+    assert_eq!(
+        (&film["width"], &film["height"]),
+        (&json!(1080), &json!(1080))
+    );
+
+    let add = |title: &str, seconds: f64| {
+        call(
+            "film_add_shot",
+            json!({"film": named, "title": title, "line": "Why", "seconds": seconds}),
+        );
+    };
+    add("Claim", 4.);
+    add("Proof", 2.5);
+    let read = call("film_read", json!({"film": named}));
+    assert_eq!(shots(&read, "title"), ["Claim", "Proof"]);
+    assert_eq!(shots(&read, "starts"), [json!(0.), json!(4.)]);
+    let page = root.join(read["shots"][0]["path"].as_str().unwrap());
+    assert!(page.parent().unwrap().is_dir());
+
+    let ids = shots(&read, "id");
+    let moved = call(
+        "film_move_shot",
+        json!({"film": named, "shot": ids[1], "place": 1}),
+    );
+    assert_eq!(shots(&moved, "title"), ["Proof", "Claim"]);
+    assert_eq!(shots(&moved, "starts"), [json!(0.), json!(2.5)]);
+
+    call("film_set_size", json!({"film": named, "size": "story"}));
+    let fitted = call(
+        "film_change_shot",
+        json!({"film": named, "shot": ids[0], "seconds": 3, "fitted": true}),
+    );
+    assert_eq!(shots(&fitted, "fitted"), [json!(false), json!(true)]);
+    assert_eq!(fitted["seconds"], json!(5.5));
+
+    let left = call("film_remove_shot", json!({"film": named, "shot": ids[0]}));
+    assert_eq!(shots(&left, "title"), ["Proof"]);
+    assert!(!page.exists() && !page.parent().unwrap().exists());
+}
+
+#[test]
+fn a_size_a_length_or_a_time_out_of_range_is_refused() {
+    let scratch = crate::common::Scratch::new("film-tools-refused");
+    let server = scratch.server();
+    let root = scratch.path();
+    let film = structured(server.call("film_add", json!({"title": "Launch"}), Some(root)));
+    let named = format!("#{}", film["number"]);
+    for (tool, args) in [
+        ("film_set_size", json!({"film": named, "size": "phone"})),
+        (
+            "film_add_shot",
+            json!({"film": named, "title": "Claim", "line": "Why", "seconds": 0}),
+        ),
+        ("film_frames", json!({"film": named})),
+        ("film_frames", json!({"film": named, "time": 9})),
+    ] {
+        let answer = server.call(tool, args.clone(), Some(root));
+        assert!(answer.is_err(), "{tool} {args}");
+    }
+}

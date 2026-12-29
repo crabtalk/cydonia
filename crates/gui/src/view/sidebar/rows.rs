@@ -19,7 +19,7 @@ use crate::{
     view::{
         keymap::{self, Command},
         kit::{
-            icon::TeamMark as _,
+            icon::{TeamMark as _, kind_icon},
             menu::{self, Act, MenuHost},
             new::{self, New},
             rename::Renaming,
@@ -34,7 +34,7 @@ use crate::{
         },
     },
 };
-use artifact::session::mode::Mode;
+use artifact::{kind::Kind, session::mode::Mode};
 use bezel::{
     agent::{Face, avatar::Motion, mascot},
     gpui::{
@@ -786,6 +786,11 @@ impl Sidebar {
                 "design-row",
                 glyph(icons::layout::LayoutGrid.into()),
             ),
+            Showing::Film(_) => (
+                SharedString::from(key_of(entry)).into(),
+                "film-row",
+                glyph(kind_icon(Kind::Film)),
+            ),
             Showing::Table(_) => (
                 SharedString::from(key_of(entry)).into(),
                 "table-row",
@@ -1201,6 +1206,7 @@ impl Sidebar {
                 New::Article => this.new_article(ix, window, cx),
                 New::Canvas => this.new_canvas(ix, window, cx),
                 New::Design => this.new_design(ix, window, cx),
+                New::Film => this.new_film(ix, window, cx),
                 New::Table => this.new_table(ix, window, cx),
             })
         });

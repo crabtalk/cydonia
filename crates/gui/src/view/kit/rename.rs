@@ -59,6 +59,7 @@ pub(crate) enum Renaming {
     Session(SessionId),
     Canvas(Entry),
     Design(Entry),
+    Film(Entry),
     Table(Entry),
     /// A space, by its id — auto-named `space-1` until someone gives it a
     /// name of their own.
@@ -99,6 +100,14 @@ impl Renaming {
                 kind: Kind::Design,
                 id: id.clone(),
             })),
+            Row::Entry {
+                project,
+                showing: Showing::Film(id),
+            } => Some(Self::Film(Entry {
+                project: *project,
+                kind: Kind::Film,
+                id: id.clone(),
+            })),
             Row::Group(Group::Space(id)) => Some(Self::Space(id.clone())),
             Row::Agent(id) => Some(Self::Agent(id.clone())),
             Row::Entry {
@@ -125,6 +134,10 @@ impl Renaming {
             Self::Design(entry) => workspace
                 .design_entity(entry)
                 .map(|design| design.read(cx).label().to_owned())
+                .unwrap_or_default(),
+            Self::Film(entry) => workspace
+                .film_entity(entry)
+                .map(|film| film.read(cx).label().to_owned())
                 .unwrap_or_default(),
             Self::Table(entry) => workspace
                 .table_entity(entry)
@@ -154,6 +167,7 @@ impl Renaming {
             Self::Design(entry) => {
                 workspace.rename_design(&entry, name, cx);
             }
+            Self::Film(entry) => workspace.rename_film(&entry, name, cx),
             Self::Table(entry) => {
                 let renamed = workspace.rename_table(&entry, name, cx);
                 return Named::Asked(cx.spawn(async move |_, _| renamed.await));

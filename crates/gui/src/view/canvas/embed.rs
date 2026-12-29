@@ -232,6 +232,16 @@ impl Embed {
                         watch.push(cx.observe(&design, |_, _, cx| cx.notify()));
                     }
                 }
+                Showing::Film(id) => {
+                    let entry = Entry {
+                        project: resolved.project,
+                        kind: Kind::Film,
+                        id: id.clone(),
+                    };
+                    if let Some(film) = workspace.read(cx).film_entity(&entry).cloned() {
+                        watch.push(cx.observe(&film, |_, _, cx| cx.notify()));
+                    }
+                }
                 _ => {}
             }
         }

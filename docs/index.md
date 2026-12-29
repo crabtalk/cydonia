@@ -8,8 +8,8 @@ directory as a project, put any agent that speaks
 [ACP](https://agentclientprotocol.com) to work in it, and watch several of them
 work at once — each in its own session, each in a pane you can see.
 
-What they produce stays: articles, boards, tables, canvases and designs written
-into the project directory as files, not a chat log that scrolls away.
+What they produce stays: articles, boards, tables, canvases, designs and films
+written into the project directory as files, not a chat log that scrolls away.
 
 It runs on macOS, Linux and Windows, is written in Rust on GPUI, and has no
 account and no sync.
@@ -42,6 +42,7 @@ disk.
 - **Tables** — rows you edit like a spreadsheet.
 - **Canvases** — text, images, links and other entries laid out freely.
 - **Designs** — live HTML artboards, reviewed at each device's size.
+- **Films** — shots an agent writes as HTML pages, played in order.
 
 ## Where to start
 

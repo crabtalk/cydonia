@@ -40,7 +40,7 @@ const LABELS: Arg = Arg {
 pub static TOOLS: [Tool; 5] = [
     Tool {
         name: "project_entries",
-        description: "List articles, boards, canvases, designs and tables with stable project-wide numeric references and their labels, including archived entries. Sessions are not listed: find them with session_search.",
+        description: "List articles, boards, canvases, designs, films and tables with stable project-wide numeric references and their labels, including archived entries. Sessions are not listed: find them with session_search.",
         schema: |bound| fields(bound, &[PROJECT]),
         writes: false,
         deletes: false,
@@ -56,7 +56,7 @@ pub static TOOLS: [Tool; 5] = [
     },
     Tool {
         name: "project_label_entry",
-        description: "Set the labels an article, board, canvas, design or saved chat carries. Names are lowercased, \
+        description: "Set the labels an article, board, canvas, design, film or saved chat carries. Names are lowercased, \
             with spaces as -, and shared across projects. Tables carry no labels.",
         schema: |bound| {
             let mut schema = fields(bound, &[PROJECT, ENTRY, LABELS]);
@@ -264,6 +264,14 @@ fn label_entry(args: Args<'_>) -> Outcome {
                 return Err(gone().into());
             }
         }
+        Kind::Film => {
+            let held = rail::films(|films| {
+                films.label(project.clone(), entry.id.clone(), labels.clone())
+            })?;
+            if !held {
+                return Err(gone().into());
+            }
+        }
         // An open project's sessions are the app's to write: a file written
         // under it would be overwritten by the app's next save.
         Kind::Session if rail::is_open(&project) => rail::ask(Change::Label {
@@ -277,7 +285,7 @@ fn label_entry(args: Args<'_>) -> Outcome {
         }
         kind => {
             return Err(Trouble::Refused(format!(
-                "{named} is a {kind}, and only articles, boards, canvases, designs and saved chats carry labels"
+                "{named} is a {kind}, and only articles, boards, canvases, designs, films and saved chats carry labels"
             )));
         }
     }

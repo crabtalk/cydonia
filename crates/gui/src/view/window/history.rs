@@ -142,7 +142,9 @@ impl Cydonia {
                         down: scroll.down.offset(),
                     }
                 }
-                Showing::Table(_) | Showing::Canvas(_) | Showing::Design(_) => return None,
+                Showing::Table(_) | Showing::Canvas(_) | Showing::Design(_) | Showing::Film(_) => {
+                    return None;
+                }
             })
         });
         Stop {

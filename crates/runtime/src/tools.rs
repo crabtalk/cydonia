@@ -25,12 +25,12 @@ use crate::{
 use artifact::session::mode::Mode;
 use cupola::Service;
 use mcp::rail::{
-    self, Address, Addressed, ArticleWrite, Browse, Change, PageTarget, Request, Servers,
+    self, Address, Addressed, ArticleWrite, Browse, Change, Frames, PageTarget, Request, Servers,
     ServersCall, Start, Suggested, Suggestion, Write,
 };
 use protocol::{
     agent::Agent,
-    artboards, browser, editors, focus, project, projects, servers,
+    artboards, browser, editors, focus, frames, project, projects, servers,
     session::{Connection, Opening, Started, State},
     sessions::{self, Handler as _},
 };
@@ -138,6 +138,22 @@ impl Hand {
                     });
                 }
             },
+            Request::Frames(Frames {
+                project,
+                film,
+                at,
+                reply,
+            }) => {
+                let asked = self.windows.call::<frames::Service>(frames::Request::draw {
+                    project,
+                    film,
+                    at,
+                });
+                Self::reply::<frames::Service, _>(asked, reply, |response| match response {
+                    frames::Response::draw(page) => Some(page),
+                    _ => None,
+                });
+            }
             Request::Change(Change::Open(path)) => {
                 if let Ok(asked) = self.windows.call::<focus::Service>(focus::Request::front {
                     project: path.clone(),
@@ -345,6 +361,16 @@ impl Runtime {
                 wake.notify_one();
             }
         });
+        let (films, wake) = (self.films.clone(), self.wake.clone());
+        rail::serve_films(move |work| {
+            let mut films = films.lock().unwrap_or_else(PoisonError::into_inner);
+            films.land();
+            films.forget_closed();
+            work(&mut *films);
+            if films.changed() {
+                wake.notify_one();
+            }
+        });
         let searcher = self.searcher();
         rail::serve_search(move |project, kinds, query, found| {
             searcher.search(project, kinds, query, found);
@@ -419,10 +445,13 @@ impl Runtime {
     }
 
     fn apply_mcp(&self) {
-        let (sessions, browser) = self.gates;
-        serve::serve(self.mcp.serve && sessions);
+        serve::serve(self.mcp.serve && self.gates.sessions);
         serve::set_write(self.mcp.write);
-        serve::set_browser(browser && self.mcp.browser_read, self.mcp.browser_act);
+        serve::set_browser(
+            self.gates.browser && self.mcp.browser_read,
+            self.mcp.browser_act,
+        );
+        serve::set_films(self.gates.films);
         serve::set_delete(self.mcp.delete);
     }
 
@@ -667,8 +696,7 @@ impl Runtime {
         let ix = self
             .open_ix(project)
             .ok_or_else(|| "the project is not open in Cydonia".to_owned())?;
-        let (sessions, _) = self.gates;
-        if !sessions {
+        if !self.gates.sessions {
             return Err("sessions are off — turn them on in Settings › Features".to_owned());
         }
         let cwd = self.projects[ix].project.path.clone();

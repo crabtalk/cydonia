@@ -1,0 +1,168 @@
+<!doctype html>
+<meta charset="utf-8" />
+<style>
+  html,
+  body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #000;
+  }
+  iframe {
+    position: absolute;
+    top: 0;
+    left: 0;
+    border: 0;
+    background: #fff;
+    transform-origin: 0 0;
+    visibility: hidden;
+  }
+  iframe.shown {
+    visibility: visible;
+  }
+</style>
+<script>
+  // Draws a film at a time, each shot's page in a frame of its own. Shots are
+  // on this page's origin, so that their time is set from here.
+  window.film = (() => {
+    let size = [1920, 1080];
+    let shots = [];
+    // The frames held: the shot shown and those beside it.
+    const held = new Map();
+    let shown = null;
+    let turn = 0;
+    let clock = null;
+
+    const at = (ms) => {
+      const ix = shots.findIndex((shot) => ms < shot.start + shot.length);
+      return ix < 0 ? shots.length - 1 : ix;
+    };
+    const length = () => shots.reduce((sum, shot) => sum + shot.length, 0);
+
+    // Scaled to cover the film and centred, whatever size it is laid out for.
+    const place = (frame, shot) => {
+      const scale = Math.max(size[0] / shot.width, size[1] / shot.height);
+      const left = (size[0] - shot.width * scale) / 2;
+      const top = (size[1] - shot.height * scale) / 2;
+      frame.style.width = `${shot.width}px`;
+      frame.style.height = `${shot.height}px`;
+      frame.style.transform = `translate(${left}px, ${top}px) scale(${scale})`;
+    };
+
+    const painted = (page) =>
+      Promise.all([...page.images].map((image) => image.decode().catch(() => {})))
+        .then(() => page.fonts.ready)
+        .catch(() => {});
+
+    const hold = (shot) => {
+      let frame = held.get(shot.src);
+      if (!frame) {
+        frame = document.createElement("iframe");
+        frame.src = shot.src;
+        frame.ready = new Promise((done) => {
+          frame.onload = () => {
+            const page = frame.contentDocument;
+            if (page) painted(page).then(done);
+            else done();
+          };
+        });
+        held.set(shot.src, frame);
+        document.body.append(frame);
+      }
+      place(frame, shot);
+      return frame;
+    };
+
+    const near = (ix) => {
+      const keep = new Set();
+      for (const shot of shots.slice(Math.max(0, ix - 1), ix + 2)) {
+        hold(shot);
+        keep.add(shot.src);
+      }
+      for (const [src, frame] of held) {
+        if (keep.has(src)) continue;
+        frame.remove();
+        held.delete(src);
+      }
+    };
+
+    const stop = (page, ms) => {
+      for (const animation of page.getAnimations()) {
+        animation.pause();
+        animation.currentTime = ms;
+      }
+    };
+
+    // Draw the film at `ms`; answers why the shot there did not draw, which
+    // is logged on the shot's own console too. A later call takes the place of
+    // one still waiting.
+    const seek = async (ms, still) => {
+      const mine = ++turn;
+      const ix = at(ms);
+      if (ix < 0) return null;
+      const shot = shots[ix];
+      near(ix);
+      const frame = hold(shot);
+      await frame.ready;
+      if (mine !== turn) return null;
+      const page = frame.contentDocument;
+      if (!page) return "Its page did not load";
+      const within = Math.min(Math.max(ms - shot.start, 0), shot.length);
+      let failed = null;
+      try {
+        stop(page, within);
+        await frame.contentWindow.seek?.(within / 1000);
+        // Those `seek` started.
+        stop(page, within);
+      } catch (error) {
+        failed = `${error?.message ?? error}`;
+        frame.contentWindow.console.error(failed);
+      }
+      if (still) await painted(page);
+      if (mine !== turn) return null;
+      if (shown !== frame) shown?.classList.remove("shown");
+      shown = frame;
+      frame.classList.add("shown");
+      return failed;
+    };
+
+    const tick = async () => {
+      const run = clock;
+      if (!run) return;
+      const ms = run.from + performance.now() - run.began;
+      await seek(Math.min(ms, length() - 1));
+      if (clock !== run) return;
+      if (ms >= length()) clock = null;
+      else requestAnimationFrame(tick);
+    };
+
+    return {
+      load(spec) {
+        size = spec.size;
+        shots = spec.shots;
+        const srcs = new Set(shots.map((shot) => shot.src));
+        for (const [src, frame] of held) {
+          if (srcs.has(src)) continue;
+          if (frame === shown) shown = null;
+          frame.remove();
+          held.delete(src);
+        }
+        return true;
+      },
+      seek(ms, still = false) {
+        clock = null;
+        return seek(ms, still);
+      },
+      // Play from `ms` until the end, `seek` or `pause`.
+      play(ms) {
+        clock = { from: ms, began: performance.now() };
+        requestAnimationFrame(tick);
+        return true;
+      },
+      pause() {
+        clock = null;
+        return true;
+      },
+    };
+  })();
+</script>

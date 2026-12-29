@@ -1,12 +1,12 @@
 //! The watches on the open projects' `.cydonia/`. What changes there, gathered
 //! for a bounce after the first change, waits for [`Runtime::poll`], which
-//! reads the articles, boards, canvases and designs it names again and lists
+//! reads the articles, boards, canvases, designs and films it names again and lists
 //! the paths as [`Event::Changed`]; [`Runtime::waker`] is notified when it
 //! arrives.
 
 use crate::Runtime;
 use artifact::project::{Project as _, Watching, fs, fs::Touched};
-use protocol::{articles, boards, canvases, designs, project::Event};
+use protocol::{articles, boards, canvases, designs, films, project::Event};
 use std::{
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
@@ -141,15 +141,17 @@ impl Runtime {
         }
     }
 
-    /// Read again the articles, boards, canvases and designs `paths` name in
+    /// Read again the articles, boards, canvases, designs and films `paths` name in
     /// the project at `path`. An empty path names everything.
     fn reread(&mut self, path: &Path, paths: &[PathBuf]) {
-        let (mut articles, mut canvases, mut designs, mut every) = (false, false, false, false);
+        let (mut articles, mut canvases, mut designs) = (false, false, false);
+        let (mut films, mut every) = (false, false);
         let mut boards: Option<Option<BTreeSet<String>>> = None;
         for touched in paths.iter().map(|path| Touched::of(path)) {
             match touched {
                 Touched::Canvases => canvases = true,
                 Touched::Designs => designs = true,
+                Touched::Films => films = true,
                 Touched::Boards => boards = Some(None),
                 Touched::Board(id) => match &mut boards {
                     Some(Some(ids)) => {
@@ -164,7 +166,8 @@ impl Runtime {
             }
         }
         if every {
-            (articles, canvases, designs, boards) = (true, true, true, Some(None));
+            (articles, canvases, designs, films) = (true, true, true, true);
+            boards = Some(None);
         }
         if articles {
             let mut held = self.articles();
@@ -183,6 +186,12 @@ impl Runtime {
             let shown = held.shown(path);
             let paths = (!every).then(|| paths.to_vec());
             designs::Handler::reload(&mut *held, path.to_path_buf(), paths, shown);
+        }
+        if films {
+            let mut held = self.films();
+            let shown = held.shown(path);
+            let paths = (!every).then(|| paths.to_vec());
+            films::Handler::reload(&mut *held, path.to_path_buf(), paths, shown);
         }
     }
 }

@@ -1,0 +1,62 @@
+---
+title: Films
+description: Short films an agent makes from HTML shots, played and looked over in a pane.
+---
+
+A film is a list of shots, played in order. Each shot is an HTML page an agent
+writes, drawn for each moment of the film. **File › New Film** makes one. Films
+are off until `films` is on in [Features](../general/features.md), and Linux
+builds have none.
+
+A film has no sound, and is not exported.
+
+Each shot is a directory in the project,
+`.cydonia/films/<film>/<shot>/<take>/`, holding its `index.html` and the CSS,
+images and scripts it loads.
+
+## Making one
+
+Make a film, then ask an agent for it in a session, naming the film (`#12`):
+what it is for, and how long it should run. The agent lists the shots, writes
+their pages and checks its own frames. The film plays as it stands at any point,
+and a shot is drawn again when its files change.
+
+## Watching it
+
+| Do | How |
+| --- | --- |
+| Play and pause | Space, or the play button; a click on the picture pauses it |
+| Go to a time | Click or drag on the line |
+| Step a frame | ← and → |
+| See every shot | The storyboard button |
+
+The storyboard shows a picture of each shot with its name, its length and what
+it is for. Click a shot to go to its start; double-click it to see it in the
+film.
+
+A shot that did not draw says so in its place, with the reason, and is marked
+red on the line. The rest of the film still plays.
+
+## Size
+
+The size button at the end of the bar sets the size of the whole film.
+
+| Size | Pixels |
+| --- | --- |
+| Widescreen | 1920 × 1080 (16:9) |
+| Portrait | 1080 × 1350 (4:5) |
+| Square | 1080 × 1080 (1:1) |
+| Story | 1080 × 1920 (9:16) |
+
+A shot stays laid out for the size it was made at. In a film of another size it
+is scaled to fill the picture and cropped, until an agent lays it out again.
+
+## Agents
+
+Agents work films with `film_list`, `film_add`, `film_read`, `film_set_size`,
+`film_add_shot`, `film_change_shot`, `film_move_shot` and `film_remove_shot`,
+which takes the shot's files with it. `film_add_shot` answers the path to write
+the page at, and `film_frames` shows the agent a frame, or a sheet of frames
+across a shot, for which the window must be open — see
+[MCP](../agents/mcp.md). The `film` resource agents are given says how a page
+follows the film's time.

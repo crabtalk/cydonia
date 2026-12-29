@@ -64,7 +64,7 @@ const PLACEHOLDER: &str = "Search articles, boards, sessions and commands…";
 const LINK_PLACEHOLDER: &str = "Link an entry…";
 
 /// The filters in the order the chips show and `tab` steps them.
-const FILTERS: [(Option<Filter>, &str); 8] = [
+const FILTERS: [(Option<Filter>, &str); 9] = [
     (None, "All"),
     (Some(Filter::Commands), "Commands"),
     (Some(Filter::Kind(Kind::Session)), "Sessions"),
@@ -72,6 +72,7 @@ const FILTERS: [(Option<Filter>, &str); 8] = [
     (Some(Filter::Kind(Kind::Article)), "Articles"),
     (Some(Filter::Kind(Kind::Canvas)), "Canvases"),
     (Some(Filter::Kind(Kind::Design)), "Designs"),
+    (Some(Filter::Kind(Kind::Film)), "Films"),
     (Some(Filter::Kind(Kind::Table)), "Tables"),
 ];
 

@@ -380,7 +380,7 @@ impl Cydonia {
             .place(Kind::Design, id)
             .ok_or("design directory is unavailable")?;
         let live = preview::open(&folder, artboard, design.viewport, false, window, cx)?;
-        self.browser_tool_page = Some(live.browser.clone());
+        self.tool_pages.push(live.browser.clone());
         cx.notify();
         Ok((live, true))
     }
@@ -508,7 +508,7 @@ async fn on_artboard(
             };
             if temporary {
                 let _ = this.update(cx, |this, cx| {
-                    this.browser_tool_page = None;
+                    this.tool_pages.retain(|page| *page != live.browser);
                     cx.notify();
                 });
             }

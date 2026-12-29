@@ -375,6 +375,7 @@ impl Row {
             Showing::Board(id) => (Kind::Board, id.clone()),
             Showing::Canvas(id) => (Kind::Canvas, id.clone()),
             Showing::Design(id) => (Kind::Design, id.clone()),
+            Showing::Film(id) => (Kind::Film, id.clone()),
             Showing::Session(id) => (Kind::Session, open.session(id.id, cx)?.filed()?.to_owned()),
             Showing::Table(_) => return None,
         };
@@ -578,6 +579,7 @@ pub(crate) fn key_of(entry: &Row) -> String {
             Showing::Table(key) => format!("table-{project}-{key}"),
             Showing::Canvas(id) => format!("canvas-{project}-{id}"),
             Showing::Design(id) => format!("design-{project}-{id}"),
+            Showing::Film(id) => format!("film-{project}-{id}"),
         },
         Row::App(id) => format!("app-{id}"),
     }
@@ -703,6 +705,7 @@ pub(crate) struct Sidebar {
     boards: Watch,
     canvases: Watch,
     designs: Watch,
+    films: Watch,
     /// What each session's row showed when it was last drawn.
     listed: HashMap<u64, Listed>,
     sessions: Watch,
@@ -763,6 +766,7 @@ impl Sidebar {
             boards: Watch::default(),
             canvases: Watch::default(),
             designs: Watch::default(),
+            films: Watch::default(),
             listed: HashMap::new(),
             sessions: Watch::default(),
             focus,
@@ -1419,6 +1423,10 @@ impl Render for Sidebar {
         let mut designs = std::mem::take(&mut self.designs);
         designs.set_in(&sources, window, cx, |this, _, _, cx| this.relisted(cx));
         self.designs = designs;
+        let sources = self.workspace.read(cx).film_entities();
+        let mut films = std::mem::take(&mut self.films);
+        films.set_in(&sources, window, cx, |this, _, _, cx| this.relisted(cx));
+        self.films = films;
         let extended = self.extended(cx);
         if extended {
             self.watch_boards(window, cx);

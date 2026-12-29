@@ -3,7 +3,7 @@
 use crate::Runtime;
 use cupola::Service;
 use protocol::{
-    agents, apps, articles, boards, canvases, designs, files, projects, sessions, tables,
+    agents, apps, articles, boards, canvases, designs, files, films, projects, sessions, tables,
 };
 
 /// What a call `R` is answered with.
@@ -100,5 +100,13 @@ impl Answer for designs::Request {
 
     fn answer(self, runtime: &mut Runtime) -> Response<Self> {
         designs::dispatch(&mut *runtime.designs(), self)
+    }
+}
+
+impl Answer for films::Request {
+    type Service = films::Service;
+
+    fn answer(self, runtime: &mut Runtime) -> Response<Self> {
+        films::dispatch(&mut *runtime.films(), self)
     }
 }

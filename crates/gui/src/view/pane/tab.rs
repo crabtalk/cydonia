@@ -9,6 +9,7 @@ use crate::{
         canvas::CanvasView,
         component::{composer::Composer, ribbon::Ribbon, transcript},
         design::DesignView,
+        film::FilmView,
         kit::{
             menu::MenuHost,
             rename::Rename,
@@ -98,6 +99,7 @@ pub(crate) struct Tab {
     pub(crate) tables: Vec<Entity<table::TableView>>,
     pub(crate) canvases: Vec<Entity<CanvasView>>,
     pub(crate) designs: Vec<Entity<DesignView>>,
+    pub(crate) films: Vec<Entity<FilmView>>,
     /// The same for each app.
     pub(crate) app_pages: Vec<Entity<app::page::AppPage>>,
     /// The board's find field, and whether its bar is up.
@@ -177,6 +179,7 @@ impl Tab {
             tables: Vec::new(),
             canvases: Vec::new(),
             designs: Vec::new(),
+            films: Vec::new(),
             app_pages: Vec::new(),
             find_field,
             finding: false,
@@ -265,6 +268,10 @@ impl Tab {
                     .into_any_element()
             }
             Showing::Design(_) => match self.design_shown(cx) {
+                Some(view) => view.into_any_element(),
+                None => div().flex_1().into_any_element(),
+            },
+            Showing::Film(_) => match self.film_shown(cx) {
                 Some(view) => view.into_any_element(),
                 None => div().flex_1().into_any_element(),
             },

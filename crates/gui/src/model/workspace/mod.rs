@@ -55,6 +55,7 @@ mod articles;
 mod boards;
 mod canvases;
 mod designs;
+mod films;
 mod identities;
 mod labels;
 mod spaces;

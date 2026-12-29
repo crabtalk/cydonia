@@ -6,6 +6,9 @@ use artifact::kind::Kind;
 use serde::{Deserialize, Serialize};
 use std::{fmt, path::PathBuf};
 
+/// The most pictures one call of [`frames`](crate::frames) draws.
+pub const MAX_FRAMES: usize = 16;
+
 /// A window service a controller serves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Served {
@@ -13,6 +16,8 @@ pub enum Served {
     Browser,
     /// [`artboards`](crate::artboards).
     Artboards,
+    /// [`frames`](crate::frames).
+    Frames,
     /// [`terminals`](crate::terminals).
     Terminals,
     /// [`editors`](crate::editors).

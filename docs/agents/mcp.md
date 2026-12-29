@@ -23,8 +23,8 @@ The changing tools are left out of the list rather than refused on the call: a t
 
 `delete` is read after `write`: `article_remove`, `board_remove`,
 `board_remove_card`, `table_delete`, `table_delete_rows`, `table_delete_column`,
-`table_delete_sheet` and `design_remove_artboard` are offered only where both
-switches are on.
+`table_delete_sheet`, `design_remove_artboard` and `film_remove_shot` are
+offered only where both switches are on.
 Archiving needs `write` alone — an archived entry is listed in the library
 rather than gone.
 
@@ -54,6 +54,7 @@ A client on MCP 2026-07-28 that supports the tasks extension (`io.modelcontextpr
 | Tables | `table_list`, `table_create`, `table_read`, `table_query`, `table_rename`, `table_write_column`, `table_insert`, `table_write_cells`, `table_delete_rows`, `table_delete_column`, `table_delete`, `table_add_sheet`, `table_rename_sheet`, `table_delete_sheet` |
 | Canvases | `canvas_add`, `canvas_read`, `canvas_edit` |
 | Designs | `design_list`, `design_add`, `design_read`, `design_add_artboard`, `design_move_artboard`, `design_rename_artboard`, `design_remove_artboard` |
+| Films | `film_list`, `film_add`, `film_read`, `film_set_size`, `film_add_shot`, `film_change_shot`, `film_move_shot`, `film_remove_shot`, `film_frames` |
 | Sessions | `session_send`, `session_wait`, `session_read`, `session_search`, `session_rename` |
 | Workspace | `workspace_focus` |
 | MCP servers | `mcp_servers`, `mcp_refresh`, `mcp_add` |
@@ -127,6 +128,12 @@ It takes the version `canvas_read` answered and refuses a stale one.
 `design_add_artboard` answers the `index.html` path an artboard is written at,
 and `design_move_artboard` places one at a row and column.
 
+The film tools and the `film` resource are offered while `films` is on in
+[Features](../general/features.md). `film_add_shot` answers the `index.html`
+path a shot's page is written at. `film_frames` draws the film in the window and
+answers a picture: one frame at a time, or up to 16 frames across a shot on one
+sheet, with why a shot did not draw.
+
 `workspace_focus` answers the articles, boards and tables the window is showing, the focused one marked.
 
 `mcp_servers` answers how each of [your servers](#servers-you-add) stands and
@@ -146,8 +153,8 @@ design's artboards. `browser_read`, `browser_inspect`, `browser_click` and
 `agents_act`, and the rest only with `agents_read`; hosts in `agents_blocked`
 are refused. See [`[browser]`](../reference/settings.md#browser). A tab's page exists only once its panel has been on screen.
 
-Agents are also offered the `markdown`, `browser`, `canvas`, `design` and `apps`
-resources. [What agents are told](./prompts.md) has their text, and the instructions that come with every prompt.
+Agents are also offered the `markdown`, `browser`, `canvas`, `design`, `film`
+and `apps` resources. [What agents are told](./prompts.md) has their text, and the instructions that come with every prompt.
 
 ## Servers you add
 

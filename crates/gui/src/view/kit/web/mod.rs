@@ -1,7 +1,7 @@
 use crate::view::kit::menu::{self, Act};
 use artifact::web::Viewport;
 use bezel::{
-    gpui::{App, AsyncApp, Context, Entity, Window, px, size},
+    gpui::{App, AsyncApp, Context, Entity, Pixels, Size, Window, div, prelude::*, px, size},
     ui::{
         icons::{Icon, glyph},
         menu::Item,
@@ -121,7 +121,30 @@ impl WebPresentation for Entity<WebView> {
     }
 }
 
-/// How a viewport is shown: the device's mark, and its preset name or, for
+/// `browser` out of sight, but in the window, which it is drawn and answers
+/// scripts only in.
+pub(crate) fn host(browser: Entity<WebView>) -> impl IntoElement {
+    div()
+        .absolute()
+        .right_0()
+        .bottom_0()
+        .size(px(1.))
+        .opacity(0.01)
+        .child(browser)
+}
+
+/// The size `viewport` is shown at in `available`, never larger than it is.
+pub(crate) fn fit(viewport: Viewport, available: Size<Pixels>) -> Size<Pixels> {
+    let scale = (available.width.as_f32() / viewport.width as f32)
+        .min(available.height.as_f32() / viewport.height as f32)
+        .clamp(0., 1.);
+    size(
+        px(viewport.width as f32 * scale),
+        px(viewport.height as f32 * scale),
+    )
+}
+
+/// How a viewport is shown: the mark of its device or its shape, and its preset name or, for
 /// any other size, its dimensions.
 pub(crate) trait ViewportLook {
     fn icon(self) -> Icon;
@@ -132,9 +155,10 @@ impl ViewportLook for Viewport {
     fn icon(self) -> Icon {
         match self {
             Viewport::TABLET => glyph::Tablet.into(),
-            Viewport::PHONE => glyph::Smartphone.into(),
-            viewport if viewport.is_slide() => glyph::Presentation.into(),
-            viewport if viewport.is_fixed() => glyph::Image.into(),
+            Viewport::PHONE | Viewport::STORY => glyph::Smartphone.into(),
+            Viewport::WIDESCREEN | Viewport::STANDARD => glyph::RectangleHorizontal.into(),
+            Viewport::PORTRAIT => glyph::RectangleVertical.into(),
+            Viewport::SQUARE => glyph::Square.into(),
             _ => glyph::Monitor.into(),
         }
     }
@@ -152,22 +176,7 @@ pub(crate) fn viewport_rows<V: 'static>(
     pick: impl Fn(&mut V, Viewport, &mut Window, &mut Context<V>) + 'static,
 ) -> Vec<(Item, Act<V>)> {
     let pick = Rc::new(pick);
-    let rows = |sizes: &[Viewport]| {
-        sizes
-            .iter()
-            .map(|&viewport| {
-                let pick = pick.clone();
-                menu::row(
-                    Item::action(viewport.title())
-                        .with_icon(viewport.icon())
-                        .with_inline_description(viewport.to_string())
-                        .checked(current == Some(viewport))
-                        .disabled(disabled),
-                    move |this: &mut V, window, cx| pick(this, viewport, window, cx),
-                )
-            })
-            .collect()
-    };
+    let rows = |sizes: &[Viewport]| size_rows(sizes, current, disabled, &pick);
     menu::sections([
         rows(&Viewport::SCREENS),
         vec![
@@ -175,4 +184,30 @@ pub(crate) fn viewport_rows<V: 'static>(
             menu::submenu("Social", glyph::Image, rows(&Viewport::SOCIAL)),
         ],
     ])
+}
+
+/// A row for each of `sizes`, `current` ticked.
+pub(crate) fn size_rows<V: 'static, P>(
+    sizes: &[Viewport],
+    current: Option<Viewport>,
+    disabled: bool,
+    pick: &Rc<P>,
+) -> Vec<(Item, Act<V>)>
+where
+    P: Fn(&mut V, Viewport, &mut Window, &mut Context<V>) + 'static,
+{
+    sizes
+        .iter()
+        .map(|&viewport| {
+            let pick = pick.clone();
+            menu::row(
+                Item::action(viewport.title())
+                    .with_icon(viewport.icon())
+                    .with_inline_description(viewport.to_string())
+                    .checked(current == Some(viewport))
+                    .disabled(disabled),
+                move |this: &mut V, window, cx| pick(this, viewport, window, cx),
+            )
+        })
+        .collect()
 }

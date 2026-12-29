@@ -1326,8 +1326,7 @@ impl Handler for Runtime {
         if !self.load_history(session) {
             return Err("the session is not open in Cydonia".to_owned());
         }
-        let (sessions, _) = self.gates;
-        if !sessions && !self.session(session).is_some_and(|state| state.live()) {
+        if !self.gates.sessions && !self.session(session).is_some_and(|state| state.live()) {
             let off = "sessions are off — turn them on in Settings › Features".to_owned();
             self.notice(session, true, off.clone());
             return Err(off);

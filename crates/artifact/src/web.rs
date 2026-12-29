@@ -48,6 +48,8 @@ impl Viewport {
     };
     pub const SCREENS: [Self; 3] = [Self::DESKTOP, Self::TABLET, Self::PHONE];
     pub const SLIDES: [Self; 2] = [Self::WIDESCREEN, Self::STANDARD];
+    /// The sizes a film can be.
+    pub const FILMS: [Self; 4] = [Self::WIDESCREEN, Self::PORTRAIT, Self::SQUARE, Self::STORY];
     pub const SOCIAL: [Self; 3] = [Self::PORTRAIT, Self::SQUARE, Self::STORY];
 
     /// The preset's name; `None` for any other size.

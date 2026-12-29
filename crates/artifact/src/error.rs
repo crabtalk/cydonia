@@ -39,6 +39,9 @@ pub enum Error {
     #[error("a title cannot be empty")]
     TitleEmpty,
 
+    #[error("a shot is between 0.1 and 600 seconds long")]
+    ShotLength,
+
     #[error("{key} is another board's key here")]
     KeyTaken { key: String },
 

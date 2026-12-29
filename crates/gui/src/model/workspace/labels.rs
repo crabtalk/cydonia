@@ -36,6 +36,9 @@ impl Workspace {
             Showing::Design(id) => open
                 .design_ix(id)
                 .map(|ix| open.designs[ix].design.read(cx).labels.as_slice()),
+            Showing::Film(id) => open
+                .film_ix(id)
+                .map(|ix| open.films[ix].film.read(cx).labels.as_slice()),
             Showing::Table(_) => None,
         }
     }
@@ -74,7 +77,8 @@ impl Workspace {
             Showing::Board(id)
             | Showing::Article(id)
             | Showing::Canvas(id)
-            | Showing::Design(id) => id.clone(),
+            | Showing::Design(id)
+            | Showing::Film(id) => id.clone(),
         };
         let kind = showing.kind();
         let label = projects::Request::label_entry {
@@ -137,6 +141,11 @@ impl Workspace {
                 open.designs
                     .iter()
                     .map(|held| (at, Showing::Design(held.id.clone()))),
+            );
+            out.extend(
+                open.films
+                    .iter()
+                    .map(|held| (at, Showing::Film(held.id.clone()))),
             );
             out.extend(
                 open.boards

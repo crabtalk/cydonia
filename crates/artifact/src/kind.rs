@@ -12,17 +12,19 @@ pub enum Kind {
     Article,
     Canvas,
     Design,
+    Film,
     Table,
     App,
 }
 
 impl Kind {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Session,
         Self::Board,
         Self::Article,
         Self::Canvas,
         Self::Design,
+        Self::Film,
         Self::Table,
         Self::App,
     ];
@@ -36,6 +38,7 @@ impl Kind {
             Self::Article => "article",
             Self::Canvas => "canvas",
             Self::Design => "design",
+            Self::Film => "film",
             Self::Table => "table",
             Self::App => "app",
         }

@@ -1,0 +1,102 @@
+use artifact::{
+    film::{Film, INDEX, NewShot},
+    project::Project as _,
+    testing::Scratch,
+    web::Viewport,
+};
+use cydonia_runtime::Runtime;
+use protocol::{film::Event, films::Handler as _, projects::Handler as _};
+
+fn held(runtime: &mut Runtime, scratch: &Scratch, id: &str) -> Film {
+    runtime
+        .films()
+        .read(scratch.path().to_path_buf(), id.into())
+        .expect("held")
+        .into()
+}
+
+fn shot(title: &str) -> NewShot {
+    NewShot {
+        title: title.into(),
+        line: String::new(),
+        length: 2000,
+    }
+}
+
+/// A shot's directory is there as soon as it is added, its revision is read
+/// once its page is written, and removing it takes the directory too.
+#[test]
+fn a_shot_is_added_with_its_directory_and_removed_with_it() {
+    let scratch = Scratch::new("films");
+    let mut runtime = Runtime::load();
+    let path = scratch.path().to_path_buf();
+    runtime.open_project(path.clone());
+    let made = runtime
+        .films()
+        .create(path.clone(), "Launch".into())
+        .unwrap();
+    runtime.take();
+    let shot = runtime
+        .films()
+        .add_shot(path.clone(), made.id.clone(), shot("Claim"), None)
+        .unwrap();
+    let events = runtime.take().films;
+    assert!(matches!(events.as_slice(), [Event::Changed { .. }]));
+    let dir = scratch.store().film_dir(&made.id).unwrap().join(shot.dir());
+    assert!(dir.is_dir());
+
+    std::fs::write(dir.join(INDEX), "<h1>Claim</h1>").unwrap();
+    assert!(
+        runtime
+            .films()
+            .load_revisions(path.clone(), made.id.clone())
+    );
+    let read = held(&mut runtime, &scratch, &made.id);
+    assert!(read.revisions_loaded);
+    assert!(read.shots[0].take.revision.is_some());
+
+    runtime
+        .films()
+        .remove_shot(path.clone(), made.id.clone(), shot.id.clone())
+        .unwrap();
+    runtime.settle_writes();
+    assert!(!dir.exists());
+    assert!(scratch.store().film(&made.id).unwrap().shots.is_empty());
+    assert!(
+        runtime
+            .films()
+            .remove_shot(path, made.id.clone(), shot.id)
+            .is_err()
+    );
+}
+
+/// A write over another writer's is made again on the film as disk holds it.
+#[test]
+fn a_write_keeps_what_another_writer_saved() {
+    let scratch = Scratch::new("films");
+    let path = scratch.path().to_path_buf();
+    let mut runtime = Runtime::load();
+    runtime.open_project(path.clone());
+    let made = runtime
+        .films()
+        .create(path.clone(), "Launch".into())
+        .unwrap();
+    runtime.settle_writes();
+    let other = scratch.store();
+    let mut theirs = other.film(&made.id).unwrap();
+    theirs.title = "Theirs".into();
+    other.save_film(&mut theirs).unwrap();
+
+    assert!(
+        runtime
+            .films()
+            .set_size(path.clone(), made.id.clone(), Viewport::STORY)
+    );
+    runtime.settle_writes();
+    let on_disk = other.film(&made.id).unwrap();
+    assert_eq!(
+        (on_disk.title.as_str(), on_disk.size),
+        ("Theirs", Viewport::STORY)
+    );
+    assert_eq!(held(&mut runtime, &scratch, &made.id).title, "Theirs");
+}

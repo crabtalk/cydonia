@@ -18,6 +18,7 @@ use artifact::{
     board::Board,
     canvas::Canvas as CanvasRecord,
     design::Design,
+    film::Film,
     kind::Kind,
     project::{Root, fs::Touched},
     session::number::Number,
@@ -25,7 +26,7 @@ use artifact::{
     text,
 };
 use bezel::gpui::{App, AppContext as _, Entity};
-use protocol::{articles, boards, canvases, designs, sessions};
+use protocol::{articles, boards, canvases, designs, films, sessions};
 use std::{collections::HashMap, path::PathBuf};
 
 mod id;
@@ -115,6 +116,21 @@ impl HeldDesign {
         Self {
             id: record.id.clone(),
             design: cx.new(|_| record),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct HeldFilm {
+    pub id: String,
+    pub film: Entity<Film>,
+}
+
+impl HeldFilm {
+    pub(crate) fn new(record: Film, cx: &mut App) -> Self {
+        Self {
+            id: record.id.clone(),
+            film: cx.new(|_| record),
         }
     }
 }
@@ -246,6 +262,8 @@ pub struct Project {
     pub canvas: Option<usize>,
     pub designs: Vec<HeldDesign>,
     pub design: Option<usize>,
+    pub films: Vec<HeldFilm>,
+    pub film: Option<usize>,
     /// Which article the article pane shows.
     pub article: Option<usize>,
     pub tables: Vec<HeldTable>,
@@ -271,6 +289,8 @@ impl Project {
             canvas: None,
             designs: Vec::new(),
             design: None,
+            films: Vec::new(),
+            film: None,
             path,
             name,
             sessions: Vec::new(),
@@ -308,15 +328,17 @@ impl Project {
         Some(self.boards.get(ix)?.board.read(cx))
     }
 
-    /// Have the runtime read the articles, boards, canvases and designs
-    /// again off disk; they arrive as its events, the artboards' revisions
-    /// read for the designs in `shown`.
+    /// Have the runtime read the articles, boards, canvases, designs and films
+    /// again off disk; they arrive as its events, the revisions of their
+    /// pages read for the designs and films in `shown`.
     pub fn reload(&mut self, shown: &[Entry], cx: &mut App) {
-        let shown = shown
-            .iter()
-            .filter(|entry| entry.project == self.id)
-            .map(|entry| entry.id.clone())
-            .collect();
+        let shown = |kind| {
+            shown
+                .iter()
+                .filter(|entry| entry.project == self.id && entry.kind == kind)
+                .map(|entry| entry.id.clone())
+                .collect()
+        };
         let project = self.path.clone();
         let machine = self.machine;
         Host::call(
@@ -341,7 +363,17 @@ impl Project {
             designs::Request::reload {
                 project: project.clone(),
                 paths: None,
-                shown,
+                shown: shown(Kind::Design),
+            },
+        )
+        .detach();
+        Host::call(
+            cx,
+            machine,
+            films::Request::reload {
+                project: project.clone(),
+                paths: None,
+                shown: shown(Kind::Film),
             },
         )
         .detach();
@@ -447,6 +479,7 @@ impl Project {
             Kind::Table => Showing::Table(self.tables[ix].key.clone()),
             Kind::Canvas => Showing::Canvas(self.canvases[ix].id.clone()),
             Kind::Design => Showing::Design(self.designs[ix].id.clone()),
+            Kind::Film => Showing::Film(self.films[ix].id.clone()),
             Kind::App => return None,
         })
     }
@@ -463,6 +496,7 @@ impl Project {
             Kind::Table => self.table_ix(id),
             Kind::Canvas => self.canvas_ix(id),
             Kind::Design => self.design_ix(id),
+            Kind::Film => self.film_ix(id),
             Kind::App => None,
         }
     }
@@ -481,6 +515,7 @@ impl Project {
             Kind::Table => self.tables.len(),
             Kind::Canvas => self.canvases.len(),
             Kind::Design => self.designs.len(),
+            Kind::Film => self.films.len(),
             Kind::App => 0,
         };
         (0..len).map(move |ix| self.facts_at(kind, ix, cx))
@@ -591,6 +626,23 @@ impl Project {
                     board_key: None,
                 }
             }
+            Kind::Film => {
+                let film = &self.films[ix].film.read(cx);
+                Facts {
+                    showing: Showing::Film(film.id.clone()),
+                    title: film.label().to_owned(),
+                    label: film.label().to_owned(),
+                    number: film.number.map(Number::project),
+                    former: Vec::new(),
+                    touched: film.touched,
+                    created: film.created(),
+                    archived: film.archived,
+                    labels: film.labels.clone(),
+                    identity: None,
+                    client: None,
+                    board_key: None,
+                }
+            }
             Kind::App => unreachable!("an app is no project's entry"),
         }
     }
@@ -622,6 +674,14 @@ impl Project {
                 .map(|page| page.title.as_str())
                 .collect::<Vec<_>>()
                 .join(", "),
+            Kind::Film => self.films[ix]
+                .film
+                .read(cx)
+                .shots
+                .iter()
+                .map(|shot| shot.title.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
             Kind::Canvas => self.canvases[ix]
                 .canvas
                 .read(cx)
@@ -646,6 +706,7 @@ impl Project {
             Showing::Table(key) => self.table_ix(key),
             Showing::Canvas(id) => self.canvas_ix(id),
             Showing::Design(id) => self.design_ix(id),
+            Showing::Film(id) => self.film_ix(id),
         }
     }
 
@@ -665,6 +726,10 @@ impl Project {
 
     pub fn design_ix(&self, id: &str) -> Option<usize> {
         self.designs.iter().position(|held| held.id == id)
+    }
+
+    pub fn film_ix(&self, id: &str) -> Option<usize> {
+        self.films.iter().position(|held| held.id == id)
     }
 
     pub fn entries<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = Facts> + 'a {

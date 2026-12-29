@@ -762,7 +762,8 @@ impl Browsing {
 /// The surfaces a project can hold, minus articles — the one thing the app is
 /// for, and so not something to be able to switch off.
 ///
-/// Sessions, boards, canvases and designs default to on. Tables default to off.
+/// Sessions, boards, canvases and designs default to on. Films and tables
+/// default to off.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Features {
@@ -773,6 +774,7 @@ pub struct Features {
     pub boards: bool,
     pub canvases: bool,
     pub designs: bool,
+    pub films: bool,
     pub tables: bool,
     /// `[features.panel]`: the right panel's tabs. A table, so it follows
     /// every bare key above.
@@ -786,6 +788,7 @@ impl Features {
             Kind::Board => self.boards,
             Kind::Canvas => self.canvases,
             Kind::Design => self.designs,
+            Kind::Film => self.films,
             Kind::Table => self.tables,
             Kind::Article | Kind::App => true,
         }
@@ -808,6 +811,7 @@ impl Default for Features {
             boards: true,
             canvases: true,
             designs: Feature::Designs.available(),
+            films: false,
             tables: false,
             panel: PanelTabs::default(),
         }
@@ -842,6 +846,7 @@ pub enum Feature {
     Boards,
     Canvases,
     Designs,
+    Films,
     Tables,
     Review,
     Files,
@@ -851,11 +856,12 @@ pub enum Feature {
 impl Feature {
     /// The order the Features section lists them in. Sessions first: it is the
     /// one that decides whether anything runs on this machine.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Sessions,
         Self::Boards,
         Self::Canvases,
         Self::Designs,
+        Self::Films,
         Self::Tables,
     ];
 
@@ -870,6 +876,7 @@ impl Feature {
             Self::Boards => "boards",
             Self::Canvases => "canvases",
             Self::Designs => "designs",
+            Self::Films => "films",
             Self::Tables => "tables",
             Self::Review => "review",
             Self::Files => "files",
@@ -877,10 +884,10 @@ impl Feature {
         }
     }
 
-    /// Whether this build carries it: Linux builds have no browser and no
-    /// designs.
+    /// Whether this build carries it: Linux builds have no browser, no
+    /// designs and no films.
     pub fn available(self) -> bool {
-        !(cfg!(target_os = "linux") && matches!(self, Self::Browser | Self::Designs))
+        !(cfg!(target_os = "linux") && matches!(self, Self::Browser | Self::Designs | Self::Films))
     }
 
     fn in_panel(self) -> bool {
@@ -893,6 +900,7 @@ impl Feature {
             Self::Boards => features.boards,
             Self::Canvases => features.canvases,
             Self::Designs => features.designs,
+            Self::Films => features.films,
             Self::Tables => features.tables,
             Self::Review => features.panel.review,
             Self::Files => features.panel.files,
@@ -906,6 +914,7 @@ impl Feature {
             Self::Boards => features.boards = on,
             Self::Canvases => features.canvases = on,
             Self::Designs => features.designs = on,
+            Self::Films => features.films = on,
             Self::Tables => features.tables = on,
             Self::Review => features.panel.review = on,
             Self::Files => features.panel.files = on,

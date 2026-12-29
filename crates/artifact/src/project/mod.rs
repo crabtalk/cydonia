@@ -14,6 +14,7 @@ use crate::{
     board::Board,
     canvas::{Canvas, Document as CanvasDocument},
     design::{Artboard, Design},
+    film::Film,
     kind::Kind,
     session::{chat::AppData, number::Number, record::Record, summary::Summary},
 };
@@ -128,6 +129,24 @@ pub trait Project {
     fn add_design_artboard(&self, design: &mut Design, title: &str) -> Result<Artboard>;
     /// Take artboard `artboard` out of `design`, files and all, and save it.
     fn remove_design_artboard(&self, design: &mut Design, artboard: &str) -> Result<()>;
+
+    /// Lists film metadata without reading shots' files.
+    fn films(&self) -> Vec<Film>;
+    fn film(&self, id: &str) -> Option<Film>;
+    fn create_film(&self, title: &str) -> Result<Film>;
+    /// What the files of the shot page at `dir`, from the film's directory,
+    /// are now; `None` with no `index.html`.
+    fn film_page_revision(&self, film: &str, dir: &std::path::Path) -> Option<String>;
+
+    fn load_film_revisions(&self, film: &mut Film) {
+        for shot in &mut film.shots {
+            shot.take.revision = self.film_page_revision(&film.id, &shot.dir());
+        }
+        film.revisions_loaded = true;
+    }
+
+    fn save_film(&self, film: &mut Film) -> Result<()>;
+    fn remove_film(&self, id: &str) -> Result<()>;
 
     // ── articles ─────────────────────────────────────────────────────
 

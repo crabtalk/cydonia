@@ -9,6 +9,7 @@ use artifact::{
     board::{Landed, View},
     canvas::Document,
     design::{Artboard as Sheet, Cell},
+    film::{NewShot, Shot, ShotChange},
     kind::Kind,
     session::{mode::Mode as SessionMode, record::Record, summary::Summary},
     table::{
@@ -33,7 +34,7 @@ use window::{Act, Artboard, Page, Served, Shown, Viewed};
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 32;
+pub const VERSION: u32 = 33;
 
 pub mod agent;
 pub mod app;
@@ -43,6 +44,7 @@ pub mod canvas;
 pub mod choices;
 pub mod design;
 pub mod file;
+pub mod film;
 pub mod project;
 pub mod session;
 pub mod table;
@@ -704,6 +706,49 @@ cupola::service! {
 }
 
 cupola::service! {
+    /// The films of the projects a machine holds, their shots, and every
+    /// write to them. A film is named by its id, a shot by its. A call on a
+    /// film the project does not hold changes nothing, and answers `false` or
+    /// a refusal. A write over another writer's change on disk is made again
+    /// on the film as disk holds it.
+    pub service films {
+        const NAME = "films";
+        type Event = film::Event;
+        type Snapshot = Vec<film::Shelf>;
+        /// The films of the project at `project`, most recently written
+        /// first. A directory not open is read as it is on disk.
+        fn list(project: PathBuf) -> Result<Vec<film::Held>, String>;
+        fn read(project: PathBuf, film: String) -> Option<film::Held>;
+        fn create(project: PathBuf, title: String) -> Result<film::Held, String>;
+        fn rename(project: PathBuf, film: String, title: String) -> bool;
+        /// Give the film exactly `labels`, normalised.
+        fn label(project: PathBuf, film: String, labels: Vec<String>) -> bool;
+        fn archive(project: PathBuf, film: String, archived: bool) -> bool;
+        /// Make the film `size`; any but [`Viewport::FILMS`] is refused. Its
+        /// shots stay laid out for the size they were made at.
+        fn set_size(project: PathBuf, film: String, size: Viewport) -> bool;
+        /// Add a shot with no page, its directory made now, at place `at` of
+        /// the order or last; answers it.
+        fn add_shot(project: PathBuf, film: String, shot: NewShot, at: Option<usize>) -> Result<Shot, String>;
+        fn change_shot(project: PathBuf, film: String, shot: String, change: ShotChange) -> Result<(), String>;
+        /// Put the shot at place `to` of the order, or last where that is
+        /// past the end.
+        fn move_shot(project: PathBuf, film: String, shot: String, to: usize) -> Result<(), String>;
+        /// Take the shot out of the film, and its directory with its files.
+        fn remove_shot(project: PathBuf, film: String, shot: String) -> Result<(), String>;
+        /// Delete the film and its shots' files.
+        fn remove(project: PathBuf, film: String) -> bool;
+        /// Read the revisions of the shots' pages now.
+        fn load_revisions(project: PathBuf, film: String) -> bool;
+        /// Read the project's films again off disk, once the writes asked for
+        /// before have landed: those `paths` under `.cydonia/` name, or every
+        /// one for `None`. The revisions of the pages are read for each read
+        /// of `shown`.
+        fn reload(project: PathBuf, paths: Option<Vec<PathBuf>>, shown: Vec<String>);
+    }
+}
+
+cupola::service! {
     /// The articles of the projects a machine holds, and every write to them:
     /// their markdown, comments, properties and covers. An article is named
     /// by its id. A call on an article the project does not hold changes
@@ -824,6 +869,21 @@ cupola::service! {
         type Snapshot = ();
         /// Do `act` on `artboard` of the project at `project`.
         fn act(project: PathBuf, artboard: Artboard, act: Act) -> Result<Page, String>;
+    }
+}
+
+cupola::service! {
+    /// Pictures of films, drawn by a window. A window answers it; the runtime
+    /// calls it.
+    pub service frames {
+        const NAME = "frames";
+        type Event = ();
+        type Snapshot = ();
+        /// Film `film` of the project at `project` as it shows at each of
+        /// `at`, in milliseconds: one picture for one, else a sheet of them,
+        /// left to right and top to bottom. Refused past
+        /// [`window::MAX_FRAMES`].
+        fn draw(project: PathBuf, film: String, at: Vec<u32>) -> Result<Page, String>;
     }
 }
 
