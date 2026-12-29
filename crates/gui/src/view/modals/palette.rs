@@ -2,11 +2,11 @@
 //! raised from the sidebar's Search row. Command-Enter applies its draft to
 //! the workspace — see [`crate::view::search`].
 //!
-//! A query also lists the menu bar's commands, matched by name or by the chord
-//! bound to them; an empty one lists the commands run last. A submenu is one
-//! command that opens a page of its own commands; `escape`, or `backspace` in
-//! an empty query, goes back. A query starting
-//! with `>` lists commands alone, and one starting with a kind's prefix,
+//! A query also lists the menu bar's commands and the app pages the user may
+//! open, matched by name or by the chord bound to them; an empty one lists the
+//! commands run last. A submenu is one command that opens a page of its own
+//! commands; `escape`, or `backspace` in an empty query, goes back. A query
+//! starting with `>` lists commands alone, and one starting with a kind's prefix,
 //! `s:`, `a:` or `b:`, that kind's entries alone. A label's prefix, `l:` and
 //! the label, after it or alone, lists the entries carrying that label.
 //!
@@ -201,7 +201,8 @@ impl Cydonia {
     ) {
         // Read before the field takes focus: what can run is what the
         // surface under the palette could.
-        let commands = menubar::commands(window, cx);
+        let mut commands = menubar::commands(window, cx);
+        commands.extend(self.app_commands(cx));
         let (query, filter) = self.search.read(cx).draft();
         let recent = self.list(cx).recent_rows();
         let workspace = self.workspace.clone();
@@ -226,7 +227,8 @@ impl Cydonia {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let commands = menubar::commands(window, cx);
+        let mut commands = menubar::commands(window, cx);
+        commands.extend(self.app_commands(cx));
         let recent = self.list(cx).recent_rows();
         let workspace = self.workspace.clone();
         let root = cx.entity().downgrade();

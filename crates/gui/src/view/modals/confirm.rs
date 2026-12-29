@@ -544,7 +544,7 @@ impl Cydonia {
                     format!("Its {rows} are dropped; other tables and the database stay. {UNDONE}"),
                 )
             }
-            Row::Group(Group::Project(_) | Group::Team(_) | Group::App(_))
+            Row::Group(Group::Project(_) | Group::Team(_))
             | Row::App(_)
             | Row::Agent(..)
             | Row::Heading(_) => (None, UNDONE.to_owned()),

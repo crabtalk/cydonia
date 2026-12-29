@@ -3,7 +3,7 @@ members = ["acp/*", "crates/*", "cupola/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.2.22"
+version = "0.2.23"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"

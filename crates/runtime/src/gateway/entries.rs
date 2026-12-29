@@ -15,9 +15,6 @@ const FILE: &str = "mcp-apps.json";
 #[derive(Default, Serialize, Deserialize)]
 struct Offered {
     app: Option<App>,
-    /// Where the app's icon was read from.
-    #[serde(default)]
-    icon_from: Option<String>,
     /// What the last call that opened each page came to, by its tool.
     #[serde(default)]
     opened: BTreeMap<String, AppCall>,
@@ -62,14 +59,8 @@ impl Entries {
         self.0.get(server)?.app.as_ref()
     }
 
-    /// Take `app` as what `server` has now, with the icon kept for it while
-    /// `icon` still names one. Answers whether that changed.
-    pub(super) fn note(&mut self, server: &str, mut app: Option<App>, icon: Option<&str>) -> bool {
-        if let Some(app) = &mut app
-            && icon.is_some()
-        {
-            app.icon = self.app(server).and_then(|held| held.icon.clone());
-        }
+    /// Take `app` as what `server` has now. Answers whether that changed.
+    pub(super) fn note(&mut self, server: &str, app: Option<App>) -> bool {
         if self.app(server) == app.as_ref() {
             return false;
         }
@@ -81,30 +72,7 @@ impl Entries {
         {
             drop_place(&call);
         }
-        if app.as_ref().is_none_or(|app| app.icon.is_none()) {
-            held.icon_from = None;
-        }
         held.app = app;
-        self.save();
-        true
-    }
-
-    /// Where the icon kept for `server`'s app was read from.
-    pub(super) fn icon_from(&self, server: &str) -> Option<&str> {
-        self.0.get(server)?.icon_from.as_deref()
-    }
-
-    /// Keep `icon`, read from `from`, as `server`'s app's. Answers whether it
-    /// has one.
-    pub(super) fn draw(&mut self, server: &str, from: String, icon: String) -> bool {
-        let Some(held) = self.0.get_mut(server) else {
-            return false;
-        };
-        let Some(app) = &mut held.app else {
-            return false;
-        };
-        app.icon = Some(icon);
-        held.icon_from = Some(from);
         self.save();
         true
     }

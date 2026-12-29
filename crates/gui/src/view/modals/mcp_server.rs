@@ -89,13 +89,6 @@ pub(crate) struct ConnectMcp {
 }
 
 impl Cydonia {
-    /// Ask for an MCP server to add.
-    pub(crate) fn ask_mcp_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.commit(cx);
-        self.close_menu(cx);
-        self.toggle_modal(window, cx, |_, cx| ConnectMcp::new(None, cx));
-    }
-
     /// Ask for the MCP server at `url` the agent called `by` suggests, unless
     /// something else is being asked.
     pub(crate) fn suggest_mcp_server(
@@ -527,16 +520,15 @@ impl ConnectMcp {
                 };
                 app.iter()
                     .map(|app| {
-                        let (title, pages) = match &app.pages[..] {
-                            [page] => (&page.title, "Now".to_owned()),
-                            pages => (&app.title, format!("{} pages, now", pages.len())),
+                        let title = match &app.pages[..] {
+                            [page] => &page.title,
+                            _ => &app.title,
                         };
-                        fact(
-                            theme,
-                            icons::development::AppWindow,
-                            title.clone(),
-                            format!("{pages} under Apps in the sidebar."),
-                        )
+                        let place = match app.opens() {
+                            Some(_) => "Opens in a tab, from Search.",
+                            None => "Shown in a session when an agent uses it.",
+                        };
+                        fact(theme, icons::development::AppWindow, title.clone(), place)
                     })
                     .chain([fact(theme, icons::layout::LayoutGrid, brought, offered)])
                     .collect()

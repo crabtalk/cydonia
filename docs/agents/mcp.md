@@ -152,9 +152,9 @@ resources. [What agents are told](./prompts.md) has their text, and the instruct
 ## Servers you add
 
 **Settings › MCP** lists your own MCP servers and offers each one that is on to
-the agents you run. **Add Server** there, and the **+** on **Apps** in the
-sidebar, take a server's name and its URL. The server is added once it answers;
-one that does not leaves the form as you filled it in, with why.
+the agents you run. **Add Server** there takes a server's name and its URL. The
+server is added once it answers; one that does not leaves the form as you filled
+it in, with why.
 
 Where the server asks for a sign-in, the dialog opens its page in your browser
 and carries on once you are back. Under **Advanced**:

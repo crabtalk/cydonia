@@ -23,10 +23,9 @@ use protocol::{
 use rmcp::{
     ErrorData, RoleClient, RoleServer, ServerHandler, ServiceExt as _,
     model::{
-        CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Icon,
-        Implementation, ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams,
-        ReadResourceResponse, ReadResourceResult, ServerCapabilities, ServerConfig,
-        SubscriptionFilter, Tool,
+        CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
+        ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse,
+        ReadResourceResult, ServerCapabilities, ServerConfig, SubscriptionFilter, Tool,
     },
     service::{RequestContext, RunningService, SubscriptionContext},
     transport::{
@@ -42,8 +41,6 @@ use tokio::net::TcpListener;
 const UI: &str = "io.modelcontextprotocol/ui";
 const TOKEN: &str = "let-me-in";
 /// A PNG of one pixel.
-const ICON: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
-
 /// A server with two pages, a tool for anyone, one for its own pages and one
 /// for agents.
 #[derive(Clone)]
@@ -57,14 +54,7 @@ impl ServerHandler for Upstream {
                 .enable_resources()
                 .build(),
         )
-        .with_server_info(
-            Implementation::new("up", "1.0.0")
-                .with_title("Upstream")
-                .with_icons(vec![
-                    Icon::new("https://elsewhere.test/icon.png"),
-                    Icon::new(ICON),
-                ]),
-        )
+        .with_server_info(Implementation::new("up", "1.0.0").with_title("Upstream"))
     }
 
     async fn list_tools(
@@ -479,27 +469,15 @@ fn an_app_opens_by_hand_and_what_it_answered_is_kept() {
             title: tool.into(),
             direct,
         };
-        let up = |icon| App {
+        let up = App {
             server: "up".into(),
             title: "Upstream".into(),
-            icon,
             pages: vec![page("echo", true), page("issue", false)],
         };
-        // The icon follows once it is read.
-        let icon = loop {
-            let Event::Listed(apps) =
-                heard(&mut runtime, |event| matches!(event, Event::Listed(_))).await
-            else {
-                panic!("not the listing");
-            };
-            let icon = apps[0].icon.clone();
-            assert_eq!(apps, [up(icon.clone())]);
-            if let Some(icon) = icon {
-                break icon;
-            }
-        };
+        let listed = heard(&mut runtime, |event| matches!(event, Event::Listed(_))).await;
+        assert_eq!(listed, Event::Listed(vec![up.clone()]));
         gateway.check("up", None).await;
-        assert_eq!(gateway.apps(), [up(Some(icon))]);
+        assert_eq!(gateway.apps(), [up]);
 
         let ask = async |runtime: &mut Runtime, tool: &str, kept: bool| {
             match kept {

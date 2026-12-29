@@ -162,6 +162,13 @@ pub struct NewSessionAs {
     pub identity: String,
 }
 
+/// Open the app page with the id `page` in a tab. Dispatched by the palette.
+#[derive(Clone, Debug, PartialEq, gpui::Action)]
+#[action(namespace = cydonia, no_json)]
+pub struct OpenApp {
+    pub page: String,
+}
+
 /// Bring the tab at `index` of [`Workspace::numbered_tabs`] forward — `cmd-1`
 /// through `cmd-8` — or its last for `None`, `cmd-9`. An index past the last
 /// tab does nothing.

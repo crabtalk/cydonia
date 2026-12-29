@@ -200,7 +200,7 @@ impl Row {
         match self {
             Row::Group(Group::Project(project)) => Some(*project),
             Row::Entry { project, .. } => Some(*project),
-            Row::Group(Group::Space(_) | Group::Team(_) | Group::App(_))
+            Row::Group(Group::Space(_) | Group::Team(_))
             | Row::Heading(_)
             | Row::App(_)
             | Row::Agent(_) => None,
@@ -325,7 +325,6 @@ impl Row {
                 Row::App(id) => workspace.app_label(id)?,
                 Row::Group(Group::Space(id)) => workspace.space_by_id(id)?.label().to_owned(),
                 Row::Group(Group::Team(id)) => workspace.team(id)?.name.clone(),
-                Row::Group(Group::App(server)) => workspace.served(server)?.title.clone(),
                 Row::Agent(id) => workspace.identity(id)?.name.clone(),
                 Row::Entry { showing, .. } => {
                     let (project, ix) = self.located(workspace)?;
@@ -391,8 +390,6 @@ pub(crate) enum Heading {
     Agents,
     /// Drawn only while there is a space.
     Spaces,
-    /// The apps listed. Drawn only while there is one.
-    Apps,
 }
 
 impl Heading {
@@ -402,7 +399,6 @@ impl Heading {
             Self::Projects => "Projects",
             Self::Agents => "Agents",
             Self::Spaces => "Spaces",
-            Self::Apps => "Apps",
         }
     }
 
@@ -411,14 +407,13 @@ impl Heading {
             Self::Projects => "projects",
             Self::Agents => "agents",
             Self::Spaces => "spaces",
-            Self::Apps => "apps",
         }
     }
 }
 
 /// What entries are listed under: a project holds its own, a space the ones it
-/// arranges, a team its agent identities, an app its pages. One heading and one
-/// fold for all four — see [`Sidebar::group_head`].
+/// arranges, a team its agent identities. One heading and one fold for all
+/// three — see [`Sidebar::group_head`].
 #[derive(Clone, PartialEq, Eq, Debug, Hash)]
 pub(crate) enum Group {
     Project(ProjectId),
@@ -426,8 +421,6 @@ pub(crate) enum Group {
     Space(String),
     /// A team of agent identities, by its id.
     Team(String),
-    /// An app with several pages, by its server's name.
-    App(String),
 }
 
 /// How a row's entry stands to what the window is showing.
@@ -574,12 +567,10 @@ pub(crate) fn key_of(entry: &Row) -> String {
         Row::Group(Group::Project(project)) => format!("project-{project}"),
         Row::Group(Group::Space(id)) => format!("space-{id}"),
         Row::Group(Group::Team(id)) => format!("team-{id}"),
-        Row::Group(Group::App(server)) => format!("app-group-{server}"),
         Row::Agent(id) => format!("agent-{id}"),
         Row::Heading(Heading::Projects) => "projects".to_owned(),
         Row::Heading(Heading::Agents) => "agents".to_owned(),
         Row::Heading(Heading::Spaces) => "spaces".to_owned(),
-        Row::Heading(Heading::Apps) => "apps".to_owned(),
         Row::Entry { project, showing } => match showing {
             Showing::Session(id) => format!("session-{project}-{id}"),
             Showing::Board(id) => format!("board-{project}-{id}"),
@@ -1116,7 +1107,6 @@ impl Sidebar {
             }
             Group::Space(id) => workspace.toggle_space(id, cx),
             Group::Team(id) => workspace.toggle_team(id, cx),
-            Group::App(server) => workspace.toggle_app(server, cx),
         });
     }
 
@@ -1141,12 +1131,7 @@ impl Sidebar {
                 let lifted = this.sort.carried().as_ref() == Some(&item);
                 let el = this.sidebar_row(&row, shapes[ix], lifted, window, cx);
                 match row {
-                    Row::Heading(_) | Row::Group(Group::App(_)) => {
-                        this.sort.fixed(item, el).into_any_element()
-                    }
-                    Row::App(id) if !this.workspace.read(cx).opens_app(&id) => {
-                        this.sort.fixed(item, el).into_any_element()
-                    }
+                    Row::Heading(_) => this.sort.fixed(item, el).into_any_element(),
                     _ if narrowed[ix] => this.sort.fixed(item, el).into_any_element(),
                     _ => this.sort.handle(item, el).into_any_element(),
                 }
@@ -1178,12 +1163,7 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let head = |row: &Row| matches!(row, Row::Group(_));
-        // A heading over a section, or an app with no pages under it.
-        let list = self.list(cx);
-        let ends = |row: &Row| match row {
-            Row::App(_) => !list.grouped(row),
-            row => head(row) || matches!(row, Row::Heading(_)),
-        };
+        let ends = |row: &Row| head(row) || matches!(row, Row::Heading(_));
         let tops = tops(shapes);
         let scroll = self.scrolled(&tops);
         let first = self

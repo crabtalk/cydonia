@@ -393,6 +393,7 @@ impl Cydonia {
             .on_action(cx.listener(Self::open_project_action))
             .on_action(cx.listener(Self::open_settings_action))
             .on_action(cx.listener(Self::whats_new_action))
+            .on_action(cx.listener(Self::open_app_action))
             .when(sessions, |root| {
                 root.on_action(cx.listener(Self::edit_agent_action))
                     .on_action(cx.listener(Self::new_session_as_action))
@@ -470,7 +471,7 @@ impl Cydonia {
 
 /// One menu of the tree as a row that opens it. Each item dispatches its action
 /// to the window, greyed where nothing in the focused path would handle it.
-/// One item of the tree, flattened for the search palette.
+/// What the search palette runs: an item of the tree, or an app's page.
 pub(crate) struct Command {
     pub name: gpui::SharedString,
     /// The menu it sits in, outermost first.
