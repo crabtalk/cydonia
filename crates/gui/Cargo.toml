@@ -89,6 +89,9 @@ objc2-core-video.workspace = true
 objc2-foundation.workspace = true
 raw-window-handle = "0.6.2"
 
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+
 [[test]]
 name = "tests"
 path = "tests/main.rs"

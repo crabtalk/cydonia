@@ -83,6 +83,7 @@ url = { version = "2", features = ["serde"] }
 uuid = { version = "1", features = ["v7"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 which = "8"
+windows = { version = "0.62", features = ["Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_LibraryLoader"] }
 
 [profile.dev]
 debug = "line-tables-only"

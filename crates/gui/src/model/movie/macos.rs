@@ -1,12 +1,6 @@
-//! An MP4 written a picture at a time, with the system's H.264 encoder, and
-//! its sound with the AAC one. macOS only.
+//! An MP4 written by AVFoundation.
 
-use bezel::gpui::RenderImage;
-use futures::{
-    SinkExt as _, StreamExt as _,
-    channel::{mpsc, oneshot},
-    executor,
-};
+use crate::model::movie::{BITS, Encoder, RATE, SAMPLES, SIDES, SOUND_BITS, stopped};
 use objc2::{rc::Retained, runtime::AnyObject};
 use objc2_av_foundation::{
     AVAssetWriter, AVAssetWriterInput, AVAssetWriterInputPixelBufferAdaptor, AVFileTypeMPEG4,
@@ -33,139 +27,19 @@ use objc2_core_video::{
     kCVPixelBufferWidthKey, kCVPixelFormatType_32BGRA,
 };
 use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
-use std::{
-    collections::VecDeque,
-    path::{Path, PathBuf},
-    ptr::NonNull,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
-    thread,
-    time::Duration,
-};
+use std::{collections::VecDeque, path::Path, ptr::NonNull, thread, time::Duration};
 
-/// Pictures a second.
-pub const RATE: u32 = 30;
-/// Samples of sound a second, on each side.
-pub const SAMPLES: u32 = 48_000;
-const SIDES: u32 = 2;
-/// Bits a second spent on the sound.
-const SOUND_BITS: u32 = 192_000;
 /// Samples given to the encoder at a time.
 const BLOCK: usize = 4_800 * SIDES as usize;
-/// Bits spent on a pixel of a picture: enough that small text stays sharp.
-const BITS: f64 = 0.2;
-/// Pictures waiting for the encoder. Each is several megabytes.
-const WAITING: usize = 2;
 /// How long the encoder is waited for between two looks at it.
 const PAUSE: Duration = Duration::from_millis(2);
 
-/// Tells apart movies written to one place, a cancelled one still stopping
-/// among them.
-static NEXT: AtomicU64 = AtomicU64::new(1);
-
-/// An MP4 being written. Dropped before [`Self::finish`], it leaves nothing.
-pub struct Movie {
-    parts: mpsc::Sender<Part>,
-    written: oneshot::Receiver<Result<(), String>>,
-}
-
-enum Part {
-    Picture(Arc<RenderImage>),
-    Sound(Vec<i16>),
-    End,
-}
-
-impl Movie {
-    /// Start one at `to`, `width` by `height`, both even, with
-    /// `sound` samples of sound on each side, or none. What is at `to` stays
-    /// until the movie is finished.
-    pub fn start(to: PathBuf, (width, height): (u32, u32), sound: Option<u32>) -> Self {
-        let (parts, waiting) = mpsc::channel(WAITING);
-        let (done, written) = oneshot::channel();
-        thread::spawn(move || {
-            let _ = done.send(write(&to, width, height, sound, waiting));
-        });
-        Self { parts, written }
-    }
-
-    /// Add `picture`, which is as wide and tall as the movie, after the last,
-    /// once the encoder has room for it.
-    pub async fn picture(&mut self, picture: Arc<RenderImage>) -> Result<(), String> {
-        self.send(Part::Picture(picture)).await
-    }
-
-    /// Add `samples` at [`SAMPLES`], left before right, after the last. The
-    /// encoder takes no picture until it has the sound of some seconds after
-    /// it, or all there is.
-    pub async fn sound(&mut self, samples: Vec<i16>) -> Result<(), String> {
-        self.send(Part::Sound(samples)).await
-    }
-
-    async fn send(&mut self, part: Part) -> Result<(), String> {
-        match self.parts.send(part).await {
-            Ok(()) => Ok(()),
-            Err(_) => Err(self.failure().await),
-        }
-    }
-
-    pub async fn finish(mut self) -> Result<(), String> {
-        self.send(Part::End).await?;
-        (&mut self.written).await.unwrap_or_else(|_| Err(stopped()))
-    }
-
-    /// Why the encoder stopped taking pictures.
-    async fn failure(&mut self) -> String {
-        match (&mut self.written).await {
-            Ok(Err(error)) => error,
-            _ => stopped(),
-        }
-    }
-}
-
-fn stopped() -> String {
-    "The movie writer stopped".to_owned()
-}
-
-/// Write `parts` beside `to`, and put them in its place once they are whole.
-fn write(
-    to: &Path,
-    width: u32,
-    height: u32,
-    sound: Option<u32>,
-    mut parts: mpsc::Receiver<Part>,
-) -> Result<(), String> {
-    let name = to.file_name().unwrap_or_default().to_string_lossy();
-    let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    let draft = to.with_file_name(format!(".{name}.{}-{id}.part", std::process::id()));
-    let _ = std::fs::remove_file(&draft);
-    let written = Writer::open(&draft, width, height, sound).and_then(|mut writer| {
-        while let Some(part) = executor::block_on(parts.next()) {
-            match part {
-                Part::Picture(picture) => writer.picture(&picture)?,
-                Part::Sound(samples) => writer.sound(&samples)?,
-                Part::End => return writer.finish(),
-            }
-        }
-        writer.cancel();
-        Err("The export was cancelled".to_owned())
-    });
-    let placed =
-        written.and_then(|()| std::fs::rename(&draft, to).map_err(|error| error.to_string()));
-    if placed.is_err() {
-        let _ = std::fs::remove_file(&draft);
-    }
-    placed
-}
-
-struct Writer {
+pub(super) struct Writer {
     writer: Retained<AVAssetWriter>,
     input: Retained<AVAssetWriterInput>,
     pictures: Retained<AVAssetWriterInputPixelBufferAdaptor>,
     sound: Option<Sound>,
     width: u32,
-    height: u32,
     count: u32,
 }
 
@@ -181,7 +55,7 @@ struct Sound {
     ended: bool,
 }
 
-impl Writer {
+impl Encoder for Writer {
     fn open(path: &Path, width: u32, height: u32, sound: Option<u32>) -> Result<Self, String> {
         let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
         // SAFETY: the keys and values are AVFoundation's own constants and
@@ -245,7 +119,6 @@ impl Writer {
                 pictures,
                 sound,
                 width,
-                height,
                 count: 0,
             };
             if !opened.writer.startWriting() {
@@ -258,15 +131,7 @@ impl Writer {
         }
     }
 
-    fn picture(&mut self, picture: &RenderImage) -> Result<(), String> {
-        let size = picture.size(0);
-        if (size.width.0 as u32, size.height.0 as u32) != (self.width, self.height) {
-            return Err(format!(
-                "A picture is {} × {}, and the film {} × {}",
-                size.width.0, size.height.0, self.width, self.height
-            ));
-        }
-        let bytes = picture.as_bytes(0).ok_or("A picture has no pixels")?;
+    fn picture(&mut self, pixels: &[u8]) -> Result<(), String> {
         // SAFETY: the buffer is locked while its rows are written, each
         // `width * 4` bytes into a row at least that long.
         unsafe {
@@ -292,7 +157,7 @@ impl Writer {
             CVPixelBufferLockBaseAddress(&buffer, flags);
             let rows = CVPixelBufferGetBaseAddress(&buffer).cast::<u8>();
             let stride = CVPixelBufferGetBytesPerRow(&buffer);
-            for (at, row) in bytes.chunks_exact(self.width as usize * 4).enumerate() {
+            for (at, row) in pixels.chunks_exact(self.width as usize * 4).enumerate() {
                 rows.add(at * stride)
                     .copy_from_nonoverlapping(row.as_ptr(), row.len());
             }
@@ -348,7 +213,9 @@ impl Writer {
         // SAFETY: writing started, and is not finished.
         unsafe { self.writer.cancelWriting() }
     }
+}
 
+impl Writer {
     fn failure(&self) -> String {
         // SAFETY: read on the thread that writes.
         unsafe { self.writer.error() }

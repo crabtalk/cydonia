@@ -1,5 +1,5 @@
 //! MP4s written with the system's encoder.
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", windows))]
 
 use artifact::testing::Scratch;
 use bezel::gpui::RenderImage;

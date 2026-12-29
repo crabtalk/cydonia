@@ -29,17 +29,17 @@ use std::path::PathBuf;
 /// Wide enough for `Exporting 100%`, so that the bar beside it holds still.
 const LABEL_WIDTH: f32 = 104.;
 /// The frames the film's sound is mixed for at a time: ten seconds of them.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 const MIXED: u32 = 300;
 
 /// What a film is written as.
 #[derive(Clone, Copy, PartialEq)]
 enum Output {
     /// The whole film.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     Movie,
     /// The whole film, without its captions.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     Uncaptioned,
     /// The frame it is on.
     Frame,
@@ -47,18 +47,18 @@ enum Output {
 
 impl Output {
     const OFFERED: &'static [Self] = &[
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         Self::Movie,
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         Self::Uncaptioned,
         Self::Frame,
     ];
 
     fn label(self) -> &'static str {
         match self {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             Self::Movie => "MP4…",
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             Self::Uncaptioned => "MP4 without captions…",
             Self::Frame => "This frame as PNG…",
         }
@@ -67,7 +67,7 @@ impl Output {
     /// Whether it is there to write of `film`.
     fn fits(self, film: &Film) -> bool {
         match self {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             Self::Uncaptioned => !film.captions.is_empty(),
             _ => !film.shots.is_empty(),
         }
@@ -76,7 +76,7 @@ impl Output {
     /// What it writes of `film`.
     fn of(self, film: &Film) -> Film {
         match self {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             Self::Uncaptioned => Film {
                 captions: Vec::new(),
                 ..film.clone()
@@ -87,7 +87,7 @@ impl Output {
 
     fn extension(self) -> &'static str {
         match self {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             Self::Movie | Self::Uncaptioned => "mp4",
             Self::Frame => "png",
         }
@@ -234,7 +234,7 @@ async fn write(
                 .await
                 .map_err(|error| error.to_string())
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         Output::Movie | Output::Uncaptioned => {
             use crate::model::movie::{Movie, RATE, SAMPLES};
 

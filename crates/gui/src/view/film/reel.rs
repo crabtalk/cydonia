@@ -14,7 +14,7 @@ use artifact::{
     film::{self, Film, sound},
     web::{self, Viewport},
 };
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use bezel::gpui::{
     App, AppContext as _, AsyncApp, Entity, Point, RenderImage, Subscription, Window,
@@ -285,7 +285,7 @@ impl Reel {
     /// `film`'s sound from `at` milliseconds: `count` samples, 48,000 a
     /// second, for each side, left before right. Fails where one of its sounds does
     /// not play.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub(super) async fn mix(
         &self,
         film: &Film,

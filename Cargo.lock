@@ -751,6 +751,7 @@ version = "0.3.5"
 dependencies = [
  "anyhow",
  "async-channel",
+ "base64 0.22.1",
  "bezel-gpui",
  "bezel-theme",
  "bezel-ui",
@@ -2569,6 +2570,7 @@ dependencies = [
  "unicode-segmentation",
  "ureq",
  "url",
+ "windows 0.62.2",
 ]
 
 [[package]]

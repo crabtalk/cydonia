@@ -104,7 +104,7 @@ file.
 
 | Export | Writes |
 | --- | --- |
-| MP4 | The whole film at its own size, 30 frames a second, H.264 with AAC sound. macOS only |
+| MP4 | The whole film at its own size, 30 frames a second, H.264 with AAC sound. macOS and Windows only |
 | MP4 without captions | The same, with no captions. There while the film has some |
 | This frame as PNG | The frame the film is on, at the film's size |
 
