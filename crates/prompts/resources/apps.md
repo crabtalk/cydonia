@@ -21,7 +21,9 @@ them to your session with the next message.
 
 ## In Cydonia
 
-- A tool's page is drawn under the call that made it, in the session.
+- A tool's page is drawn under the call that made it, in the session. It is 480
+  points tall there, whatever `ui/notifications/size-changed` says: fill the
+  `height` in `hostContext.containerDimensions`, and scroll what does not fit.
 - The server is one app under **Apps**, called by its `serverInfo.title`, with
   each of its pages listed once. A page is called by the title of the first tool
   that opens it.

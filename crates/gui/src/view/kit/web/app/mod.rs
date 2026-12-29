@@ -92,9 +92,8 @@ const LINK_GAP: Duration = Duration::from_secs(1);
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
-/// How tall a page is before it says, and the tallest it is drawn.
-const HEIGHT: f32 = 240.;
-const HEIGHT_MAX: f32 = 8000.;
+/// How tall a page in a column is. What it holds past that scrolls in it.
+const HEIGHT: f32 = 480.;
 /// The most a page may say it shows, in bytes.
 const SAYS_MAX: usize = 16 * 1024;
 /// The largest state a page may save, in bytes.
@@ -117,11 +116,21 @@ pub(crate) struct Source {
 /// What a page is laid out in.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Fit {
-    /// A column, as tall as the page is, in the session its messages go to.
+    /// A column, [`HEIGHT`] tall, in the session its messages go to.
     Column,
     /// The whole of a pane, which draws the message waiting — see
     /// [`AppFrame::question`].
     Pane,
+}
+
+impl Fit {
+    /// What MCP Apps calls it.
+    fn mode(self) -> &'static str {
+        match self {
+            Self::Column => "inline",
+            Self::Pane => "fullscreen",
+        }
+    }
 }
 
 pub(crate) enum FrameEvent {
@@ -193,11 +202,8 @@ pub(crate) struct AppFrame {
     browser: Option<Entity<WebView>>,
     /// Whether the page has said it is ready for what the host tells it.
     ready: bool,
-    height: f32,
     /// The page's last picture, over it until it is ready.
     still: Option<Still>,
-    /// The height the page asked for under its picture.
-    asked_height: Option<f32>,
     /// Whether a picture is to be taken, and when the last one was.
     taking: bool,
     taken: Option<Instant>,
@@ -240,8 +246,7 @@ impl Runs for AppFrame {
         !self.shown.is_some() && !self.asks()
     }
 
-    /// Let go of the running page, keeping its height. It starts again the
-    /// next time it is drawn.
+    /// Let go of the running page. It starts again the next time it is drawn.
     fn rest(&mut self) {
         self.loaded = None;
         self.browser = None;
@@ -249,7 +254,6 @@ impl Runs for AppFrame {
         self.places = false;
         self.asked = None;
         self.still = None;
-        self.asked_height = None;
         self._browser = None;
         self._posts = Task::ready(());
         self._uncover = Task::ready(());
@@ -314,7 +318,8 @@ fn policy(reach: &Reach) -> String {
 
 /// `page` with its policy and [`GUEST`] ahead of everything it holds but its
 /// doctype.
-fn guarded(page: &Page) -> String {
+fn guarded(page: &Page, fit: Fit) -> String {
+    let guest = GUEST.replace("{mode}", fit.mode());
     let mut rest = page
         .html
         .trim_start_matches(['\u{feff}', ' ', '\t', '\r', '\n']);
@@ -332,7 +337,7 @@ fn guarded(page: &Page) -> String {
     let (doctype, body) = rest.split_at(doctype);
     format!(
         "{doctype}<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" \
-         content=\"{}\"><script>{GUEST}</script>{body}",
+         content=\"{}\"><script>{guest}</script>{body}",
         quoted(&policy(&page.reach)),
     )
 }
@@ -419,9 +424,7 @@ impl AppFrame {
             shown: Shown::default(),
             browser: None,
             ready: false,
-            height: HEIGHT,
             still: None,
-            asked_height: None,
             taking: false,
             taken: None,
             bounds: Rc::default(),
@@ -500,24 +503,18 @@ impl AppFrame {
         })
     }
 
-    /// Put the page's last picture over it, and give it that picture's height.
+    /// Put the page's last picture over it.
     fn cover(&mut self, cx: &mut Context<Self>) {
         let dark = Theme::of(cx).appearance.is_dark();
         self.still = self
             .key()
             .and_then(|key| Stills::of(&key, cx))
             .filter(|still| still.dark == dark);
-        if let Some(still) = &self.still {
-            self.height = f32::from(still.size.height);
-        }
     }
 
-    /// Show the page itself, as tall as it asked to be under its picture.
+    /// Show the page itself.
     fn uncover(&mut self, cx: &mut Context<Self>) {
         self.still = None;
-        if let Some(height) = self.asked_height.take() {
-            self.height = height;
-        }
         self.changed(cx);
         cx.notify();
     }
@@ -625,7 +622,7 @@ impl AppFrame {
             .replace("{page}", &address(APP_SCHEME, &format!("{origin}/")))
             .replace("{scheme}", scheme(theme))
             .replace("{background}", &Paint::from_hsla(theme.bg).key());
-        let app = guarded(page);
+        let app = guarded(page, self.fit);
         let app_url = format!("{APP_SCHEME}://{origin}/");
         let host_url = format!("{HOST_SCHEME}://app/");
         let mut store = DataStore::new().with_identifier(STORE);
@@ -758,18 +755,6 @@ impl AppFrame {
                 self.notify_page("ui/notifications/tool-result", result, cx);
                 self.settle_in(cx);
             }
-            ("ui/notifications/size-changed", _) => {
-                let height = params["height"].as_f64().map(|height| height as f32);
-                if let Some(height) = height.filter(|height| height.is_finite() && *height > 0.) {
-                    let height = height.ceil().min(HEIGHT_MAX);
-                    if self.still.is_some() {
-                        self.asked_height = Some(height);
-                    } else if height != self.height {
-                        self.height = height;
-                        cx.notify();
-                    }
-                }
-            }
             ("cydonia/wheel", None) => {
                 if let Some(by) = params["y"].as_f64() {
                     cx.emit(FrameEvent::Scrolled(px(by as f32)));
@@ -826,7 +811,7 @@ impl AppFrame {
                 self.answer(id, Ok(json!({})), cx);
             }
             ("ui/request-display-mode", Some(id)) => {
-                self.answer(id, Ok(json!({ "mode": self.mode() })), cx);
+                self.answer(id, Ok(json!({ "mode": self.fit.mode() })), cx);
             }
             (_, Some(id)) => self.pass(id, method, params, cx),
             _ => {}
@@ -1134,22 +1119,14 @@ impl AppFrame {
         cx.notify();
     }
 
-    /// What MCP Apps calls the way the page is drawn.
-    fn mode(&self) -> &'static str {
-        match self.fit {
-            Fit::Column => "inline",
-            Fit::Pane => "fullscreen",
-        }
-    }
-
     /// What the page is told of where it is drawn.
     fn context(&self, cx: &Context<Self>) -> Value {
         let theme = Theme::of(cx);
         let size = self.bounds.get().size;
         let mut context = json!({
             "theme": scheme(theme),
-            "displayMode": self.mode(),
-            "availableDisplayModes": [self.mode()],
+            "displayMode": self.fit.mode(),
+            "availableDisplayModes": [self.fit.mode()],
             "platform": "desktop",
             "styles": { "variables": {
                 "--color-background-primary": css(theme.bg),
@@ -1183,13 +1160,10 @@ impl AppFrame {
             } },
         });
         if size.width > px(0.) {
-            context["containerDimensions"] = match self.fit {
-                Fit::Column => json!({ "width": f32::from(size.width).round() }),
-                Fit::Pane => json!({
-                    "width": f32::from(size.width).round(),
-                    "height": f32::from(size.height).round(),
-                }),
-            };
+            context["containerDimensions"] = json!({
+                "width": f32::from(size.width).round(),
+                "height": f32::from(size.height).round(),
+            });
         }
         context
     }
@@ -1356,7 +1330,7 @@ impl Render for AppFrame {
                     .relative()
                     .w_full()
                     .map(|page| match column {
-                        true => page.h(px(self.height)),
+                        true => page.h(px(HEIGHT)),
                         false => page.h_full(),
                     })
                     .children(self.browser.clone())

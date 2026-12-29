@@ -196,7 +196,9 @@ left out of what agents see.
 A server that speaks [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)
 can give a tool a page. When an agent's call of that tool succeeds, the page is
 drawn under the call in the session, showing its arguments and result. It takes
-the app's light or dark colors and is as tall as what it holds.
+the app's light or dark colors. Every page is 480 points tall, and one that
+holds more scrolls inside: move the pointer on it first, as scrolling the
+session past a page leaves the page where it is.
 
 Click the page's name to fold it, and again to open it. Where a turn drew
 several, the last is open and the ones before it are folded, until you open or
