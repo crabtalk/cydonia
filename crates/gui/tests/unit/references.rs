@@ -105,7 +105,9 @@ fn a_table_mention_resolves_to_its_entry(cx: &mut gpui::TestAppContext) {
         };
         let workspace = cx.new(|cx| Workspace::new(Settings::default(), State::default(), cx));
         let table = Host::local(cx, |runtime| {
-            runtime.create_table(dir.clone(), "Prices".into(), None, vec![column])
+            runtime
+                .tables()
+                .create_table(dir.clone(), "Prices".into(), None, vec![column])
         })
         .unwrap();
         let number = table.number.unwrap();
@@ -117,7 +119,7 @@ fn a_table_mention_resolves_to_its_entry(cx: &mut gpui::TestAppContext) {
             );
             let id = project.id;
             workspace.projects.push(project);
-            workspace.reload_tables(id, cx).detach();
+            workspace.list_tables(id, cx);
             workspace.active = Some(0);
             let entries = mention::read(workspace, cx);
             cx.set_global(entries);

@@ -163,10 +163,8 @@ pub(crate) fn entry_numbered(
     number: u64,
     named: &str,
 ) -> Result<artifact::entry::Entry, Trouble> {
-    artifact::entry::list(project)
+    artifact::entry::find(project, number)
         .map_err(|e| Error::failed("this project's entries", Act::Read, e))?
-        .into_iter()
-        .find(|entry| entry.number == number)
         .ok_or_else(|| {
             Error::NotFound {
                 what: "entry",

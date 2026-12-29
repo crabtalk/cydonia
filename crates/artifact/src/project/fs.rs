@@ -25,6 +25,7 @@ use crate::{
 };
 use anyhow::Result;
 use notify::{RecursiveMode, Watcher as _};
+use serde::{Deserialize, Serialize};
 use std::{
     cmp::Reverse,
     collections::HashSet,
@@ -33,6 +34,14 @@ use std::{
     sync::{Arc, Mutex},
 };
 use url::Url;
+
+/// The extension of a session's log: a [`Since`] a line for each save since
+/// its file was written whole.
+const LOG: &str = "jsonl";
+
+/// How long a log may be, in bytes, before a session is written whole again,
+/// unless its file is longer.
+const LOG_MIN: u64 = 1024 * 1024;
 
 /// What the one board a project used to be allowed was called.
 const LEGACY_BOARD: &str = "board.toml";
@@ -554,6 +563,46 @@ impl Project {
         self.sessions_dir().join(format!("{id}.draft"))
     }
 
+    /// Write `record`'s draft beside the record just written, which carries
+    /// none.
+    fn settle_draft(&self, record: &Record) -> super::Result<()> {
+        let draft = self.draft_file(&record.id);
+        if record.draft.is_empty() {
+            remove_if_there(&draft)?;
+        } else if std::fs::read_to_string(&draft).ok().as_deref() != Some(&record.draft) {
+            crate::fs::save(&draft, &record.draft)?;
+        }
+        Ok(())
+    }
+
+    /// The session filed at `file`, one of [`Self::session_files`], with what
+    /// its log says since. Its draft is the one in the file, and its id is
+    /// empty where the file was written before ids existed.
+    ///
+    /// A line cut short by a crash is passed over: the next save was made on
+    /// the transcript as read without it.
+    pub(crate) fn read_session_file(&self, file: &Path) -> Option<Record> {
+        // Before the file: a save writing it whole takes the log away after.
+        let log = std::fs::read(session_log(file)).unwrap_or_default();
+        let mut record: Record = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+        for line in log.split(|byte| *byte == b'\n') {
+            let Ok(since) = serde_json::from_slice::<Since<Record>>(line) else {
+                continue;
+            };
+            if since.from > record.items.len() {
+                break;
+            }
+            let mut items = record.items;
+            items.truncate(since.from);
+            items.extend(since.record.items);
+            record = Record {
+                items,
+                ..since.record
+            };
+        }
+        Some(record)
+    }
+
     fn app_data_file(&self, session: &str, call: &str) -> Result<PathBuf> {
         let dir = self.session_apps_dir(component(session)?);
         Ok(dir.join(format!("{}.json", component(call)?)))
@@ -570,8 +619,7 @@ impl std::ops::Deref for Project {
 
 impl super::Project for Project {
     fn session(&self, id: &str) -> Option<Record> {
-        let body = std::fs::read_to_string(self.session_file(id)).ok()?;
-        let mut record: Record = serde_json::from_str(&body).ok()?;
+        let mut record = self.read_session_file(&self.session_file(id))?;
         record.id = id.to_owned();
         if let Ok(draft) = std::fs::read_to_string(self.draft_file(id)) {
             record.draft = draft;
@@ -676,13 +724,12 @@ impl super::Project for Project {
             .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
             .filter_map(|path| {
                 let file = path.file_name()?.to_string_lossy().into_owned();
-                let stamp = index::Stamp::of(&path)?;
+                let stamp = index::Stamp::of(&path, &session_log(&path))?;
                 files.insert(file.clone());
                 if let Some(summary) = index.as_ref().and_then(|index| index.get(&file, stamp)) {
                     return Some(summary);
                 }
-                let body = std::fs::read_to_string(&path).ok()?;
-                let mut record: Record = serde_json::from_str(&body).ok()?;
+                let mut record = self.read_session_file(&path)?;
                 // Named by its file, for one written before ids existed.
                 if record.id.is_empty() {
                     record.id = stem(&path);
@@ -719,21 +766,27 @@ impl super::Project for Project {
 
     fn save_session(&self, record: &Record) -> super::Result<()> {
         let body = serde_json::to_string_pretty(record)?;
-        crate::fs::save(&self.session_file(&record.id), body)?;
-        let draft = self.draft_file(&record.id);
-        if record.draft.is_empty() {
-            // The record just written carries no draft, so none is left to
-            // stand in for.
-            match std::fs::remove_file(&draft) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                    return Err(error.into());
-                }
-                _ => {}
-            }
-        } else if std::fs::read_to_string(&draft).ok().as_deref() != Some(&record.draft) {
-            crate::fs::save(&draft, &record.draft)?;
+        let file = self.session_file(&record.id);
+        crate::fs::save(&file, body)?;
+        // After the file: read over the one just written, the log gives the
+        // same transcript.
+        remove_if_there(&session_log(&file))?;
+        self.settle_draft(record)
+    }
+
+    fn extend_session(&self, record: &Record, from: usize) -> super::Result<()> {
+        let file = self.session_file(&record.id);
+        let whole = std::fs::metadata(&file)?.len();
+        let log = session_log(&file);
+        let long = crate::fs::append_line(&log, &serde_json::to_string(&Since { from, record })?)?;
+        if long > whole.max(LOG_MIN)
+            && let Some(mut whole) = self.read_session_file(&file)
+        {
+            whole.id = record.id.clone();
+            whole.draft = record.draft.clone();
+            return self.save_session(&whole);
         }
-        Ok(())
+        self.settle_draft(record)
     }
 
     fn save_draft(&self, id: &str, draft: &str) -> super::Result<()> {
@@ -742,7 +795,9 @@ impl super::Project for Project {
     }
 
     fn remove_session(&self, id: &str) -> super::Result<()> {
-        std::fs::remove_file(self.session_file(id))?;
+        let file = self.session_file(id);
+        std::fs::remove_file(&file)?;
+        let _ = std::fs::remove_file(session_log(&file));
         let _ = std::fs::remove_file(self.draft_file(id));
         let _ = std::fs::remove_dir_all(self.session_apps_dir(id));
         self.retire(Kind::Session, id)
@@ -1077,6 +1132,25 @@ fn stem(path: &Path) -> String {
     path.file_stem()
         .and_then(|stem| stem.to_str())
         .map_or_else(id::mint, str::to_owned)
+}
+
+/// The log beside the session file at `file`.
+pub(crate) fn session_log(file: &Path) -> PathBuf {
+    file.with_extension(LOG)
+}
+
+/// A session as one save left it, its items those from `from` on.
+#[derive(Serialize, Deserialize)]
+struct Since<R> {
+    from: usize,
+    record: R,
+}
+
+fn remove_if_there(file: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(file) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 /// What a path [`Project::watch`] knocks with names: a path under `.cydonia/`,

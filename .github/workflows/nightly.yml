@@ -2,14 +2,19 @@ name: nightly
 
 # Every merge to `main` rebuilds the `nightly` pre-release: the tag is moved to
 # the merged commit and its files replaced. `releases/latest` skips
-# pre-releases, so `install.sh` never picks this up.
+# pre-releases, so `install.sh` never picks this up. Run by hand on another
+# branch, it builds everything and publishes nothing.
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      only:
+        description: The one app build to run, such as linux-aarch64. Empty runs every job.
+        type: string
 
 concurrency:
-  group: nightly
+  group: nightly-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -22,14 +27,11 @@ env:
 jobs:
   build:
     name: build (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ fromJSON('{"linux-x86_64":"ubuntu-22.04","linux-aarch64":"ubuntu-22.04-arm","windows-x86_64":"windows-latest"}')[matrix.name] }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: linux-x86_64, os: ubuntu-22.04 }
-          - { name: linux-aarch64, os: ubuntu-22.04-arm }
-          - { name: windows-x86_64, os: windows-latest }
+        name: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["linux-x86_64","linux-aarch64","windows-x86_64"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -42,8 +44,27 @@ jobs:
         run: |
           sudo .github/scripts/linux-deps
           sudo apt-get install -y --no-install-recommends imagemagick
+      # Up to 16 GB, leaving 12 GB of the disk to the build.
+      - if: matrix.name == 'linux-aarch64'
+        name: add swap
+        run: |
+          free -m
+          df -h /
+          free_gb=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
+          size=$((free_gb - 12))
+          if [ "$size" -gt 16 ]; then size=16; fi
+          if [ "$size" -lt 1 ]; then echo "no disk to spare for swap"; exit 1; fi
+          sudo fallocate -l "${size}G" /swapfile-build
+          sudo chmod 600 /swapfile-build
+          sudo mkswap /swapfile-build
+          sudo swapon /swapfile-build
+          free -m
+      # vmstat prints the memory and swap in use, in MB, every 30 seconds.
       - if: runner.os == 'Linux'
-        run: make tarball
+        run: |
+          vmstat -w -t -S M 30 &
+          trap 'kill $!' EXIT
+          make tarball
       # The installer, built by Inno Setup 6, which ships on the
       # windows-latest image.
       - if: runner.os == 'Windows'
@@ -66,6 +87,7 @@ jobs:
   # `<asset>.sha256`. `platform` is cupola's `Platform`: `<os>-<arch>`.
   server:
     name: server (${{ matrix.platform }})
+    if: ${{ !inputs.only }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -149,6 +171,7 @@ jobs:
 
   publish:
     needs: [build, server]
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}

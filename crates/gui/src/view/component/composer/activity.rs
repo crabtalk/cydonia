@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 #[derive(Clone, PartialEq)]
 pub struct Activity {
     orb: OrbState,
+    moving: bool,
     word: &'static str,
     connecting: bool,
     turn_started: Instant,
@@ -67,6 +68,7 @@ impl Activity {
         };
         Some(Self {
             orb: orb::of(chat),
+            moving: orb::moving(chat),
             word: transcript::working_word(chat),
             connecting,
             turn_started: chat.turn_started.unwrap_or(chat.last_activity),
@@ -165,12 +167,12 @@ impl Composer {
                                 cx.notify();
                             }
                         }))
-                        .child(orb::draw(
-                            activity.orb,
-                            activity.turn_started.elapsed(),
-                            &self.activity_frame,
-                            cx,
-                        ))
+                        .child(orb::Working {
+                            state: activity.orb,
+                            since: activity.turn_started.elapsed(),
+                            moving: activity.moving,
+                            frame: self.activity_frame.clone(),
+                        })
                         .child(
                             div()
                                 .flex_1()

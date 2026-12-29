@@ -12,7 +12,10 @@ use crate::{
     view::{
         kit::{
             text,
-            web::{app::running::Running, console::ConsoleLog},
+            web::{
+                console::ConsoleLog,
+                running::{Running, Runs, Shown},
+            },
         },
         window::menubar,
     },
@@ -21,9 +24,9 @@ use artifact::session::chat::{AppCall, AppData};
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use bezel::{
     gpui::{
-        AnyElement, AsyncWindowContext, Bounds, Context, Entity, EntityId, EventEmitter, Hsla,
-        IntoElement, Pixels, Render, SharedString, Subscription, Task, WeakEntity, Window, canvas,
-        div, prelude::*, px,
+        AnyElement, AsyncWindowContext, Bounds, Context, Entity, EventEmitter, Hsla, IntoElement,
+        Pixels, Render, SharedString, Subscription, Task, WeakEntity, Window, canvas, div,
+        prelude::*, px,
     },
     theme::{ControlSize, Sizing as _, TextStyle, Theme, Typeset as _},
     ui::{
@@ -49,8 +52,6 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
-
-mod running;
 
 /// The page around an app's, and the script run ahead of the app's own.
 const HOST: &str = include_str!("host.html");
@@ -177,7 +178,7 @@ pub(crate) struct AppFrame {
     /// Whether the page is to have a border, as it last said.
     border: bool,
     /// Lives for as long as the page is painted, and tells when it is not.
-    shown: Option<(EntityId, Subscription)>,
+    shown: Shown,
     browser: Option<Entity<WebView>>,
     /// Whether the page has said it is ready for what the host tells it.
     ready: bool,
@@ -205,6 +206,32 @@ pub(crate) struct AppFrame {
 }
 
 impl EventEmitter<FrameEvent> for AppFrame {}
+
+impl Runs for AppFrame {
+    fn shown(&mut self) -> &mut Shown {
+        &mut self.shown
+    }
+
+    fn running(&self) -> usize {
+        self.is_live() as usize
+    }
+
+    fn may_rest(&self) -> bool {
+        !self.shown.is_some() && !self.asks()
+    }
+
+    /// Let go of the running page, keeping its height. It starts again the
+    /// next time it is drawn.
+    fn rest(&mut self) {
+        self.loaded = None;
+        self.browser = None;
+        self.ready = false;
+        self.places = false;
+        self.asked = None;
+        self._browser = None;
+        self._posts = Task::ready(());
+    }
+}
 
 /// `color` as CSS writes it.
 fn css(color: Hsla) -> String {
@@ -366,7 +393,7 @@ impl AppFrame {
             loaded: None,
             loading: false,
             border: true,
-            shown: None,
+            shown: Shown::default(),
             browser: None,
             ready: false,
             height: HEIGHT,
@@ -468,24 +495,6 @@ impl AppFrame {
         self.browser.is_some()
     }
 
-    /// Whether the page may be stopped: it is off screen, with no message
-    /// waiting for the user.
-    fn may_rest(&self) -> bool {
-        self.shown.is_none() && !self.asks()
-    }
-
-    /// Let go of the running page, keeping its height. It starts again the
-    /// next time it is drawn.
-    fn rest(&mut self) {
-        self.loaded = None;
-        self.browser = None;
-        self.ready = false;
-        self.places = false;
-        self.asked = None;
-        self._browser = None;
-        self._posts = Task::ready(());
-    }
-
     /// The host an app's address has: one per server and machine, so what a
     /// server's pages store is theirs.
     fn origin(&self) -> String {
@@ -545,27 +554,7 @@ impl AppFrame {
             },
         ));
         self.browser = Some(browser);
-        if self.fit == Fit::Column {
-            Running::note(cx.weak_entity(), cx);
-        }
-    }
-
-    /// Take the page as on screen until it is no longer painted.
-    fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // gpui drops the state of an element in the first frame that does not
-        // paint it.
-        let painted = window.use_keyed_state("painted", cx, |_, _| ());
-        let id = painted.entity_id();
-        if self.shown.as_ref().is_some_and(|(shown, _)| *shown == id) {
-            return;
-        }
-        let left = cx.observe_release(&painted, |this, _, cx| {
-            this.shown = None;
-            if this.fit == Fit::Column && this.is_live() {
-                Running::note(cx.weak_entity(), cx);
-            }
-        });
-        self.shown = Some((id, left));
+        Running::note(cx.weak_entity(), cx);
     }
 
     /// Answer what the page posts, for as long as it runs.
@@ -1183,7 +1172,7 @@ fn scheme(theme: &Theme) -> &'static str {
 
 impl Render for AppFrame {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.show(window, cx);
+        Shown::track(self, window, cx);
         if self.browser.is_none() {
             match &self.loaded {
                 Some(Ok(Loaded { page, .. })) => self.open(&page.clone(), window, cx),

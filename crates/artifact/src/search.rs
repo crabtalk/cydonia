@@ -331,10 +331,11 @@ pub fn disk(
         };
         match kind {
             Kind::Session => {
-                if !in_json.is_match(&bytes) {
+                let log = || std::fs::read(fs::session_log(path)).unwrap_or_default();
+                if !in_json.is_match(&bytes) && !in_json.is_match(&log()) {
                     return true;
                 }
-                let Ok(mut record) = serde_json::from_slice::<Record>(&bytes) else {
+                let Some(mut record) = project.read_session_file(path) else {
                     return true;
                 };
                 if record.id.is_empty() {

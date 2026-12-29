@@ -73,6 +73,15 @@ impl Frames {
             .retain(|id, _| document.node(id).is_some_and(|node| node.kind == web::KIND));
     }
 
+    pub(super) fn len(&self) -> usize {
+        self.views.borrow().len()
+    }
+
+    /// Let go of every page. Each loads again the next time it is drawn.
+    pub(super) fn clear(&self) {
+        self.views.take();
+    }
+
     pub(super) fn kind(&self) -> kind::Kind {
         let frames = self.clone();
         let exports = self.clone();

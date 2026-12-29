@@ -49,13 +49,13 @@ impl Index {
         })
     }
 
-    /// Read what every log has had appended since it was last read.
+    /// Read what every log has had appended since it was last read, each log
+    /// committed on its own.
     pub(super) fn refresh(&mut self, logs: &Logs) -> Result<()> {
-        let tx = self.connection.transaction()?;
         if let Some(dir) = &logs.claude {
             let folder = dir.join(claude::folder_name(&self.project));
             for (file, len) in logs_under(&folder) {
-                read(&tx, &file, len, |state, line, _| {
+                read(&mut self.connection, &file, len, |state, line, _| {
                     (state.to_owned(), claude::parse(line))
                 })?;
             }
@@ -63,7 +63,7 @@ impl Index {
         if let Some(dir) = &logs.codex {
             for (file, len) in logs_under(dir) {
                 let key = file.to_string_lossy().into_owned();
-                read(&tx, &file, len, |state, line, at| {
+                read(&mut self.connection, &file, len, |state, line, at| {
                     let mut thread = codex::Thread::restore(state);
                     let request = thread.step(line, &self.project);
                     (
@@ -73,7 +73,6 @@ impl Index {
                 })?;
             }
         }
-        tx.commit()?;
         Ok(())
     }
 
@@ -105,13 +104,13 @@ impl Index {
 /// the request it records, if any. A line still being written is left for the
 /// next read.
 fn read(
-    tx: &rusqlite::Transaction,
+    connection: &mut Connection,
     file: &Path,
     len: u64,
     mut step: impl FnMut(&str, &str, u64) -> (String, Option<(String, Request)>),
 ) -> Result<()> {
     let key = file.to_string_lossy();
-    let known: Option<(i64, String)> = tx
+    let known: Option<(i64, String)> = connection
         .query_row(
             "SELECT offset, state FROM agent_logs WHERE path = ?1",
             [&key],
@@ -125,6 +124,7 @@ fn read(
     if offset == len {
         return Ok(());
     }
+    let tx = connection.transaction()?;
     let mut reader = std::io::BufReader::new(std::fs::File::open(file)?);
     reader.seek(std::io::SeekFrom::Start(offset))?;
     let mut line = String::new();
@@ -164,6 +164,7 @@ fn read(
          ON CONFLICT (path) DO UPDATE SET offset = ?2, state = ?3",
         params![key, offset as i64, state],
     )?;
+    tx.commit()?;
     Ok(())
 }
 

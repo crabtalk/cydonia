@@ -89,18 +89,30 @@ fn read(path: &Path) -> Result<Stored> {
     }
 }
 
+/// Every agent's choices in one project, as the file held them when read.
+/// Reading them parses the choices of every project.
+pub(crate) struct Kept(BTreeMap<String, AgentChoices>);
+
+impl Kept {
+    pub(crate) fn read(cwd: &Path) -> Self {
+        let mut stored = path().and_then(|path| read(&path)).unwrap_or_default();
+        Self(stored.remove(cwd).unwrap_or_default())
+    }
+
+    /// The choices of `session` on `agent`, or the agent's defaults here.
+    pub(crate) fn choices(&self, agent: &Agent, session: Option<&str>) -> Choices {
+        let Some(agent) = self.0.get(&agent_key(agent)) else {
+            return Choices::default();
+        };
+        session
+            .and_then(|session| agent.sessions.get(session))
+            .unwrap_or(&agent.defaults)
+            .clone()
+    }
+}
+
 pub fn load(cwd: &Path, agent: &Agent, session: Option<&str>) -> Choices {
-    let stored = path().and_then(|path| read(&path)).unwrap_or_default();
-    let Some(agent) = stored
-        .get(cwd)
-        .and_then(|project| project.get(&agent_key(agent)))
-    else {
-        return Choices::default();
-    };
-    session
-        .and_then(|session| agent.sessions.get(session))
-        .unwrap_or(&agent.defaults)
-        .clone()
+    Kept::read(cwd).choices(agent, session)
 }
 
 fn edit(cwd: &Path, agent: &Agent, change: impl FnOnce(&mut AgentChoices)) -> Result<()> {

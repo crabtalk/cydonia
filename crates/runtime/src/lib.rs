@@ -27,7 +27,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
-use tables::Stores;
+use tables::Tables;
 use tokio::sync::{
     Notify,
     mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
@@ -57,7 +57,7 @@ mod search;
 pub mod sessions;
 pub mod settings;
 mod shelves;
-mod tables;
+pub mod tables;
 mod team;
 mod terminals;
 #[cfg(feature = "test-support")]
@@ -109,10 +109,9 @@ pub struct Runtime {
     sender: UnboundedSender<Input>,
     wake: Arc<Notify>,
     writer: Worker,
-    /// The table stores open, by project.
-    tables: Stores,
-    tables_thread: Worker,
-    /// What the tables thread answered.
+    /// Shared with the hand the MCP tools reach them through.
+    tables: Tables,
+    /// What the calls on the tables made.
     paged: Answers<table::Event>,
     /// What the `projects` calls answered off the runtime's thread.
     answered: Answers<project::Event>,
@@ -123,6 +122,8 @@ pub struct Runtime {
     paged_apps: Answers<app::Event>,
     /// The gateway's count of listings the window was last told of.
     apps_listed: u64,
+    /// Runs searches and usage reads.
+    lookups: Worker,
     /// The files thread and the directories watched.
     files: Files,
     /// The watches on the open projects' `.cydonia/`.
@@ -185,13 +186,13 @@ impl Runtime {
             sender,
             wake,
             writer,
-            tables: Stores::default(),
-            tables_thread: Worker::start("cydonia-tables"),
+            tables: Tables::start(&paged),
             paged,
             answered,
             welcomed,
             paged_apps,
             apps_listed: Gateway::get().listed(),
+            lookups: Worker::start("cydonia-lookups"),
             files,
             watches,
             windows: Windows::default(),
@@ -218,6 +219,7 @@ impl Runtime {
         self.outbox.canvases.extend(canvases);
         let designs = self.designs().take_events();
         self.outbox.designs.extend(designs);
+        self.outbox.tables.extend(self.paged.take());
         std::mem::take(&mut self.outbox)
     }
 

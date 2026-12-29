@@ -215,3 +215,34 @@ async fn a_request_sent_over_an_attachment_is_not_resent_after_it_ends() {
     shout.request(&Ask::Shout("next".into())).await.unwrap();
     assert_eq!(asks.next().await, Some(Ask::Shout("next".into())));
 }
+
+/// Events kept for a client that is away are dropped once they pass the
+/// limit. It follows the server afresh when it is back, and what is sent then
+/// reaches it.
+#[tokio::test]
+async fn a_client_away_past_what_is_kept_finds_the_server_started_afresh() {
+    let server = server();
+    let client = shouting_client();
+    let (wire, client_side, server_side) = attach(&client, &server);
+    let mut events = client.service::<Shout>().events();
+    let shouts = server.emitter::<Shout>();
+    shouts.emit(&"before".to_owned()).unwrap();
+    assert_eq!(events.next().await.unwrap().unwrap(), "before");
+    wire.sever();
+    client_side.await.unwrap();
+    server_side.await.unwrap();
+
+    let mebibyte = "x".repeat(1 << 20);
+    for _ in 0..20 {
+        shouts.emit(&mebibyte).unwrap();
+    }
+    let _link = attach(&client, &server);
+    assert!(matches!(events.next().await, Some(Err(Error::Restarted))));
+    server
+        .service::<Shout>()
+        .request(&Ask::Shout("back".into()))
+        .await
+        .unwrap();
+    shouts.emit(&"after".to_owned()).unwrap();
+    assert_eq!(events.next().await.unwrap().unwrap(), "after");
+}

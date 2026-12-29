@@ -20,6 +20,9 @@ pub(super) struct Ranked {
     touched: u128,
     /// Case-folded, for the comparison alone — the row draws its own name.
     name: String,
+    /// Where it is among the pins, and in the order the project was left in.
+    pin: Option<usize>,
+    rank: Option<usize>,
     pub(super) row: Row,
 }
 
@@ -85,11 +88,16 @@ impl<'a> List<'a> {
             .into_iter()
             .filter(|kind| *kind != Kind::App)
             .flat_map(|kind| open.every(kind, cx))
-            .map(|facts| Ranked {
-                archived: facts.archived,
-                touched: facts.touched,
-                name: folded(&facts.label),
-                row: row(facts.showing),
+            .map(|facts| {
+                let (pin, rank) = workspace.ranks_of(project, facts.showing.clone(), cx);
+                Ranked {
+                    archived: facts.archived,
+                    touched: facts.touched,
+                    name: folded(&facts.label),
+                    pin,
+                    rank,
+                    row: row(facts.showing),
+                }
             })
             .collect();
         let sort = workspace.sort_of(project);
@@ -97,10 +105,7 @@ impl<'a> List<'a> {
         // ordered by: what is put away is out of the way, and a pin is a place
         // somebody asked for. The sort is what happens between them.
         let head = |entry: &Ranked| {
-            let pin = entry
-                .row
-                .showing()
-                .and_then(|showing| workspace.pin_rank(project, showing.clone(), cx));
+            let pin = entry.pin;
             (entry.archived, pin.is_none(), pin.unwrap_or_default())
         };
         entries.sort_by(|a, b| {
@@ -113,13 +118,8 @@ impl<'a> List<'a> {
                 // under them. So a new session arrives at the top of the
                 // unpinned rows without displacing a pin.
                 state::Sort::Manual => {
-                    let rank = |entry: &Ranked| {
-                        let at = entry
-                            .row
-                            .showing()
-                            .and_then(|showing| workspace.rank_of(project, showing.clone(), cx));
-                        (at.is_some(), at.unwrap_or_default())
-                    };
+                    let rank =
+                        |entry: &Ranked| (entry.rank.is_some(), entry.rank.unwrap_or_default());
                     rank(a)
                         .cmp(&rank(b))
                         .then_with(|| b.touched.cmp(&a.touched))

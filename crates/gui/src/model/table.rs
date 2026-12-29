@@ -375,16 +375,21 @@ impl Table {
         Some((write, reply))
     }
 
-    /// Take what the write asked came to; `None` where it failed.
-    pub fn wrote(&mut self, answer: Option<&Answer>) {
+    /// Take what the write asked came to, and the table as it left it; `None`
+    /// where it failed. The rows are not asked for again.
+    pub fn wrote(&mut self, made: Option<(&Answer, &Record)>) {
         self.writing = false;
         self.answered += 1;
-        if answer.is_none() {
+        if made.is_none() {
             let failed = self.answered;
             self.held.retain(|(write, _)| *write != failed);
             self.hold();
         }
-        if let Some(answer) = answer {
+        if let Some((answer, record)) = made {
+            if record.key == self.adopted.key {
+                self.adopted = record.clone();
+                self.hold();
+            }
             if self.written != Some(answer.from) {
                 self.before.clear();
             }

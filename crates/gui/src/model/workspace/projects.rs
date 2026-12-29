@@ -274,7 +274,7 @@ impl Workspace {
                     return;
                 }
                 self.projects.push(Project::new(id, machine, project));
-                self.reload_tables(id, cx).detach();
+                self.list_tables(id, cx);
                 cx.notify();
             }
             project::Event::Closed(path) => {

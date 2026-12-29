@@ -5,8 +5,9 @@
 //! on the calling thread from what the runtime last left it. What only a
 //! window can do it asks of [`Windows`] off that thread. An agent's change to
 //! an article's markdown is made on the calling thread, or asked of the
-//! window holding the article open. A search runs on the calling thread. A
-//! change to the runtime waits in the runtime's inbox for [`Runtime::poll`].
+//! window holding the article open. A search runs on the calling thread, and a
+//! table call on the tables thread. A change to the runtime waits in the
+//! runtime's inbox for [`Runtime::poll`].
 
 use crate::{
     Runtime,
@@ -16,8 +17,10 @@ use crate::{
     identity::{Shelf, Store as _},
     sessions::Held,
     settings::{self, File, Listed, Mcp},
+    tables::Tables,
     team,
     windows::{Answer, Windows},
+    worker::Worker,
 };
 use artifact::session::mode::Mode;
 use cupola::Service;
@@ -70,6 +73,8 @@ struct Hand {
     offered: Offered,
     windows: Windows,
     articles: Arc<Mutex<Articles>>,
+    tables: Tables,
+    writer: Worker,
     asked: UnboundedSender<Request>,
     wake: Arc<Notify>,
 }
@@ -142,14 +147,14 @@ impl Hand {
                 self.ask(Request::Change(Change::Open(path)))?;
             }
             Request::Article(write) => self.write_article(write),
+            Request::Tables(call) => self.tables.answer(call),
             request @ (Request::Change(_)
             | Request::Start(_)
             | Request::Send(_)
             | Request::Wait(_)
             | Request::Address(_)
             | Request::Servers(_)
-            | Request::Suggest(_)
-            | Request::Tables(_)) => self.ask(request)?,
+            | Request::Suggest(_)) => self.ask(request)?,
         }
         Ok(())
     }
@@ -215,6 +220,7 @@ impl Hand {
     /// `work` on the runtime's articles, the runtime woken where it changed
     /// them.
     fn on_articles<T>(&self, work: impl FnOnce(&mut Articles) -> T) -> T {
+        self.writer.settle();
         let mut articles = self.articles.lock().unwrap_or_else(PoisonError::into_inner);
         articles.land();
         let out = work(&mut articles);
@@ -265,12 +271,18 @@ impl Runtime {
             offered: self.offered.clone(),
             windows: self.windows.clone(),
             articles: self.articles.clone(),
+            tables: self.tables.clone(),
+            writer: self.writer.clone(),
             asked: self.asked.clone(),
             wake: self.wake.clone(),
         };
         rail::install(move |request| hand.answer(request));
         let (articles, wake) = (self.articles.clone(), self.wake.clone());
+        let writer = self.writer.clone();
         rail::serve_articles(move |work| {
+            // A closed article's markdown is read under the lock once the
+            // writer has nothing queued; waiting here leaves the lock free.
+            writer.settle();
             let mut articles = articles.lock().unwrap_or_else(PoisonError::into_inner);
             articles.land();
             articles.forget_closed();
@@ -280,7 +292,9 @@ impl Runtime {
             }
         });
         let (articles, wake) = (self.articles.clone(), self.wake.clone());
+        let writer = self.writer.clone();
         rail::serve_move(move |project, article, to| {
+            writer.settle();
             let mut articles = articles.lock().unwrap_or_else(PoisonError::into_inner);
             articles.land();
             let landed = articles.move_now(project, article, to);
@@ -290,7 +304,9 @@ impl Runtime {
             landed
         });
         let (articles, wake) = (self.articles.clone(), self.wake.clone());
+        let writer = self.writer.clone();
         rail::serve_cover(move |project, article, cover| {
+            writer.settle();
             let mut articles = articles.lock().unwrap_or_else(PoisonError::into_inner);
             articles.land();
             let covered = articles.cover_now(project, article, cover);
@@ -453,7 +469,6 @@ impl Runtime {
                 }
                 Request::Servers(call) => self.answer_servers(call),
                 Request::Suggest(suggestion) => self.suggest_server(suggestion),
-                Request::Tables(call) => self.answer_table(call),
                 Request::Wait(wait) => match self.by_record(&wait.session) {
                     Some(id) => self.wait(id, wait.reply),
                     None => {

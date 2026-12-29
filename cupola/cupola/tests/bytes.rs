@@ -35,6 +35,18 @@ fn a_command_arrives_as_it_left() {
 }
 
 #[test]
+fn a_files_bytes_take_a_byte_each() {
+    let bytes = vec![0xff; 4096];
+    let request = Request::Write {
+        path: "/file".into(),
+        bytes: bytes.clone(),
+        expect: Expect::Holds(Hash::of(&bytes)),
+    };
+    assert_eq!(round_trip(&request), request);
+    assert!(payload::encode(&request).unwrap().len() < bytes.len() + 256);
+}
+
+#[test]
 fn fs_paths_and_names_arrive_as_they_left() {
     let request = Request::Write {
         path: odd("/file-").into(),

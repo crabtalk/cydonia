@@ -104,11 +104,13 @@ impl Handler for Runtime {
         }
         let project = Project::new(path);
         let store = fs::Project::new(&project.path);
+        let settled = project
+            .path
+            .canonicalize()
+            .unwrap_or_else(|_| project.path.clone());
+        self.tables.open(project.path.clone(), settled.clone());
         self.projects.push(Open {
-            settled: project
-                .path
-                .canonicalize()
-                .unwrap_or_else(|_| project.path.clone()),
+            settled,
             store: store.clone(),
             project: project.clone(),
         });
@@ -144,7 +146,7 @@ impl Handler for Runtime {
         };
         let open = self.projects.remove(ix);
         self.watches.unwatch(&open.project.path);
-        self.tables.forget(&open.project.path);
+        self.tables.close(&open.project.path);
         self.articles().close_project(&open.project.path);
         self.boards().close(&open.project.path);
         self.canvases().close(&open.project.path);
@@ -219,7 +221,7 @@ impl Handler for Runtime {
             .map(|project| project.path.clone())
             .collect();
         let searcher = self.searcher();
-        self.answered.answer_on(&self.files.thread, move || {
+        self.answered.answer_on(&self.lookups, move || {
             let found = Query::literal(&query).map_or_else(Vec::new, |query| {
                 roots
                     .iter()
@@ -237,7 +239,7 @@ impl Handler for Runtime {
             .map(|open| open.store.clone())
             .collect();
         let logs = refresh.then(Logs::local);
-        self.answered.answer_on(&self.files.thread, move || {
+        self.answered.answer_on(&self.lookups, move || {
             let today = chrono::Local::now().date_naive();
             let usage = stores
                 .iter()

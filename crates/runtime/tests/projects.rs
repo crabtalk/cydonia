@@ -224,13 +224,14 @@ fn opening_a_project_holds_its_filed_sessions_and_deleting_one_removes_its_recor
 #[test]
 fn app_and_agent_catalog_share_article_and_table_numbers() {
     let scratch = Scratch::new("catalog");
-    let mut runtime = Runtime::load();
+    let runtime = Runtime::load();
     let article = runtime
         .articles()
         .create(scratch.path().to_path_buf(), String::new(), String::new())
         .unwrap();
     let project = scratch.path().to_path_buf();
     let table = runtime
+        .tables()
         .create_table(
             project.clone(),
             "Notes".into(),
@@ -244,6 +245,7 @@ fn app_and_agent_catalog_share_article_and_table_numbers() {
     assert_ne!(article.number, table.number);
     let row = json!({ "text": "hello" });
     runtime
+        .tables()
         .insert_rows(
             project,
             table.key.clone(),

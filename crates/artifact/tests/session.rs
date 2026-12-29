@@ -161,3 +161,90 @@ fn a_listing_reads_a_session_as_it_was_last_written() {
     assert_eq!(listed[0].preview, "a later answer");
     assert_eq!(listed[0].sent_at, record.sent_at);
 }
+
+fn said(text: &str) -> ChatItem {
+    ChatItem::Agent(text.into())
+}
+
+fn texts(record: &Record) -> Vec<String> {
+    let text = |item: &ChatItem| match item {
+        ChatItem::Agent(text) | ChatItem::User(text) => text.clone(),
+        _ => panic!("not a message"),
+    };
+    record.items.iter().map(text).collect()
+}
+
+/// Save `items` as the end of session `record`, from `from` on.
+fn extend(scratch: &Scratch, record: &Record, from: usize, items: &[&str]) {
+    let mut since = record.clone();
+    since.items = items.iter().map(|text| said(text)).collect();
+    scratch.store().extend_session(&since, from).unwrap();
+}
+
+#[test]
+fn a_session_reads_back_with_every_save_since_it_was_written_whole() {
+    let scratch = Scratch::new("session-extend");
+    let store = scratch.store();
+    let mut record = source();
+    store.save_session(&record).unwrap();
+    record.title = "Renamed".into();
+    record.draft = "typed".into();
+    extend(&scratch, &record, 3, &["answer two", "more"]);
+    extend(&scratch, &record, 4, &["more, and more"]);
+
+    let read = store.session("original").unwrap();
+    let all = ["first", "answer", "edit me", "answer two", "more, and more"];
+    assert_eq!(texts(&read), all);
+    assert_eq!(read.title, "Renamed");
+    assert_eq!(read.draft, "typed");
+    assert_eq!(store.sessions()[0].title, "Renamed");
+
+    extend(&scratch, &record, 1, &["rewound"]);
+    assert_eq!(
+        texts(&store.session("original").unwrap()),
+        ["first", "rewound"]
+    );
+
+    store.remove_session("original").unwrap();
+    store.save_session(&source()).unwrap();
+    assert_eq!(store.session("original").unwrap().items.len(), 4);
+}
+
+#[test]
+fn a_save_cut_short_loses_that_save_alone() {
+    use std::io::Write as _;
+    let scratch = Scratch::new("session-torn");
+    let store = scratch.store();
+    let record = source();
+    store.save_session(&record).unwrap();
+    extend(&scratch, &record, 4, &["five"]);
+    let log = store.path().join(".cydonia/sessions/original.jsonl");
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(log)
+        .unwrap()
+        .write_all(br#"{"from":5,"record":{"agent":"cl"#)
+        .unwrap();
+    assert_eq!(store.session("original").unwrap().items.len(), 5);
+    extend(&scratch, &record, 5, &["six"]);
+    let read = store.session("original").unwrap();
+    assert_eq!(texts(&read)[4..], ["five", "six"]);
+}
+
+#[test]
+fn a_long_log_is_written_into_the_session_file() {
+    let scratch = Scratch::new("session-compact");
+    let store = scratch.store();
+    let record = source();
+    store.save_session(&record).unwrap();
+    let long = "x".repeat(600 * 1024);
+    extend(&scratch, &record, 4, &[&long]);
+    let log = store.path().join(".cydonia/sessions/original.jsonl");
+    assert!(log.exists());
+    extend(&scratch, &record, 5, &[&long]);
+    assert!(!log.exists());
+    assert_eq!(
+        texts(&store.session("original").unwrap())[4..],
+        [&*long, &*long]
+    );
+}

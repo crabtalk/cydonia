@@ -27,20 +27,21 @@ async-process = "2"
 async-trait = "0.1"
 axum = "0.8"
 base64 = "0.22"
-bezel = "0.3.4"
+bezel = "0.3.5"
 blocking = "1"
-browser = { version = "0.3.4", package = "bezel-browser", features = ["inspector"] }
-canvas = { version = "0.3.4", package = "bezel-canvas", default-features = false }
+browser = { version = "0.3.5", package = "bezel-browser", features = ["inspector"] }
+canvas = { version = "0.3.5", package = "bezel-canvas", default-features = false }
 chrono = "0.4"
 csv = "1.4"
 dirs = "6"
-editor = { version = "0.3.4", package = "bezel-editor" }
+editor = { version = "0.3.5", package = "bezel-editor" }
 futures = "0.3"
 gui = { version = "0.2.0", path = "crates/gui", package = "cydonia-gui", default-features = false }
 global-hotkey = "0.8"
-image = "0.25"
+# The formats gpui decodes. `avif` is an encoder.
+image = { version = "0.25", default-features = false, features = ["bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "rayon", "tga", "tiff", "webp"] }
 lopdf = { git = "https://github.com/crabtalk/lopdf", branch = "main", default-features = false }
-markdown = { version = "0.3.4", package = "bezel-markdown", default-features = false }
+markdown = { version = "0.3.5", package = "bezel-markdown", default-features = false }
 mcp = { version = "0.2.0", path = "crates/mcp", package = "cydonia-mcp", default-features = false }
 notify = "8"
 percent-encoding = "2"
@@ -62,10 +63,10 @@ sha2 = "0.10"
 similar = "2"
 skills = { version = "0.2.0", path = "crates/skills", package = "cydonia-skills" }
 thiserror = "2"
-syntax = { version = "0.3.4", package = "bezel-syntax", features = ["wasm"] }
+syntax = { version = "0.3.5", package = "bezel-syntax", features = ["wasm"] }
 prompts = { version = "0.2.0", path = "crates/prompts", package = "cydonia-prompts" }
 tempfile = "3"
-terminal = { version = "0.3.4", package = "bezel-terminal" }
+terminal = { version = "0.3.5", package = "bezel-terminal" }
 tokio = "1"
 toml = "0.8"
 toml_edit = "0.22"

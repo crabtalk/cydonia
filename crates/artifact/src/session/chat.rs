@@ -98,6 +98,15 @@ impl ChatItem {
     }
 }
 
+/// Whether anything failed since the user last said something.
+pub fn failed(items: &[ChatItem]) -> bool {
+    items
+        .iter()
+        .rev()
+        .take_while(|item| !matches!(item, ChatItem::User(_)))
+        .any(|item| matches!(item, ChatItem::Notice { failed: true, .. }))
+}
+
 /// Whether nothing has been said in a transcript yet.
 ///
 /// Not the same as holding no items. An agent writes to stderr as it starts —

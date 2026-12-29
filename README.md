@@ -29,7 +29,7 @@ it (`#12`, or `#12:5-7` for lines 5 to 7).
 | Boards | Cards in columns, handed to agents a card or a column at a time | `boards/<id>/board.toml` |
 | Tables | Rows edited like a spreadsheet | `data.db` |
 | Canvases | Text, images and other entries laid out freely | `canvases/<id>/content.canvas` |
-| Sessions | Any ACP agent, in a pane or a terminal | `sessions/<id>.json` |
+| Sessions | Any ACP agent, in a pane or a terminal | `sessions/<id>.json`, `<id>.jsonl` |
 | Designs | Live HTML artboards, reviewed at each device's size | `designs/<id>/<page>/index.html` |
 
 ## Where things live

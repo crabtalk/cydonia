@@ -22,7 +22,7 @@ fn title_and_preview_share_the_full_parse() {
     assert_eq!(docs.title(source).as_ref(), "Ship it");
     docs.preview(source);
     assert!(Rc::ptr_eq(&full, &docs.of(source)));
-    assert_eq!(docs.0.borrow().len(), 1);
+    assert_eq!(docs.0.borrow().docs.len(), 1);
 }
 
 #[test]

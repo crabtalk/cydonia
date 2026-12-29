@@ -11,6 +11,7 @@ use crate::{
     view::{
         kit::{
             link::mention,
+            picture::Decoded,
             switch::{Switch, SwitchId},
         },
         window::root,
@@ -73,10 +74,17 @@ actions!(
     [Send, CommandNext, CommandPrevious, CommandDismiss]
 );
 
-fn picture(attachment: &Attachment) -> gpui::Img {
+fn picture(attachment: &Attachment, cx: &mut App) -> gpui::Img {
     match attachment {
         Attachment::Bytes(image) => img(image.clone()),
-        Attachment::File(path) => img(path.clone()),
+        Attachment::File(path) => img(path.clone()).image_cache(&Decoded::of(cx)),
+    }
+}
+
+/// Let go of what a pasted picture decoded to. It decodes again if drawn.
+fn release(attachment: &Attachment, cx: &mut App) {
+    if let Attachment::Bytes(image) = attachment {
+        gpui::ImageSource::Image(image.clone()).remove_asset(cx);
     }
 }
 
@@ -619,7 +627,7 @@ impl Composer {
                             cx.notify();
                         }))
                         .child(
-                            picture(attachment)
+                            picture(attachment, cx)
                                 .size_full()
                                 .rounded(px(THUMB_RADIUS))
                                 .object_fit(ObjectFit::Cover),
@@ -646,7 +654,7 @@ impl Composer {
                         .with_tooltip(|window, cx| Tooltip::text("Remove image", window, cx))
                         .on_click(cx.listener(move |composer, _, _, cx| {
                             if ix < composer.attachments.len() {
-                                composer.attachments.remove(ix);
+                                release(&composer.attachments.remove(ix), cx);
                                 composer.attachments_changed(cx);
                             }
                             composer.preview = None;
@@ -815,10 +823,11 @@ impl Composer {
         }
         self.field.update(cx, |field, cx| field.clear(cx));
         self.completing = None;
-        cx.emit(ComposerEvent::Submit(
-            content.to_string(),
-            std::mem::take(&mut self.attachments),
-        ));
+        let attachments = std::mem::take(&mut self.attachments);
+        for attachment in &attachments {
+            release(attachment, cx);
+        }
+        cx.emit(ComposerEvent::Submit(content.to_string(), attachments));
         self.attachments_changed(cx);
         cx.notify();
     }
@@ -1467,7 +1476,7 @@ impl Composer {
         let card = image_preview::frame(
             &theme,
             "composer-preview-close",
-            picture(attachment)
+            picture(attachment, cx)
                 .w(width)
                 .h(height)
                 .object_fit(ObjectFit::Contain)

@@ -4,7 +4,7 @@
 use crate::model::{
     host::Host, media::Attachment, notify, pages::Pages, project::Machine, terminal::Buffer,
 };
-use artifact::session::{chat::ChatItem, mode::Mode};
+use artifact::session::{chat, mode::Mode};
 use bezel::{
     agent::orbs::engine::Frame,
     gpui::{App, AppContext as _, Context, Entity, Subscription, Task},
@@ -94,6 +94,11 @@ pub struct ChatSession {
     /// Moved whenever the items are replaced rather than added to, so a view
     /// holding state keyed by item index lets it go.
     pub epoch: u64,
+    /// Moved by every run of events applied.
+    pub revision: u64,
+    /// Moved when a turn starts or ends, or the items are replaced: when what
+    /// a search of the session finds is worth reading again.
+    pub said: u64,
     _outbox: Subscription,
 }
 
@@ -137,6 +142,8 @@ impl ChatSession {
             tool_started: BTreeMap::new(),
             mark: Rc::default(),
             epoch: 0,
+            revision: 0,
+            said: 0,
             _outbox: outbox,
         }
     }
@@ -145,6 +152,16 @@ impl ChatSession {
     pub fn apply(&mut self, events: &[Event], cx: &mut Context<Self>) {
         for event in events {
             self.last_activity = Instant::now();
+            if matches!(
+                event,
+                Event::Prompted { .. }
+                    | Event::TurnEnded(_)
+                    | Event::Lost
+                    | Event::Rewound(_)
+                    | Event::HistoryUnloaded { .. }
+            ) {
+                self.said += 1;
+            }
             match event {
                 Event::Prompted { .. } => {
                     self.turn_started = Some(self.last_activity);
@@ -174,6 +191,7 @@ impl ChatSession {
             }
             self.state.apply(event);
         }
+        self.revision += 1;
         if self.state.closed {
             self.stop_terminal(cx);
             self.terminal = None;
@@ -185,15 +203,7 @@ impl ChatSession {
         if self.permission.is_some() {
             return Status::Asking;
         }
-        let asked = self
-            .items
-            .iter()
-            .rposition(|item| matches!(item, ChatItem::User(_)))
-            .map_or(0, |at| at + 1);
-        let failed = self.items[asked..]
-            .iter()
-            .any(|item| matches!(item, ChatItem::Notice { failed: true, .. }));
-        if failed || self.connection == Connection::Lost {
+        if chat::failed(&self.items) || self.connection == Connection::Lost {
             Status::Failed
         } else if self.streaming {
             Status::Working

@@ -7,7 +7,7 @@ use crate::{
     view::kit::orb,
 };
 use bezel::{
-    gpui::{AnyElement, Context, prelude::*, px},
+    gpui::{AnyElement, App, prelude::*, px},
     theme::Theme,
     ui::icons::{self, glyph},
 };
@@ -49,10 +49,10 @@ impl Mark {
             .and_then(Self::of)
     }
 
-    pub(crate) fn draw<V: 'static>(&self, cx: &mut Context<V>) -> AnyElement {
+    pub(crate) fn draw(self, cx: &App) -> AnyElement {
         let theme = Theme::of(cx);
         match self {
-            Self::Orb(working) => working.draw(cx),
+            Self::Orb(working) => working.into_any_element(),
             Self::Failed => icons::icon(glyph::CircleAlert)
                 .size(px(STILL))
                 .text_color(theme.danger)

@@ -33,7 +33,7 @@ use window::{Act, Artboard, Page, Served, Shown, Viewed};
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 31;
+pub const VERSION: u32 = 32;
 
 pub mod agent;
 pub mod app;
@@ -234,13 +234,13 @@ cupola::service! {
         fn delete_label(name: String);
         /// Every article, board, session, canvas and design of the open
         /// projects holding `query`, a literal matched ignoring case, each
-        /// once: answered from the runtime's files thread with
+        /// once: answered off the runtime's thread with
         /// [`project::Event::Found`] carrying `ticket`. What the runtime
         /// holds of an entry is searched as it holds it, the rest off disk.
         fn search(query: String, ticket: u64);
         /// The tokens Claude Code and Codex spent in the open projects'
         /// directories over the `days` up to today, read from each project's
-        /// index of their logs: answered from the runtime's files thread with
+        /// index of their logs: answered off the runtime's thread with
         /// [`project::Event::Usage`] carrying `ticket`. With `refresh`, the
         /// logs are read for what was appended since the index last read
         /// them.
@@ -265,6 +265,10 @@ cupola::service! {
         type Snapshot = Vec<Listing>;
         /// The tables, last written first.
         fn list_tables(project: PathBuf) -> Result<Vec<Table>, String>;
+        /// Ask for the tables as `list_tables` lists them, once every call
+        /// asked before with a ticket is answered. Answered later with
+        /// [`table::Event::Listed`] carrying `ticket`.
+        fn fetch_tables(project: PathBuf, ticket: u64);
         /// One table as it stands; named by a sheet's key, the table it is a
         /// sheet of.
         fn read_table(project: PathBuf, table: String) -> Result<Table, String>;
@@ -552,7 +556,13 @@ cupola::service! {
         /// making its directory where it is missing. With `over`, the file
         /// is replaced only while its content hashes to `over`, as
         /// `artifact::project::version_of` hashes it.
-        fn write(path: PathBuf, bytes: Vec<u8>, over: Option<String>, ticket: u64);
+        fn write(
+            path: PathBuf,
+            #[serde(with = "cupola::wire::bytes::raw")]
+            bytes: Vec<u8>,
+            over: Option<String>,
+            ticket: u64
+        );
         /// The skills each of `harnesses` reads, over `projects`.
         fn skills(harnesses: Vec<Harness>, projects: Vec<PathBuf>, ticket: u64);
         /// Switch `skill` on or off in its agent's own settings, on the

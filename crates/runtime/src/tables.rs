@@ -1,13 +1,14 @@
 //! The tables of the projects the runtime serves: one store per project, opened
-//! on first use, and the tables thread, which reads the pages asked for with
-//! `read_page`, makes the writes asked for with `write_table`, writes exports
-//! and answers the MCP tools' reads.
+//! on first use, and the tables thread, which answers the calls made with a
+//! ticket, writes exports and answers the MCP tools.
 //!
-//! Each write puts its [`Event`] in the outbox. What the tables thread
-//! answers waits for [`Runtime::poll`], and [`Runtime::waker`] is notified
-//! when it arrives.
+//! Each [`Event`] waits for [`Runtime::take`], and [`Runtime::waker`] is
+//! notified when it arrives.
 
-use crate::Runtime;
+use crate::{
+    Runtime,
+    worker::{Answers, Worker},
+};
 use artifact::table::{
     ColType, Column, ColumnFormat, NotARange, Range, Table,
     rows::{Continuation, Edit, Page, Revision, Row, Rows},
@@ -22,8 +23,9 @@ use serde_json::{Map, Value};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock},
 };
+use tokio::sync::{Notify, mpsc::UnboundedSender};
 
 const NO_DATABASE: &str = "there is no table database here";
 
@@ -199,34 +201,76 @@ impl Store {
     }
 }
 
-/// The stores open, by their project.
-#[derive(Default)]
-pub(crate) struct Stores(Mutex<HashMap<PathBuf, Store>>);
-
-impl Stores {
-    fn held(&self) -> MutexGuard<'_, HashMap<PathBuf, Store>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Let the store of the project at `project` go.
-    pub(crate) fn forget(&self, project: &Path) {
-        self.held().remove(project);
-    }
+/// A project open in the runtime.
+struct Open {
+    path: PathBuf,
+    /// `path`, its links resolved.
+    settled: PathBuf,
 }
 
-impl Runtime {
-    /// `project`, by the open project's path where it names one.
-    fn table_project(&self, project: PathBuf) -> PathBuf {
-        match self.open_ix(&project) {
-            Some(ix) => self.projects[ix].project.path.clone(),
-            None => project,
+/// The tables of the projects the runtime serves, and the calls on them:
+/// `protocol::tables`. Every clone is the same tables, called from any thread.
+#[derive(Clone)]
+pub struct Tables {
+    /// The open projects.
+    open: Arc<RwLock<Vec<Open>>>,
+    /// The stores open, by their project.
+    stores: Arc<Mutex<HashMap<PathBuf, Store>>>,
+    thread: Worker,
+    events: UnboundedSender<Event>,
+    wake: Arc<Notify>,
+}
+
+impl Tables {
+    /// The tables, their events sent to `answers`.
+    pub(crate) fn start(answers: &Answers<Event>) -> Self {
+        Self {
+            open: Arc::default(),
+            stores: Arc::default(),
+            thread: Worker::start("cydonia-tables"),
+            events: answers.sender.clone(),
+            wake: answers.wake.clone(),
         }
+    }
+
+    /// Serve the project at `path`, whose links resolve to `settled`.
+    pub(crate) fn open(&self, path: PathBuf, settled: PathBuf) {
+        self.open
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(Open { path, settled });
+    }
+
+    /// Let the project at `path` and its store go.
+    pub(crate) fn close(&self, path: &Path) {
+        self.open
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|open| open.path != path);
+        self.stores().remove(path);
+    }
+
+    fn stores(&self) -> MutexGuard<'_, HashMap<PathBuf, Store>> {
+        self.stores.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `project`, by the open project's path where it names one.
+    fn project(&self, project: PathBuf) -> PathBuf {
+        let open = self.open.read().unwrap_or_else(PoisonError::into_inner);
+        let at = |path: &Path| {
+            open.iter()
+                .find(|open| open.path == path || open.settled == path)
+                .map(|open| open.path.clone())
+        };
+        at(&project)
+            .or_else(|| at(&project.canonicalize().ok()?))
+            .unwrap_or(project)
     }
 
     /// The store at `project`, made where `create` is set. `None` where there
     /// is no table database and none is made.
-    fn table_store(&self, project: &Path, create: bool) -> Result<Option<Store>, String> {
-        let mut held = self.tables.held();
+    fn store(&self, project: &Path, create: bool) -> Result<Option<Store>, String> {
+        let mut held = self.stores();
         if let Some(store) = held.get(project) {
             return Ok(Some(store.clone()));
         }
@@ -242,32 +286,41 @@ impl Runtime {
         Ok(Some(store))
     }
 
-    fn existing_store(&self, project: &Path) -> Result<Store, String> {
-        self.table_store(project, false)?
+    fn existing(&self, project: &Path) -> Result<Store, String> {
+        self.store(project, false)?
             .ok_or_else(|| NO_DATABASE.to_owned())
     }
 
-    /// Block until the tables thread has run everything asked of it so far.
-    /// What it answered waits for [`Runtime::poll`].
-    pub fn settle_tables(&self) {
-        self.tables_thread.settle();
+    fn emit(&self, event: Event) {
+        let _ = self.events.send(event);
+        self.wake.notify_one();
     }
 
-    /// Put what the tables thread answered in the outbox.
-    pub(crate) fn take_paged(&mut self) {
-        self.outbox.tables.extend(self.paged.take());
+    /// Run `job` on the tables thread, and emit the event it answers.
+    fn later(&self, job: impl FnOnce() -> Event + Send + 'static) {
+        let tables = self.clone();
+        self.thread.queue(move || tables.emit(job()));
+    }
+
+    /// Answer a table call of the MCP tools, on the tables thread.
+    pub(crate) fn answer(&self, call: TableCall) {
+        let TableCall { request, reply } = call;
+        let mut tables = self.clone();
+        self.thread.queue(move || {
+            let _ = reply.send(tables::dispatch(&mut tables, request));
+        });
     }
 
     /// Run `edit` on table `table` by its key, mark the table written and
     /// say so.
-    fn edit_table<T>(
-        &mut self,
+    fn edit<T>(
+        &self,
         project: PathBuf,
         table: &str,
         edit: impl FnOnce(&mut Data, &str) -> anyhow::Result<T>,
     ) -> Result<T, String> {
-        let project = self.table_project(project);
-        let store = self.existing_store(&project)?;
+        let project = self.project(project);
+        let store = self.existing(&project)?;
         let mut data = store.lock();
         let key = data.resolve(table).map_err(|error| error.to_string())?;
         let value = edit(&mut data, &key).map_err(|error| error.to_string())?;
@@ -275,7 +328,7 @@ impl Runtime {
         let record = data.table(&key);
         drop(data);
         if let Ok(table) = record {
-            self.outbox.tables.push(Event::Written {
+            self.emit(Event::Written {
                 project,
                 table,
                 answer: None,
@@ -295,82 +348,50 @@ impl Runtime {
     }
 
     /// Make `write` on table `table` now, and say so.
-    fn write_now(&mut self, project: PathBuf, table: &str, write: Write) -> Result<Made, String> {
-        let project = self.table_project(project);
-        let made = self.existing_store(&project)?.write(table, write)?;
-        self.outbox.tables.push(Event::Written {
+    fn write_now(&self, project: PathBuf, table: &str, write: Write) -> Result<Made, String> {
+        let project = self.project(project);
+        let made = self.existing(&project)?.write(table, write)?;
+        self.emit(Event::Written {
             project,
             table: made.table.clone(),
             answer: None,
         });
         Ok(made)
     }
+}
 
-    /// Answer a table call of the MCP tools: reads on the tables thread,
-    /// writes here.
-    pub(crate) fn answer_table(&mut self, call: TableCall) {
-        let TableCall { request, reply } = call;
-        let read: Box<dyn FnOnce() -> tables::Response + Send> = match request {
-            tables::Request::page {
-                project,
-                table,
-                sort,
-                offset,
-                limit,
-            } => {
-                let store = self.existing_store(&self.table_project(project));
-                Box::new(move || {
-                    tables::Response::page(
-                        store.and_then(|store| store.page(&table, sort.as_ref(), offset, limit)),
-                    )
-                })
-            }
-            tables::Request::read_range {
-                project,
-                table,
-                range,
-                limit,
-            } => {
-                let store = self.existing_store(&self.table_project(project));
-                Box::new(move || {
-                    tables::Response::read_range(
-                        store.and_then(|store| store.read_range(&table, &range, limit)),
-                    )
-                })
-            }
-            tables::Request::query { project, sql } => {
-                let store = self.existing_store(&self.table_project(project));
-                Box::new(move || tables::Response::query(store.and_then(|store| store.query(&sql))))
-            }
-            tables::Request::list_tables { project } => {
-                let store = self.table_store(&self.table_project(project), false);
-                Box::new(move || {
-                    tables::Response::list_tables(store.and_then(|store| {
-                        store.map_or_else(|| Ok(Vec::new()), |store| store.list())
-                    }))
-                })
-            }
-            request => {
-                let _ = reply.send(tables::dispatch(self, request));
-                return;
-            }
-        };
-        self.tables_thread.queue(move || {
-            let _ = reply.send(read());
-        });
+impl Runtime {
+    /// The tables, and the calls on them: `protocol::tables`.
+    pub fn tables(&self) -> Tables {
+        self.tables.clone()
+    }
+
+    /// Block until the tables thread has run everything asked of it so far.
+    /// What it answered waits for [`Runtime::take`].
+    pub fn settle_tables(&self) {
+        self.tables.thread.settle();
     }
 }
 
-impl Handler for Runtime {
+impl Handler for Tables {
     fn list_tables(&mut self, project: PathBuf) -> Result<Vec<Table>, String> {
-        match self.table_store(&self.table_project(project), false)? {
+        match self.store(&self.project(project), false)? {
             Some(store) => store.list(),
             None => Ok(Vec::new()),
         }
     }
 
+    fn fetch_tables(&mut self, project: PathBuf, ticket: u64) {
+        let mut tables = self.clone();
+        self.later(move || Event::Listed {
+            tables: tables.list_tables(project.clone()),
+            project,
+            ticket,
+        });
+    }
+
     fn read_table(&mut self, project: PathBuf, table: String) -> Result<Table, String> {
-        let store = self.existing_store(&self.table_project(project))?;
+        let store = self.existing(&self.project(project))?;
         let data = store.lock();
         data.resolve(&table)
             .and_then(|key| data.book(&key))
@@ -385,15 +406,15 @@ impl Handler for Runtime {
         key: Option<String>,
         columns: Vec<Column>,
     ) -> Result<Table, String> {
-        let project = self.table_project(project);
+        let project = self.project(project);
         let store = self
-            .table_store(&project, true)?
+            .store(&project, true)?
             .ok_or_else(|| NO_DATABASE.to_owned())?;
         let table = store
             .lock()
             .create(&name, key.as_deref(), &columns, None)
             .map_err(|error| error.to_string())?;
-        self.outbox.tables.push(Event::Written {
+        self.emit(Event::Written {
             project,
             table: table.clone(),
             answer: None,
@@ -410,9 +431,9 @@ impl Handler for Runtime {
         limit: i64,
         ticket: u64,
     ) {
-        let project = self.table_project(project);
-        let store = self.existing_store(&project);
-        self.paged.answer_on(&self.tables_thread, move || {
+        let project = self.project(project);
+        let store = self.existing(&project);
+        self.later(move || {
             let page = store.and_then(|store| store.page(&table, sort.as_ref(), offset, limit));
             Event::Paged {
                 project,
@@ -433,9 +454,9 @@ impl Handler for Runtime {
         limit: i64,
         ticket: u64,
     ) {
-        let project = self.table_project(project);
-        let store = self.existing_store(&project);
-        self.paged.answer_on(&self.tables_thread, move || {
+        let project = self.project(project);
+        let store = self.existing(&project);
+        self.later(move || {
             let rows = store.and_then(|store| store.read_more(&table, sort.as_ref(), after, limit));
             Event::Continued {
                 project,
@@ -454,12 +475,8 @@ impl Handler for Runtime {
         offset: i64,
         limit: i64,
     ) -> Result<Page, String> {
-        self.existing_store(&self.table_project(project))?.page(
-            &table,
-            sort.as_ref(),
-            offset,
-            limit,
-        )
+        self.existing(&self.project(project))?
+            .page(&table, sort.as_ref(), offset, limit)
     }
 
     fn read_range(
@@ -469,7 +486,7 @@ impl Handler for Runtime {
         range: String,
         limit: i64,
     ) -> Result<Page, String> {
-        self.existing_store(&self.table_project(project))?
+        self.existing(&self.project(project))?
             .read_range(&table, &range, limit)
     }
 
@@ -483,14 +500,13 @@ impl Handler for Runtime {
         let range: Range = range
             .parse()
             .map_err(|error: NotARange| error.to_string())?;
-        self.edit_table(project, &table, |data, key| {
+        self.edit(project, &table, |data, key| {
             data.write_range(key, range, &values)
         })
     }
 
     fn query(&mut self, project: PathBuf, sql: String) -> Result<Rows, String> {
-        self.existing_store(&self.table_project(project))?
-            .query(&sql)
+        self.existing(&self.project(project))?.query(&sql)
     }
 
     fn rename_table(
@@ -547,13 +563,13 @@ impl Handler for Runtime {
     }
 
     fn remove_table(&mut self, project: PathBuf, table: String) -> Result<String, String> {
-        let project = self.table_project(project);
-        let store = self.existing_store(&project)?;
+        let project = self.project(project);
+        let store = self.existing(&project)?;
         let mut data = store.lock();
         let key = data.resolve(&table).map_err(|error| error.to_string())?;
         data.remove(&key).map_err(|error| error.to_string())?;
         drop(data);
-        self.outbox.tables.push(Event::Removed {
+        self.emit(Event::Removed {
             project,
             key: key.clone(),
         });
@@ -643,7 +659,7 @@ impl Handler for Runtime {
         column: String,
         value: Value,
     ) -> Result<(), String> {
-        self.edit_table(project, &table, |data, key| {
+        self.edit(project, &table, |data, key| {
             data.delete_where(key, &column, &value)
         })
     }
@@ -713,10 +729,10 @@ impl Handler for Runtime {
     }
 
     fn write_table(&mut self, project: PathBuf, table: String, write: Write, ticket: u64) {
-        let project = self.table_project(project);
-        let store = self.existing_store(&project);
-        self.paged.answer_on(&self.tables_thread, move || {
-            match store.and_then(|store| store.write(&table, write)) {
+        let project = self.project(project);
+        let store = self.existing(&project);
+        self.later(
+            move || match store.and_then(|store| store.write(&table, write)) {
                 Ok(made) => Event::Written {
                     project,
                     table: made.table,
@@ -734,14 +750,14 @@ impl Handler for Runtime {
                     ticket,
                     error,
                 },
-            }
-        });
+            },
+        );
     }
 
     fn export_table(&mut self, project: PathBuf, table: String, sort: Option<Sort>, to: PathBuf) {
-        let project = self.table_project(project);
-        let store = self.existing_store(&project);
-        self.paged.answer_on(&self.tables_thread, move || {
+        let project = self.project(project);
+        let store = self.existing(&project);
+        self.later(move || {
             let result = store.and_then(|store| {
                 store
                     .lock()
@@ -764,8 +780,11 @@ impl Handler for Runtime {
 
     fn snapshot(&mut self) -> Vec<Listing> {
         let projects: Vec<PathBuf> = self
-            .projects()
-            .map(|project| project.path.clone())
+            .open
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|open| open.path.clone())
             .collect();
         projects
             .into_iter()

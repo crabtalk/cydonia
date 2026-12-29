@@ -6,9 +6,10 @@ use crate::model::session::ChatSession;
 use artifact::session::chat::ChatItem;
 use bezel::{
     agent::orbs::{OrbSize, OrbState, engine::Frame, orb_element},
-    gpui::{AnyElement, Context, prelude::*},
+    gpui::{App, Window, prelude::*},
     motion::Painter,
 };
+use protocol::session::Connection;
 use std::{
     cell::RefCell,
     collections::hash_map::DefaultHasher,
@@ -27,15 +28,18 @@ const ORB_LEASE: Duration = Duration::from_millis(300);
 /// The orb a session asking for permission wears, and no turn in flight does.
 pub(crate) const ASKING: OrbState = OrbState::Breathing;
 
-/// The still frame an orb holds where motion is turned off — the engine's own
+/// The still frame an orb holds where it does not turn — the engine's own
 /// convention, and a pose rather than the empty t = 0 arrangement.
 const ORB_STILL: f32 = 0.6;
 
 /// A turn in flight, as its orb is drawn: which of the twelve, how long it has
 /// been running, and the buffer it paints into.
+#[derive(IntoElement)]
 pub(crate) struct Working {
     pub(crate) state: OrbState,
     pub(crate) since: Duration,
+    /// Whether it turns, or holds the still frame.
+    pub(crate) moving: bool,
     pub(crate) frame: Rc<RefCell<Frame>>,
 }
 
@@ -45,13 +49,36 @@ impl Working {
         Self {
             state: of(chat),
             since: chat.elapsed().unwrap_or_default(),
+            moving: moving(chat),
             frame: chat.mark.clone(),
         }
     }
+}
 
-    pub(crate) fn draw<V: 'static>(&self, cx: &mut Context<V>) -> AnyElement {
-        draw(self.state, self.since, &self.frame, cx)
+/// Claims its frames for the view it is drawn in, whichever entity's context
+/// the element was built in.
+impl RenderOnce for Working {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = match self.moving && !cx.reduce_motion() {
+            true => {
+                Painter::from(window.current_view()).lease(ORB_FPS, ORB_LEASE, cx);
+                self.since.as_secs_f32()
+            }
+            false => ORB_STILL,
+        };
+        orb_element(self.state, OrbSize::Inline, t, &self.frame).into_any_element()
     }
+}
+
+/// Whether `chat`'s agent is at work: not while it waits for an answer or its
+/// machine is not connected.
+pub(crate) fn moving(chat: &ChatSession) -> bool {
+    let running = match chat.connection {
+        Connection::Connecting => true,
+        Connection::Lost => false,
+        Connection::Idle | Connection::Live => chat.streaming,
+    };
+    running && chat.reached && chat.permission.is_none()
 }
 
 /// Which orb a session's turn in flight wears, off the question's hash as
@@ -91,27 +118,6 @@ pub(crate) fn of_text(asked: &str) -> OrbState {
         Some(asking) if at >= asking => all[at + 1],
         _ => all[at],
     }
-}
-
-/// That orb, drawn, at the time the turn has been running — unbounded, which
-/// is what the engine wants, and starting from nothing every turn.
-///
-/// The orb paints one frame of a clock it does not keep, so this asks for the
-/// frames itself. The claim is renewed by the render it drives rather than
-/// held anywhere, so it lapses on its own the moment the orb stops being
-/// drawn.
-pub(crate) fn draw<V: 'static>(
-    state: OrbState,
-    since: Duration,
-    frame: &Rc<RefCell<Frame>>,
-    cx: &mut Context<V>,
-) -> AnyElement {
-    Painter::of(cx).lease(ORB_FPS, ORB_LEASE, cx);
-    let t = match cx.reduce_motion() {
-        true => ORB_STILL,
-        false => since.as_secs_f32(),
-    };
-    orb_element(state, OrbSize::Inline, t, frame).into_any_element()
 }
 
 /// The question, as a number to pick with.

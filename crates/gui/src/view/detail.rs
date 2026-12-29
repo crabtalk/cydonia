@@ -32,7 +32,8 @@ use artifact::{kind::Kind, session::chat::ChatItem};
 use bezel::{
     gpui::{
         self, AnyElement, App, Axis, Context, Div, DragMoveEvent, Empty, FocusHandle,
-        Focusable as _, Pixels, Point, SharedString, Stateful, Window, div, prelude::*, px,
+        Focusable as _, Pixels, Point, SharedString, Stateful, WeakEntity, Window, div, prelude::*,
+        px,
     },
     motion::{Fade, Painter},
     theme::Theme,
@@ -317,7 +318,7 @@ impl Cydonia {
             .leaves
             .iter()
             .map(|pane| pane.read(cx).composer.clone())
-            .chain(self.session_cards.get(&id).cloned())
+            .chain(self.session_cards.get(&id).and_then(WeakEntity::upgrade))
             .filter(|composer| composer.read(cx).session() == Some(id))
             .collect();
         let Some(first) = composers.first() else {
@@ -858,7 +859,7 @@ impl Pointing {
 /// land on the same edges.
 pub(crate) fn footer(
     inner: impl IntoElement,
-    height: Option<std::rc::Rc<std::cell::Cell<bezel::gpui::Pixels>>>,
+    measured: impl Fn(Pixels, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     div()
         .absolute()
@@ -878,17 +879,7 @@ pub(crate) fn footer(
                 .child(inner)
                 .child(
                     bezel::gpui::canvas(
-                        move |bounds, window, _| {
-                            if let Some(height) = &height
-                                && (height.replace(bounds.size.height) - bounds.size.height).abs()
-                                    > px(0.5)
-                            {
-                                // Prepaint is mid-draw, where `refresh` is
-                                // dropped. The transcript reading this height
-                                // is drawn by the view this canvas is in.
-                                window.request_animation_frame();
-                            }
-                        },
+                        move |bounds, window, cx| measured(bounds.size.height, window, cx),
                         |_, _, _, _| {},
                     )
                     .absolute()

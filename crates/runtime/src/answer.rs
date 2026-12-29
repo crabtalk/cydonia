@@ -51,7 +51,7 @@ impl Answer for tables::Request {
     type Service = tables::Service;
 
     fn answer(self, runtime: &mut Runtime) -> Response<Self> {
-        tables::dispatch(runtime, self)
+        tables::dispatch(&mut runtime.tables(), self)
     }
 }
 

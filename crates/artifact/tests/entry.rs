@@ -60,6 +60,7 @@ fn concurrent_connections_allocate_unique_and_consistent_numbers() {
 fn legacy_content_gets_stable_numbers_and_empty_projects_stay_empty() {
     let scratch = Scratch::new("entry-legacy");
     assert!(entry::list(scratch.path()).unwrap().is_empty());
+    assert!(entry::find(scratch.path(), 1).unwrap().is_none());
     assert!(!scratch.path().join(".cydonia").exists());
     let root = scratch.store().init().unwrap();
     std::fs::create_dir_all(root.join("boards")).unwrap();
@@ -74,6 +75,14 @@ fn legacy_content_gets_stable_numbers_and_empty_projects_stay_empty() {
         serde_json::to_value(first).unwrap(),
         serde_json::to_value(again).unwrap()
     );
+    for entry in entry::list(scratch.path()).unwrap() {
+        let found = entry::find(scratch.path(), entry.number).unwrap();
+        assert_eq!(
+            serde_json::to_value(found).unwrap(),
+            serde_json::to_value(entry).unwrap()
+        );
+    }
+    assert!(entry::find(scratch.path(), 99).unwrap().is_none());
     let board = scratch.store().boards().remove(0);
     assert!(board.number.is_some());
     assert_eq!(
@@ -102,8 +111,17 @@ fn archived_sessions_are_discoverable_and_readable() {
         entry::read(scratch.path(), session).unwrap()["agent"],
         "codex"
     );
+    let found = entry::find(scratch.path(), session.number)
+        .unwrap()
+        .unwrap();
+    assert_eq!((found.title, found.archived), ("Saved chat".into(), true));
     scratch.store().remove_session("old").unwrap();
     assert!(entry::list(scratch.path()).unwrap().is_empty());
+    assert!(
+        entry::find(scratch.path(), session.number)
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(
         Registry::open(scratch.path())
             .unwrap()
@@ -125,6 +143,10 @@ fn table_previews_are_bounded_and_quote_identifiers() {
     assert_eq!(content["rows"].as_array().unwrap().len(), 200);
     assert_eq!(content["total"], 201);
     assert_eq!(content["key"], "a\"b");
+    let found = entry::find(scratch.path(), catalog[0].number)
+        .unwrap()
+        .unwrap();
+    assert_eq!((found.kind, found.id.as_str()), (Kind::Table, "a\"b"));
 }
 
 /// A session with an agent takes the agent's next number in the project, one

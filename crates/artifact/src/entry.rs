@@ -1,9 +1,13 @@
 //! Stable, project-wide numbers alongside each entry's storage identity.
 
 use crate::{
+    article::Article,
+    board::Board,
+    canvas::Canvas,
+    design::Design,
     kind::Kind,
     project::{Project, fs},
-    session::number::Number,
+    session::{number::Number, summary::Summary},
     table::store::Data,
 };
 use anyhow::Result;
@@ -296,48 +300,105 @@ pub struct Entry {
     pub labels: Vec<String>,
 }
 
-/// A backend's boards, articles and sessions as entries, in no order.
-pub fn catalog(store: &impl Project) -> Result<Vec<Entry>> {
-    let mut entries = Vec::new();
-    for board in store.boards() {
-        entries.push(Entry {
-            number: store.number(Kind::Board, &board.id)?,
+impl Entry {
+    fn board(number: u64, board: Board) -> Self {
+        Self {
+            number,
             title: board.label().to_owned(),
             kind: Kind::Board,
             id: board.id,
             archived: board.archived,
             labels: board.labels,
-        });
+        }
     }
-    for article in store.articles() {
-        entries.push(Entry {
-            number: store.number(Kind::Article, &article.id)?,
+
+    fn article(number: u64, article: Article) -> Self {
+        Self {
+            number,
             kind: Kind::Article,
             id: article.id,
             title: article.title,
             archived: article.archived,
             labels: article.labels,
-        });
+        }
     }
-    for canvas in store.canvases() {
-        entries.push(Entry {
-            number: store.number(Kind::Canvas, &canvas.id)?,
+
+    fn canvas(number: u64, canvas: Canvas) -> Self {
+        Self {
+            number,
             title: canvas.label().to_owned(),
             kind: Kind::Canvas,
             id: canvas.id.clone(),
             archived: canvas.archived,
             labels: canvas.labels.clone(),
-        });
+        }
     }
-    for design in store.designs() {
-        entries.push(Entry {
-            number: store.number(Kind::Design, &design.id)?,
+
+    fn design(number: u64, design: Design) -> Self {
+        Self {
+            number,
             title: design.label().to_owned(),
             kind: Kind::Design,
             id: design.id,
             archived: design.archived,
             labels: design.labels,
-        });
+        }
+    }
+
+    fn session(number: u64, session: Summary) -> Self {
+        Self {
+            number,
+            kind: Kind::Session,
+            title: session.label().to_owned(),
+            id: session.id,
+            archived: session.closed,
+            labels: session.labels,
+        }
+    }
+
+    /// The table `id`, as the database behind `connection` names it.
+    fn table(number: u64, id: String, connection: &Connection) -> Self {
+        let (title, archived) = connection
+            .query_row(
+                "SELECT name, COALESCE(archived, 0) FROM _tables WHERE key = ?1",
+                [&id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap_or_else(|_| (id.clone(), false));
+        Self {
+            number,
+            kind: Kind::Table,
+            id,
+            title,
+            archived,
+            labels: Vec::new(),
+        }
+    }
+}
+
+/// A backend's boards, articles and sessions as entries, in no order.
+pub fn catalog(store: &impl Project) -> Result<Vec<Entry>> {
+    let mut entries = Vec::new();
+    for board in store.boards() {
+        entries.push(Entry::board(store.number(Kind::Board, &board.id)?, board));
+    }
+    for article in store.articles() {
+        entries.push(Entry::article(
+            store.number(Kind::Article, &article.id)?,
+            article,
+        ));
+    }
+    for canvas in store.canvases() {
+        entries.push(Entry::canvas(
+            store.number(Kind::Canvas, &canvas.id)?,
+            canvas,
+        ));
+    }
+    for design in store.designs() {
+        entries.push(Entry::design(
+            store.number(Kind::Design, &design.id)?,
+            design,
+        ));
     }
     for session in store.sessions() {
         // A session named through its agent has no number among the entries.
@@ -346,16 +407,54 @@ pub fn catalog(store: &impl Project) -> Result<Vec<Entry>> {
         else {
             continue;
         };
-        entries.push(Entry {
-            number: n,
-            kind: Kind::Session,
-            title: session.label().to_owned(),
-            id: session.id,
-            archived: session.closed,
-            labels: session.labels,
-        });
+        entries.push(Entry::session(n, session));
     }
     Ok(entries)
+}
+
+/// The entry of [`list`] numbered `number`, reading that entry alone. A number
+/// never issued names nothing.
+pub fn find(project: &Path, number: u64) -> Result<Option<Entry>> {
+    let store = fs::Project::new(project);
+    if !store.cydonia().is_dir() {
+        return Ok(None);
+    }
+    for kind in Kind::ALL {
+        let Some(id) = store.resolve(kind, number)? else {
+            continue;
+        };
+        return Ok(match kind {
+            Kind::Board => store.board(&id).map(|board| Entry::board(number, board)),
+            Kind::Article => store
+                .article(&id)
+                .map(|article| Entry::article(number, article)),
+            Kind::Canvas => store
+                .canvas(&id)
+                .map(|canvas| Entry::canvas(number, canvas)),
+            Kind::Design => store
+                .design(&id)
+                .map(|design| Entry::design(number, design)),
+            Kind::Session => store
+                .session(&id)
+                .filter(|record| record.number == Some(Number::project(number)))
+                .map(|record| Entry::session(number, Summary::from(&record))),
+            Kind::Table => {
+                if !store.cydonia().join(fs::DATA).is_file() {
+                    return Ok(None);
+                }
+                let connection = data(project)?;
+                let held: bool = connection.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+                    [&id],
+                    |row| row.get(0),
+                )?;
+                (held && !Data::sheet_keys(&connection)?.contains(&id))
+                    .then(|| Entry::table(number, id, &connection))
+            }
+            Kind::App => None,
+        });
+    }
+    Ok(None)
 }
 
 /// One of [`catalog`]'s entries as a client reads it. `None` for a kind the
@@ -403,21 +502,11 @@ pub fn list(project: &Path) -> Result<Vec<Entry>> {
             if sheets.contains(&id) {
                 continue;
             }
-            let (title, archived) = connection
-                .query_row(
-                    "SELECT name, COALESCE(archived, 0) FROM _tables WHERE key = ?1",
-                    [&id],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .unwrap_or_else(|_| (id.clone(), false));
-            entries.push(Entry {
-                number: store.number(Kind::Table, &id)?,
-                kind: Kind::Table,
+            entries.push(Entry::table(
+                store.number(Kind::Table, &id)?,
                 id,
-                title,
-                archived,
-                labels: Vec::new(),
-            });
+                &connection,
+            ));
         }
     }
     entries.sort_by_key(|entry| entry.number);

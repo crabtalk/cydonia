@@ -6,7 +6,7 @@ use crate::model::{
 };
 use artifact::{
     kind::Kind,
-    table::{ColType, Column},
+    table::{ColType, Column, Table as Record},
 };
 use bezel::gpui::{App, Context, Entity, Task};
 use futures::channel::oneshot;
@@ -60,12 +60,31 @@ impl Workspace {
             },
         );
         self.call(machine, create, cx)
-            .answered(self, cx, move |this, made, _| {
+            .answered(self, cx, move |this, made, cx| {
                 let tables::Response::create_table(Ok(table)) = made else {
                     return None;
                 };
-                this.project(id)?.table_ix(&table.key)
+                let ix = this.project_ix(id)?;
+                Some(this.projects[ix].hold_table(table, cx))
             })
+    }
+
+    /// List the tables of the project `project` as it opens, before this
+    /// returns where it is on this machine.
+    pub fn list_tables(&mut self, project: ProjectId, cx: &mut Context<Self>) {
+        let Some(open) = self.project(project) else {
+            return;
+        };
+        let list = tables::Request::list_tables {
+            project: open.path.clone(),
+        };
+        Host::call(cx, open.machine, list)
+            .answered(self, cx, move |this, listed, cx| {
+                if let tables::Response::list_tables(listed) = listed {
+                    this.take_tables(project, listed, cx);
+                }
+            })
+            .detach();
     }
 
     /// List the tables of the open project `project` again. Answers whether
@@ -74,18 +93,38 @@ impl Workspace {
         let Some(open) = self.project(project) else {
             return Task::ready(false);
         };
-        let list = tables::Request::list_tables {
-            project: open.path.clone(),
-        };
-        Host::call(cx, open.machine, list).answered(self, cx, move |this, listed, cx| {
-            let tables::Response::list_tables(listed) = listed else {
+        let path = open.path.clone();
+        let listed: oneshot::Receiver<Event> = Host::ask(cx, open.machine, move |ticket| {
+            tables::Request::fetch_tables {
+                project: path,
+                ticket,
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Event::Listed { tables, .. }) = listed.await else {
                 return false;
             };
-            let Some(ix) = this.project_ix(project) else {
-                return false;
-            };
-            this.projects[ix].take_tables(listed, cx)
+            this.update(cx, |this, cx| this.take_tables(project, tables, cx))
+                .unwrap_or(false)
         })
+    }
+
+    /// Hold `listed` as the tables of `project`, where it is still open.
+    /// Answers whether the list moved.
+    fn take_tables(
+        &mut self,
+        project: ProjectId,
+        listed: Result<Vec<Record>, String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(ix) = self.project_ix(project) else {
+            return false;
+        };
+        let moved = self.projects[ix].take_tables(listed, cx);
+        if moved {
+            cx.notify();
+        }
+        moved
     }
 
     pub fn open_table(&mut self, project: usize, ix: usize, cx: &mut Context<Self>) {
@@ -235,7 +274,11 @@ impl Workspace {
                 // Taken before the tables are read again, so the cells the
                 // write held go once that read lands.
                 source.update(cx, |table, cx| {
-                    table.wrote(result.as_ref().ok());
+                    let left = match &written {
+                        Some(Event::Written { table, .. }) => Some(table),
+                        _ => None,
+                    };
+                    table.wrote(result.as_ref().ok().zip(left));
                     table.error = result.as_ref().err().cloned();
                     cx.notify();
                 });
@@ -316,7 +359,10 @@ impl Workspace {
                     cx.notify();
                 }
             }
-            Event::Paged { .. } | Event::Continued { .. } | Event::Refused { .. } => {}
+            Event::Listed { .. }
+            | Event::Paged { .. }
+            | Event::Continued { .. }
+            | Event::Refused { .. } => {}
             Event::Exported { result, .. } => {
                 if let Err(error) = result {
                     cx.emit(ExportFailed { error });

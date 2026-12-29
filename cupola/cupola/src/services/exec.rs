@@ -48,7 +48,11 @@ pub enum Request {
     Start(Command),
     /// Written to the process's stdin. Answered with [`Response::Done`] once
     /// written.
-    Stdin { id: u64, bytes: Vec<u8> },
+    Stdin {
+        id: u64,
+        #[serde(with = "crate::wire::bytes::raw")]
+        bytes: Vec<u8>,
+    },
     /// Answered with [`Response::Done`].
     CloseStdin { id: u64 },
     /// Answered with [`Response::Done`] once the signal is sent; the process's
@@ -76,8 +80,8 @@ pub struct Event {
 /// process and follows the end of both streams.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Output {
-    Stdout(Vec<u8>),
-    Stderr(Vec<u8>),
+    Stdout(#[serde(with = "crate::wire::bytes::raw")] Vec<u8>),
+    Stderr(#[serde(with = "crate::wire::bytes::raw")] Vec<u8>),
     /// `None` when the process was ended by a signal or its status could not
     /// be read.
     Exit(Option<i32>),

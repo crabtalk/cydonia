@@ -395,6 +395,18 @@ impl Project {
         !self.tables.iter().map(|table| &table.key).eq(before.iter())
     }
 
+    /// Hold the table `record`, just made, ahead of the list that will carry
+    /// it. Answers where it is.
+    pub fn hold_table(&mut self, record: TableRecord, cx: &mut App) -> usize {
+        if let Some(ix) = self.table_ix(&record.key) {
+            return ix;
+        }
+        let held = HeldTable::new(record, self.machine, self.path.clone(), cx);
+        self.tables.insert(0, held);
+        self.table = self.table.map(|ix| ix + 1);
+        0
+    }
+
     pub fn load_table(&self, ix: usize, cx: &mut App) {
         if let Some(held) = self.tables.get(ix) {
             held.table.update(cx, |table, cx| table.load(cx));

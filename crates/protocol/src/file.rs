@@ -101,6 +101,7 @@ pub struct Hashed {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Chunk {
     /// At most 1 MiB; empty at or past the end.
+    #[serde(with = "cupola::wire::bytes::raw")]
     pub bytes: Vec<u8>,
     pub total: u64,
 }

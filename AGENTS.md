@@ -143,18 +143,19 @@ Three layers, from general to specific:
   on in each, and every tab's label with its `×`), `entry_picker` (the popover
   that finds an entry and answers its link), `link` (links to entries, and the
   `@` list in `link::mention`), `menu` (the rows and triggers every view's
-  `ContextMenu` is built from,
-  `MenuHost` over the menu a view holds, and the window's own menu: the launch
-  screen's), `new` (the "New …" choices), `orb` (the orb a turn in flight
-  wears), `pager` (the dots under a run of pages or images), `picker` (the frame
-  a picker draws over the window in: the palette's, and the folders `connect`
-  opens in), `rename` (the inline name field, and what it renames), `stamp` and
-  `text` (formatters, and `CardTitle`), `status` (the mark a session's status
-  stands in an icon slot as), `switch` (what an agent can be switched between:
-  its mode and config options), `title` (the title row over a pane or the
-  library: mark and name, then the view's tools), `watch` (the entities and
-  focus handles a view draws from, observed), `web` (what every web view
-  shares, and `web::app`, an MCP App's page).
+  `ContextMenu` is built from, `MenuHost` over the menu a view holds, and the
+  window's own menu: the launch screen's), `new` (the "New …" choices), `orb`
+  (the orb a turn in flight wears), `pager` (the dots under a run of pages or
+  images), `picker` (the frame a picker draws over the window in: the palette's,
+  and the folders `connect` opens in), `picture` (the limit on what decoded
+  pictures hold: an `img` of a file is given `image_cache(&Decoded::of(cx))`),
+  `rename` (the inline name field, and what it renames), `stamp` and `text`
+  (formatters, and `CardTitle`), `status` (the mark a session's status stands in
+  an icon slot as), `switch` (what an agent can be switched between: its mode
+  and config options), `title` (the title row over a pane or the library: mark
+  and name, then the view's tools), `watch` (the entities and focus handles a
+  view draws from, observed), `web` (what every web view shares, `web::app`, an
+  MCP App's page, and `web::running`, the limit on pages running off screen).
 - **`crates/gui/src/view/modals/`**: what goes over the window on its
   `ModalLayer`, raised from more than one screen: `agent` (an agent identity,
   new or kept), `confirm` (the delete question), `connect` (a remote project:
@@ -227,13 +228,15 @@ Rules:
 - A session is the runtime's (`crates/runtime`, no GPUI): its state, its agent
   process and every change to it. A change is a `protocol::sessions` call
   through `model::host::Host::call`, which hands the events it made to the
-  session's `ChatSession`. A `ChatSession` changes
-  only by applying those events with `protocol::session::State::apply`; what
-  it holds beyond the state is for drawing. The runtime writes its files on
-  its own thread, and `Host` polls it when its `waker` is notified. A
-  session's record and its preferences are the runtime's: `delete` removes
-  both. So are the project's defaults for an agent, which `set_mode` and
-  `set_config` keep for a session that takes no identity's choices.
+  session's `ChatSession`. A `ChatSession` changes only by applying those events
+  with `protocol::session::State::apply`; what it holds beyond the state is for
+  drawing. A transcript is left on disk until `load_history` reads it, which
+  `SessionView` asks for when it is made. The runtime writes its files on its
+  own thread, a save adding what changed since the last to the session's
+  `.jsonl`, and `Host` polls it when its `waker` is notified. A session's record
+  and its preferences are the runtime's: `delete` removes both. So are the
+  project's defaults for an agent, which `set_mode` and `set_config` keep for a
+  session that takes no identity's choices.
 - Agent identities are the runtime's (`runtime::agents`), behind
   `protocol::agents::Handler`: held in memory, written to their machine's
   config directory, and announced whole as a `Roster`, with the programs they
@@ -278,19 +281,22 @@ Rules:
   its tables again.
 - Search across the open projects' entries is the runtime's
   (`runtime::search`): the window asks `projects::Handler::search` with
-  `Host::ask` and it answers from the files thread with the
+  `Host::ask` and it answers from the lookups thread with the
   `project::Event::Found` carrying its ticket; the MCP tools search on the
   calling thread through `rail::search`. Boards, canvases, designs and the
   articles a window holds open are searched as the runtime holds them,
   everything else, sessions included, off disk.
 - Token usage is the runtime's (`runtime::usage`): the Claude Code and Codex
   logs and each project's index of them in its `state.db`. The window asks
-  `projects::Handler::usage` with `Host::ask` and it answers from the files
+  `projects::Handler::usage` with `Host::ask` and it answers from the lookups
   thread with the `project::Event::Usage` carrying its ticket. The activity
   heatmap is counted from what the window holds, and costs from the window's
   price list.
-- Tables are the runtime's, behind `protocol::tables::Handler`: their SQLite
-  stores, one per project, every edit and their exports. A table's sheets are
+- Tables are the runtime's, behind `protocol::tables::Handler`, answered by
+  `runtime::tables::Tables` (`Runtime::tables`): their SQLite stores, one per
+  project, every edit and their exports. The window lists a project's tables
+  with `list_tables` as it opens and with `fetch_tables`, answered by a
+  `Listed` event from the tables thread, after. A table's sheets are
   tables of the store of their own, but for the one stored under the table's
   key, and `_cydonia_table_sheets` holds their ids, names and order. A
   `model::table::Table` holds the record of a table or of one of its sheets and
@@ -312,8 +318,7 @@ Rules:
   a page asked after its answer lands, and are dropped once it fails. Renaming
   and archiving a table are such writes too. The `Workspace` applies the tables'
   other events with the projects' (`Workspace::take_events`). The MCP table
-  tools ask the runtime through the rail, and their reads run on the tables
-  thread.
+  tools' calls, reads and writes alike, run on the tables thread.
 - Boards and their cards are the runtime's, behind
   `protocol::boards::Handler`, answered by `runtime::boards::Boards`
   (`Runtime::boards`) over a `runtime::shelves::Shelves`. Every write to a
@@ -441,8 +446,8 @@ Rules:
   (`Project::save_app_data`), and the `AppFrame` asks for it with
   `apps::Handler::data` when it starts. A session filed before that holds it. An
   app's HTML is never in a session: the window holds one copy of each page
-  (`model::pages::Pages`), and `web::app::running` stops the sessions' pages past
-  the most that run at once.
+  (`model::pages::Pages`), and `web::running` stops the pages off screen,
+  canvases' among them, past the most that run at once.
 - What an app's page last said it shows is its `AppFrame`'s, in the window. The
   runtime asks for it with each prompt (`focus::Request::pages`) and gives it to
   the agent as the page's words. A page's message goes to the session it is in,
@@ -461,9 +466,9 @@ Rules:
   field, its own label picker. The window's is the launch screen's alone. The
   rows of an entry's menu are built once, by `Cydonia::entry_rows`, for the
   `entry::Host` asking.
-- `Strip`, `Pane`, `Tab`, `Sidebar` and `Library` are drawn `.cached(...)`. A
-  cached view draws again only when it or a view inside it notifies. Notifying
-  an entity it read in `render` does not redraw it,
+- `Strip`, `Pane`, `Tab`, `Sidebar`, `Library` and a pane's `SessionView` are
+  drawn `.cached(...)`. A cached view draws again only when it or a view inside
+  it notifies. Notifying an entity it read in `render` does not redraw it,
   `window.request_animation_frame()` redraws only the view calling it, and
   `window.refresh()` is never how a change gets on screen.
 - A tab's content is one item view per entry, made the first time the tab shows

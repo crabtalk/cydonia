@@ -29,6 +29,7 @@ use crate::{
         detail::{Pointing, composer_agents},
         kit::{
             icon::kind_icon,
+            picture::Decoded,
             text::{KindName as _, ShownPath as _, untitled},
         },
         modals::palette::Linked,
@@ -40,7 +41,8 @@ pub(crate) use artifact::reference::SCHEME;
 use artifact::{kind::Kind, reference::Span, session::number::Number};
 use bezel::{
     gpui::{
-        self, AnyElement, App, Context, MouseButton, SharedString, Window, div, prelude::*, px,
+        self, AnyElement, App, Context, MouseButton, SharedString, WeakEntity, Window, div,
+        prelude::*, px,
     },
     theme::{TextStyle, Theme, Typeset},
     ui::{
@@ -220,13 +222,14 @@ fn picture_hover(path: PathBuf, shown: String, _cx: &App) -> AnyElement {
     surface::popover(
         "picture-hover",
         Theme::surface_radius(),
-        move |theme, _, _| {
+        move |theme, _, cx| {
             popover::popover_card_flush(theme)
                 .w(px(HOVER_WIDTH))
                 .flex()
                 .flex_col()
                 .child(
                     gpui::img(path)
+                        .image_cache(&Decoded::of(cx))
                         .w_full()
                         .max_h(px(HOVER_HEIGHT))
                         .object_fit(gpui::ObjectFit::Contain),
@@ -883,11 +886,10 @@ impl Cydonia {
             .flex_col()
             .child(view.clone())
             .child({
-                let height = view.read(cx).state.footer_height.clone();
                 crate::view::pane::footer::Band::new(self.workspace.clone(), Some(id)).render(
                     composer,
                     None,
-                    Some(height),
+                    Some(view.clone()),
                     cx,
                 )
             })
@@ -1042,17 +1044,31 @@ impl Cydonia {
             .into_any_element()
     }
 
-    /// The composer the card for session `id` types into, made the first time
-    /// the card is drawn and synced by [`Cydonia::sync_composer`] after.
+    /// The composer the card for session `id` types into, dropped once no card
+    /// of it is drawn. Called while drawing one. What was typed is the
+    /// session's draft.
     fn session_composer(
         &mut self,
         id: SessionId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Entity<Composer> {
-        if let Some(composer) = self.session_cards.get(&id) {
-            return composer.clone();
-        }
+        let held = self.session_cards.get(&id).and_then(WeakEntity::upgrade);
+        let composer = held.unwrap_or_else(|| self.new_session_composer(id, window, cx));
+        window.use_keyed_state(
+            SharedString::from(format!("composer-{id:?}")),
+            cx,
+            |_, _| composer.clone(),
+        );
+        composer
+    }
+
+    fn new_session_composer(
+        &mut self,
+        id: SessionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Entity<Composer> {
         let composer = cx.new(Composer::new);
         let point = {
             let workspace = self.workspace.read(cx);
@@ -1075,7 +1091,9 @@ impl Cydonia {
             },
         )
         .detach();
-        self.session_cards.insert(id, composer.clone());
+        self.session_cards
+            .retain(|_, composer| composer.is_upgradable());
+        self.session_cards.insert(id, composer.downgrade());
         composer
     }
 
@@ -1090,11 +1108,11 @@ impl Cydonia {
         let pointed: Vec<_> = self
             .session_cards
             .iter()
-            .map(|(id, composer)| {
-                (
-                    composer.clone(),
+            .filter_map(|(id, composer)| {
+                Some((
+                    composer.upgrade()?,
                     Pointing::of(workspace.session(*id, cx), workspace, &agents, cx),
-                )
+                ))
             })
             .collect();
         editor::AppExt::set_slash_items(&mut **cx, items);

@@ -22,7 +22,6 @@ base64.workspace = true
 bezel = { workspace = true, features = ["platform"] }
 browser.workspace = true
 cydonia-acp = { workspace = true, features = ["agents", "client", "install"] }
-cydonia-acp-events.workspace = true
 chrono.workspace = true
 csv.workspace = true
 cupola.workspace = true
@@ -44,7 +43,6 @@ serde_json.workspace = true
 sha2.workspace = true
 skills.workspace = true
 syntax.workspace = true
-prompts.workspace = true
 pulldown-cmark.workspace = true
 terminal.workspace = true
 tokio = { workspace = true, features = ["net", "process", "rt-multi-thread", "sync", "time"] }
@@ -53,7 +51,6 @@ toml_edit.workspace = true
 unicode-segmentation.workspace = true
 ureq.workspace = true
 url.workspace = true
-uuid.workspace = true
 
 [features]
 # Lists the Developer section in settings — see

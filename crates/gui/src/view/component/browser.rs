@@ -1,7 +1,8 @@
 //! Browser tabs in the right panel.
 //!
 //! A tab holds a tab id, not the page. Pages live in [`Pages`], app-wide, so a
-//! panel or window dropping does not drop them; only closing the tab does.
+//! window dropping does not drop them; closing the tab does, and closing the
+//! last project that leads to its panel.
 
 use crate::{model::settings::Browsing, view::kit::web::console::ConsoleLog};
 use bezel::{
@@ -93,7 +94,7 @@ pub fn new_id() -> u64 {
         .map_or(0, |elapsed| elapsed.as_nanos() as u64)
 }
 
-/// Drop the tab's page. Called on closing the tab.
+/// Drop the tab's page.
 pub fn forget(id: u64, cx: &mut App) {
     if let Some(pages) = cx.try_global::<Pages>()
         && pages.0.contains_key(&id)
