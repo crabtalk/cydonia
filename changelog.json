@@ -2,7 +2,7 @@
   {
     "version": "0.2.22",
     "date": "2026-12-25",
-    "summary": "Connect your own MCP servers, with sign-in, and the agents in your sessions reach them through Cydonia. A server's MCP Apps are drawn under the call in a session and open in tabs of their own from the sidebar. Agents have handles you can change, and message each other with @agent.",
+    "summary": "Connect your own MCP servers, with sign-in, and the agents in your sessions reach them through Cydonia. A server's MCP Apps are drawn under the call in a session and open in tabs of their own from the sidebar. Agents have handles you can change, and message each other with @agent. Working agents and typing redraw less of the window, and pictures and web pages out of view have a limit on what they hold.",
     "new": [
       "Add an MCP server by its URL in Settings › MCP, or from the + on Apps. Cydonia opens its sign-in in your browser where it asks for one, and takes headers such as an API key",
       "Agents reach your servers through Cydonia and never hold a sign-in. A session already open gets a server you add or change with your next message, where its agent can load the conversation",
@@ -29,9 +29,22 @@
       "Artboards zoomed out, and HTML files on a canvas while they load, show a picture kept from the last time, after a restart too",
       "An artboard keeps its picture while a sharper one is made as you zoom",
       "A terminal run that ends without an error is archived, and Resume starts it again. One that ended with an error keeps its terminal on screen with Start again",
-      "A project's + menu is in alphabetical order, with Canvas and Design under New visual"
+      "A project's + menu is in alphabetical order, with Canvas and Design under New visual",
+      "A working agent, typing in an article and dragging a scrollbar redraw only what they change, not the whole window",
+      "Pictures out of view are let go once they pass a limit, and load again when you come back to them. They used to stay in memory until you quit",
+      "At most six web pages run out of view across canvases, app tabs and sessions; one that was stopped loads again when you return to it",
+      "A project opens its sessions without reading their transcripts, and saving a session writes only what is new in it. An older Cydonia does not show messages saved this way",
+      "Searches, Statistics and agents' work on tables no longer hold up the window",
+      "The orb on a session or a card moves only while an agent is working, and is still while the session waits for permission or is disconnected",
+      "A wide table in an article scrolls sideways instead of squeezing its columns",
+      "Code is coloured in the background as it is written, so a long block no longer slows typing or an agent's reply",
+      "The caret stops blinking while Cydonia is in the background",
+      "A server you are away from for more than ten minutes, or that has more than 16 MB waiting for you, sends its sessions again when you reconnect",
+      "A server you connect to needs the cydonia-server of this version"
     ],
     "fixed": [
+      "Closing a project closes its browser pages, which used to go on running",
+      "A search left on is no longer run again on every update from a working agent",
       "A Codex terminal run no longer picks up another conversation begun in the same directory: where there are several, codex resume opens on its list"
     ]
   },
