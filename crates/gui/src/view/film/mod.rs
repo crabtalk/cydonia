@@ -577,7 +577,10 @@ impl FilmView {
     }
 
     fn player(&self, film: &Film, theme: &Theme, cx: &mut Context<Self>) -> Div {
-        let row = canvas::tool_row().w_full().h(px(canvas::TOOL_ROW_HEIGHT));
+        let row = canvas::tool_row()
+            .w_full()
+            .h(px(canvas::TOOL_ROW_HEIGHT))
+            .rounded(px(canvas::TOOL_ROW_HEIGHT / 2.));
         if let Some(exporting) = Exports::of(&self.entry, cx) {
             return row.children(exporting.bar(&self.entry, theme));
         }
@@ -591,6 +594,7 @@ impl FilmView {
                     ButtonStyle::Ghost,
                     None,
                 )
+                .rounded_full()
                 .id("film-play")
                 .with_tooltip(|window, cx| {
                     Tooltip::with_keystroke("Play or pause", "space", window, cx)
@@ -618,6 +622,7 @@ impl FilmView {
             row.child(canvas::tool_divider(theme)).child(
                 theme
                     .icon_button(icon, ButtonStyle::Ghost, None)
+                    .rounded_full()
                     .id("film-tracks")
                     .with_tooltip(move |window, cx| Tooltip::text(said, window, cx))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_tracks(cx))),

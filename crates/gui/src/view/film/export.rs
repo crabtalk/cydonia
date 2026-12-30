@@ -171,6 +171,7 @@ impl Exporting {
                 .into_any_element(),
             theme
                 .icon_button(icons::glyph::X, ButtonStyle::Ghost, None)
+                .rounded_full()
                 .id("film-export-cancel")
                 .with_tooltip(|window, cx| Tooltip::text("Cancel export", window, cx))
                 .on_click(move |_, _, cx| {
