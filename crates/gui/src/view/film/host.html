@@ -218,8 +218,31 @@
       return () => Math.max(speaker.currentTime - when - (speaker.outputLatency || 0), 0) * 1000;
     };
 
+    // The pictures a page's styles draw, held so that each stays decoded: an
+    // engine decodes a large one after the page has loaded, and leaves it out
+    // of what it draws until then.
+    const pictured = new WeakMap();
+    const STYLED = ["backgroundImage", "maskImage", "borderImageSource", "listStyleImage", "content"];
+    const styled = (page) => {
+      if (!pictured.has(page)) pictured.set(page, new Map());
+      const pictures = pictured.get(page);
+      const view = page.defaultView;
+      for (const element of page.querySelectorAll("*"))
+        for (const part of [null, "::before", "::after"]) {
+          const style = view.getComputedStyle(element, part);
+          for (const property of STYLED)
+            for (const [, src] of (style[property] || "").matchAll(/url\("((?:[^"\\]|\\.)*)"\)/g)) {
+              if (pictures.has(src)) continue;
+              const picture = page.createElement("img");
+              picture.src = src.replace(/\\(.)/g, "$1");
+              pictures.set(src, picture);
+            }
+        }
+      return pictures.values();
+    };
+
     const painted = (page) =>
-      Promise.all([...page.images].map((image) => image.decode().catch(() => {})))
+      Promise.all([...page.images, ...styled(page)].map((image) => image.decode().catch(() => {})))
         .then(() => page.fonts.ready)
         .catch(() => {});
 
