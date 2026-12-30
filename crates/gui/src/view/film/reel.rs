@@ -254,15 +254,39 @@ impl Reel {
     }
 
     /// Play on from `at` milliseconds, which [`Self::show`] has drawn, with its
-    /// sounds; answers once it does.
-    pub(super) async fn play(&self, at: u32, cx: &mut AsyncApp) -> Result<(), String> {
+    /// sounds; answers once it does, with when it began by the computer's
+    /// clock, or `None` where it was stopped before. A film without sounds
+    /// keeps in step with the page that answered `began`.
+    async fn play(
+        &self,
+        at: u32,
+        began: Option<f64>,
+        cx: &mut AsyncApp,
+    ) -> Result<Option<f64>, String> {
         self.browser
             .read_with(cx, |page, cx| {
-                page.eval_async::<bool>(&format!("film.play({at})"), DRAW, cx)
+                let play = format!("film.play({at}, {})", json!(began));
+                page.eval_async::<Option<f64>>(&play, DRAW, cx)
             })
             .await
-            .map(|_| ())
             .map_err(|error| error.to_string())
+    }
+
+    /// Play `reels` on from `at` milliseconds, in step: the first alone has
+    /// sounds, and the others begin when those are heard.
+    pub(super) async fn play_together(
+        reels: &[Self],
+        at: u32,
+        cx: &mut AsyncApp,
+    ) -> Result<(), String> {
+        let Some((first, others)) = reels.split_first() else {
+            return Ok(());
+        };
+        let began = first.play(at, None, cx).await?;
+        for reel in others {
+            reel.play(at, began, cx).await?;
+        }
+        Ok(())
     }
 
     /// What the files of `film`'s soundtrack hold, by their names.

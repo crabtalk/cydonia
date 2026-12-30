@@ -233,11 +233,7 @@ impl FilmView {
             });
             let mut drawn = future::try_join_all(shown).await.map(|_| ());
             if drawn.is_ok() && playing {
-                let started = reels.iter().map(|reel| {
-                    let mut cx = cx.clone();
-                    async move { reel.play(at, &mut cx).await }
-                });
-                drawn = future::try_join_all(started).await.map(|_| ());
+                drawn = Reel::play_together(&reels, at, cx).await;
             }
             let _ = this.update(cx, |this, cx| {
                 match drawn {

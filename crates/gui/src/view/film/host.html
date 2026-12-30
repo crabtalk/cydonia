@@ -115,7 +115,7 @@
     // How long the sounds are given to be read, and the computer's sound to
     // start, before the film plays without them, in milliseconds.
     const READ = 8000;
-    const START = 500;
+    const START = 1500;
     // What the sounds' files hold, by their address.
     const decoded = new Map();
 
@@ -204,18 +204,23 @@
     };
 
     // Play the sounds from `ms`; answers the time since, by the clock they
-    // play by, or `null` where nothing sounds. `run` is the play they are for.
+    // play by, below zero until they are heard, or `null` where nothing
+    // sounds. `run` is the play they are for.
     const listen = async (ms, run) => {
       const late = (within) => new Promise((done) => setTimeout(done, within));
       const read = await Promise.race([Promise.allSettled(sounds.map(hear)), late(READ)]);
       const heard = (read ?? []).flatMap((sound) => sound.value ?? []);
       if (clock !== run || !heard.length) return null;
       speaker ??= new AudioContext({ sampleRate: RATE });
+      const [stood, asked] = [speaker.currentTime, performance.now()];
       await Promise.race([speaker.resume().catch(() => {}), late(START)]);
-      if (clock !== run || speaker.state !== "running") return null;
+      // Its clock stands still, and its latency reads zero, until the
+      // computer's sound has started, some time after it says it runs.
+      while (clock === run && speaker.currentTime === stood && performance.now() - asked < START) await late(5);
+      if (clock !== run || speaker.currentTime === stood) return null;
       const when = speaker.currentTime + 0.05;
       playing = schedule(speaker, heard, ms / 1000, when);
-      return () => Math.max(speaker.currentTime - when - (speaker.outputLatency || 0), 0) * 1000;
+      return () => (speaker.currentTime - when - (speaker.outputLatency || 0)) * 1000;
     };
 
     // The pictures a page's styles draw, held so that each stays decoded: an
@@ -456,7 +461,7 @@
     const tick = async () => {
       const run = clock;
       if (!run) return;
-      const ms = run.from + run.since();
+      const ms = run.from + Math.max(run.since(), 0);
       await seek(Math.min(ms, length() - 1), false, true);
       if (clock !== run) return;
       if (ms >= length()) end();
@@ -489,18 +494,20 @@
         unmark();
         return seek(ms, still);
       },
-      // Play from `ms` until the end, `seek` or `pause`; answers once it does.
-      async play(ms) {
+      // Play from `ms` until the end, `seek` or `pause`; answers when it began,
+      // by the computer's clock, or `null` where it was stopped before. A film
+      // without sounds plays as if it began at `began`, another page's answer.
+      async play(ms, began) {
         unmark();
         end();
         const run = { from: ms };
         clock = run;
         const since = await listen(ms, run);
-        if (clock !== run) return false;
-        const began = performance.now();
-        run.since = since ?? (() => performance.now() - began);
+        if (clock !== run) return null;
+        const from = began ?? Date.now();
+        run.since = since ?? (() => Date.now() - from);
         requestAnimationFrame(tick);
-        return true;
+        return Date.now() - run.since();
       },
       pause() {
         end();
