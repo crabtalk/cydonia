@@ -811,7 +811,7 @@ impl Render for FilmView {
                             .child(body)
                             .children(self.stills.host()),
                     )
-                    .when(!empty, |view| view.child(self.view_switch(cx)))
+                    .child(self.view_switch(cx))
                     .child(self.corner(film.size, window, cx))
                     .when(!empty, |view| view.child(self.dock(shown[0].clone(), cx))),
             )
