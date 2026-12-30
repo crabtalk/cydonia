@@ -60,7 +60,7 @@ impl Cydonia {
 
     /// Film `id` of `machine`'s project at `project`, with shot `trying`'s
     /// next take playing where one is named, and a page of its own to draw it
-    /// on, hosted by the window.
+    /// on.
     fn frames_page(
         &mut self,
         machine: Machine,
@@ -89,7 +89,6 @@ impl Cydonia {
         };
         let folder = Folder::of(&entry, workspace).ok_or("the film's project is closed")?;
         let reel = Reel::open(folder, film.size, true, window, cx)?;
-        self.host_page(&reel.browser, cx);
         Ok((film, reel))
     }
 }

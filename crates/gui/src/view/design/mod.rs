@@ -129,8 +129,6 @@ pub(crate) struct DesignView {
     reloading: HashSet<Revision>,
     zoom_settle: Option<Task<()>>,
     loading: Option<Capture>,
-    /// The page an export is rendering, hosted while it does.
-    printing: Option<Printing>,
     live: Option<(Revision, Result<LiveArtboard, String>)>,
     /// Redraws the zoom's reading when a pinch magnifies the open artboard.
     magnified: Option<Subscription>,
@@ -223,13 +221,6 @@ struct Picture {
     image: Option<Arc<RenderImage>>,
     /// Whether the image is of the artboard before its files last changed.
     stale: bool,
-}
-
-/// A page an export is rendering, drawn again as it changes — see
-/// [`Capture::_redraw`].
-struct Printing {
-    browser: Entity<WebView>,
-    _redraw: Subscription,
 }
 
 struct Capture {
@@ -346,7 +337,6 @@ impl DesignView {
             reloading: HashSet::new(),
             zoom_settle: None,
             loading: None,
-            printing: None,
             live: None,
             magnified: None,
             menu: ContextMenu::default(),
@@ -707,7 +697,8 @@ impl DesignView {
     /// file, an artboard a page, and a PowerPoint file an artboard a slide,
     /// with its speaker note; PNGs are one file per artboard, named by
     /// title in a folder picked where there is more than one. A failure is
-    /// said in the window's error dialog.
+    /// said in the window's error dialog. It goes on once the design's tab is
+    /// gone, on pages the window draws.
     pub(crate) fn export_rendered(
         &mut self,
         artboard: Option<String>,
@@ -715,9 +706,6 @@ impl DesignView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.printing.is_some() {
-            return;
-        }
         let record = self.source.read(cx).clone();
         let Some(folder) = self.folder.clone() else {
             return;
@@ -749,133 +737,129 @@ impl DesignView {
             })
         });
         let viewport = record.viewport;
-        cx.spawn_in(window, async move |this, cx| {
-            let to = match (file, directory) {
-                (Some(file), _) => file.await.ok().and_then(Result::ok).flatten(),
-                (_, Some(directory)) => directory
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-                    .flatten()
-                    .and_then(|picked| picked.into_iter().next()),
-                _ => None,
-            };
-            let Some(to) = to else {
-                return;
-            };
-            let mut rendered = Vec::new();
-            let mut failed = None;
-            for board in boards {
-                let page = async {
-                    let live = this
-                        .update_in(cx, |this, window, cx| {
-                            let live = preview::open(&folder, &board, viewport, false, window, cx)?;
-                            this.printing = Some(Printing {
-                                _redraw: cx.observe(&live.browser, |_, _, cx| cx.notify()),
-                                browser: live.browser.clone(),
-                            });
-                            cx.notify();
-                            Ok::<_, String>(live)
-                        })
-                        .map_err(|error| error.to_string())??;
-                    live.ready(cx).await?;
-                    match format {
-                        Rendered::Pdf => live
-                            .browser
-                            .read_with(cx, |page, cx| page.pdf(cx))
-                            .await
-                            .map(Page::File)
-                            .map_err(|error| format!("{error:#}")),
-                        Rendered::Png => live
-                            .preview(viewport, u32::MAX, cx)
-                            .await?
-                            .image
-                            .png()
-                            .map(Page::File)
-                            .map_err(|error| error.to_string()),
-                        Rendered::Pptx => {
-                            let (texts, picture) = live.lifted(viewport, cx).await?;
-                            Ok(Page::Slide(Slide {
-                                title: board.title.clone(),
-                                picture,
-                                texts,
-                                note: board.note.clone(),
-                            }))
+        let root = self.root.clone();
+        window
+            .spawn(cx, async move |cx| {
+                let to = match (file, directory) {
+                    (Some(file), _) => file.await.ok().and_then(Result::ok).flatten(),
+                    (_, Some(directory)) => directory
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                        .flatten()
+                        .and_then(|picked| picked.into_iter().next()),
+                    _ => None,
+                };
+                let Some(to) = to else {
+                    return;
+                };
+                let mut rendered = Vec::new();
+                let mut failed = None;
+                for board in boards {
+                    let page = async {
+                        let live = cx
+                            .update(|window, cx| {
+                                let live =
+                                    preview::open(&folder, &board, viewport, false, window, cx)?;
+                                root.update(cx, |root, cx| root.host_page(&live.browser, cx))
+                                    .map_err(|error| error.to_string())?;
+                                Ok::<_, String>(live)
+                            })
+                            .map_err(|error| error.to_string())??;
+                        live.ready(cx).await?;
+                        match format {
+                            Rendered::Pdf => live
+                                .browser
+                                .read_with(cx, |page, cx| page.pdf(cx))
+                                .await
+                                .map(Page::File)
+                                .map_err(|error| format!("{error:#}")),
+                            Rendered::Png => live
+                                .preview(viewport, u32::MAX, cx)
+                                .await?
+                                .image
+                                .png()
+                                .map(Page::File)
+                                .map_err(|error| error.to_string()),
+                            Rendered::Pptx => {
+                                let (texts, picture) = live.lifted(viewport, cx).await?;
+                                Ok(Page::Slide(Slide {
+                                    title: board.title.clone(),
+                                    picture,
+                                    texts,
+                                    note: board.note.clone(),
+                                }))
+                            }
+                        }
+                    };
+                    match page.await {
+                        Ok(page) => rendered.push((board.title, page)),
+                        Err(error) => {
+                            failed = Some(format!("{}: {error}", board.title));
+                            break;
                         }
                     }
-                };
-                match page.await {
-                    Ok(page) => rendered.push((board.title, page)),
-                    Err(error) => {
-                        failed = Some(format!("{}: {error}", board.title));
-                        break;
+                }
+                let result = match failed {
+                    Some(error) => Err(anyhow::anyhow!(error)),
+                    None => {
+                        cx.background_executor()
+                            .spawn(async move {
+                                let (mut files, mut slides) = (Vec::new(), Vec::new());
+                                for (title, page) in rendered {
+                                    match page {
+                                        Page::File(bytes) => files.push((title, bytes)),
+                                        Page::Slide(slide) => slides.push(slide),
+                                    }
+                                }
+                                match format {
+                                    Rendered::Pdf => {
+                                        let pages = files.into_iter().map(|(_, page)| page);
+                                        let pdf = artifact::design::pdf::join(pages.collect())?;
+                                        artifact::fs::save(&to, &pdf)?;
+                                    }
+                                    Rendered::Pptx => {
+                                        artifact::fs::save(&to, &pptx::write(viewport, &slides)?)?;
+                                    }
+                                    Rendered::Png if into_folder => {
+                                        let mut taken = HashSet::new();
+                                        for (title, png) in files {
+                                            let stem = text::file_name(&title);
+                                            let name = (1..)
+                                                .map(|n| match n {
+                                                    1 => format!("{stem}.png"),
+                                                    n => format!("{stem} {n}.png"),
+                                                })
+                                                .find(|name| taken.insert(name.clone()))
+                                                .unwrap_or_default();
+                                            artifact::fs::save(&to.join(name), &png)?;
+                                        }
+                                    }
+                                    Rendered::Png => {
+                                        if let Some((_, png)) = files.into_iter().next() {
+                                            artifact::fs::save(&to, &png)?;
+                                        }
+                                    }
+                                }
+                                anyhow::Ok(())
+                            })
+                            .await
                     }
-                }
-            }
-            let _ = this.update(cx, |this, cx| {
-                this.printing = None;
-                cx.notify();
-            });
-            let result = match failed {
-                Some(error) => Err(anyhow::anyhow!(error)),
-                None => {
-                    cx.background_executor()
-                        .spawn(async move {
-                            let (mut files, mut slides) = (Vec::new(), Vec::new());
-                            for (title, page) in rendered {
-                                match page {
-                                    Page::File(bytes) => files.push((title, bytes)),
-                                    Page::Slide(slide) => slides.push(slide),
-                                }
-                            }
-                            match format {
-                                Rendered::Pdf => {
-                                    let pages = files.into_iter().map(|(_, page)| page);
-                                    let pdf = artifact::design::pdf::join(pages.collect())?;
-                                    artifact::fs::save(&to, &pdf)?;
-                                }
-                                Rendered::Pptx => {
-                                    artifact::fs::save(&to, &pptx::write(viewport, &slides)?)?;
-                                }
-                                Rendered::Png if into_folder => {
-                                    let mut taken = HashSet::new();
-                                    for (title, png) in files {
-                                        let stem = text::file_name(&title);
-                                        let name = (1..)
-                                            .map(|n| match n {
-                                                1 => format!("{stem}.png"),
-                                                n => format!("{stem} {n}.png"),
-                                            })
-                                            .find(|name| taken.insert(name.clone()))
-                                            .unwrap_or_default();
-                                        artifact::fs::save(&to.join(name), &png)?;
-                                    }
-                                }
-                                Rendered::Png => {
-                                    if let Some((_, png)) = files.into_iter().next() {
-                                        artifact::fs::save(&to, &png)?;
-                                    }
-                                }
-                            }
-                            anyhow::Ok(())
+                };
+                if let Err(error) = result {
+                    let _ = cx.update(|window, cx| {
+                        root.update(cx, |root, cx| {
+                            root.show_error(
+                                format!("Cannot export {}", format.name()),
+                                format!("{error:#}"),
+                                window,
+                                cx,
+                            )
                         })
-                        .await
-                }
-            };
-            if let Err(error) = result {
-                let _ = this.update_in(cx, |this, window, cx| {
-                    this.defer_window(window, cx, move |root, window, cx| {
-                        root.show_error(
-                            format!("Cannot export {}", format.name()),
-                            format!("{error:#}"),
-                            window,
-                            cx,
-                        )
                     });
-                });
-            }
-        })
-        .detach();
+                }
+            })
+            .detach();
     }
 
     /// Add an empty artboard after the last.
@@ -1550,11 +1534,6 @@ impl Render for DesignView {
                     )
                     .children(
                         self.loading
-                            .as_ref()
-                            .map(|job| web::host(job.browser.clone())),
-                    )
-                    .children(
-                        self.printing
                             .as_ref()
                             .map(|job| web::host(job.browser.clone())),
                     ),

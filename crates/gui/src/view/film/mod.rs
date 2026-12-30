@@ -10,7 +10,7 @@ use crate::{
     view::{
         film::{
             clips::{Recordings, Wording},
-            export::Exporting,
+            export::Exports,
             reel::{Element, Folder},
             stage::Stage,
             storyboard::Stills,
@@ -114,7 +114,6 @@ pub(crate) struct FilmView {
     /// Where the tracks are drawn, in the window.
     lane: Rc<Cell<Bounds<Pixels>>>,
     stills: Stills,
-    exporting: Option<Exporting>,
     available: Size<Pixels>,
 }
 
@@ -190,6 +189,7 @@ impl FilmView {
             cx.notify();
         })
         .detach();
+        cx.observe_global::<Exports>(|_, cx| cx.notify()).detach();
         cx.on_release(|this: &mut Self, cx| this.stills.clear(cx))
             .detach();
         cx.global_mut::<Previews>().load();
@@ -216,7 +216,6 @@ impl FilmView {
             wording: None,
             recorded: None,
             stills: Stills::default(),
-            exporting: None,
             available: Size::default(),
         };
         this.settle_offers(cx);
@@ -579,8 +578,8 @@ impl FilmView {
 
     fn player(&self, film: &Film, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let row = canvas::tool_row().w_full().h(px(canvas::TOOL_ROW_HEIGHT));
-        if let Some(exporting) = &self.exporting {
-            return row.children(exporting.bar(theme, cx));
+        if let Some(exporting) = Exports::of(&self.entry, cx) {
+            return row.children(exporting.bar(&self.entry, theme));
         }
         row.child(
             theme

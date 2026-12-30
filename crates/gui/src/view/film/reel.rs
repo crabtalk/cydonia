@@ -102,7 +102,8 @@ pub(super) struct Reel {
 
 impl Reel {
     /// The page of a film `size` in `folder`; `offscreen` for one that is
-    /// pictured and not looked at. The window draws it all the same.
+    /// pictured and not looked at, which no view draws: a window keeps what it
+    /// drew last until it draws again, and with it the page.
     pub(super) fn open(
         folder: Folder,
         size: Viewport,

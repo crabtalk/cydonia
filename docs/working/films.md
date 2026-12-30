@@ -111,8 +111,10 @@ file.
 | This frame as PNG | The frame the film is on, at the film's size |
 
 The player shows how much of an export is written, with a button to cancel it.
-Closing the film's tab cancels it too. A cancelled export leaves no file, and
-one that fails names the shot that did not draw or the sound that does not play.
+It goes on while you work in another tab or space, and after you close the
+film's tab: open the film again to see how far it is. A cancelled export leaves
+no file, and one that fails names the shot that did not draw or the sound that
+does not play.
 
 ## Agents
 

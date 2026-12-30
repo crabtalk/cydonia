@@ -1,20 +1,24 @@
 //! A film written out: an MP4 of the whole of it, or one frame as a PNG.
 
 use crate::{
-    model::media::Png as _,
+    model::{media::Png as _, workspace::Entry},
     view::{
-        film::{FilmView, reel::Reel},
+        film::{
+            FilmView,
+            reel::{Folder, Reel},
+        },
         kit::{
             menu::{self, Act},
             text,
         },
-        window::{reach::InWindow as _, root::Cydonia},
+        window::root::Cydonia,
     },
 };
 use artifact::film::Film;
 use bezel::{
     gpui::{
-        AnyElement, App, AsyncWindowContext, Context, Task, WeakEntity, Window, div, prelude::*, px,
+        AnyElement, App, AsyncWindowContext, Context, Global, Task, WeakEntity, Window, div,
+        prelude::*, px,
     },
     theme::{TextStyle, Theme, Typeset as _},
     ui::{
@@ -24,7 +28,7 @@ use bezel::{
         widgets::{ButtonStyle, Buttons as _, Controls as _},
     },
 };
-use std::path::PathBuf;
+use std::{collections::HashMap, path::PathBuf};
 
 /// Wide enough for `Exporting 100%`, so that the bar beside it holds still.
 const LABEL_WIDTH: f32 = 104.;
@@ -101,9 +105,56 @@ pub(super) struct Exporting {
     _task: Task<()>,
 }
 
+/// The exports under way, by their films. One goes on whichever tabs and
+/// spaces are open.
+#[derive(Default)]
+pub(super) struct Exports(HashMap<Entry, Exporting>);
+
+impl Global for Exports {}
+
+impl Exports {
+    pub(super) fn of<'a>(film: &Entry, cx: &'a App) -> Option<&'a Exporting> {
+        cx.try_global::<Self>()?.0.get(film)
+    }
+
+    /// Write `film` as `output` to `to`. A failure is said in the window's
+    /// error dialog.
+    #[allow(clippy::too_many_arguments)]
+    fn start(
+        entry: Entry,
+        folder: Folder,
+        film: Film,
+        output: Output,
+        at: u32,
+        to: PathBuf,
+        root: WeakEntity<Cydonia>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let exported = entry.clone();
+        let task = window.spawn(cx, async move |cx| {
+            let result = write(&exported, folder, &film, output, at, to, cx).await;
+            let _ = cx.update(|window, cx| {
+                cx.default_global::<Self>().0.remove(&exported);
+                if let Err(error) = result {
+                    let _ = root.update(cx, |root, cx| {
+                        root.show_error("Cannot export film".into(), error, window, cx)
+                    });
+                }
+            });
+        });
+        let exporting = Exporting {
+            done: 0.,
+            _task: task,
+        };
+        cx.default_global::<Self>().0.insert(entry, exporting);
+    }
+}
+
 impl Exporting {
-    /// What the film's player holds while it is written.
-    pub(super) fn bar(&self, theme: &Theme, cx: &mut Context<FilmView>) -> [AnyElement; 3] {
+    /// What the player of `film` holds while it is written.
+    pub(super) fn bar(&self, film: &Entry, theme: &Theme) -> [AnyElement; 3] {
+        let film = film.clone();
         [
             div()
                 .flex_none()
@@ -122,10 +173,9 @@ impl Exporting {
                 .icon_button(icons::glyph::X, ButtonStyle::Ghost, None)
                 .id("film-export-cancel")
                 .with_tooltip(|window, cx| Tooltip::text("Cancel export", window, cx))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.exporting = None;
-                    cx.notify();
-                }))
+                .on_click(move |_, _, cx| {
+                    cx.default_global::<Exports>().0.remove(&film);
+                })
                 .into_any_element(),
         ]
     }
@@ -138,13 +188,14 @@ impl FilmView {
         if film.shots.is_empty() {
             return None;
         }
+        let exporting = Exports::of(&self.entry, cx).is_some();
         let rows = Output::OFFERED
             .iter()
             .filter(|output| output.fits(film))
             .map(|&output| {
                 let entry = self.entry.clone();
                 menu::row::<Cydonia>(
-                    Item::action(output.label()).disabled(self.exporting.is_some()),
+                    Item::action(output.label()).disabled(exporting),
                     move |root, window, cx| {
                         if let Some(view) = root.film_view_of(&entry, cx) {
                             view.update(cx, |view, cx| view.export(output, window, cx));
@@ -156,75 +207,45 @@ impl FilmView {
         Some(menu::submenu("Export", icons::arrows::Download, rows))
     }
 
-    /// Write the film as `output` where the person picks. A failure is said
-    /// in the window's error dialog.
+    /// Write the film as `output` where the person picks.
     fn export(&mut self, output: Output, window: &mut Window, cx: &mut Context<Self>) {
         let workspace = self.workspace.read(cx);
-        let Some(project) = workspace.project(self.entry.project) else {
+        let Some((project, folder)) = workspace
+            .project(self.entry.project)
+            .zip(Folder::of(&self.entry, workspace))
+        else {
             return;
         };
+        let directory = project.path.clone();
         self.pause();
         let film = output.of(self.source.read(cx));
         let at = self.film_time(cx);
         let name = format!("{}.{}", text::file_name(film.label()), output.extension());
-        let picked = cx.prompt_for_new_path(&project.path, Some(&name));
-        cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Ok(Some(to))) = picked.await {
-                let _ = this.update_in(cx, |this, window, cx| {
-                    this.write(film, output, at, to, window, cx)
-                });
-            }
-        })
-        .detach();
-    }
-
-    fn write(
-        &mut self,
-        film: Film,
-        output: Output,
-        at: u32,
-        to: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let task = cx.spawn_in(window, async move |this, cx| {
-            let result = write(&this, &film, output, at, to, cx).await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.exporting = None;
-                cx.notify();
-                if let Err(error) = result {
-                    this.defer_window(window, cx, move |root, window, cx| {
-                        root.show_error("Cannot export film".into(), error, window, cx)
+        let picked = cx.prompt_for_new_path(&directory, Some(&name));
+        let (entry, root) = (self.entry.clone(), self.root.clone());
+        window
+            .spawn(cx, async move |cx| {
+                if let Ok(Ok(Some(to))) = picked.await {
+                    let _ = cx.update(|window, cx| {
+                        Exports::start(entry, folder, film, output, at, to, root, window, cx)
                     });
                 }
-            });
-        });
-        self.exporting = Some(Exporting {
-            done: 0.,
-            _task: task,
-        });
-        cx.notify();
+            })
+            .detach();
     }
 }
 
 async fn write(
-    this: &WeakEntity<FilmView>,
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(unused_variables))] entry: &Entry,
+    folder: Folder,
     film: &Film,
     output: Output,
     at: u32,
     to: PathBuf,
     cx: &mut AsyncWindowContext,
 ) -> Result<(), String> {
-    // On a page the window holds, so that it goes on with the film's tab
-    // behind another.
-    let reel = this
-        .update_in(cx, |this, window, cx| {
-            let folder = this.folder(cx).ok_or("The film's project is closed")?;
-            let reel = Reel::open(folder, film.size, true, window, cx)?;
-            let page = reel.browser.clone();
-            this.defer_window(window, cx, move |root, _, cx| root.host_page(&page, cx));
-            Ok::<_, String>(reel)
-        })
+    let reel = cx
+        .update(|window, cx| Reel::open(folder, film.size, true, window, cx))
         .map_err(|error| error.to_string())??;
     match output {
         Output::Frame => {
@@ -256,10 +277,9 @@ async fn write(
                 }
                 let at = (u64::from(frame) * 1000 / u64::from(RATE)) as u32;
                 movie.picture(reel.frame(film, at, cx).await?).await?;
-                this.update(cx, |this, cx| {
-                    if let Some(exporting) = &mut this.exporting {
+                cx.update(|_, cx| {
+                    if let Some(exporting) = cx.default_global::<Exports>().0.get_mut(entry) {
                         exporting.done = frame as f32 / of as f32;
-                        cx.notify();
                     }
                 })
                 .map_err(|error| error.to_string())?;

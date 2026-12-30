@@ -397,11 +397,13 @@ Rules:
   them on a `Reel` of its own. An export (`view::film::export`) draws every
   frame on another and hands each, with the sound ahead of it, to a
   `model::movie::Movie`, which writes the MP4 on its own thread with the
-  system's encoder (`movie::Encoder`), on macOS and Windows alone. A page that
-  is pictured and not looked at is drawn by the window through
-  `Cydonia::host_page`. What an agent makes
-  of a shot the user has seen is its `next` take, which plays only beside the
-  old one until `choose_take` settles it. What is selected in a film
+  system's encoder (`movie::Encoder`), on macOS and Windows alone. The
+  exports under way are the `Exports` global's, by film, and outlive the film's
+  tab, which leaving a space or closing drops. A film's page that is pictured
+  and not looked at is off screen (`WebView::set_offscreen`) and in no view; an
+  artboard's is drawn by the window through `Cydonia::host_page`. What an agent
+  makes of a shot the user has seen is its `next` take, which plays only beside
+  the old one until `choose_take` settles it. What is selected in a film
   (`FilmView::selection`) goes with each prompt, which the runtime asks the
   window for with `focus::Request::selected`.
 - What only a window can do is a window service in `cydonia-protocol`
