@@ -21,16 +21,14 @@ them to your session with the next message.
 
 ## In Cydonia
 
-- A tool's page is drawn under the call that made it, in the session.
-- The server is one app under **Apps**, called by its `serverInfo.title`, with
-  each of its pages listed once. A page is called by the title of the first tool
-  that opens it.
+- A tool's page is drawn under the call that made it, in the session. It is 480
+  points tall there, whatever `ui/notifications/size-changed` says: fill the
+  `height` in `hostContext.containerDimensions`, and scroll what does not fit.
+- A page is called by the title of the first tool that opens it.
 - The user opens a page in a tab when a tool of it holds
   `{ "type": "global" }` in `_meta.ui.entrypoints` and requires no argument. It
-  is then called with none. Any other page is opened by an agent's call: clicking
-  it starts a message asking for one.
-- `serverInfo.icons` gives the app its icon: a PNG, JPEG or WebP as a `data:`
-  URI or at an address on the server's own origin.
+  is then called with none. Search lists it as a command, "Open" and its title.
+  Any other page is opened by an agent's call alone.
 - `ui/message` from a page waits for the user to send it: to the session it is in,
   or from a tab, to the agent they pick.
 - `ui/update-model-context` tells the agent what the page shows, with each

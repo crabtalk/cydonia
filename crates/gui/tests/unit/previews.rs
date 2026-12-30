@@ -33,6 +33,7 @@ fn saved(revision: &str) -> Saved {
     Saved {
         revision: revision.into(),
         height: 1600,
+        length: None,
     }
 }
 

@@ -40,8 +40,9 @@ jobs:
           fi
       - name: publish
         run: |
+          version=${TAG#v}
           gh release download nightly --dir dist \
             --pattern '*.tar.xz' --pattern '*.exe' --pattern '*.dmg' \
-            --pattern 'cydonia-server-*'
+            --pattern "cydonia-server-$version-*"
           gh release create "$TAG" dist/* --title "$TAG" --notes-file notes.md \
             --verify-tag --latest

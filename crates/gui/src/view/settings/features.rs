@@ -58,6 +58,12 @@ fn copy(
             "Review pages created by agents.",
             None,
         ),
+        Feature::Films => (
+            icons::multimedia::Clapperboard,
+            "Films",
+            "Watch films agents make from HTML shots.",
+            Some("Preview"),
+        ),
         Feature::Tables => (
             icons::files::Table2,
             "Tables",

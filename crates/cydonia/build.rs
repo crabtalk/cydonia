@@ -1,10 +1,21 @@
-//! The Windows icon, embedded as a resource the exe carries.
+//! What the Windows exe is linked with: its icon, as a resource it carries,
+//! and Media Foundation, on its first use.
 
 use std::{env, fs, path::PathBuf};
+
+/// What `model::movie` writes with. Windows N has neither, and an exe that
+/// imports a missing library does not start.
+const DELAYED: [&str; 2] = ["mfplat.dll", "mfreadwrite.dll"];
 
 fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         windows_icon();
+        if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+            for library in DELAYED {
+                println!("cargo::rustc-link-arg-bins=/DELAYLOAD:{library}");
+            }
+            println!("cargo::rustc-link-arg-bins=delayimp.lib");
+        }
     }
 }
 

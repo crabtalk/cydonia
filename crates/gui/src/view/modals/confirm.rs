@@ -38,6 +38,8 @@ pub(crate) enum Doomed {
     Card(String, String),
     /// One artboard, by its design and its own id.
     Artboard(Entry, String),
+    /// One file brought into a film, by its film and its name.
+    FilmFile(Entry, String),
     /// One column, by the board it is on and its own id.
     Column(String, String),
     /// A session's last turn, by the session and the item its message is.
@@ -190,6 +192,18 @@ impl Cydonia {
                     .answered_in(self, window, cx, |this, removed, window, cx| {
                         if let Err(error) = removed {
                             this.show_error("Cannot delete artboard".into(), error, window, cx);
+                        }
+                    })
+                    .detach();
+            }
+            Doomed::FilmFile(film, file) => {
+                self.workspace
+                    .update(cx, |workspace, cx| {
+                        workspace.remove_film_file(film, file, cx)
+                    })
+                    .answered_in(self, window, cx, |this, removed, window, cx| {
+                        if let Err(error) = removed {
+                            this.show_error("Cannot delete file".into(), error, window, cx);
                         }
                     })
                     .detach();
@@ -397,6 +411,43 @@ impl Cydonia {
         );
     }
 
+    /// The same for file `name` brought into the film `entry` names.
+    pub(crate) fn ask_delete_film_file(
+        &mut self,
+        entry: Entry,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let film = self.workspace.read(cx).film_entity(&entry);
+        let Some((film, file)) = film
+            .map(|film| film.read(cx))
+            .and_then(|film| Some((film, film.file(name)?)))
+        else {
+            return;
+        };
+        let note = if film.sounds.iter().any(|sound| sound.file == name) {
+            "It comes off the tracks wherever it plays. This cannot be undone."
+        } else if !file.shots.is_empty() {
+            "The shots using it keep copies of their own. This cannot be undone."
+        } else {
+            "This cannot be undone."
+        };
+        let goes = format!(".cydonia/films/{}/{}", film.id, file.path().display());
+        self.ask(
+            Confirm {
+                label: format!("the file \u{201c}{name}\u{201d}"),
+                doomed: Doomed::FilmFile(entry, name.to_owned()),
+                goes: Some(goes),
+                note: note.to_owned(),
+                root: cx.entity().downgrade(),
+                focus: cx.focus_handle(),
+            },
+            window,
+            cx,
+        );
+    }
+
     /// The same for one lane. A lane is only droppable while
     /// it is empty — see [`artifact::board::Board::remove_column`] — so nothing
     /// in here speaks for the cards.
@@ -529,6 +580,10 @@ impl Cydonia {
                 showing: Showing::Design(id),
                 ..
             } => at(Some(format!(".cydonia/designs/{id}/"))),
+            Row::Entry {
+                showing: Showing::Film(id),
+                ..
+            } => at(Some(format!(".cydonia/films/{id}/"))),
             // Dropped out of the database rather than unlinked: the file is
             // where to look, not what goes.
             Row::Entry {
@@ -544,7 +599,7 @@ impl Cydonia {
                     format!("Its {rows} are dropped; other tables and the database stay. {UNDONE}"),
                 )
             }
-            Row::Group(Group::Project(_) | Group::Team(_) | Group::App(_))
+            Row::Group(Group::Project(_) | Group::Team(_))
             | Row::App(_)
             | Row::Agent(..)
             | Row::Heading(_) => (None, UNDONE.to_owned()),

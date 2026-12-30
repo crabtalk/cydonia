@@ -1,13 +1,16 @@
-//! Writing a file whole, or a line at its end.
+//! Writing a file whole, or a line at its end, and copying one in.
 
 use std::{
     io::{self, Read as _, Seek as _, Write as _},
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
 };
 
 /// What a temporary file of [`save`]'s ends in.
 const PART: &str = ".part";
+
+/// How much [`same`] reads at the start, the middle and the end of a file.
+const SAMPLE: u64 = 64 * 1024;
 
 /// The temporary files [`save`] has made in this process.
 static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -17,6 +20,74 @@ pub fn is_temporary(path: &Path) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())
         .is_some_and(|name| name.starts_with('.') && name.ends_with(PART))
+}
+
+/// A temporary file of `name`'s in `dir`, apart from every other.
+fn temporary(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!(
+        ".{name}.{}-{}{PART}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
+/// Copy the file at `from` into `dir`, made where it is missing, as `name`,
+/// and answer the name it has there: `demo 2.mp4` where another file is
+/// `demo.mp4`, or the one already there where that is [`same`]. A reader never
+/// sees part of it.
+pub fn copy_in(from: &Path, dir: &Path, name: &str) -> io::Result<String> {
+    std::fs::create_dir_all(dir)?;
+    let named = Path::new(name);
+    let stem = named.file_stem().unwrap_or_default().to_string_lossy();
+    let extension = named
+        .extension()
+        .map(|extension| format!(".{}", extension.to_string_lossy()))
+        .unwrap_or_default();
+    let names =
+        || std::iter::once(name.to_owned()).chain((2..).map(|n| format!("{stem} {n}{extension}")));
+    let taken = |name: &String| dir.join(name).exists();
+    if let Some(held) = names()
+        .take_while(taken)
+        .find(|name| same(from, &dir.join(name)))
+    {
+        return Ok(held);
+    }
+    let temporary = temporary(dir, name);
+    let copied = std::fs::copy(from, &temporary).and_then(|_| {
+        for name in names() {
+            let to = dir.join(&name);
+            // Taken by making it, so that no other copy is renamed over.
+            match std::fs::File::create_new(&to) {
+                Ok(_) => return std::fs::rename(&temporary, to).map(|()| name),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        }
+        unreachable!("the names do not run out")
+    });
+    if copied.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    copied
+}
+
+/// Whether the files at `one` and `other` are as long and hold the same at the
+/// start, the middle and the end. What differs only between those is not seen.
+pub fn same(one: &Path, other: &Path) -> bool {
+    let read = |path: &Path| -> io::Result<(u64, Vec<u8>)> {
+        let mut file = std::fs::File::open(path)?;
+        let size = file.metadata()?.len();
+        let last = size.saturating_sub(SAMPLE);
+        let mut held = Vec::new();
+        for from in [0, last / 2, last] {
+            file.seek(io::SeekFrom::Start(from))?;
+            io::Read::by_ref(&mut file)
+                .take(SAMPLE)
+                .read_to_end(&mut held)?;
+        }
+        Ok((size, held))
+    };
+    matches!((read(one), read(other)), (Ok(one), Ok(other)) if one == other)
 }
 
 /// Write `contents` to `path` through a temporary file beside it, renamed over
@@ -83,11 +154,7 @@ pub fn save_checked(
         .ok_or_else(|| io::Error::other("a file to save has a directory"))?;
     std::fs::create_dir_all(dir)?;
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let temporary = dir.join(format!(
-        ".{name}.{}-{}{PART}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
+    let temporary = temporary(dir, &name);
     let written = (|| {
         let mut file = std::fs::File::create(&temporary)?;
         if let Ok(metadata) = std::fs::metadata(path) {

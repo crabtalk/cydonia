@@ -73,8 +73,8 @@ here.
 
 ## What a remote project holds
 
-A remote project holds its sessions, articles, boards, tables, canvases and
-designs, as a project on this computer does. Its **+** offers the agents kept
+A remote project holds its sessions, articles, boards, tables, canvases, designs
+and films, as a project on this computer does. Its **+** offers the agents kept
 on its server, each with its program's mark where the agent registry lists the
 program, and a session started as one runs there. Where no agent works in the
 project yet, the **+** makes one.
@@ -92,6 +92,9 @@ artboards, are copied to this computer as they are shown, each file once for
 its content, and shown from the copy. A file changed on the machine is copied
 again. The copies are kept in `~/.local/share/cydonia/remote/`, at most 2 GiB
 of them: past that, the ones shown longest ago are removed first.
+A film's shots are read from the machine as they play, and not copied. An agent
+on a machine is given the film tools where `films` is on in that machine's
+`settings.toml`.
 
 A picture pasted or dropped into an article or card of a machine's project,
 or attached to a message in one of its sessions, is written to the machine,
@@ -132,9 +135,9 @@ this computer. A machine's file has no open-with button.
 
 A machine that is not connected keeps its projects listed, and each of its
 entries says **Not connected** in its title row. Articles, boards, tables,
-canvases and designs on it can still be edited: the changes are sent once the
-machine is connected again, and a change made over one another writer saved in
-the meantime is handled as it is on this machine. Its sessions take no prompt
+canvases, designs and films on it can still be edited: the changes are sent once
+the machine is connected again, and a change made over one another writer saved
+in the meantime is handled as it is on this machine. Its sessions take no prompt
 and no permission answer, and the composer names the machine that is not
 connected. Pictures and artboards already copied still show.
 

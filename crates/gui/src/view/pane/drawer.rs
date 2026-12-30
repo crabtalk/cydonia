@@ -9,7 +9,7 @@ use crate::{
     model::workspace::{Entry as SpaceEntry, Member, Opening, Showing, references::Part},
     view::{
         board::{BoardView, DrawerAt, PaneState},
-        kit::watch::Watch,
+        kit::{layout, watch::Watch},
         sidebar::Row,
         window::{reach::InWindow as _, root::Cydonia},
     },
@@ -434,6 +434,7 @@ impl Tab {
         };
         Some(
             scroll::contain_wheel(floating::layer("drawer"), Axes::Both)
+                .map(|drawer| layout::sheet(drawer, &theme))
                 .debug_selector(|| "drawer".into())
                 .key_context(DRAWER_CONTEXT)
                 .track_focus(&drawer.focus)
@@ -463,24 +464,12 @@ impl Tab {
                 .h(gpui::relative(
                     drawer.size.fraction(drawer.pane_bounds.get().size.height),
                 ))
-                .bg(theme.surface_raised)
                 .child(bezel::ui::cover::cover())
                 .rounded_t(px(if expanded {
                     0.
                 } else {
                     Theme::control_radius()
                 }))
-                .border_t_1()
-                .border_l_1()
-                .border_r_1()
-                .border_color(theme.border)
-                .shadow(vec![gpui::BoxShadow {
-                    color: gpui::hsla(0., 0., 0., 0.12),
-                    offset: gpui::point(px(0.), px(-4.)),
-                    blur_radius: px(16.),
-                    spread_radius: px(-4.),
-                    inset: false,
-                }])
                 .text_color(theme.text)
                 .flex()
                 .flex_col()

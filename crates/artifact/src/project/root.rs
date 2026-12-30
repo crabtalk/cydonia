@@ -4,7 +4,7 @@
 use crate::{
     article,
     canvas::{self as canvas_artifact},
-    design,
+    design, film,
     kind::Kind,
     project::{fs::component, layout},
 };
@@ -68,6 +68,10 @@ impl Root {
         Ok(self.cydonia().join(design::DIR).join(component(id)?))
     }
 
+    pub fn film_dir(&self, id: &str) -> Result<PathBuf> {
+        Ok(self.cydonia().join(film::DIR).join(component(id)?))
+    }
+
     pub fn canvas_file(&self, id: &str) -> Result<PathBuf> {
         Ok(self
             .cydonia()
@@ -101,8 +105,8 @@ impl Root {
                 && parent.parent().and_then(Path::parent) == Some(self.boards_dir().as_path()))
     }
 
-    /// Where an entry is: an article's, a board's, a canvas's or a design's
-    /// directory, or a session's file, whether it is there or not. `None` for
+    /// Where an entry is: an article's, a board's, a canvas's, a design's or a
+    /// film's directory, or a session's file, whether it is there or not. `None` for
     /// an id that is no name, and for a table, whose rows are in the
     /// project's database.
     pub fn place(&self, kind: Kind, id: &str) -> Option<PathBuf> {
@@ -111,6 +115,7 @@ impl Root {
             Kind::Board => self.board_dir(component(id).ok()?),
             Kind::Canvas => self.canvas_file(id).ok()?.parent()?.to_path_buf(),
             Kind::Design => self.design_dir(id).ok()?,
+            Kind::Film => self.film_dir(id).ok()?,
             Kind::Session => self.session_file(component(id).ok()?),
             Kind::Table | Kind::App => return None,
         })

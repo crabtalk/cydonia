@@ -1,0 +1,614 @@
+<!doctype html>
+<meta charset="utf-8" />
+<style>
+  html,
+  body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #000;
+  }
+  iframe {
+    position: absolute;
+    top: 0;
+    left: 0;
+    border: 0;
+    background: #fff;
+    transform-origin: 0 0;
+    visibility: hidden;
+  }
+  iframe.shown {
+    visibility: visible;
+  }
+  #captions {
+    position: absolute;
+    z-index: 1;
+    left: 0;
+    right: 0;
+    text-align: center;
+    font-family: system-ui, sans-serif;
+    line-height: 1.3;
+    pointer-events: none;
+  }
+  #captions span {
+    display: inline-block;
+    box-sizing: border-box;
+    max-width: 90%;
+    background: rgba(20, 16, 14, 0.86);
+    color: #fff;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+  }
+  #mark {
+    position: absolute;
+    z-index: 2;
+    box-sizing: border-box;
+    border-style: solid;
+    border-color: #0a84ff;
+    pointer-events: none;
+  }
+</style>
+<script>
+  // Draws a film at a time, each shot's page in a frame of its own. Shots are
+  // on this page's origin, so that their time is set from here. Its captions
+  // are drawn over them, and its sounds played with them.
+  window.film = (() => {
+    let size = [1920, 1080];
+    let shots = [];
+    // The frames held: the shot shown and those beside it.
+    const held = new Map();
+    let shown = null;
+    let turn = 0;
+    let clock = null;
+
+    const at = (ms) => {
+      const ix = shots.findIndex((shot) => ms < shot.start + shot.length);
+      return ix < 0 ? shots.length - 1 : ix;
+    };
+    const length = () => shots.reduce((sum, shot) => sum + shot.length, 0);
+
+    // Scaled to cover the film and centred, whatever size it is laid out for.
+    const place = (frame, shot) => {
+      const scale = Math.max(size[0] / shot.width, size[1] / shot.height);
+      const left = (size[0] - shot.width * scale) / 2;
+      const top = (size[1] - shot.height * scale) / 2;
+      frame.style.width = `${shot.width}px`;
+      frame.style.height = `${shot.height}px`;
+      frame.style.transform = `translate(${left}px, ${top}px) scale(${scale})`;
+    };
+
+    let captions = [];
+    const words = document.createElement("span");
+    const under = document.createElement("div");
+    under.id = "captions";
+    under.append(words);
+    under.hidden = true;
+
+    // Sized to the film's shorter side, and clear of what a phone's apps lay
+    // over the foot of a tall film.
+    const dress = () => {
+      const unit = Math.min(...size) / 720;
+      const tall = size[1] / size[0] > 1.6;
+      under.style.bottom = `${(tall ? 270 : 38) * unit}px`;
+      words.style.fontSize = `${36 * unit}px`;
+      words.style.padding = `${10 * unit}px ${24 * unit}px`;
+      words.style.borderRadius = `${14 * unit}px`;
+    };
+
+    const caption = (ms) => {
+      const on = captions.filter((caption) => ms >= caption.start && ms < caption.end);
+      words.textContent = on.map((caption) => caption.words).join("\n");
+      under.hidden = !on.length;
+    };
+
+    let sounds = [];
+    // Every sound is mixed at this rate, in samples a second.
+    const RATE = 48000;
+    // How long a sound cut short takes to go quiet, and one that is softer
+    // under a voice to go down before it and up after, in seconds.
+    const CUT = 0.01;
+    const DOWN = 0.25;
+    const UP = 0.4;
+    // Voices closer than this are one, for what is under them.
+    const PAUSE = 1;
+    // How long the sounds are given to be read, and the computer's sound to
+    // start, before the film plays without them, in milliseconds.
+    const READ = 8000;
+    const START = 1500;
+    // What the sounds' files hold, by their address.
+    const decoded = new Map();
+
+    const decode = ({ src, file }) => {
+      let got = decoded.get(src);
+      if (!got) {
+        got = (async () => {
+          const answer = await fetch(src);
+          if (!answer.ok) throw new Error(`${file} is missing from the film's sounds`);
+          const bytes = await answer.arrayBuffer();
+          try {
+            return await new OfflineAudioContext(2, 1, RATE).decodeAudioData(bytes);
+          } catch {
+            throw new Error(`${file} is not a sound this computer plays`);
+          }
+        })();
+        got.catch(() => {});
+        decoded.set(src, got);
+      }
+      return got;
+    };
+
+    // `sound` as it is heard, in seconds of the film.
+    const hear = async (sound) => {
+      const buffer = await decode(sound);
+      const start = sound.start / 1000;
+      const cut = sound.end / 1000 < start + buffer.duration;
+      return { ...sound, buffer, start, cut, end: cut ? sound.end / 1000 : start + buffer.duration };
+    };
+
+    // Have `param` follow `points`, each a time of the film and a value, from
+    // the film's `from` at `when`.
+    const follow = (param, points, from, when) => {
+      const next = points.findIndex(([time]) => time > from);
+      const [before, after] = [points.at(next < 0 ? -1 : Math.max(next - 1, 0)), points[Math.max(next, 0)]];
+      const share = next > 0 ? (from - before[0]) / (after[0] - before[0]) : 0;
+      param.setValueAtTime(before[1] + (after[1] - before[1]) * share, when);
+      if (next < 0) return;
+      for (const [time, value] of points.slice(next)) param.linearRampToValueAtTime(value, when + time - from);
+    };
+
+    // Start `heard` on `context` at `when`, from the film's `from`, both in
+    // seconds; answers what plays.
+    const schedule = (context, heard, from, when) => {
+      const voices = [];
+      for (const { start, end } of heard.filter((sound) => sound.kind === "voice").sort((a, b) => a.start - b.start)) {
+        const last = voices.at(-1);
+        if (last && start - last[1] < PAUSE) last[1] = Math.max(last[1], end);
+        else voices.push([start, end]);
+      }
+      return heard
+        .filter((sound) => sound.end > from)
+        .map((sound) => {
+          const source = context.createBufferSource();
+          source.buffer = sound.buffer;
+          const level = context.createGain();
+          const [plain, soft] = [sound.volume, sound.under ?? sound.volume].map((volume) => volume / 100);
+          const dips = voices.flatMap(([start, end]) => [
+            [start - DOWN, plain],
+            [start, soft],
+            [end, soft],
+            [end + UP, plain],
+          ]);
+          follow(level.gain, [[-PAUSE, plain], ...dips], from, when);
+          const edge = context.createGain();
+          const last = sound.cut
+            ? [
+                [Math.max(sound.end - CUT, sound.start), 1],
+                [sound.end, 0],
+              ]
+            : [];
+          follow(edge.gain, [[sound.start - PAUSE, 1], ...last], from, when);
+          source.connect(level).connect(edge).connect(context.destination);
+          const into = Math.max(from - sound.start, 0);
+          source.start(when + Math.max(sound.start - from, 0), into, sound.end - sound.start - into);
+          return source;
+        });
+    };
+
+    let speaker = null;
+    let playing = [];
+    const silence = () => {
+      for (const source of playing) source.stop();
+      playing = [];
+      if (speaker?.state === "running") speaker.suspend().catch(() => {});
+    };
+
+    // Play the sounds from `ms`; answers the time since, by the clock they
+    // play by, below zero until they are heard, or `null` where nothing
+    // sounds. `run` is the play they are for.
+    const listen = async (ms, run) => {
+      const late = (within) => new Promise((done) => setTimeout(done, within));
+      const read = await Promise.race([Promise.allSettled(sounds.map(hear)), late(READ)]);
+      const heard = (read ?? []).flatMap((sound) => sound.value ?? []);
+      if (clock !== run || !heard.length) return null;
+      speaker ??= new AudioContext({ sampleRate: RATE });
+      const [stood, asked] = [speaker.currentTime, performance.now()];
+      await Promise.race([speaker.resume().catch(() => {}), late(START)]);
+      // Its clock stands still, and its latency reads zero, until the
+      // computer's sound has started, some time after it says it runs.
+      while (clock === run && speaker.currentTime === stood && performance.now() - asked < START) await late(5);
+      if (clock !== run || speaker.currentTime === stood) return null;
+      const when = speaker.currentTime + 0.05;
+      playing = schedule(speaker, heard, ms / 1000, when);
+      return () => (speaker.currentTime - when - (speaker.outputLatency || 0)) * 1000;
+    };
+
+    // The pictures a page's styles draw, held so that each stays decoded: an
+    // engine decodes a large one after the page has loaded, and leaves it out
+    // of what it draws until then.
+    const pictured = new WeakMap();
+    const STYLED = ["backgroundImage", "maskImage", "borderImageSource", "listStyleImage", "content"];
+    const styled = (page) => {
+      if (!pictured.has(page)) pictured.set(page, new Map());
+      const pictures = pictured.get(page);
+      const view = page.defaultView;
+      for (const element of page.querySelectorAll("*"))
+        for (const part of [null, "::before", "::after"]) {
+          const style = view.getComputedStyle(element, part);
+          for (const property of STYLED)
+            for (const [, src] of (style[property] || "").matchAll(/url\("((?:[^"\\]|\\.)*)"\)/g)) {
+              if (pictures.has(src)) continue;
+              const picture = page.createElement("img");
+              picture.src = src.replace(/\\(.)/g, "$1");
+              pictures.set(src, picture);
+            }
+        }
+      return pictures.values();
+    };
+
+    const painted = (page) =>
+      Promise.all([...page.images, ...styled(page)].map((image) => image.decode().catch(() => {})))
+        .then(() => page.fonts.ready)
+        .catch(() => {});
+
+    // How far a playing recording may be from the film's time, in seconds.
+    const DRIFT = 0.12;
+    // Half a frame, so that a time on the edge of two is in the later one.
+    const HALF = 1 / 60;
+    // How long a recording is given to show the frame it is set to.
+    const SHOWN = 1500;
+
+    // A recording is played from memory: the engine seeks in what it holds
+    // whole, and not in what this page's scheme answers.
+    const record = async (video) => {
+      const src = video.currentSrc || video.src || video.querySelector("source")?.src;
+      video.autoplay = false;
+      video.loop = false;
+      video.muted = true;
+      video.controls = false;
+      video.playsInline = true;
+      video.preload = "auto";
+      video.pause();
+      if (!src) return;
+      video.named = decodeURIComponent(src.split("/").pop());
+      const answer = await fetch(src);
+      if (!answer.ok) throw new Error(`${video.named} did not load`);
+      const file = URL.createObjectURL(await answer.blob());
+      await new Promise((done, failed) => {
+        video.onloadeddata = done;
+        video.onerror = () => failed(new Error(`${video.named} is not a recording this computer plays`));
+        video.src = file;
+        video.load();
+      });
+      video.held = file;
+    };
+
+    // Where `video` is `t` seconds into its shot; it holds its last frame.
+    const within = (video, t) =>
+      Math.max(0, Math.min((Number(video.dataset.from) || 0) + t + HALF, video.duration - HALF));
+
+    // Have `video` show its frame at `t`, and wait until it is on screen: an
+    // engine says a seek is done before the frame is.
+    const show = async (video, t) => {
+      if (!video.held) return;
+      video.pause();
+      const to = within(video, t);
+      if (video.shown === to) return;
+      video.shown = undefined;
+      const drawn = new Promise((done, failed) => {
+        if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(done);
+        else video.addEventListener("seeked", done, { once: true });
+        const late = () => failed(new Error(`${video.named} did not show its frame at ${to.toFixed(2)} s`));
+        setTimeout(late, SHOWN);
+      });
+      video.currentTime = to;
+      await drawn;
+      video.shown = to;
+    };
+
+    // Let `video` run with the film from `t`.
+    const run = (video, t) => {
+      if (!video.held) return;
+      video.shown = undefined;
+      const to = within(video, t);
+      const over = to >= video.duration - HALF;
+      if (over ? !video.paused || video.currentTime < to : Math.abs(video.currentTime - to) > DRIFT)
+        video.currentTime = to;
+      if (over) video.pause();
+      else if (video.paused) video.play().catch(() => {});
+    };
+
+    const recordings = (page) => [...page.querySelectorAll("video")];
+
+    const release = (frame) => {
+      const page = frame.contentDocument;
+      for (const video of page ? recordings(page) : []) if (video.held) URL.revokeObjectURL(video.held);
+      frame.remove();
+    };
+
+    const hold = (shot) => {
+      let frame = held.get(shot.src);
+      if (!frame) {
+        frame = document.createElement("iframe");
+        frame.src = shot.src;
+        frame.ready = new Promise((done) => {
+          frame.onload = () => {
+            const page = frame.contentDocument;
+            if (!page) return done();
+            Promise.all([painted(page), ...recordings(page).map(record)])
+              .catch((error) => frame.contentWindow.console.error(error.message))
+              .then(done);
+          };
+        });
+        held.set(shot.src, frame);
+        document.body.append(frame);
+      }
+      place(frame, shot);
+      return frame;
+    };
+
+    const near = (ix) => {
+      const keep = new Set();
+      for (const shot of shots.slice(Math.max(0, ix - 1), ix + 2)) {
+        hold(shot);
+        keep.add(shot.src);
+      }
+      for (const [src, frame] of held) {
+        if (keep.has(src)) continue;
+        release(frame);
+        held.delete(src);
+      }
+    };
+
+    const stop = (page, ms) => {
+      for (const animation of page.getAnimations()) {
+        animation.pause();
+        animation.currentTime = ms;
+      }
+    };
+
+    // Draw the film at `ms`; answers why the shot there did not draw. What
+    // its own script threw is logged on the shot's console too. A later call takes the place of
+    // one still waiting. `playing` lets recordings run, where they are
+    // otherwise shown at the frame of `ms`.
+    const seek = async (ms, still, playing) => {
+      const mine = ++turn;
+      const ix = at(ms);
+      if (ix < 0) return null;
+      const shot = shots[ix];
+      near(ix);
+      const frame = hold(shot);
+      await frame.ready;
+      if (mine !== turn) return null;
+      const page = frame.contentDocument;
+      if (!page) return "Its page did not load";
+      // Past what the page was made to play it holds its last frame.
+      const time = Math.min(Math.max(ms - shot.start, 0), shot.made);
+      let failed = null;
+      try {
+        stop(page, time);
+        await frame.contentWindow.seek?.(time / 1000);
+        // Those `seek` started.
+        stop(page, time);
+      } catch (error) {
+        failed = `${error?.message ?? error}`;
+        frame.contentWindow.console.error(failed);
+      }
+      const drawn = playing ? run : show;
+      try {
+        await Promise.all(recordings(page).map((video) => drawn(video, time / 1000)));
+      } catch (error) {
+        failed ??= error.message;
+      }
+      if (still) await painted(page);
+      if (mine !== turn) return null;
+      if (shown !== frame) {
+        shown?.classList.remove("shown");
+        const before = shown?.contentDocument;
+        for (const video of before ? recordings(before) : []) video.pause();
+      }
+      shown = frame;
+      frame.classList.add("shown");
+      caption(ms);
+      return failed;
+    };
+
+    // What is marked in the shot shown.
+    let mark = null;
+    const unmark = () => {
+      mark?.remove();
+      mark = null;
+    };
+
+    // The element at `x`, `y`, each a share of the film's size: the innermost
+    // that is a box of its own, and not one that fills the picture.
+    const found = (x, y) => {
+      const page = shown?.contentDocument;
+      if (!page) return null;
+      const box = shown.getBoundingClientRect();
+      const scale = box.width / shown.offsetWidth;
+      const at = [(x * size[0] - box.left) / scale, (y * size[1] - box.top) / scale];
+      let element = page.elementFromPoint(...at);
+      while (element?.parentElement && page.defaultView.getComputedStyle(element).display === "inline")
+        element = element.parentElement;
+      if (!element || element === page.body || element === page.documentElement) return null;
+      const own = element.getBoundingClientRect();
+      if (own.width * own.height > 0.9 * shown.offsetWidth * shown.offsetHeight) return null;
+      const rect = [own.left * scale + box.left, own.top * scale + box.top, own.width * scale, own.height * scale];
+      return { element, rect };
+    };
+
+    // `element` as a selector its page finds it by.
+    const selector = (element) => {
+      const parts = [];
+      for (let at = element; at && at !== at.ownerDocument.body; at = at.parentElement) {
+        if (at.id) {
+          parts.unshift(`#${CSS.escape(at.id)}`);
+          break;
+        }
+        const tag = at.localName;
+        const like = [...(at.parentElement?.children ?? [])].filter((other) => other.localName === tag);
+        parts.unshift(like.length > 1 ? `${tag}:nth-of-type(${like.indexOf(at) + 1})` : tag);
+      }
+      return parts.join(" > ");
+    };
+
+    const end = () => {
+      clock = null;
+      silence();
+    };
+
+    const tick = async () => {
+      const run = clock;
+      if (!run) return;
+      const ms = run.from + Math.max(run.since(), 0);
+      await seek(Math.min(ms, length() - 1), false, true);
+      if (clock !== run) return;
+      if (ms >= length()) end();
+      else requestAnimationFrame(tick);
+    };
+
+    return {
+      load(spec) {
+        unmark();
+        end();
+        size = spec.size;
+        shots = spec.shots;
+        captions = spec.captions;
+        sounds = spec.sounds;
+        dress();
+        document.body.append(under);
+        const files = new Set(sounds.map((sound) => sound.src));
+        for (const src of decoded.keys()) if (!files.has(src)) decoded.delete(src);
+        const srcs = new Set(shots.map((shot) => shot.src));
+        for (const [src, frame] of held) {
+          if (srcs.has(src)) continue;
+          if (frame === shown) shown = null;
+          release(frame);
+          held.delete(src);
+        }
+        return true;
+      },
+      seek(ms, still = false) {
+        end();
+        unmark();
+        return seek(ms, still);
+      },
+      // Play from `ms` until the end, `seek` or `pause`; answers when it began,
+      // by the computer's clock, or `null` where it was stopped before. A film
+      // without sounds plays as if it began at `began`, another page's answer.
+      async play(ms, began) {
+        unmark();
+        end();
+        const run = { from: ms };
+        clock = run;
+        const since = await listen(ms, run);
+        if (clock !== run) return null;
+        const from = began ?? Date.now();
+        run.since = since ?? (() => Date.now() - from);
+        requestAnimationFrame(tick);
+        return Date.now() - run.since();
+      },
+      pause() {
+        end();
+        return true;
+      },
+      // A picture of the picture or `recording` at `src`, at most `width`
+      // wide, as base64 of a PNG, with a recording's length in seconds.
+      async still(src, width, recording) {
+        const shown = document.createElement(recording ? "video" : "img");
+        shown.preload = "none";
+        shown.src = src;
+        document.body.append(shown);
+        try {
+          if (recording) {
+            await record(shown);
+            await show(shown, Math.min(1, shown.duration / 2));
+          } else await shown.decode();
+          // A drawing in SVG may have no size of its own.
+          const wide = shown.videoWidth || shown.naturalWidth || width;
+          const high = shown.videoHeight || shown.naturalHeight || (width * 9) / 16;
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.round(Math.min(wide, width));
+          canvas.height = Math.max(Math.round((high * canvas.width) / wide), 1);
+          canvas.getContext("2d").drawImage(shown, 0, 0, canvas.width, canvas.height);
+          return { png: canvas.toDataURL("image/png").split(",")[1], seconds: recording ? shown.duration : null };
+        } finally {
+          if (shown.held) URL.revokeObjectURL(shown.held);
+          shown.remove();
+        }
+      },
+      // How each of `files` is, a sound's address and its name: its length in
+      // seconds and how loud it is along it, out of its loudest, or why it
+      // does not play.
+      async sounds(files) {
+        const measure = async (sound) => {
+          try {
+            const buffer = await decode(sound);
+            const samples = buffer.getChannelData(0);
+            const count = Math.min(Math.max(Math.round(buffer.duration * 9), 2), 600);
+            const each = samples.length / count;
+            const peaks = Array.from({ length: count }, (_, ix) => {
+              let peak = 0;
+              for (let at = Math.floor(ix * each); at < (ix + 1) * each; at += 4)
+                peak = Math.max(peak, Math.abs(samples[at] ?? 0));
+              return peak;
+            });
+            const loudest = Math.max(...peaks) || 1;
+            return { seconds: buffer.duration, peaks: peaks.map((peak) => peak / loudest), error: null };
+          } catch (error) {
+            return { seconds: 0, peaks: [], error: error.message };
+          }
+        };
+        const measured = await Promise.all(files.map(measure));
+        const heard = new Set(sounds.map((sound) => sound.src));
+        for (const src of decoded.keys()) if (!heard.has(src)) decoded.delete(src);
+        return measured;
+      },
+      // The film's sound from `ms` for `count` samples, 48,000 a second, as
+      // base64 of 16-bit samples, left then right.
+      async mix(ms, count) {
+        const heard = await Promise.all(sounds.map(hear));
+        const context = new OfflineAudioContext(2, count, RATE);
+        schedule(context, heard, ms / 1000, 0);
+        const mixed = await context.startRendering();
+        const sides = [mixed.getChannelData(0), mixed.getChannelData(1)];
+        const samples = new Int16Array(count * 2);
+        for (let at = 0; at < samples.length; at++)
+          samples[at] = Math.round(Math.max(-1, Math.min(1, sides[at % 2][at >> 1])) * 32767);
+        const bytes = new Uint8Array(samples.buffer);
+        let text = "";
+        for (let at = 0; at < bytes.length; at += 0x8000)
+          text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+        return btoa(text);
+      },
+      // Mark the element at `x`, `y`, each a share of the film's size, and
+      // answer what it is; nothing marked and `null` where there is none.
+      // `width` is a line's, in the film's pixels; `faint` for one pointed at.
+      point(x, y, width, faint) {
+        const at = found(x, y);
+        unmark();
+        if (!at) return null;
+        const [left, top, wide, high] = at.rect;
+        mark = document.createElement("div");
+        mark.id = "mark";
+        Object.assign(mark.style, {
+          left: `${left - 2 * width}px`,
+          top: `${top - 2 * width}px`,
+          width: `${wide + 4 * width}px`,
+          height: `${high + 4 * width}px`,
+          borderWidth: `${width}px`,
+          borderRadius: `${3 * width}px`,
+          opacity: faint ? 0.55 : 1,
+        });
+        document.body.append(mark);
+        const text = at.element.textContent.trim().replace(/\s+/g, " ").slice(0, 120);
+        return { selector: selector(at.element), text };
+      },
+      unmark() {
+        unmark();
+        return true;
+      },
+    };
+  })();
+</script>

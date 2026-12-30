@@ -17,7 +17,7 @@ use artifact::{
     search::Query,
 };
 use protocol::{
-    articles, boards, canvases, designs,
+    articles, boards, canvases, designs, films,
     project::{Event, Project, Relabel},
     projects::Handler,
     sessions,
@@ -126,7 +126,8 @@ impl Handler for Runtime {
         self.articles().open_project(&project.path, store.clone());
         self.boards().open(&project.path, store.clone());
         self.canvases().open(&project.path, store.clone());
-        self.designs().open(&project.path, store);
+        self.designs().open(&project.path, store.clone());
+        self.films().open(&project.path, store);
         project
     }
 
@@ -151,6 +152,7 @@ impl Handler for Runtime {
         self.boards().close(&open.project.path);
         self.canvases().close(&open.project.path);
         self.designs().close(&open.project.path);
+        self.films().close(&open.project.path);
         self.emit_project(Event::Closed(open.project.path));
     }
 
@@ -182,6 +184,9 @@ impl Handler for Runtime {
             Kind::Design => {
                 designs::Handler::label(&mut *self.designs(), project, id, labels);
             }
+            Kind::Film => {
+                films::Handler::label(&mut *self.films(), project, id, labels);
+            }
             Kind::Session | Kind::Table | Kind::App => {}
         }
     }
@@ -199,6 +204,7 @@ impl Handler for Runtime {
         self.boards().relabel(&relabel);
         self.canvases().relabel(&relabel);
         self.designs().relabel(&relabel);
+        self.films().relabel(&relabel);
         self.emit_project(Event::Relabelled(relabel));
     }
 
@@ -212,6 +218,7 @@ impl Handler for Runtime {
         self.boards().relabel(&relabel);
         self.canvases().relabel(&relabel);
         self.designs().relabel(&relabel);
+        self.films().relabel(&relabel);
         self.emit_project(Event::Relabelled(relabel));
     }
 

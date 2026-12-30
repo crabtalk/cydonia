@@ -8,7 +8,8 @@ at once — they stack in the sidebar, each with its own entries.
 
 ## Entries
 
-Articles, boards, tables, canvases, designs and saved sessions are entries.
+Articles, boards, tables, canvases, designs, films and saved sessions are
+entries.
 [Apps](./apps.md) belong to no project and are not.
 Within a project they share one sequence: `#1`, `#2`, and so on. A reference appears after the title
 in a pane header, survives renames and restarts, and is never reassigned after
@@ -31,7 +32,7 @@ switches one off or back on in that agent's own settings. See
 
 ## Labels
 
-Articles, boards, canvases, designs and saved sessions carry labels, several each; tables carry none. A label is lowercase, with spaces written as `-`, so `Q3 Plan` and `q3-plan` are one label. Labels are shared by every open project, and a label exists while at least one entry carries it.
+Articles, boards, canvases, designs, films and saved sessions carry labels, several each; tables carry none. A label is lowercase, with spaces written as `-`, so `Q3 Plan` and `q3-plan` are one label. Labels are shared by every open project, and a label exists while at least one entry carries it.
 
 In the Library:
 

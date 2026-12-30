@@ -10,8 +10,8 @@
 //! Every call here blocks the calling thread until the hand answers. Never
 //! call one from the thread the runtime is called on.
 //!
-//! The articles, boards, canvases and designs are each reached through a hand
-//! of their own — [`articles`], [`boards`], [`canvases`], [`designs`] — which
+//! The articles, boards, canvases, designs and films are each reached through a hand
+//! of their own — [`articles`], [`boards`], [`canvases`], [`designs`], [`films`] — which
 //! runs a tool's work on the calling thread with the runtime's entries of that
 //! kind held. An agent's change to an article's markdown is a request of its
 //! own ([`Request::Article`]): the window holding the article open makes it.
@@ -26,7 +26,7 @@ use artifact::{
     session::{mode::Mode, number::Number},
 };
 use protocol::{
-    article, articles, boards, canvases, designs,
+    article, articles, boards, canvases, designs, films,
     session::{Settled, Started},
     tables,
     window::{Act, Artboard, Page, Shown},
@@ -52,6 +52,9 @@ static CANVASES: RwLock<Option<Shelf<dyn canvases::Handler>>> = RwLock::new(None
 /// What runs a tool's work on the runtime's designs.
 static DESIGNS: RwLock<Option<Shelf<dyn designs::Handler>>> = RwLock::new(None);
 
+/// What runs a tool's work on the runtime's films.
+static FILMS: RwLock<Option<Shelf<dyn films::Handler>>> = RwLock::new(None);
+
 /// What runs a tool's search on the runtime's entries.
 static SEARCH: RwLock<Option<Search>> = RwLock::new(None);
 
@@ -61,7 +64,7 @@ static MOVE: RwLock<Option<Move>> = RwLock::new(None);
 /// What sets an article's cover for a tool.
 static COVER: RwLock<Option<SetCover>> = RwLock::new(None);
 
-/// How long a browser call waits for the window's answer.
+/// How long a call for a page or a film's frames waits for the window's answer.
 const BROWSE_TIMEOUT: Duration = Duration::from_secs(45);
 
 const START_TIMEOUT: Duration = Duration::from_secs(10);
@@ -112,6 +115,7 @@ pub enum Request {
     Wait(Wait),
     Address(Address),
     Browse(Browse),
+    Frames(Frames),
     Tables(TableCall),
     Article(ArticleWrite),
     Servers(ServersCall),
@@ -221,6 +225,17 @@ pub struct Browse {
     pub target: PageTarget,
     pub act: Act,
     /// The page's answer, or why there is none.
+    pub reply: mpsc::Sender<Result<Page, String>>,
+}
+
+/// Film `film` of the project at `project` as it shows at each of `at`, in
+/// milliseconds; with `trying`, as with that shot's next take playing.
+pub struct Frames {
+    pub project: PathBuf,
+    pub film: String,
+    pub trying: Option<String>,
+    pub at: Vec<u32>,
+    /// The pictures, or why there are none.
     pub reply: mpsc::Sender<Result<Page, String>>,
 }
 
@@ -357,6 +372,13 @@ pub fn serve_designs(
     serve(&DESIGNS, Box::new(hand));
 }
 
+/// Hand the films over, as [`serve_boards`] hands the boards.
+pub fn serve_films(
+    hand: impl Fn(&mut dyn FnMut(&mut (dyn films::Handler + 'static))) + Send + Sync + 'static,
+) {
+    serve(&FILMS, Box::new(hand));
+}
+
 /// Hand the search over, replacing the hand installed before: `hand` sends
 /// every match of a query in the entries of the given kinds of the project at
 /// a path, on the thread calling it.
@@ -463,6 +485,13 @@ pub(crate) fn designs<T>(
     work: impl FnOnce(&mut (dyn designs::Handler + 'static)) -> T,
 ) -> Result<T, Trouble> {
     reach(&DESIGNS, work)
+}
+
+/// [`boards`], for the runtime's films.
+pub(crate) fn films<T>(
+    work: impl FnOnce(&mut (dyn films::Handler + 'static)) -> T,
+) -> Result<T, Trouble> {
+    reach(&FILMS, work)
 }
 
 fn serve<H: ?Sized>(shelf: &RwLock<Option<Shelf<H>>>, hand: Shelf<H>) {
@@ -627,13 +656,41 @@ pub(crate) fn wait(session: String, timeout: Duration) -> Result<Option<Settled>
 }
 
 pub(crate) fn browse(project: PathBuf, target: PageTarget, act: Act) -> Result<Answer, Trouble> {
+    pictured(|reply| {
+        Request::Browse(Browse {
+            project,
+            target,
+            act,
+            reply,
+        })
+    })
+}
+
+/// Film `film` of the project at `project` as it shows at each of `at`, in
+/// milliseconds; with `trying`, as with that shot's next take playing.
+pub(crate) fn frames(
+    project: PathBuf,
+    film: String,
+    trying: Option<String>,
+    at: Vec<u32>,
+) -> Result<Answer, Trouble> {
+    pictured(|reply| {
+        Request::Frames(Frames {
+            project,
+            film,
+            trying,
+            at,
+            reply,
+        })
+    })
+}
+
+/// The page a window answers `request` with.
+fn pictured(
+    request: impl FnOnce(mpsc::Sender<Result<Page, String>>) -> Request,
+) -> Result<Answer, Trouble> {
     let (reply, answer) = mpsc::channel();
-    dispatch(Request::Browse(Browse {
-        project,
-        target,
-        act,
-        reply,
-    }))?;
+    dispatch(request(reply))?;
     match answer.recv_timeout(BROWSE_TIMEOUT) {
         Ok(Ok(page)) => Ok(Answer::from(page)),
         Ok(Err(refused)) => Err(Trouble::Refused(refused)),

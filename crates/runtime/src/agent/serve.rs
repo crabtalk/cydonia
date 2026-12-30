@@ -34,7 +34,11 @@ static BROWSER: OnceLock<Arc<AtomicBool>> = OnceLock::new();
 /// Whether the browser tools that click and type are offered.
 static BROWSER_ACT: OnceLock<Arc<AtomicBool>> = OnceLock::new();
 
+/// Whether the film tools, and the film resource, are offered.
+static FILMS: OnceLock<Arc<AtomicBool>> = OnceLock::new();
+
 const BROWSER_RESOURCE: &str = "browser";
+const FILM_RESOURCE: &str = "film";
 
 fn held() -> &'static Mutex<Option<Door>> {
     DOOR.get_or_init(Mutex::default)
@@ -78,12 +82,23 @@ pub(crate) fn set_browser(read: bool, act: bool) {
     browser_act().store(read && act, Ordering::Relaxed);
 }
 
+fn films() -> &'static Arc<AtomicBool> {
+    FILMS.get_or_init(|| Arc::new(AtomicBool::new(false)))
+}
+
+/// Offer the film tools, or withhold them. Never on where the build has no
+/// browser.
+pub(crate) fn set_films(on: bool) {
+    films().store(on && cfg!(not(target_os = "linux")), Ordering::Relaxed);
+}
+
 /// The resources of surfaces switched off, for the catalog a session is sent.
 pub fn hidden_resources() -> Vec<&'static str> {
-    match browser().load(Ordering::Relaxed) {
-        true => Vec::new(),
-        false => vec![BROWSER_RESOURCE],
-    }
+    [(browser(), BROWSER_RESOURCE), (films(), FILM_RESOURCE)]
+        .into_iter()
+        .filter(|(on, _)| !on.load(Ordering::Relaxed))
+        .map(|(_, resource)| resource)
+        .collect()
 }
 
 /// Open the door, or close it. Idempotent, because the switches that reach it
@@ -142,6 +157,7 @@ fn server() -> Server {
             BROWSER_RESOURCE,
             browser_act().clone(),
         )
+        .mount_switched(&tools::film::TOOLS, FILM_RESOURCE, films().clone())
         .writable(write().clone())
         .deletes(delete().clone())
 }

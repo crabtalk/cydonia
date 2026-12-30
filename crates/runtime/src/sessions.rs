@@ -720,7 +720,11 @@ impl Runtime {
             .windows
             .call::<focus::Service>(focus::Request::pages { session: id })
             .ok();
-        live.prompt(&content, held.state.number.clone(), team, pages);
+        let selected = self
+            .windows
+            .call::<focus::Service>(focus::Request::selected {})
+            .ok();
+        live.prompt(&content, held.state.number.clone(), team, pages, selected);
         let flight = Flight {
             at: SystemTime::now(),
             used: held.state.usage.map_or(0, |usage| usage.used),
@@ -1326,8 +1330,7 @@ impl Handler for Runtime {
         if !self.load_history(session) {
             return Err("the session is not open in Cydonia".to_owned());
         }
-        let (sessions, _) = self.gates;
-        if !sessions && !self.session(session).is_some_and(|state| state.live()) {
+        if !self.gates.sessions && !self.session(session).is_some_and(|state| state.live()) {
             let off = "sessions are off — turn them on in Settings › Features".to_owned();
             self.notice(session, true, off.clone());
             return Err(off);

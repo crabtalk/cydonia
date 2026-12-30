@@ -6,6 +6,9 @@ use artifact::kind::Kind;
 use serde::{Deserialize, Serialize};
 use std::{fmt, path::PathBuf};
 
+/// The most pictures one call of [`frames`](crate::frames) draws.
+pub const MAX_FRAMES: usize = 16;
+
 /// A window service a controller serves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Served {
@@ -13,6 +16,8 @@ pub enum Served {
     Browser,
     /// [`artboards`](crate::artboards).
     Artboards,
+    /// [`frames`](crate::frames).
+    Frames,
     /// [`terminals`](crate::terminals).
     Terminals,
     /// [`editors`](crate::editors).
@@ -40,6 +45,16 @@ pub struct Viewed {
     pub title: String,
     /// In the page's own words.
     pub says: String,
+}
+
+/// What the user has selected in an entry the window is showing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Selected {
+    pub project: PathBuf,
+    pub kind: Kind,
+    pub number: Option<u64>,
+    /// What it is, and where in the entry.
+    pub what: String,
 }
 
 /// What a tool asks of a page.

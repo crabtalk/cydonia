@@ -11,9 +11,13 @@ use std::ops::Range;
 pub(super) enum Row {
     /// The question a turn opens on.
     Asked(usize),
-    /// An item drawn where it falls in its turn: prose, a notice, an app's
-    /// page, the agent process.
+    /// An item drawn where it falls in its turn: prose, a notice, the agent
+    /// process.
     Said(usize),
+    /// The header of an app's page.
+    App(usize),
+    /// An app's page, where it is open.
+    Page(usize),
     /// The header of the run of work starting at this item.
     Work(usize),
     /// One item of an open run of work.
@@ -58,13 +62,23 @@ impl Rows {
             }
             let body = (range.start + usize::from(asked))..range.end;
             let running = rows.running && at + 1 == count;
+            let last_app = body
+                .clone()
+                .rfind(|ix| matches!(chat.items[*ix], ChatItem::App(_)));
             let mut start = body.start;
             for run in chat.items[body].chunk_by(|a, b| interim(a) == interim(b)) {
                 let span = start..start + run.len();
                 start = span.end;
                 if !interim(&run[0]) {
                     for ix in span {
-                        rows.push(Row::Said(ix), ix..ix + 1, at);
+                        if !matches!(chat.items[ix], ChatItem::App(_)) {
+                            rows.push(Row::Said(ix), ix..ix + 1, at);
+                            continue;
+                        }
+                        rows.push(Row::App(ix), ix..ix + 1, at);
+                        if state.app_open(ix, last_app == Some(ix)) {
+                            rows.push(Row::Page(ix), ix..ix + 1, at);
+                        }
                     }
                     continue;
                 }

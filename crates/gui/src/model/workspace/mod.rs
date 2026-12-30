@@ -55,6 +55,7 @@ mod articles;
 mod boards;
 mod canvases;
 mod designs;
+mod films;
 mod identities;
 mod labels;
 mod spaces;
@@ -182,8 +183,6 @@ pub struct Workspace {
     folded_spaces: std::collections::HashSet<String>,
     agent_order: Vec<String>,
     folded_teams: std::collections::HashSet<String>,
-    /// Apps whose pages the sidebar hides, by their server's name.
-    folded_apps: std::collections::HashSet<String>,
     /// Identities whose sessions the sidebar lists under them, by id.
     open_agents: std::collections::HashSet<String>,
     /// The order the sidebar lists each space's members in, by space id.
@@ -300,7 +299,6 @@ impl Workspace {
             folded_spaces: state.folded_spaces.iter().cloned().collect(),
             agent_order: state.agent_order,
             folded_teams: state.folded_teams.into_iter().collect(),
-            folded_apps: state.folded_apps.into_iter().collect(),
             open_agents: state.open_agents.into_iter().collect(),
             space_order,
             folded_sections: state.folded_sections.iter().cloned().collect(),
@@ -383,12 +381,6 @@ impl Workspace {
                 .iter()
                 .filter(|team| self.folded_teams.contains(&team.id))
                 .map(|team| team.id.clone())
-                .collect(),
-            folded_apps: self
-                .served
-                .iter()
-                .filter(|app| self.folded_apps.contains(&app.server))
-                .map(|app| app.server.clone())
                 .collect(),
             open_agents: self
                 .roster(Machine::Local)
@@ -553,6 +545,7 @@ impl Workspace {
             search: self.settings.appearance.search,
             comment_color: self.settings.appearance.comment_color,
             caret: self.settings.appearance.caret,
+            playhead: self.settings.appearance.playhead,
             caret_shape: self.settings.appearance.caret_shape,
             caret_height: self.settings.appearance.caret_height,
             hollow_caret: self.settings.appearance.hollow_caret,
@@ -1199,6 +1192,13 @@ impl Workspace {
     pub fn set_search(&mut self, value: Option<settings::Paint>, cx: &mut Context<Self>) {
         self.settings.appearance.search = value;
         crate::model::palette::Washes::of(&self.settings.appearance).install();
+        self.save_appearance();
+        cx.refresh_windows();
+        cx.notify();
+    }
+
+    pub fn set_playhead(&mut self, value: Option<settings::Paint>, cx: &mut Context<Self>) {
+        self.settings.appearance.playhead = value;
         self.save_appearance();
         cx.refresh_windows();
         cx.notify();

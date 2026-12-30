@@ -1,5 +1,5 @@
-//! What the canvas and the design draw over their surface alike: the glass
-//! row their tools sit in, and the zoom read as a percentage with its menu.
+//! What the canvas, the design and the film draw over their surface alike: the
+//! glass row their tools sit in, and the zoom read as a percentage with its menu.
 
 use crate::{
     model::workspace::{Entry, Workspace},
@@ -19,7 +19,11 @@ use bezel::{
 };
 use canvas::{CONTEXT, CanvasView, Opening, keys};
 
-pub(crate) const TOOL_PADDING: f32 = 4.;
+const TOOL_PADDING: f32 = 4.;
+/// How tall a [`tool_row`] is, its surface's edge included.
+pub(crate) const TOOL_ROW_HEIGHT: f32 = Theme::BUTTON_HEIGHT + 2. * (TOOL_PADDING + 1.);
+/// How tall the glass triggers in a view's top corner are.
+pub(crate) const CORNER_HEIGHT: f32 = Theme::BUTTON_HEIGHT + 4.;
 /// How far a canvas zooms out.
 pub(crate) const MIN_ZOOM: f32 = 0.02;
 /// What one zoom in multiplies the zoom by.
@@ -151,7 +155,7 @@ pub(crate) fn zoom_button(id: &'static str, theme: &Theme, scale: f32) -> Statef
         .rounded(px(Theme::surface_radius()))
         .border_0()
         .py(px(0.))
-        .h(px(Theme::BUTTON_HEIGHT + 4.))
+        .h(px(CORNER_HEIGHT))
         .w(px(76.))
         .with_tooltip(|window, cx| Tooltip::text("Zoom", window, cx))
 }

@@ -14,7 +14,9 @@ use crate::{
     board::{self, Board, key},
     canvas::{self as canvas_artifact, Canvas, Document as CanvasDocument},
     design::{self, Artboard, Design},
-    document, entry, id,
+    document, entry,
+    film::{self, Film},
+    id,
     kind::Kind,
     project::{
         self, Project as _, layout,
@@ -22,6 +24,7 @@ use crate::{
     },
     session::{chat::AppData, index, number::Number, record::Record, summary::Summary},
     stamp,
+    web::Viewport,
 };
 use anyhow::Result;
 use notify::{RecursiveMode, Watcher as _};
@@ -485,6 +488,70 @@ impl Project {
         Ok(reserve_directory(&dir)?)
     }
 
+    /// Make the directory of a new shot of film `film` and of its first take,
+    /// whose files must be written; answers the shot's id and the take's.
+    pub fn reserve_shot(&self, film: &str) -> super::Result<(String, String)> {
+        let dir = self.film_dir(film)?;
+        if !dir.join(film::FILE).is_file() {
+            return Err(crate::error::Error::Stale);
+        }
+        let shot = reserve_directory(&dir)?;
+        let take = reserve_directory(&dir.join(&shot))?;
+        Ok((shot, take))
+    }
+
+    /// Make the directory of another take of shot `shot` of film `film`, with
+    /// the files of take `from`; answers its id.
+    pub fn copy_take(&self, film: &str, shot: &str, from: &str) -> super::Result<String> {
+        let dir = self.film_dir(film)?.join(component(shot)?);
+        let take = reserve_directory(&dir)?;
+        document::copy_dir(&dir.join(component(from)?), &dir.join(&take))?;
+        Ok(take)
+    }
+
+    /// Copy the file at `from` into film `film`, and answer its name there: its
+    /// own, or one after it where another file has that. The same file taken
+    /// again is the one already there. Refused with
+    /// [`crate::error::Error::FilmFile`] for one of no [`film::media::Kind`].
+    pub fn add_film_file(&self, film: &str, from: &Path) -> super::Result<String> {
+        let dir = self.film_dir(film)?;
+        if !dir.join(film::FILE).is_file() {
+            return Err(crate::error::Error::Stale);
+        }
+        let name = from.file_name().unwrap_or_default().to_string_lossy();
+        let kind = film::media::Kind::of(from).filter(|_| from.is_file());
+        let kind = kind.ok_or_else(|| crate::error::Error::FilmFile {
+            name: name.clone().into_owned(),
+        })?;
+        Ok(crate::fs::copy_in(from, &dir.join(kind.dir()), &name)?)
+    }
+
+    /// Make a film of its own, titled `title` and `size`, that plays what
+    /// `film` does, from copies of its files. Takes not chosen are left out.
+    pub fn copy_film(&self, film: &Film, title: &str, size: Viewport) -> super::Result<Film> {
+        let from = self.film_dir(&film.id)?;
+        let films = self.init()?.join(film::DIR);
+        let id = reserve_directory(&films)?;
+        let to = films.join(&id);
+        let copied = film.copied(id, title, size);
+        let dirs = copied.shots.iter().map(film::Shot::dir);
+        let made = dirs
+            .chain([film::sound::DIR.into(), film::media::DIR.into()])
+            .filter(|dir| from.join(dir).is_dir())
+            .try_for_each(|dir| document::copy_dir(&from.join(&dir), &to.join(&dir)))
+            .map_err(Into::into)
+            .and_then(|()| {
+                let mut copied = copied;
+                copied.number = Some(self.number(Kind::Film, &copied.id)?);
+                self.save_film(&mut copied)?;
+                Ok(copied)
+            });
+        if made.is_err() {
+            let _ = std::fs::remove_dir_all(&to);
+        }
+        made
+    }
+
     fn entry_files(&self, dir: &str, filename: &str) -> Vec<(String, PathBuf)> {
         let Ok(entries) = std::fs::read_dir(self.cydonia().join(dir)) else {
             return Vec::new();
@@ -520,6 +587,25 @@ impl Project {
         design.version = Some(project::version(source.as_bytes()));
         design.touched = stamp::of(file);
         Some(design)
+    }
+
+    pub(crate) fn film_files(&self) -> Vec<(String, PathBuf)> {
+        self.entry_files(film::DIR, film::FILE)
+    }
+
+    fn numbered_film(&self, id: &str, file: &Path) -> Option<Film> {
+        let mut film = self.read_film_file(id, file)?;
+        film.number = self.number(Kind::Film, id).ok();
+        Some(film)
+    }
+
+    pub(crate) fn read_film_file(&self, id: &str, file: &Path) -> Option<Film> {
+        let source = std::fs::read_to_string(file).ok()?;
+        let mut film: Film = toml::from_str(&source).ok()?;
+        film.id = id.to_owned();
+        film.version = Some(project::version(source.as_bytes()));
+        film.touched = stamp::of(file);
+        Some(film)
     }
 
     fn canvas_lock(&self, id: &str) -> Result<std::fs::File> {
@@ -901,27 +987,13 @@ impl super::Project for Project {
             .design_dir(design)
             .ok()?
             .join(component(artboard).ok()?);
-        if !dir.join(design::INDEX).is_file() {
-            return None;
-        }
-        let mut files = Vec::new();
-        artboard_files(&dir, &dir, &mut files);
-        files.sort_unstable();
-        Some(project::version(format!("{files:?}").as_bytes()))
+        page_revision(&dir)
     }
 
     fn save_design(&self, design: &mut Design) -> super::Result<()> {
         let file = self.design_dir(&design.id)?.join(design::FILE);
         let _lock = entry_lock(&self.cydonia().join(design::DIR), &design.id)?;
-        if let Some(seen) = &design.version
-            && std::fs::read(&file)
-                .ok()
-                .map(|bytes| project::version(&bytes))
-                .as_ref()
-                != Some(seen)
-        {
-            return Err(crate::error::Error::Stale);
-        }
+        unchanged(&file, design.version.as_ref())?;
         let mut sealed = design.clone();
         let source = sealed.seal()?;
         crate::fs::save(&file, &source)?;
@@ -968,6 +1040,97 @@ impl super::Project for Project {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
             _ => Ok(()),
         }
+    }
+
+    fn films(&self) -> Vec<Film> {
+        let mut films: Vec<_> = self
+            .film_files()
+            .into_iter()
+            .filter_map(|(id, file)| self.numbered_film(&id, &file))
+            .collect();
+        films.sort_by_key(|film| Reverse(film.touched));
+        films
+    }
+
+    fn film(&self, id: &str) -> Option<Film> {
+        self.numbered_film(id, &self.film_dir(id).ok()?.join(film::FILE))
+    }
+
+    fn create_film(&self, title: &str) -> super::Result<Film> {
+        let dir = self.init()?.join(film::DIR);
+        std::fs::create_dir_all(&dir)?;
+        let mut film = Film {
+            id: reserve_directory(&dir)?,
+            title: title.into(),
+            ..Film::default()
+        };
+        std::fs::create_dir_all(dir.join(&film.id).join(film::sound::DIR))?;
+        film.number = Some(self.number(Kind::Film, &film.id)?);
+        self.save_film(&mut film)?;
+        Ok(film)
+    }
+
+    fn film_page_revision(&self, film: &str, dir: &Path) -> Option<String> {
+        page_revision(&self.film_dir(film).ok()?.join(dir))
+    }
+
+    fn film_sounds_revision(&self, film: &str) -> Option<String> {
+        files_revision(&self.film_dir(film).ok()?.join(film::sound::DIR))
+    }
+
+    fn film_files(&self, film: &Film) -> Vec<film::media::File> {
+        let Ok(dir) = self.film_dir(&film.id) else {
+            return Vec::new();
+        };
+        let mut shots = Vec::new();
+        for shot in &film.shots {
+            let mut files = Vec::new();
+            page_files(&dir, &dir.join(&shot.id), &mut files);
+            shots.push((&shot.id, files));
+        }
+        let mut files = Vec::new();
+        for from in [film::media::DIR, film::sound::DIR] {
+            let within = dir.join(from);
+            let mut held = Vec::new();
+            page_files(&within, &within, &mut held);
+            files.extend(held.into_iter().filter_map(|(path, at, size)| {
+                let name = path.to_str().filter(|_| path.components().count() == 1)?;
+                let kind = film::media::Kind::of(&path).filter(|kind| kind.dir() == from)?;
+                let copied = |held: &(PathBuf, u128, u64)| {
+                    held.2 == size && crate::fs::same(&within.join(&path), &dir.join(&held.0))
+                };
+                let copies = shots
+                    .iter()
+                    .filter(|(_, held)| kind != film::media::Kind::Sound && held.iter().any(copied))
+                    .map(|(shot, _)| (*shot).clone());
+                Some(film::media::File {
+                    name: name.to_owned(),
+                    kind,
+                    revision: project::version(format!("{at}\n{size}").as_bytes()),
+                    shots: copies.collect(),
+                })
+            }));
+        }
+        files.sort_by_key(|file| file.name.to_lowercase());
+        files
+    }
+
+    fn save_film(&self, film: &mut Film) -> super::Result<()> {
+        let file = self.film_dir(&film.id)?.join(film::FILE);
+        let _lock = entry_lock(&self.cydonia().join(film::DIR), &film.id)?;
+        unchanged(&file, film.version.as_ref())?;
+        let mut sealed = film.clone();
+        let source = sealed.seal()?;
+        crate::fs::save(&file, &source)?;
+        *film = sealed;
+        film.touched = stamp::of(&file);
+        Ok(())
+    }
+
+    fn remove_film(&self, id: &str) -> super::Result<()> {
+        let _lock = entry_lock(&self.cydonia().join(film::DIR), id)?;
+        std::fs::remove_dir_all(self.film_dir(id)?)?;
+        self.retire(Kind::Film, id)
     }
 
     fn articles(&self) -> Vec<Article> {
@@ -1164,6 +1327,7 @@ pub enum Touched {
     Boards,
     Canvases,
     Designs,
+    Films,
     /// The SQL tables.
     Data,
     /// `.cydonia/` itself, or a path the platform could not name.
@@ -1182,6 +1346,7 @@ impl Touched {
             article::DIR => Self::Articles,
             canvas_artifact::DIR => Self::Canvases,
             design::DIR => Self::Designs,
+            film::DIR => Self::Films,
             BOARDS => match parts.next() {
                 Some(id) if !id.ends_with(".toml") => Self::Board(id.into_owned()),
                 _ => Self::Boards,
@@ -1210,7 +1375,14 @@ pub fn ours(dir: &Path, path: &Path) -> bool {
         return false;
     }
     let head = head.as_os_str().to_string_lossy();
-    if head == article::DIR || head == BOARDS || head == canvas_artifact::DIR || head == design::DIR
+    if [
+        article::DIR,
+        BOARDS,
+        canvas_artifact::DIR,
+        design::DIR,
+        film::DIR,
+    ]
+    .contains(&head.as_ref())
     {
         return true;
     }
@@ -1260,7 +1432,38 @@ fn entry_lock(dir: &Path, id: &str) -> Result<std::fs::File> {
     Ok(lock)
 }
 
-fn artboard_files(root: &Path, dir: &Path, files: &mut Vec<(PathBuf, u128, u64)>) {
+/// What names the content of the page in `dir`; `None` with no `index.html`.
+fn page_revision(dir: &Path) -> Option<String> {
+    if !dir.join(design::INDEX).is_file() {
+        return None;
+    }
+    files_revision(dir)
+}
+
+/// What names the content of the files under `dir`; `None` with none.
+fn files_revision(dir: &Path) -> Option<String> {
+    let mut files = Vec::new();
+    page_files(dir, dir, &mut files);
+    files.sort_unstable();
+    (!files.is_empty()).then(|| project::version(format!("{files:?}").as_bytes()))
+}
+
+/// Refuse with [`crate::error::Error::Stale`] where `file` is no longer at
+/// version `seen`.
+fn unchanged(file: &Path, seen: Option<&String>) -> super::Result<()> {
+    let Some(seen) = seen else {
+        return Ok(());
+    };
+    let now = std::fs::read(file)
+        .ok()
+        .map(|bytes| project::version(&bytes));
+    match now.as_ref() == Some(seen) {
+        true => Ok(()),
+        false => Err(crate::error::Error::Stale),
+    }
+}
+
+fn page_files(root: &Path, dir: &Path, files: &mut Vec<(PathBuf, u128, u64)>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -1270,8 +1473,9 @@ fn artboard_files(root: &Path, dir: &Path, files: &mut Vec<(PathBuf, u128, u64)>
         };
         let path = entry.path();
         if kind.is_dir() {
-            artboard_files(root, &path, files);
+            page_files(root, &path, files);
         } else if kind.is_file()
+            && !crate::fs::is_temporary(&path)
             && let (Ok(relative), Ok(meta)) = (path.strip_prefix(root), entry.metadata())
         {
             files.push((

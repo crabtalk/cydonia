@@ -11,8 +11,6 @@ pub struct App {
     pub server: String,
     /// What the server calls itself to a person, or its name.
     pub title: String,
-    /// The server's own icon: a small PNG, in base64.
-    pub icon: Option<String>,
     /// In the server's order. Never empty.
     pub pages: Vec<Screen>,
 }

@@ -140,22 +140,24 @@ Three layers, from general to specific:
   form's sections), `icon` (entry-kind marks), `labels` (the label picker: each
   view that hangs one holds a `Labels` and implements `LabelHost`), `layout`
   (the window layout picker, flat or floating, the track every row of tabs sits
-  on in each, and every tab's label with its `×`), `entry_picker` (the popover
-  that finds an entry and answers its link), `link` (links to entries, and the
-  `@` list in `link::mention`), `menu` (the rows and triggers every view's
-  `ContextMenu` is built from, `MenuHost` over the menu a view holds, and the
-  window's own menu: the launch screen's), `new` (the "New …" choices), `orb`
-  (the orb a turn in flight wears), `pager` (the dots under a run of pages or
-  images), `picker` (the frame a picker draws over the window in: the palette's,
-  and the folders `connect` opens in), `picture` (the limit on what decoded
-  pictures hold: an `img` of a file is given `image_cache(&Decoded::of(cx))`),
-  `rename` (the inline name field, and what it renames), `stamp` and `text`
-  (formatters, and `CardTitle`), `status` (the mark a session's status stands in
-  an icon slot as), `switch` (what an agent can be switched between: its mode
-  and config options), `title` (the title row over a pane or the library: mark
-  and name, then the view's tools), `watch` (the entities and focus handles a
-  view draws from, observed), `web` (what every web view shares, `web::app`, an
-  MCP App's page, and `web::running`, the limit on pages running off screen).
+  on in each, every tab's label with its `×`, and the sheet standing on a pane's
+  foot), `entry_picker` (the popover that finds an entry and answers its link),
+  `link` (links to entries, and the `@` list in `link::mention`), `menu` (the
+  rows and triggers every view's `ContextMenu` is built from, `MenuHost` over
+  the menu a view holds, and the window's own menu: the launch screen's), `new`
+  (the "New …" choices), `orb` (the orb a turn in flight wears), `pager` (the
+  dots under a run of pages or images), `picker` (the frame a picker draws over
+  the window in: the palette's, and the folders `connect` opens in), `picture`
+  (the limit on what decoded pictures hold: an `img` of a file is given
+  `image_cache(&Decoded::of(cx))`), `rename` (the inline name field, and what it
+  renames), `stamp` and `text` (formatters, and `CardTitle`), `status` (the mark
+  a session's status stands in an icon slot as), `switch` (what an agent can be
+  switched between: its mode and config options), `title` (the title row over a
+  pane or the library: mark and name, then the view's tools), `watch` (the
+  entities and focus handles a view draws from, observed), `web` (what every web
+  view shares, the rows a size is picked from, `web::app`, an MCP App's page,
+  `web::running`, the limit on pages running off screen, and `web::stills`, the
+  last picture of each app's page, in memory alone).
 - **`crates/gui/src/view/modals/`**: what goes over the window on its
   `ModalLayer`, raised from more than one screen: `agent` (an agent identity,
   new or kept), `confirm` (the delete question), `connect` (a remote project:
@@ -173,21 +175,21 @@ Three layers, from general to specific:
   (terminal, composer, transcript, browser, panels). Shared helpers do not go
   here.
 - **Screens** (`crates/gui/src/view/*.rs` and their directories: `board/`,
-  `article/`, `library/`, `settings/`): compose the layers above. `view/window/`
-  is the window around the panes (root, chrome, menu bar, history, the modal
-  layer, `strip` for the window's tabs, `entry` for what the window does to an
-  entry, `reach` for how a view acts on the window) and `view/pane/` the `Pane`
-  entity in its module root (one per pane of what the window lays out, drawing
-  its `Tab`), the `Tab` in `tab.rs`, both drawn `.cached(...)`, and what a tab
-  carries (items, find, drawer, footer, its title row in `title`) and how panes
-  are arranged. The window's strip (`model/workspace/tabs.rs`) holds a tab per
-  entry and per space; under it, the entry in front as a layout of one pane, or
-  the space in front's panes. The library stands in the launch view's place,
-  under a title row as a pane does; the launch view under the window's band
-  (`pane/header.rs`). A helper stays private to a screen only while that screen
-  is its one user. Pieces shared by one screen's sections live in that screen's
-  module root, as `view/settings/mod.rs` holds `Switch`, `labelled` and
-  `group`.
+  `article/`, `film/`, `library/`, `settings/`): compose the layers above.
+  `view/window/` is the window around the panes (root, chrome, menu bar,
+  history, the modal layer, `strip` for the window's tabs, `entry` for what the
+  window does to an entry, `reach` for how a view acts on the window) and
+  `view/pane/` the `Pane` entity in its module root (one per pane of what the
+  window lays out, drawing its `Tab`), the `Tab` in `tab.rs`, both drawn
+  `.cached(...)`, and what a tab carries (items, find, drawer, footer, its title
+  row in `title`) and how panes are arranged. The window's strip
+  (`model/workspace/tabs.rs`) holds a tab per entry and per space; under it, the
+  entry in front as a layout of one pane, or the space in front's panes. The
+  library stands in the launch view's place, under a title row as a pane does;
+  the launch view under the window's band (`pane/header.rs`). A helper stays
+  private to a screen only while that screen is its one user. Pieces shared by
+  one screen's sections live in that screen's module root, as
+  `view/settings/mod.rs` holds `Switch`, `labelled` and `group`.
 
 Rules:
 
@@ -276,15 +278,15 @@ Rules:
   spaces keep nothing of a project on another machine.
 - The runtime watches each open project's `.cydonia/` (`runtime::watch`), on
   the desktop and on `cydonia-server` alike, and reads the articles, boards,
-  canvases and designs a change there names again on its writer. Each run of
-  changes is announced as `project::Event::Changed`, on which the window reads
-  its tables again.
+  canvases, designs and films a change there names again on its writer. Each run
+  of changes is announced as `project::Event::Changed`, on which the window
+  reads its tables again.
 - Search across the open projects' entries is the runtime's
   (`runtime::search`): the window asks `projects::Handler::search` with
   `Host::ask` and it answers from the lookups thread with the
   `project::Event::Found` carrying its ticket; the MCP tools search on the
-  calling thread through `rail::search`. Boards, canvases, designs and the
-  articles a window holds open are searched as the runtime holds them,
+  calling thread through `rail::search`. Boards, canvases, designs, films
+  and the articles a window holds open are searched as the runtime holds them,
   everything else, sessions included, off disk.
 - Token usage is the runtime's (`runtime::usage`): the Claude Code and Codex
   logs and each project's index of them in its `state.db`. The window asks
@@ -379,12 +381,43 @@ Rules:
   shows (`load_revisions`, `reload`). The canvas view, the artboards' pages
   and the exports rendered through them are the window's; the MCP tools reach
   a rendered artboard through the window's `artboards` service.
+- Films are the runtime's, behind `protocol::films::Handler`, answered by
+  `runtime::films::Films` (`Runtime::films`) over a `runtime::shelves::Shelves`.
+  Every write is such a call, made again over another writer's save, and a
+  `HeldFilm` changes on the `protocol::film::Event`s they make. A shot's
+  revision covers its page's files, and is read for the films the window shows
+  (`load_revisions`, `reload`). A shot is drawn by `view::film::reel::Reel`: one
+  web view on `cydonia-film://film/`, whose own page, `host.html`, sets each
+  shot's animations to a time and calls its `seek`. The shots' files are read
+  from the project's machine with `Host::read`, each request a read. The page
+  draws the captions and mixes the sounds as well, by one `schedule`: played on
+  an `AudioContext`, whose clock the film then follows, and rendered in
+  stretches by `Reel::mix` for an export. A sound's file is in the film's
+  `sounds/`, and `Film::sounds_revision` covers them all. A picture or a
+  recording brought into the film is in its `media/`; a shot loads a copy in its
+  own directory. `Film::files` lists what is in both, read with the revisions,
+  each with the shots holding a copy, matched by content. Files dropped on a
+  film are copied in by the window (`Workspace::add_film_files`,
+  `fs::Project::add_film_file`), on this machine alone. The MCP tools reach a
+  film's frames through the window's `frames` service, which draws them on a
+  `Reel` of its own. An export (`view::film::export`) draws every
+  frame on another and hands each, with the sound ahead of it, to a
+  `model::movie::Movie`, which writes the MP4 on its own thread with the
+  system's encoder (`movie::Encoder`), on macOS and Windows alone. The
+  exports under way are the `Exports` global's, by film, and outlive the film's
+  tab, which leaving a space or closing drops. A film's page that is pictured
+  and not looked at is off screen (`WebView::set_offscreen`) and in no view; an
+  artboard's is drawn by the window through `Cydonia::host_page`. What an agent
+  makes of a shot the user has seen is its `next` take, which plays only beside
+  the old one until `choose_take` settles it. What is selected in a film
+  (`FilmView::selection`) goes with each prompt, which the runtime asks the
+  window for with `focus::Request::selected`.
 - What only a window can do is a window service in `cydonia-protocol`
-  (`browser`, `artboards`, `terminals`, `focus`, `editors`, `servers`) the window
-  answers and the runtime calls through `runtime::windows::Windows`: the call
-  goes to the attached controller serving it that was active most recently,
-  and is refused where none does. The window serves one with `Host::serve`,
-  to this machine's runtime and to each connected machine's
+  (`browser`, `artboards`, `frames`, `terminals`, `focus`, `editors`, `servers`)
+  the window answers and the runtime calls through `runtime::windows::Windows`:
+  the call goes to the attached controller serving it that was active most
+  recently, and is refused where none does. The window serves one with
+  `Host::serve`, to this machine's runtime and to each connected machine's
   (`model::machines::SERVES`, all but `servers`), and answers on its own thread
   with the machine that called.
 - A terminal's process runs where `model::terminal::Place` says for its
@@ -396,14 +429,13 @@ Rules:
   stands (`session::Standing`) and never archives or deletes the session for it;
   the runtime decides what that does (`Runtime::terminal_stands`).
 - The MCP tools reach the runtime through the one `mcp::rail` hand
-  `Runtime::serve_tools` installs, on the desktop and on `cydonia-server`
-  alike; the article, board, canvas and design tools work the runtime's
-  entries through `rail::articles`, `rail::boards`, `rail::canvases` and
-  `rail::designs`, on the calling thread, and an agent's change to an
-  article's markdown is a `rail::Request::Article`. MCP's settings (`[mcp]`,
-  the agents' switches in `[browser]`) are the runtime's, read from its
-  machine's `settings.toml`; the settings screen changes them with
-  `Runtime::set_mcp`.
+  `Runtime::serve_tools` installs, on the desktop and on `cydonia-server` alike;
+  the article, board, canvas, design and film tools work the runtime's entries
+  through `rail::articles`, `rail::boards`, `rail::canvases`, `rail::designs`
+  and `rail::films`, on the calling thread, and an agent's change to an
+  article's markdown is a `rail::Request::Article`. MCP's settings (`[mcp]`, the
+  agents' switches in `[browser]`) are the runtime's, read from its machine's
+  `settings.toml`; the settings screen changes them with `Runtime::set_mcp`.
 - The user's own MCP servers are the runtime's (`runtime::gateway`), read from
   its machine's `mcp.toml`: one `Link` to each, with its sign-in, shared by
   every session and closed with the runtime. Their sign-ins and headers are in
@@ -422,16 +454,16 @@ Rules:
   server: `mcp_add` is the window's `servers` service, which raises the dialog.
 - An MCP server that has pages is an app, and which there are is the runtime's:
   noted by the gateway from each listing of a server's tools (`page::screens`),
-  kept in `mcp-apps.json` with the server's icon (`gateway::icon`) and what each
-  page last answered, and announced whole as `app::Event::Listed`. Naming them
-  connects to no server. The `Workspace` holds this machine's
-  (`Workspace::served`), each page with an `Entity<Run>` its tabs observe. A
-  page is named by the tool that opens it. One the server marks for the user
-  (`Screen::direct`) is opened by calling that tool (`Run::open`, `Run::reopen`)
-  on the user's own action, or for a tab showing one they opened once its server
-  says it changed (`app::Event::Changed`, `Run::renew`); a tab restored shows
-  what was kept (`Run::recall`). Any other is an agent's to open, and
-  `Cydonia::ask_for_app` begins the message.
+  kept in `mcp-apps.json` with what each page last answered, and announced whole
+  as `app::Event::Listed`. Naming them connects to no server. The `Workspace`
+  holds this machine's (`Workspace::served`), each page with an `Entity<Run>`
+  its tabs observe. A page is named by the tool that opens it. One the server
+  marks for the user (`Screen::direct`) is opened by calling that tool
+  (`Run::open`, `Run::reopen`) on the user's own action, or for a tab showing
+  one they opened once its server says it changed (`app::Event::Changed`,
+  `Run::renew`); a tab restored shows what was kept (`Run::recall`). Any other
+  is an agent's alone to open. The palette lists the ones for the user
+  (`Cydonia::app_commands`); neither the sidebar nor the library lists an app.
 - What an app's page saves of its place (`ui/set-view-state`) is the runtime's
   (`gateway::Place`): a file for each call under `app-places/`, by the call's
   session, or for a tab's page by the call it shows. It goes with the session,

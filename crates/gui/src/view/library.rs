@@ -1,7 +1,7 @@
 //! The library: every open project's entries, one kind a tab with that kind's
 //! columns, with a search, a sort and filters on its headings, and a selection
-//! to act on together. Beside them, the apps and the agents' skills, which
-//! belong to no entry.
+//! to act on together. Beside them, the agents' skills, which are not
+//! entries.
 //!
 //! The window's rather than a pane's: it stands over the detail column in
 //! place of whatever the panes show, and is put away by going to any entry —
@@ -15,7 +15,7 @@ use crate::{
     },
     view::{
         kit::{
-            icon::{self, kind_icon},
+            icon::kind_icon,
             labels::{LabelHost, Labels},
             menu::{self, Act, MenuHost},
             stamp,
@@ -41,11 +41,11 @@ use bezel::{
         input::{FieldEvent, TextField},
         menu::Item as MenuItem,
         popover, table, tabs,
-        widgets::{ButtonStyle, Buttons, Content, Controls},
+        widgets::{ButtonStyle, Buttons, Controls},
     },
 };
 use skills::{Scope, Skill};
-use std::{cell::Cell, collections::HashSet, ops::Range, rc::Rc, sync::Arc};
+use std::{cell::Cell, collections::HashSet, ops::Range, rc::Rc};
 
 mod column;
 
@@ -67,10 +67,10 @@ pub(crate) enum Tab {
     Articles,
     Canvases,
     Designs,
+    Films,
     Boards,
     Tables,
     Sessions,
-    Apps,
     Skills,
 }
 
@@ -79,10 +79,10 @@ impl Tab {
         Self::Articles,
         Self::Canvases,
         Self::Designs,
+        Self::Films,
         Self::Boards,
         Self::Tables,
         Self::Sessions,
-        Self::Apps,
         Self::Skills,
     ];
 
@@ -91,10 +91,10 @@ impl Tab {
             Self::Articles => "Articles",
             Self::Canvases => "Canvases",
             Self::Designs => "Designs",
+            Self::Films => "Films",
             Self::Boards => "Boards",
             Self::Tables => "Tables",
             Self::Sessions => "Sessions",
-            Self::Apps => "Apps",
             Self::Skills => "Skills",
         }
     }
@@ -105,10 +105,10 @@ impl Tab {
             Self::Articles => Some(Kind::Article),
             Self::Canvases => Some(Kind::Canvas),
             Self::Designs => Some(Kind::Design),
+            Self::Films => Some(Kind::Film),
             Self::Boards => Some(Kind::Board),
             Self::Tables => Some(Kind::Table),
             Self::Sessions => Some(Kind::Session),
-            Self::Apps => Some(Kind::App),
             Self::Skills => None,
         }
     }
@@ -129,7 +129,7 @@ impl Tab {
     fn fields(self) -> &'static [Field] {
         use Field::*;
         match self {
-            Self::Articles | Self::Canvases | Self::Designs => &[
+            Self::Articles | Self::Canvases | Self::Designs | Self::Films => &[
                 Check, Name, Ref, Project, Labels, Created, Edited, Status, Actions,
             ],
             Self::Boards => &[Check, Name, Ref, Project, Edited, Status, Actions],
@@ -137,7 +137,6 @@ impl Tab {
             Self::Sessions => &[
                 Check, Name, Ref, Project, Agent, Client, Edited, Status, Actions,
             ],
-            Self::Apps => &[Name, Actions],
             Self::Skills => &[Name, Description, Project, Client, Location, Enabled],
         }
     }
@@ -328,6 +327,7 @@ pub(crate) struct Library {
     strip: Rc<Cell<Pixels>>,
     canvases: Watch,
     designs: Watch,
+    films: Watch,
     pub(crate) focus: FocusHandle,
     pub(crate) focus_watch: FocusWatch,
     _subscriptions: Vec<Subscription>,
@@ -423,6 +423,7 @@ impl Library {
             strip: Rc::new(Cell::new(px(0.))),
             canvases: Watch::default(),
             designs: Watch::default(),
+            films: Watch::default(),
             focus,
             focus_watch,
             _subscriptions: subscriptions,
@@ -449,10 +450,6 @@ struct Listing {
     archived: bool,
     /// `None` where the tab shows none.
     labels: Option<Vec<String>>,
-    /// The name of an app's server, beside its page's.
-    badge: Option<SharedString>,
-    /// The icon of an app's server.
-    picture: Option<Arc<gpui::Image>>,
     skill: Option<Skill>,
 }
 
@@ -547,29 +544,6 @@ impl Library {
         let library = self;
         let workspace = self.workspace.read(cx);
         let features = &workspace.settings.features;
-        if library.tab == Tab::Apps {
-            return workspace
-                .served
-                .iter()
-                .flat_map(|app| app.pages.iter().map(move |page| (app, page)))
-                .map(|(app, page)| Listing {
-                    title: page.screen.title.clone().into(),
-                    badge: Some(app.server.clone().into()),
-                    picture: app.icon.clone(),
-                    row: Some(Row::App(page.id.clone())),
-                    reference: None,
-                    number: None,
-                    project: SharedString::default(),
-                    agent: None,
-                    client: None,
-                    touched: 0,
-                    created: None,
-                    archived: false,
-                    labels: None,
-                    skill: None,
-                })
-                .collect();
-        }
         let Some(kind) = library.tab.kind() else {
             return self.skill_listings(cx);
         };
@@ -624,8 +598,6 @@ impl Library {
                         .filter(|_| library.tab.fields().contains(&Field::Created)),
                     archived: facts.archived,
                     labels: library.tab.labelled().then_some(facts.labels),
-                    badge: None,
-                    picture: None,
                     skill: None,
                 });
             }
@@ -673,8 +645,6 @@ impl Library {
                     created: None,
                     archived: false,
                     labels: None,
-                    badge: None,
-                    picture: None,
                     skill: Some(skill.clone()),
                 })
             })
@@ -1611,14 +1581,12 @@ impl Library {
                 .flex_row()
                 .items_center()
                 .gap(px(8.))
-                .child(match listing.picture.clone() {
-                    Some(picture) => icon::picture(picture).into_any_element(),
-                    None => icons::icon(tab.icon())
+                .child(
+                    icons::icon(tab.icon())
                         .size(px(14.))
                         .flex_none()
-                        .text_color(sidebar::tint(false, listing.archived, &theme))
-                        .into_any_element(),
-                })
+                        .text_color(sidebar::tint(false, listing.archived, &theme)),
+                )
                 .child(
                     div()
                         .min_w_0()
@@ -1628,7 +1596,6 @@ impl Library {
                         })
                         .child(listing.title.clone()),
                 )
-                .children(listing.badge.clone().map(|badge| theme.badge(badge)))
                 .into_any_element()
         };
         let row = listing.row.as_ref();
@@ -1773,6 +1740,10 @@ impl Render for Library {
         let mut designs = std::mem::take(&mut self.designs);
         designs.set(&sources, cx);
         self.designs = designs;
+        let sources = self.workspace.read(cx).film_entities();
+        let mut films = std::mem::take(&mut self.films);
+        films.set(&sources, cx);
+        self.films = films;
         self.library_view(window, cx)
     }
 }

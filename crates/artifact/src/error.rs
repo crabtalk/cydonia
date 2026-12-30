@@ -39,6 +39,23 @@ pub enum Error {
     #[error("a title cannot be empty")]
     TitleEmpty,
 
+    #[error("a shot is between 0.1 and 600 seconds long")]
+    ShotLength,
+
+    #[error("a caption needs words, and an end after its start")]
+    Caption,
+
+    #[error(
+        "a sound is a file's name, in a shot unless it is music, with an end after its start and a volume of 200 at most"
+    )]
+    Sound,
+
+    /// `name` is of no kind a film takes.
+    #[error(
+        "{name} is not a file a film takes: PNG, JPEG, GIF, WebP or SVG, MP4, MOV or WebM, WAV, MP3 or M4A"
+    )]
+    FilmFile { name: String },
+
     #[error("{key} is another board's key here")]
     KeyTaken { key: String },
 

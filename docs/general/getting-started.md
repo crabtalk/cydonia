@@ -15,7 +15,7 @@ cydonia
 ```
 
 Cydonia runs on macOS, Linux and Windows. It asks for no account. Linux builds
-have no browser and no designs.
+have no browser, no designs and no films.
 
 ## Browser data
 
@@ -32,8 +32,8 @@ first time something is written, and that directory carries a `.gitignore`:
 none of what Cydonia writes there is your project's source.
 
 Several projects can be open at once. A project holds articles, boards,
-canvases, designs and tables; sessions are listed under the agent that ran
-them.
+canvases, designs, films and tables; sessions are listed under the agent that
+ran them.
 
 ## Sessions
 

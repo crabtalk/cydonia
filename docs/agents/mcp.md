@@ -23,8 +23,8 @@ The changing tools are left out of the list rather than refused on the call: a t
 
 `delete` is read after `write`: `article_remove`, `board_remove`,
 `board_remove_card`, `table_delete`, `table_delete_rows`, `table_delete_column`,
-`table_delete_sheet` and `design_remove_artboard` are offered only where both
-switches are on.
+`table_delete_sheet`, `design_remove_artboard` and `film_remove_shot` are
+offered only where both switches are on.
 Archiving needs `write` alone — an archived entry is listed in the library
 rather than gone.
 
@@ -54,6 +54,7 @@ A client on MCP 2026-07-28 that supports the tasks extension (`io.modelcontextpr
 | Tables | `table_list`, `table_create`, `table_read`, `table_query`, `table_rename`, `table_write_column`, `table_insert`, `table_write_cells`, `table_delete_rows`, `table_delete_column`, `table_delete`, `table_add_sheet`, `table_rename_sheet`, `table_delete_sheet` |
 | Canvases | `canvas_add`, `canvas_read`, `canvas_edit` |
 | Designs | `design_list`, `design_add`, `design_read`, `design_add_artboard`, `design_move_artboard`, `design_rename_artboard`, `design_remove_artboard` |
+| Films | `film_list`, `film_add`, `film_read`, `film_copy`, `film_set_size`, `film_add_shot`, `film_change_shot`, `film_move_shot`, `film_remake_shot`, `film_offer_take`, `film_set_captions`, `film_add_sound`, `film_change_sound`, `film_remove_sound`, `film_remove_shot`, `film_frames` |
 | Sessions | `session_send`, `session_wait`, `session_read`, `session_search`, `session_rename` |
 | Workspace | `workspace_focus` |
 | MCP servers | `mcp_servers`, `mcp_refresh`, `mcp_add` |
@@ -127,6 +128,14 @@ It takes the version `canvas_read` answered and refuses a stale one.
 `design_add_artboard` answers the `index.html` path an artboard is written at,
 and `design_move_artboard` places one at a row and column.
 
+The film tools and the `film` resource are offered while `films` is on in
+[Features](../general/features.md). `film_add_shot` answers the `index.html`
+path a shot's page is written at. `film_frames` draws the film in the window and
+answers a picture: one frame at a time, or up to 16 frames across a shot on one
+sheet, with why a shot did not draw. `film_add_sound` plays a file that is
+already in the film's `sounds_path`. `film_read` lists the files you dropped into
+the film, and the shots and sounds that use each.
+
 `workspace_focus` answers the articles, boards and tables the window is showing, the focused one marked.
 
 `mcp_servers` answers how each of [your servers](#servers-you-add) stands and
@@ -146,15 +155,15 @@ design's artboards. `browser_read`, `browser_inspect`, `browser_click` and
 `agents_act`, and the rest only with `agents_read`; hosts in `agents_blocked`
 are refused. See [`[browser]`](../reference/settings.md#browser). A tab's page exists only once its panel has been on screen.
 
-Agents are also offered the `markdown`, `browser`, `canvas`, `design` and `apps`
-resources. [What agents are told](./prompts.md) has their text, and the instructions that come with every prompt.
+Agents are also offered the `markdown`, `browser`, `canvas`, `design`, `film`
+and `apps` resources. [What agents are told](./prompts.md) has their text, and the instructions that come with every prompt.
 
 ## Servers you add
 
 **Settings › MCP** lists your own MCP servers and offers each one that is on to
-the agents you run. **Add Server** there, and the **+** on **Apps** in the
-sidebar, take a server's name and its URL. The server is added once it answers;
-one that does not leaves the form as you filled it in, with why.
+the agents you run. **Add Server** there takes a server's name and its URL. The
+server is added once it answers; one that does not leaves the form as you filled
+it in, with why.
 
 Where the server asks for a sign-in, the dialog opens its page in your browser
 and carries on once you are back. Under **Advanced**:
@@ -196,7 +205,13 @@ left out of what agents see.
 A server that speaks [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview)
 can give a tool a page. When an agent's call of that tool succeeds, the page is
 drawn under the call in the session, showing its arguments and result. It takes
-the app's light or dark colors and is as tall as what it holds.
+the app's light or dark colors. Every page is 480 points tall, and one that
+holds more scrolls inside: move the pointer on it first, as scrolling the
+session past a page leaves the page where it is.
+
+Click the page's name to fold it, and again to open it. Where a turn drew
+several, the last is open and the ones before it are folded, until you open or
+fold them yourself. A folded page opens when it has a message waiting for you.
 
 - A page reaches the web addresses it declares and no others. It cannot reach
   Cydonia, your files or another server's pages.
@@ -219,6 +234,9 @@ or whose arguments and result are over 1 MB together, has no page.
 Six pages run at once across all your sessions, or as many as are on screen. The
 one longest off screen stops first, and starts again when you come back to it
 with the place it saved. One with a message waiting for you is not stopped.
+While a page starts again, such as after you switch spaces, its last picture is
+drawn in its place. Pictures are kept until you quit Cydonia, and are not
+written to disk.
 
 There are no pages on Linux: a call shows its result alone.
 

@@ -29,8 +29,9 @@ use crate::{
         keymap,
         window::root::{
             ChooseAgent, CloseProject, Cydonia, EditAgent, ImportCanvas, NewArticle, NewBoard,
-            NewCanvas, NewDesign, NewSession, NewSessionAs, NewTable, NextEntry, OpenProject,
-            OpenSettings, PrevEntry, ToggleChanges, ToggleSidebar, ToggleTerminal, WhatsNew,
+            NewCanvas, NewDesign, NewFilm, NewSession, NewSessionAs, NewTable, NextEntry,
+            OpenProject, OpenSettings, PrevEntry, ToggleChanges, ToggleSidebar, ToggleTerminal,
+            WhatsNew,
         },
     },
 };
@@ -320,6 +321,7 @@ fn file_menu(cx: &App) -> Vec<MenuItem> {
         MenuItem::action("New Canvas", NewCanvas),
         MenuItem::action("Import Canvas…", ImportCanvas),
         MenuItem::action("New Design", NewDesign),
+        MenuItem::action("New Film", NewFilm),
         MenuItem::action("New Table", NewTable),
         MenuItem::separator(),
         MenuItem::action("Open Project…", OpenProject),
@@ -379,7 +381,7 @@ impl Cydonia {
         let workspace = self.workspace.read(cx);
         let features = &workspace.settings.features;
         let (sessions, boards, tables) = (features.sessions, features.boards, features.tables);
-        let (canvases, designs) = (features.canvases, features.designs);
+        let (canvases, designs, films) = (features.canvases, features.designs, features.films);
         let (review, files) = (features.panel.review, features.panel.files);
         let project = workspace.active.is_some();
         // Nothing on screen is nothing to step from — the launch view is not
@@ -393,6 +395,7 @@ impl Cydonia {
             .on_action(cx.listener(Self::open_project_action))
             .on_action(cx.listener(Self::open_settings_action))
             .on_action(cx.listener(Self::whats_new_action))
+            .on_action(cx.listener(Self::open_app_action))
             .when(sessions, |root| {
                 root.on_action(cx.listener(Self::edit_agent_action))
                     .on_action(cx.listener(Self::new_session_as_action))
@@ -406,6 +409,9 @@ impl Cydonia {
                     })
                     .when(designs, |root| {
                         root.on_action(cx.listener(Self::new_design_action))
+                    })
+                    .when(films, |root| {
+                        root.on_action(cx.listener(Self::new_film_action))
                     })
                     .when(sessions, |root| {
                         root.on_action(cx.listener(Self::new_session_action))
@@ -470,7 +476,7 @@ impl Cydonia {
 
 /// One menu of the tree as a row that opens it. Each item dispatches its action
 /// to the window, greyed where nothing in the focused path would handle it.
-/// One item of the tree, flattened for the search palette.
+/// What the search palette runs: an item of the tree, or an app's page.
 pub(crate) struct Command {
     pub name: gpui::SharedString,
     /// The menu it sits in, outermost first.

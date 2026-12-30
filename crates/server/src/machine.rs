@@ -1,9 +1,9 @@
 //! The machine's one [`Runtime`], answering the projects, sessions, agents,
-//! tables, articles, boards, canvases, designs, files, apps and windows services.
+//! tables, articles, boards, canvases, designs, films, files, apps and windows services.
 
 use cupola::{Emitter, Server, Service};
 use protocol::{
-    agents, apps, articles, boards, canvases, designs, files, projects, sessions, tables,
+    agents, apps, articles, boards, canvases, designs, files, films, projects, sessions, tables,
 };
 use runtime::{Runtime, answer::Answer};
 use std::{
@@ -28,13 +28,14 @@ pub struct Machine {
     apps: Emitter<apps::Service>,
     canvases: Emitter<canvases::Service>,
     designs: Emitter<designs::Service>,
+    films: Emitter<films::Service>,
 }
 
 impl Machine {
     /// The runtime as this machine's files leave it, answering
     /// [`projects::Service`], [`sessions::Service`], [`agents::Service`], [`tables::Service`],
     /// [`articles::Service`], [`boards::Service`], [`canvases::Service`], [`designs::Service`],
-    /// [`files::Service`], [`apps::Service`] and [`protocol::windows::Service`] on `server`.
+    /// [`films::Service`], [`files::Service`], [`apps::Service`] and [`protocol::windows::Service`] on `server`.
     pub fn load(server: &Server) -> Self {
         let machine = Self {
             runtime: Arc::new(Mutex::new(Runtime::load())),
@@ -48,6 +49,7 @@ impl Machine {
             apps: server.emitter(),
             canvases: server.emitter(),
             designs: server.emitter(),
+            films: server.emitter(),
         };
         machine.answer::<sessions::Service>(server);
         machine.answer::<agents::Service>(server);
@@ -59,6 +61,7 @@ impl Machine {
         machine.answer::<apps::Service>(server);
         machine.answer::<canvases::Service>(server);
         machine.answer::<designs::Service>(server);
+        machine.answer::<films::Service>(server);
         machine.answer_windows(server);
         machine
     }
@@ -94,6 +97,9 @@ impl Machine {
         }
         for event in outbox.designs {
             let _ = self.designs.emit(&event);
+        }
+        for event in outbox.films {
+            let _ = self.films.emit(&event);
         }
         for change in outbox.sessions {
             let _ = self.sessions.emit(&change);

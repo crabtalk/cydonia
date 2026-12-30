@@ -18,6 +18,7 @@ pub mod board;
 pub mod browser;
 pub mod canvas;
 pub mod design;
+pub mod film;
 pub mod project;
 pub mod servers;
 pub mod session;

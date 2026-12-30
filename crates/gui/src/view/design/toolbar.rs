@@ -3,7 +3,7 @@ use crate::view::{
     kit::{
         canvas,
         menu::{self, MenuHost as _},
-        web::{self, ViewportLook as _},
+        web,
     },
 };
 use artifact::{design::Design, web::Viewport};
@@ -80,19 +80,13 @@ impl Render for ViewportButton {
             SurfaceStyle::Glass(Glass::Regular),
             move |theme, _, cx| {
                 picker.update(cx, |_, cx| {
-                    let icon = icons::icon(viewport.icon())
-                        .size(px(14.))
-                        .text_color(theme.text_muted);
-                    let button = theme
-                        .select_trigger_with(Some(icon), viewport.title())
-                        .id("design-viewport")
-                        .rounded(px(Theme::surface_radius()))
-                        .border_0()
-                        .py(px(0.))
-                        .h(px(Theme::BUTTON_HEIGHT + 4.))
-                        .w(px(124.))
-                        .with_tooltip(|window, cx| Tooltip::text("Artboard viewport", window, cx))
-                        .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx)));
+                    let button = web::viewport_button(
+                        "design-viewport",
+                        theme,
+                        viewport,
+                        "Artboard viewport",
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx)));
                     ContextMenu::trigger(button, |this| &mut this.menu, (), cx)
                 })
             },

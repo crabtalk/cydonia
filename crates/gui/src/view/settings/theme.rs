@@ -1,7 +1,11 @@
 //! The appearance section: which of the three modes the app paints in.
 
 use crate::{
-    model::{settings::Paint, themes, workspace::Workspace},
+    model::{
+        settings::{PLAYHEAD, Paint},
+        themes,
+        workspace::Workspace,
+    },
     view::{
         kit,
         kit::form,
@@ -71,6 +75,7 @@ impl SettingsWindow {
             .child(self.sidebar_group(cx))
             .child(self.scrollbars_group(cx))
             .children(self.boards_group(cx))
+            .children(self.films_group(cx))
             .into_any_element()
     }
 
@@ -660,6 +665,7 @@ impl SettingsWindow {
         let current = self.workspace.read(cx).settings.appearance.selection;
         let system = Theme::for_appearance(theme.appearance).selection;
         self.preset_row(
+            false,
             "selection-color",
             "Selection colour",
             current,
@@ -792,6 +798,7 @@ impl SettingsWindow {
         let current = self.workspace.read(cx).settings.appearance.caret;
         let system = Theme::for_appearance(theme.appearance).caret;
         self.preset_row(
+            false,
             "caret-color",
             "Cursor colour",
             current,
@@ -807,6 +814,7 @@ impl SettingsWindow {
         let current = self.workspace.read(cx).settings.appearance.search;
         let system = markdown::default_find(&theme).1;
         self.preset_row(
+            false,
             "search-color",
             "Search results colour",
             current,
@@ -816,12 +824,36 @@ impl SettingsWindow {
         )
     }
 
+    /// The colour of a film's playhead. Nothing with films switched off.
+    fn films_group(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let theme = Theme::of(cx).clone();
+        let settings = &self.workspace.read(cx).settings;
+        if !settings.features.films {
+            return None;
+        }
+        let row = self.preset_row(
+            true,
+            "playhead-color",
+            "Playhead colour",
+            settings.appearance.playhead,
+            PLAYHEAD.solid(&theme),
+            cx,
+            |workspace, value, cx| workspace.set_playhead(value, cx),
+        );
+        Some(
+            group(&theme, "Films", false)
+                .child(theme.group_box().child(row))
+                .into_any_element(),
+        )
+    }
+
     /// The colour behind commented words, or the default.
     fn comment_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::of(cx).clone();
         let current = self.workspace.read(cx).settings.appearance.comment_color;
         let system = markdown::default_comment(&theme).color;
         self.preset_row(
+            false,
             "comment-color",
             "Comments colour",
             current,
@@ -834,8 +866,10 @@ impl SettingsWindow {
     /// bezel's preset colours in rows of six, the colour picker, and Default
     /// under them. A colour written by hand that is not among them rings
     /// nothing.
+    #[allow(clippy::too_many_arguments)]
     fn preset_row(
         &self,
+        first: bool,
         id: &'static str,
         title: &'static str,
         current: Option<Paint>,
@@ -844,7 +878,7 @@ impl SettingsWindow {
         set: fn(&mut Workspace, Option<Paint>, &mut Context<Workspace>),
     ) -> AnyElement {
         let paints = SystemColor::ALL.into_iter().map(Paint::Named).collect();
-        self.color_row(false, id, title, current, paints, Some(system), cx, set)
+        self.color_row(first, id, title, current, paints, Some(system), cx, set)
     }
 
     /// A row showing one colour, which opens `paints` and a colour picker

@@ -3,7 +3,7 @@
 
 use artifact::project::{self, Project as _};
 use cydonia_runtime::Runtime;
-use mcp::{Server, tool::Outcome};
+use mcp::{Server, tool::Outcome, tools};
 use protocol::projects::Handler as _;
 use serde_json::Value;
 use std::{
@@ -89,7 +89,11 @@ impl Scratch {
     /// again off disk.
     pub fn server(&self) -> Served {
         open(self.path());
-        Served(Server::with_entry_tools().deletes(Arc::new(AtomicBool::new(true))))
+        Served(
+            Server::with_entry_tools()
+                .mount(&tools::film::TOOLS)
+                .deletes(Arc::new(AtomicBool::new(true))),
+        )
     }
 }
 

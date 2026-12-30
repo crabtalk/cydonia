@@ -15,6 +15,7 @@ use crate::{
         canvas::CanvasView,
         component::transcript::{Drawn, SessionView},
         design::DesignView,
+        film::FilmView,
         table::TableView,
     },
 };
@@ -74,6 +75,19 @@ impl Tab {
                     cx.new(|cx| DesignView::new(design, source, folder, root, workspace, cx));
                 self.designs.push(source_view);
             }
+        }
+        for film in &self.films {
+            if self.entry.entry() != Some(&film.read(cx).entry) {
+                film.update(cx, |film, _| film.park());
+            }
+        }
+        if let Some(film) = self.shown_of(Kind::Film)
+            && self.film_shown(cx).is_none()
+            && let Some(source) = self.workspace.read(cx).film_entity(&film).cloned()
+        {
+            let (root, workspace) = (self.root.clone(), self.workspace.clone());
+            let view = cx.new(|cx| FilmView::new(film, source, root, workspace, cx));
+            self.films.push(view);
         }
         if let Some(table) = self.shown_of(Kind::Table) {
             self.table_view(table, cx);
@@ -148,6 +162,14 @@ impl Tab {
     pub(crate) fn design_shown(&self, cx: &App) -> Option<Entity<DesignView>> {
         let entry = self.shown_of(Kind::Design)?;
         self.designs
+            .iter()
+            .find(|view| view.read(cx).entry == entry)
+            .cloned()
+    }
+
+    pub(crate) fn film_shown(&self, cx: &App) -> Option<Entity<FilmView>> {
+        let entry = self.shown_of(Kind::Film)?;
+        self.films
             .iter()
             .find(|view| view.read(cx).entry == entry)
             .cloned()

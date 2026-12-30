@@ -30,6 +30,7 @@ pub mod document;
 #[cfg(feature = "store")]
 pub mod entry;
 pub mod error;
+pub mod film;
 #[cfg(feature = "store")]
 pub mod fs;
 pub mod id;

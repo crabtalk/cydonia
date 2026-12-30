@@ -440,6 +440,7 @@ impl Page {
                 let saved = Saved {
                     revision: String::new(),
                     height,
+                    length: None,
                 };
                 let saving = cx.update(|cx| Previews::save(cx, slot, saved, image, HashSet::new()));
                 let _ = saving.await;

@@ -1,7 +1,8 @@
-// Runs in an app's page before its own scripts. The page is laid out whole, so
-// a wheel it does not use is the window's to scroll by, and a link out of it is
-// the browser's to open. What it logs is reported, and `app.run` in the host's
-// page runs a script here.
+// Runs in an app's page before its own scripts. A wheel the page does not use is
+// the window's to scroll by, and so is every wheel over one in a session until
+// the pointer moves on it: it may have scrolled in under a still pointer. A link
+// out of the page is the browser's to open. What it logs is reported, and
+// `app.run` in the host's page runs a script here.
 (() => {
   const send = (method, params) =>
     parent.postMessage({ jsonrpc: "2.0", method, params }, "*");
@@ -9,10 +10,16 @@
     const down = Math.abs(event.deltaY) >= Math.abs(event.deltaX);
     const delta = down ? event.deltaY : event.deltaX;
     for (let at = event.target; at instanceof Element; at = at.parentElement) {
-      const style = getComputedStyle(at);
-      const root = at === document.documentElement;
-      if (!root && !/auto|scroll/.test(down ? style.overflowY : style.overflowX))
-        continue;
+      // The page itself scrolls unless it hides what overflows, as its body
+      // says where its root does not. Without a doctype it scrolls by its body.
+      const overflow = (of) => getComputedStyle(of)[down ? "overflowY" : "overflowX"];
+      const root = document.documentElement;
+      const page = overflow(root) === "visible" ? document.body : root;
+      const open =
+        at === document.scrollingElement
+          ? !/hidden|clip/.test(overflow(page ?? root))
+          : /auto|scroll/.test(overflow(at));
+      if (!open) continue;
       const top = down ? at.scrollTop : at.scrollLeft;
       const room = down
         ? at.scrollHeight - at.clientHeight
@@ -21,14 +28,32 @@
     }
     return false;
   };
+  const inline = "{mode}" === "inline";
+  let attended = !inline;
+  const attend = () => (attended = true);
+  addEventListener("mousedown", attend, true);
+  addEventListener(
+    "mousemove",
+    (event) => {
+      // WebKit sends moves of no distance as what is under the pointer changes.
+      if (event.movementX || event.movementY) attend();
+    },
+    true,
+  );
+  document.addEventListener("mouseleave", () => (attended = !inline));
   addEventListener(
     "wheel",
     (event) => {
-      if (event.defaultPrevented || event.ctrlKey || scrolls(event)) return;
+      if (event.defaultPrevented || event.ctrlKey) return;
+      if (scrolls(event)) {
+        if (attended) return;
+        event.preventDefault();
+      }
+      attended = !inline;
       const line = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 20 : 1;
       send("cydonia/wheel", { y: event.deltaY * line });
     },
-    { passive: true },
+    { passive: false },
   );
   addEventListener("click", (event) => {
     const link = event.composedPath().find((at) => at instanceof HTMLAnchorElement);

@@ -18,6 +18,8 @@ mod design_tools;
 mod designs;
 mod entries;
 mod files;
+mod film_tools;
+mod films;
 mod fork;
 mod found_agents;
 mod gateway;

@@ -23,7 +23,8 @@ use crate::{
         window::{
             chrome,
             root::{
-                self, Cydonia, NewArticle, NewBoard, NewCanvas, NewDesign, NewSession, NewTable,
+                self, Cydonia, NewArticle, NewBoard, NewCanvas, NewDesign, NewFilm, NewSession,
+                NewTable,
             },
         },
     },
@@ -993,6 +994,7 @@ impl Cydonia {
                 New::Article => ("article", keys::shortcut(&NewArticle, window, cx)),
                 New::Canvas => ("canvas", keys::shortcut(&NewCanvas, window, cx)),
                 New::Design => ("design", keys::shortcut(&NewDesign, window, cx)),
+                New::Film => ("film", keys::shortcut(&NewFilm, window, cx)),
                 New::Table => ("table", keys::shortcut(&NewTable, window, cx)),
                 New::Session(_) => continue,
             };
@@ -1008,6 +1010,7 @@ impl Cydonia {
                         New::Article => this.new_article(ix, window, cx),
                         New::Canvas => this.new_canvas(ix, window, cx),
                         New::Design => this.new_design(ix, window, cx),
+                        New::Film => this.new_film(ix, window, cx),
                         New::Table => this.new_table(ix, window, cx),
                         New::Session(_) => {}
                     },

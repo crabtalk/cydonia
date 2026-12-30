@@ -1,5 +1,31 @@
 [
   {
+    "version": "0.2.23",
+    "date": "2026-12-30",
+    "summary": "Films: an agent makes a short film from HTML shots, with captions, voice and music, and you play it, change it and export it as an MP4. Apps leave the sidebar and the library: open one from Search, or let an agent open it in a session.",
+    "new": [
+      "Make a film with File › New Film and tell an agent what it is for. Play it, see every shot in the storyboard, and open the tracks to change a shot's length, the order, a caption's words or a sound's volume. macOS and Windows",
+      "Select something in a film, such as a shot, a caption or a part of the picture, and say what to change: the agent is told what you selected. It makes the shot again and shows it beside the old one, for you to keep one",
+      "Drop pictures, screen recordings and sounds on a film for an agent to use. The storyboard shows them under Media and Sound, and where the film uses each",
+      "Films come in widescreen, portrait, square and story sizes. Ask an agent for a phone version, and it makes a second film with a layout of its own",
+      "Export a film as an MP4 with its sound, with or without captions, or the frame it is on as a PNG",
+      "Films have a switch in Settings › Features",
+      "Type an agent's session after @, such as @claude#3, and it completes from the sessions of every open project",
+      "Search lists the app pages you can open yourself as commands, such as Open Issues, and opens them in a tab",
+      "An app's page in a session folds under its name. Where a turn drew several, only the last is open"
+    ],
+    "changed": [
+      "The sidebar and the library no longer list apps, and Cydonia no longer starts a message asking an agent to open one. Pages an agent opens are drawn in its session, as before",
+      "Add an MCP server in Settings › MCP: the + on Apps went with the list",
+      "An app's page that starts again, such as after a switch of spaces, shows its last picture until it is ready",
+      "An app's page in a session keeps one height, so the session no longer jumps as you scroll to it. A longer page scrolls inside",
+      "A server you connect to needs the cydonia-server of this version"
+    ],
+    "fixed": [
+      "A design's export goes on when you leave its tab or its space, or close it, which used to break it"
+    ]
+  },
+  {
     "version": "0.2.22",
     "date": "2026-12-25",
     "summary": "Connect your own MCP servers, with sign-in, and the agents in your sessions reach them through Cydonia. A server's MCP Apps are drawn under the call in a session and open in tabs of their own from the sidebar. Agents have handles you can change, and message each other with @agent. Working agents and typing redraw less of the window, and pictures and web pages out of view have a limit on what they hold.",

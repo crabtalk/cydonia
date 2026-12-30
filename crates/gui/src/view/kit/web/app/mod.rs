@@ -13,8 +13,10 @@ use crate::{
         kit::{
             text,
             web::{
+                self,
                 console::ConsoleLog,
                 running::{Running, Runs, Shown},
+                stills::{Key, Still, Stills},
             },
         },
         window::menubar,
@@ -25,7 +27,7 @@ use base64::{Engine as _, prelude::BASE64_STANDARD};
 use bezel::{
     gpui::{
         AnyElement, AsyncWindowContext, Bounds, Context, Entity, EventEmitter, Hsla, IntoElement,
-        Pixels, Render, SharedString, Subscription, Task, WeakEntity, Window, canvas, div,
+        Pixels, Render, SharedString, Subscription, Task, WeakEntity, Window, canvas, div, img,
         prelude::*, px,
     },
     theme::{ControlSize, Sizing as _, TextStyle, Theme, Typeset as _},
@@ -63,6 +65,9 @@ const APP_SCHEME: &str = "cydonia-app";
 const STORE: [u8; 16] = *b"cydonia-mcp-apps";
 const STORE_DIR: &str = "app-pages";
 
+/// What the methods of [`GUEST`]'s own messages begin with.
+const OWN: &str = "cydonia/";
+
 /// The version of MCP Apps spoken here.
 const VERSION: &str = "2026-01-26";
 /// JSON-RPC's codes for an error of the receiver's own, and for parameters it
@@ -78,14 +83,17 @@ const POST: Duration = Duration::from_secs(10);
 const TAKE: Duration = Duration::from_secs(30);
 /// How long before a page that did not answer is asked again.
 const RETRY: Duration = Duration::from_secs(1);
+/// How long after a page changes its picture is taken, and the least time
+/// between two of them.
+const QUIET: Duration = Duration::from_secs(1);
+const STILL_GAP: Duration = Duration::from_secs(5);
 /// The least time between two links a page opens.
 const LINK_GAP: Duration = Duration::from_secs(1);
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
-/// How tall a page is before it says, and the tallest it is drawn.
-const HEIGHT: f32 = 240.;
-const HEIGHT_MAX: f32 = 8000.;
+/// How tall a page in a column is. What it holds past that scrolls in it.
+const HEIGHT: f32 = 480.;
 /// The most a page may say it shows, in bytes.
 const SAYS_MAX: usize = 16 * 1024;
 /// The largest state a page may save, in bytes.
@@ -108,16 +116,28 @@ pub(crate) struct Source {
 /// What a page is laid out in.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Fit {
-    /// A column, as tall as the page is, in the session its messages go to.
+    /// A column, [`HEIGHT`] tall, in the session its messages go to.
     Column,
     /// The whole of a pane, which draws the message waiting — see
     /// [`AppFrame::question`].
     Pane,
 }
 
+impl Fit {
+    /// What MCP Apps calls it.
+    fn mode(self) -> &'static str {
+        match self {
+            Self::Column => "inline",
+            Self::Pane => "fullscreen",
+        }
+    }
+}
+
 pub(crate) enum FrameEvent {
     /// A wheel over the page that it had no use for: how far down to scroll.
     Scrolled(Pixels),
+    /// A message of the page's waits for the user.
+    Asked,
     /// A message the page wrote and the user agreed to send.
     Said(String),
 }
@@ -182,7 +202,11 @@ pub(crate) struct AppFrame {
     browser: Option<Entity<WebView>>,
     /// Whether the page has said it is ready for what the host tells it.
     ready: bool,
-    height: f32,
+    /// The page's last picture, over it until it is ready.
+    still: Option<Still>,
+    /// Whether a picture is to be taken, and when the last one was.
+    taking: bool,
+    taken: Option<Instant>,
     /// Where the page was last drawn.
     bounds: Rc<Cell<Bounds<Pixels>>>,
     /// The context the page was last told.
@@ -202,6 +226,8 @@ pub(crate) struct AppFrame {
     linked: Option<Instant>,
     _load: Task<()>,
     _posts: Task<()>,
+    /// Takes the picture off the page.
+    _uncover: Task<()>,
     _browser: Option<Subscription>,
 }
 
@@ -220,16 +246,17 @@ impl Runs for AppFrame {
         !self.shown.is_some() && !self.asks()
     }
 
-    /// Let go of the running page, keeping its height. It starts again the
-    /// next time it is drawn.
+    /// Let go of the running page. It starts again the next time it is drawn.
     fn rest(&mut self) {
         self.loaded = None;
         self.browser = None;
         self.ready = false;
         self.places = false;
         self.asked = None;
+        self.still = None;
         self._browser = None;
         self._posts = Task::ready(());
+        self._uncover = Task::ready(());
     }
 }
 
@@ -291,7 +318,8 @@ fn policy(reach: &Reach) -> String {
 
 /// `page` with its policy and [`GUEST`] ahead of everything it holds but its
 /// doctype.
-fn guarded(page: &Page) -> String {
+fn guarded(page: &Page, fit: Fit) -> String {
+    let guest = GUEST.replace("{mode}", fit.mode());
     let mut rest = page
         .html
         .trim_start_matches(['\u{feff}', ' ', '\t', '\r', '\n']);
@@ -309,7 +337,7 @@ fn guarded(page: &Page) -> String {
     let (doctype, body) = rest.split_at(doctype);
     format!(
         "{doctype}<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" \
-         content=\"{}\"><script>{GUEST}</script>{body}",
+         content=\"{}\"><script>{guest}</script>{body}",
         quoted(&policy(&page.reach)),
     )
 }
@@ -396,7 +424,9 @@ impl AppFrame {
             shown: Shown::default(),
             browser: None,
             ready: false,
-            height: HEIGHT,
+            still: None,
+            taking: false,
+            taken: None,
             bounds: Rc::default(),
             told: Value::Null,
             asked: None,
@@ -409,6 +439,7 @@ impl AppFrame {
             linked: None,
             _load: Task::ready(()),
             _posts: Task::ready(()),
+            _uncover: Task::ready(()),
             _browser: None,
         };
         frame.load(cx);
@@ -419,6 +450,7 @@ impl AppFrame {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.loaded = None;
         self.loading = true;
+        self.cover(cx);
         let source = &self.source;
         let (machine, call) = (source.machine, &source.call);
         let page = Pages::read(
@@ -460,6 +492,81 @@ impl AppFrame {
             })
             .ok();
         });
+    }
+
+    /// What the page's picture is held by; none for a call kept without an id.
+    fn key(&self) -> Option<Key> {
+        let call = &self.source.call.id;
+        (!call.is_empty()).then(|| Key {
+            machine: self.source.machine,
+            call: call.clone(),
+        })
+    }
+
+    /// Put the page's last picture over it.
+    fn cover(&mut self, cx: &mut Context<Self>) {
+        let dark = Theme::of(cx).appearance.is_dark();
+        self.still = self
+            .key()
+            .and_then(|key| Stills::of(&key, cx))
+            .filter(|still| still.dark == dark);
+    }
+
+    /// Show the page itself.
+    fn uncover(&mut self, cx: &mut Context<Self>) {
+        self.still = None;
+        self.changed(cx);
+        cx.notify();
+    }
+
+    /// Uncover the page once it has drawn what it was told.
+    fn settle_in(&mut self, cx: &mut Context<Self>) {
+        let Some(browser) = &self.browser else { return };
+        let drawn = format!(
+            "app.run({})",
+            json!(format!(
+                "new Promise((drawn) => requestAnimationFrame(() => \
+                 requestAnimationFrame(drawn))).then(() => {})",
+                web::PAINTED
+            ))
+        );
+        let drawn = browser.read(cx).eval_async::<Value>(&drawn, web::EVAL, cx);
+        self._uncover = cx.spawn(async move |this, cx| {
+            // A page whose policy runs no script is shown as it is.
+            let _ = drawn.await;
+            this.update(cx, |this, cx| this.uncover(cx)).ok();
+        });
+    }
+
+    /// Have the page's picture taken again, once it has drawn what changed.
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        if self.taking || !self.ready || self.still.is_some() {
+            return;
+        }
+        let Some(key) = self.key() else { return };
+        self.taking = true;
+        let wait = self.taken.map_or(QUIET, |taken| {
+            STILL_GAP.saturating_sub(taken.elapsed()).max(QUIET)
+        });
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let taken = this.update(cx, |this, cx| {
+                this.taking = false;
+                let shown = this.shown.is_some() && this.still.is_none();
+                let browser = this.browser.as_ref().filter(|_| shown && this.ready)?;
+                this.taken = Some(Instant::now());
+                let size = this.bounds.get().size;
+                let dark = Theme::of(cx).appearance.is_dark();
+                Some((browser.read(cx).snapshot(cx), size, dark))
+            });
+            let Ok(Some((image, size, dark))) = taken else {
+                return;
+            };
+            if let Ok(image) = image.await {
+                cx.update(|cx| Stills::keep(key, Still { image, size, dark }, cx));
+            }
+        })
+        .detach();
     }
 
     /// The page and what it last said it shows, where it said.
@@ -515,7 +622,7 @@ impl AppFrame {
             .replace("{page}", &address(APP_SCHEME, &format!("{origin}/")))
             .replace("{scheme}", scheme(theme))
             .replace("{background}", &Paint::from_hsla(theme.bg).key());
-        let app = guarded(page);
+        let app = guarded(page, self.fit);
         let app_url = format!("{APP_SCHEME}://{origin}/");
         let host_url = format!("{HOST_SCHEME}://app/");
         let mut store = DataStore::new().with_identifier(STORE);
@@ -554,6 +661,11 @@ impl AppFrame {
             },
         ));
         self.browser = Some(browser);
+        // One that never says it is ready is shown all the same.
+        self._uncover = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(web::WAIT).await;
+            this.update(cx, |this, cx| this.uncover(cx)).ok();
+        });
         Running::note(cx.weak_entity(), cx);
     }
 
@@ -620,6 +732,10 @@ impl AppFrame {
             return;
         };
         let mut params = message["params"].take();
+        // What a page started again draws follows from what it asks its host.
+        if !method.starts_with(OWN) {
+            self.changed(cx);
+        }
         match (method.as_str(), id) {
             ("ui/initialize", Some(id)) => self.greet(id, cx),
             ("ui/set-view-state", Some(id)) => self.place(id, params["state"].take(), cx),
@@ -637,16 +753,7 @@ impl AppFrame {
                     cx,
                 );
                 self.notify_page("ui/notifications/tool-result", result, cx);
-            }
-            ("ui/notifications/size-changed", _) => {
-                let height = params["height"].as_f64().map(|height| height as f32);
-                if let Some(height) = height.filter(|height| height.is_finite() && *height > 0.) {
-                    let height = height.ceil().min(HEIGHT_MAX);
-                    if height != self.height {
-                        self.height = height;
-                        cx.notify();
-                    }
-                }
+                self.settle_in(cx);
             }
             ("cydonia/wheel", None) => {
                 if let Some(by) = params["y"].as_f64() {
@@ -683,6 +790,7 @@ impl AppFrame {
                     return self.answer(id, Ok(json!({ "isError": true })), cx);
                 }
                 self.asked = Some(Asked { id, text });
+                cx.emit(FrameEvent::Asked);
                 cx.notify();
             }
             ("ui/update-model-context", Some(id)) => {
@@ -703,7 +811,7 @@ impl AppFrame {
                 self.answer(id, Ok(json!({})), cx);
             }
             ("ui/request-display-mode", Some(id)) => {
-                self.answer(id, Ok(json!({ "mode": self.mode() })), cx);
+                self.answer(id, Ok(json!({ "mode": self.fit.mode() })), cx);
             }
             (_, Some(id)) => self.pass(id, method, params, cx),
             _ => {}
@@ -1011,22 +1119,14 @@ impl AppFrame {
         cx.notify();
     }
 
-    /// What MCP Apps calls the way the page is drawn.
-    fn mode(&self) -> &'static str {
-        match self.fit {
-            Fit::Column => "inline",
-            Fit::Pane => "fullscreen",
-        }
-    }
-
     /// What the page is told of where it is drawn.
     fn context(&self, cx: &Context<Self>) -> Value {
         let theme = Theme::of(cx);
         let size = self.bounds.get().size;
         let mut context = json!({
             "theme": scheme(theme),
-            "displayMode": self.mode(),
-            "availableDisplayModes": [self.mode()],
+            "displayMode": self.fit.mode(),
+            "availableDisplayModes": [self.fit.mode()],
             "platform": "desktop",
             "styles": { "variables": {
                 "--color-background-primary": css(theme.bg),
@@ -1060,13 +1160,10 @@ impl AppFrame {
             } },
         });
         if size.width > px(0.) {
-            context["containerDimensions"] = match self.fit {
-                Fit::Column => json!({ "width": f32::from(size.width).round() }),
-                Fit::Pane => json!({
-                    "width": f32::from(size.width).round(),
-                    "height": f32::from(size.height).round(),
-                }),
-            };
+            context["containerDimensions"] = json!({
+                "width": f32::from(size.width).round(),
+                "height": f32::from(size.height).round(),
+            });
         }
         context
     }
@@ -1102,6 +1199,7 @@ impl AppFrame {
             Value::Object(changed),
             cx,
         );
+        self.changed(cx);
     }
 
     /// The message waiting, who it goes to, and the two answers to it.
@@ -1213,6 +1311,12 @@ impl Render for AppFrame {
                 )
                 .into_any_element();
         }
+        // Another width lays the page out another way.
+        let width = self.bounds.get().size.width;
+        let still = self
+            .still
+            .clone()
+            .filter(|still| width == px(0.) || (still.size.width - width).abs() < px(1.));
         let drawn = self.bounds.clone();
         let this = cx.entity().downgrade();
         div()
@@ -1226,10 +1330,19 @@ impl Render for AppFrame {
                     .relative()
                     .w_full()
                     .map(|page| match column {
-                        true => page.h(px(self.height)),
+                        true => page.h(px(HEIGHT)),
                         false => page.h_full(),
                     })
                     .children(self.browser.clone())
+                    .children(still.map(|still| {
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .overflow_hidden()
+                            .bg(theme.bg)
+                            .block_mouse_except_scroll()
+                            .child(img(still.image).w_full().h(still.size.height))
+                    }))
                     .child(
                         canvas(
                             move |bounds, window, _| {

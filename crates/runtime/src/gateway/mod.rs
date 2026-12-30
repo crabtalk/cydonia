@@ -6,7 +6,6 @@
 //! made for the run, and none from a web page.
 
 mod entries;
-mod icon;
 mod link;
 mod login;
 mod page;
@@ -321,37 +320,11 @@ impl Gateway {
                 .and_then(|said| said.title.clone())
                 .filter(|title| !title.trim().is_empty())
                 .unwrap_or_else(|| name.to_owned()),
-            icon: None,
             pages,
         });
-        let icon = app
-            .as_ref()
-            .and(said)
-            .and_then(|said| icon::Source::of(said, link.server.url.as_deref()));
-        let from = icon.as_ref().map(icon::Source::name);
-        let (listed, read) = {
-            let mut entries = self.entries();
-            let listed = entries.note(name, app, from.as_deref());
-            (listed, entries.icon_from(name).map(str::to_owned))
-        };
+        let listed = self.entries().note(name, app);
         if listed {
             self.relisted();
-        }
-        if let Some(icon) = icon.filter(|_| read != from) {
-            let server = link.server.clone();
-            acp::runtime().spawn(async move {
-                let from = icon.name();
-                let Some(icon) = icon.read().await else {
-                    return;
-                };
-                let gateway = Gateway::get();
-                // The server may have been changed or removed meanwhile.
-                if gateway.servers().contains(&server)
-                    && gateway.entries().draw(&server.name, from, icon)
-                {
-                    gateway.relisted();
-                }
-            });
         }
     }
 

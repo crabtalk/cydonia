@@ -1,4 +1,4 @@
-use crate::view::kit::web::app::{File, guarded, policy};
+use crate::view::kit::web::app::{File, Fit, guarded, policy};
 use protocol::app::{Page, Reach};
 
 #[test]
@@ -62,7 +62,7 @@ fn a_page_is_held_to_its_policy_before_anything_in_it_runs() {
             reach: Reach::default(),
             border: None,
         };
-        let guarded = guarded(&page);
+        let guarded = guarded(&page, Fit::Column);
         let rest = guarded.strip_prefix(before).unwrap();
         assert!(
             rest.starts_with(

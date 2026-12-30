@@ -65,11 +65,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The app of the MCP server named `server`.
-    pub fn served(&self, server: &str) -> Option<&ServedApp> {
-        self.served.iter().find(|app| app.server == server)
-    }
-
     /// The page `id`, and the app it is of.
     pub fn app_page(&self, id: &str) -> Option<(&ServedApp, &ServedPage)> {
         self.served.iter().find_map(|app| {
@@ -87,19 +82,5 @@ impl Workspace {
     /// What the page `id` is called, where it is listed.
     pub fn app_label(&self, id: &str) -> Option<String> {
         Some(self.app_page(id)?.1.screen.title.clone())
-    }
-
-    /// Whether the sidebar hides the pages of `server`'s app.
-    pub fn app_folded(&self, server: &str) -> bool {
-        self.folded_apps.contains(server)
-    }
-
-    /// Hide the pages of `server`'s app in the sidebar, or show them again.
-    pub fn toggle_app(&mut self, server: &str, cx: &mut Context<Self>) {
-        if !self.folded_apps.remove(server) {
-            self.folded_apps.insert(server.to_owned());
-        }
-        self.save();
-        cx.notify();
     }
 }

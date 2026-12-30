@@ -11,6 +11,7 @@ use crate::{
     board::Board,
     canvas::Canvas,
     design::Design,
+    film::Film,
     kind::Kind,
     project::fs,
     session::{chat::ChatItem, record::Record},
@@ -196,6 +197,19 @@ impl Searchable for Design {
     }
 }
 
+impl Searchable for Film {
+    fn item(&self) -> Item {
+        Item {
+            kind: Kind::Film,
+            id: self.id.clone(),
+        }
+    }
+
+    fn blocks(&self, each: &mut dyn FnMut(Block, &str)) {
+        each(Block::Title, self.label());
+    }
+}
+
 impl Searchable for Record {
     fn item(&self) -> Item {
         Item {
@@ -306,6 +320,14 @@ pub fn disk(
                 .map(|(id, path)| (Kind::Design, id, path)),
         );
     }
+    if kinds.contains(&Kind::Film) {
+        files.extend(
+            project
+                .film_files()
+                .into_iter()
+                .map(|(id, path)| (Kind::Film, id, path)),
+        );
+    }
     files.retain(|(kind, id, _)| {
         kinds.contains(kind)
             && !held.contains(&Item {
@@ -325,6 +347,11 @@ pub fn disk(
             return project
                 .read_design_file(id, path)
                 .is_none_or(|design| one(&design, query, found));
+        }
+        if *kind == Kind::Film {
+            return project
+                .read_film_file(id, path)
+                .is_none_or(|film| one(&film, query, found));
         }
         let Ok(bytes) = std::fs::read(path) else {
             return true;
@@ -372,7 +399,7 @@ pub fn disk(
                 canvas.id = id.clone();
                 one(&canvas, query, found)
             }
-            Kind::Board | Kind::Table | Kind::App | Kind::Design => true,
+            Kind::Board | Kind::Table | Kind::App | Kind::Design | Kind::Film => true,
         }
     });
 }

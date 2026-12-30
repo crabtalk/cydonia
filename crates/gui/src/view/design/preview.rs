@@ -12,10 +12,7 @@ use artifact::{
     design::{Artboard, pptx::Text},
     web::Viewport,
 };
-use bezel::gpui::{
-    App, AppContext as _, AsyncApp, Entity, Pixels, RenderImage, Size, Subscription, Window, div,
-    prelude::*, px, size,
-};
+use bezel::gpui::{App, AppContext as _, AsyncApp, Entity, RenderImage, Subscription, Window};
 use browser::{WebView, WebViewEvent};
 #[cfg(not(target_os = "linux"))]
 use std::cell::RefCell;
@@ -68,16 +65,6 @@ pub(crate) struct LiveArtboard {
     pub(crate) console: Rc<RefCell<ConsoleLog>>,
     navigation: Navigation,
     _events: Rc<Subscription>,
-}
-
-pub(crate) fn host(browser: Entity<WebView>) -> impl IntoElement {
-    div()
-        .absolute()
-        .right_0()
-        .bottom_0()
-        .size(px(1.))
-        .opacity(0.01)
-        .child(browser)
 }
 
 pub(crate) fn open(
@@ -308,16 +295,6 @@ impl Widths {
             .min((ratio * MAX_PREVIEW_PIXELS).sqrt() as u32)
             .max(1)
     }
-}
-
-pub(super) fn fit(viewport: Viewport, available: Size<Pixels>) -> Size<Pixels> {
-    let scale = (available.width.as_f32() / viewport.width as f32)
-        .min(available.height.as_f32() / viewport.height as f32)
-        .clamp(0., 1.);
-    size(
-        px(viewport.width as f32 * scale),
-        px(viewport.height as f32 * scale),
-    )
 }
 
 #[cfg(test)]

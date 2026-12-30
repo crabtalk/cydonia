@@ -9,8 +9,8 @@ use futures::{
 };
 use protocol::{
     agent::Roster, agents, app, apps, article, articles, board, boards, canvas, canvases, design,
-    designs, file, files, project, projects, session, sessions, table, tables, window::Served,
-    windows,
+    designs, file, files, film, films, project, projects, session, sessions, table, tables,
+    window::Served, windows,
 };
 use std::{future::Future, pin::pin, sync::Mutex};
 
@@ -25,6 +25,7 @@ pub struct Remote {
     pub boards: boards::Client,
     pub canvases: canvases::Client,
     pub designs: designs::Client,
+    pub films: films::Client,
     pub files: files::Client,
     pub apps: apps::Client,
     pub windows: windows::Client,
@@ -50,6 +51,7 @@ pub struct Snapshot {
     pub boards: boards::Snapshot,
     pub canvases: canvases::Snapshot,
     pub designs: designs::Snapshot,
+    pub films: films::Snapshot,
     pub files: files::Snapshot,
 }
 
@@ -63,6 +65,7 @@ pub enum Event {
     Board(board::Event),
     Canvas(canvas::Event),
     Design(design::Event),
+    Film(film::Event),
     File(file::Event),
     App(app::Event),
 }
@@ -79,6 +82,7 @@ impl Remote {
             boards: client.service::<boards::Service>().into(),
             canvases: client.service::<canvases::Service>().into(),
             designs: client.service::<designs::Service>().into(),
+            films: client.service::<films::Service>().into(),
             files: client.service::<files::Service>().into(),
             apps: client.service::<apps::Service>().into(),
             windows: client.service::<windows::Service>().into(),
@@ -108,6 +112,7 @@ impl Remote {
             boards: self.boards.clone(),
             canvases: self.canvases.clone(),
             designs: self.designs.clone(),
+            films: self.films.clone(),
             files: self.files.clone(),
             apps: self.apps.clone(),
         };
@@ -182,6 +187,7 @@ struct Clients {
     boards: boards::Client,
     canvases: canvases::Client,
     designs: designs::Client,
+    films: films::Client,
     files: files::Client,
     apps: apps::Client,
 }
@@ -198,6 +204,7 @@ impl Clients {
         let (boards, board_events) = self.boards.follow().await?;
         let (canvases, canvas_events) = self.canvases.follow().await?;
         let (designs, design_events) = self.designs.follow().await?;
+        let (films, film_events) = self.films.follow().await?;
         let (files, file_events) = self.files.follow().await?;
         let ((), app_events) = self.apps.follow().await?;
         let events = stream::select_all([
@@ -209,6 +216,7 @@ impl Clients {
             each(board_events, Event::Board),
             each(canvas_events, Event::Canvas),
             each(design_events, Event::Design),
+            each(film_events, Event::Film),
             each(file_events, Event::File),
             each(app_events, Event::App),
         ])
@@ -222,6 +230,7 @@ impl Clients {
             boards,
             canvases,
             designs,
+            films,
             files,
         };
         Ok((snapshot, events))

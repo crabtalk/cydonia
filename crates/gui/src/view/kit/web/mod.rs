@@ -1,10 +1,19 @@
-use crate::view::kit::menu::{self, Act};
+use crate::view::kit::{
+    canvas,
+    menu::{self, Act},
+};
 use artifact::web::Viewport;
 use bezel::{
-    gpui::{App, AsyncApp, Context, Entity, Window, px, size},
+    gpui::{
+        App, AsyncApp, Context, Div, Entity, Pixels, Size, Stateful, Window, div, prelude::*, px,
+        size,
+    },
+    theme::Theme,
     ui::{
-        icons::{Icon, glyph},
+        icons::{self, Icon, glyph},
         menu::Item,
+        tooltip::{Tooltip, TooltipExt as _},
+        widgets::Controls as _,
     },
 };
 use browser::{LoadState, Presentation, WebView};
@@ -29,6 +38,7 @@ const PAINTED: &str = "Promise.all([...document.images]
 pub(crate) mod app;
 pub(crate) mod console;
 pub(crate) mod running;
+pub(crate) mod stills;
 
 #[derive(Clone, Default)]
 pub(crate) struct Navigation(Rc<Cell<bool>>);
@@ -51,8 +61,8 @@ impl Navigation {
         self.0.get() && !page.is_loading() && page.can_evaluate()
     }
 
-    /// Answered once `browser`'s page is loaded and what it loaded is ready
-    /// to be drawn, so that a snapshot holds it.
+    /// Answered once `browser`'s page is loaded and laid out, and what it
+    /// loaded is ready to be drawn, so that a snapshot holds it.
     pub(crate) async fn settled(
         &self,
         browser: &Entity<WebView>,
@@ -66,8 +76,17 @@ impl Navigation {
                 }
                 Ok(self.ready(page))
             })?;
+            // The paint after the one that builds a page puts it in the
+            // window: until then it has no width, and no picture is taken of
+            // it.
             if ready {
-                break;
+                let wide = browser
+                    .read_with(cx, |page, cx| page.eval::<f64>("innerWidth", EVAL, cx))
+                    .await
+                    .map_err(|error| error.to_string())?;
+                if wide > 0. {
+                    break;
+                }
             }
             if waited >= WAIT {
                 return Err("The page took too long to load".into());
@@ -120,7 +139,30 @@ impl WebPresentation for Entity<WebView> {
     }
 }
 
-/// How a viewport is shown: the device's mark, and its preset name or, for
+/// `browser` out of sight, but in the window, which it is drawn and answers
+/// scripts only in.
+pub(crate) fn host(browser: Entity<WebView>) -> impl IntoElement {
+    div()
+        .absolute()
+        .right_0()
+        .bottom_0()
+        .size(px(1.))
+        .opacity(0.01)
+        .child(browser)
+}
+
+/// The size `viewport` is shown at in `available`, never larger than it is.
+pub(crate) fn fit(viewport: Viewport, available: Size<Pixels>) -> Size<Pixels> {
+    let scale = (available.width.as_f32() / viewport.width as f32)
+        .min(available.height.as_f32() / viewport.height as f32)
+        .clamp(0., 1.);
+    size(
+        px(viewport.width as f32 * scale),
+        px(viewport.height as f32 * scale),
+    )
+}
+
+/// How a viewport is shown: the mark of its device or its shape, and its preset name or, for
 /// any other size, its dimensions.
 pub(crate) trait ViewportLook {
     fn icon(self) -> Icon;
@@ -131,9 +173,10 @@ impl ViewportLook for Viewport {
     fn icon(self) -> Icon {
         match self {
             Viewport::TABLET => glyph::Tablet.into(),
-            Viewport::PHONE => glyph::Smartphone.into(),
-            viewport if viewport.is_slide() => glyph::Presentation.into(),
-            viewport if viewport.is_fixed() => glyph::Image.into(),
+            Viewport::PHONE | Viewport::STORY => glyph::Smartphone.into(),
+            Viewport::WIDESCREEN | Viewport::STANDARD => glyph::RectangleHorizontal.into(),
+            Viewport::PORTRAIT => glyph::RectangleVertical.into(),
+            Viewport::SQUARE => glyph::Square.into(),
             _ => glyph::Monitor.into(),
         }
     }
@@ -141,6 +184,28 @@ impl ViewportLook for Viewport {
     fn title(self) -> String {
         self.name().map_or_else(|| self.to_string(), str::to_owned)
     }
+}
+
+/// `viewport`'s mark and name: the trigger of the menu it is picked from, for
+/// a glass surface.
+pub(crate) fn viewport_button(
+    id: &'static str,
+    theme: &Theme,
+    viewport: Viewport,
+    tooltip: &'static str,
+) -> Stateful<Div> {
+    let icon = icons::icon(viewport.icon())
+        .size(px(14.))
+        .text_color(theme.text_muted);
+    theme
+        .select_trigger_with(Some(icon), viewport.title())
+        .id(id)
+        .rounded(px(Theme::surface_radius()))
+        .border_0()
+        .py(px(0.))
+        .h(px(canvas::CORNER_HEIGHT))
+        .w(px(144.))
+        .with_tooltip(move |window, cx| Tooltip::text(tooltip, window, cx))
 }
 
 /// The rows a viewport is picked from: the screens, then the slide and the
@@ -151,22 +216,7 @@ pub(crate) fn viewport_rows<V: 'static>(
     pick: impl Fn(&mut V, Viewport, &mut Window, &mut Context<V>) + 'static,
 ) -> Vec<(Item, Act<V>)> {
     let pick = Rc::new(pick);
-    let rows = |sizes: &[Viewport]| {
-        sizes
-            .iter()
-            .map(|&viewport| {
-                let pick = pick.clone();
-                menu::row(
-                    Item::action(viewport.title())
-                        .with_icon(viewport.icon())
-                        .with_inline_description(viewport.to_string())
-                        .checked(current == Some(viewport))
-                        .disabled(disabled),
-                    move |this: &mut V, window, cx| pick(this, viewport, window, cx),
-                )
-            })
-            .collect()
-    };
+    let rows = |sizes: &[Viewport]| size_rows(sizes, current, disabled, &pick);
     menu::sections([
         rows(&Viewport::SCREENS),
         vec![
@@ -174,4 +224,30 @@ pub(crate) fn viewport_rows<V: 'static>(
             menu::submenu("Social", glyph::Image, rows(&Viewport::SOCIAL)),
         ],
     ])
+}
+
+/// A row for each of `sizes`, `current` ticked.
+pub(crate) fn size_rows<V: 'static, P>(
+    sizes: &[Viewport],
+    current: Option<Viewport>,
+    disabled: bool,
+    pick: &Rc<P>,
+) -> Vec<(Item, Act<V>)>
+where
+    P: Fn(&mut V, Viewport, &mut Window, &mut Context<V>) + 'static,
+{
+    sizes
+        .iter()
+        .map(|&viewport| {
+            let pick = pick.clone();
+            menu::row(
+                Item::action(viewport.title())
+                    .with_icon(viewport.icon())
+                    .with_inline_description(viewport.to_string())
+                    .checked(current == Some(viewport))
+                    .disabled(disabled),
+                move |this: &mut V, window, cx| pick(this, viewport, window, cx),
+            )
+        })
+        .collect()
 }

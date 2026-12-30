@@ -3,13 +3,12 @@
 
 use crate::model::{host::Host, pages::Pages, project::Machine};
 use artifact::session::chat::AppCall;
-use base64::{Engine as _, prelude::BASE64_STANDARD};
-use bezel::gpui::{App, AppContext as _, Context, Entity, Image, ImageFormat, Task};
+use bezel::gpui::{App, AppContext as _, Context, Entity, Task};
 use protocol::{
     app::{self, Event, Unopened},
     apps::Request,
 };
-use std::{rc::Rc, sync::Arc};
+use std::rc::Rc;
 
 /// Whether this build has a web view to show an app's page in.
 pub const SHOWN: bool = cfg!(not(target_os = "linux"));
@@ -22,10 +21,6 @@ pub struct ServedApp {
     /// The server's name in Settings › MCP.
     pub server: String,
     pub title: String,
-    /// The server's own icon, where it has one that can be drawn.
-    pub icon: Option<Arc<Image>>,
-    /// The icon as it was announced.
-    drawn: Option<String>,
     /// In the server's order. Never empty.
     pub pages: Vec<ServedPage>,
 }
@@ -65,17 +60,10 @@ impl ServedApp {
         let app::App {
             server,
             title,
-            icon: drawn,
             pages,
+            ..
         } = app;
-        let (mut runs, icon) = match held {
-            Some(held) => (held.pages, (held.drawn == drawn).then_some(held.icon)),
-            None => (Vec::new(), None),
-        };
-        let icon = icon.unwrap_or_else(|| {
-            let png = BASE64_STANDARD.decode(drawn.as_ref()?).ok()?;
-            Some(Arc::new(Image::from_bytes(ImageFormat::Png, png)))
-        });
+        let mut runs = held.map(|held| held.pages).unwrap_or_default();
         let pages = pages
             .into_iter()
             .map(|screen| {
@@ -97,8 +85,6 @@ impl ServedApp {
         Self {
             server,
             title,
-            icon,
-            drawn,
             pages,
         }
     }

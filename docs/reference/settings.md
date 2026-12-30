@@ -68,6 +68,7 @@ cannot reach past.
 | `search` | unset | The colour behind the current find match, the others at half strength; unset is the accent |
 | `comment_color` | unset | The colour behind commented words and their margin marks |
 | `caret` | unset | The caret's colour; unset is the palette's |
+| `playhead` | unset | The line over a film's tracks that says where it is; unset is red |
 | `caret_shape` | `bar` | `bar`, `block` or `underline` |
 | `caret_height` | `line` | How tall a block caret stands: `line` for the line, `text` for the text |
 | `hollow_caret` | `true` | Show a block caret outlined while its window is inactive; off, it does not show |
@@ -86,6 +87,7 @@ sessions = true
 boards = true
 canvases = true
 designs = true   # no effect on Linux
+films = true     # no effect on Linux
 tables = false
 
 [features.panel]

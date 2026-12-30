@@ -17,8 +17,7 @@ use crate::{
             meter,
             terminal::TerminalPanel,
         },
-        design::preview,
-        kit::{menu::Menu, new, watch::Watch},
+        kit::{menu::Menu, new, watch::Watch, web},
         pane::{Pane, Tab},
         settings,
         sidebar::{Group, Row, Sidebar},
@@ -54,7 +53,7 @@ use bezel::{
 use futures::StreamExt as _;
 use protocol::{
     focus, servers,
-    window::{Shown, Viewed},
+    window::{Selected, Shown, Viewed},
 };
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
@@ -130,6 +129,7 @@ actions!(
         NewArticle,
         NewCanvas,
         NewDesign,
+        NewFilm,
         ImportCanvas,
         NewTable,
         OpenProject,
@@ -160,6 +160,13 @@ actions!(
 #[action(namespace = cydonia, no_json)]
 pub struct NewSessionAs {
     pub identity: String,
+}
+
+/// Open the app page with the id `page` in a tab. Dispatched by the palette.
+#[derive(Clone, Debug, PartialEq, gpui::Action)]
+#[action(namespace = cydonia, no_json)]
+pub struct OpenApp {
+    pub page: String,
 }
 
 /// Bring the tab at `index` of [`Workspace::numbered_tabs`] forward — `cmd-1`
@@ -240,6 +247,13 @@ pub(crate) fn toolbar_inset(window: &Window, band: f32, cx: &App) -> f32 {
         (false, true) => Lights::of(cx).end(band) + LIGHTS_GAP - BUTTON_SLACK,
         (false, false) => HEADER_INSET,
     }
+}
+
+/// How far an icon button at the window's top-right corner stands in under a
+/// top band `band` tall, its glyph as far from the right edge as the close
+/// button is from the left.
+pub(crate) fn toggle_inset(band: f32) -> f32 {
+    Lights::left(band) - BUTTON_SLACK
 }
 
 /// The chords the window keeps whatever the reader says — the commands it also
@@ -478,7 +492,9 @@ fn stepped(at: Option<usize>, len: usize, step: isize) -> Option<usize> {
 /// [`Tab`]'s.
 pub struct Cydonia {
     pub(crate) workspace: Entity<Workspace>,
-    pub(crate) browser_tool_page: Option<Entity<browser::WebView>>,
+    /// The pages drawn out of sight for what holds them — see
+    /// [`Self::host_page`].
+    hosted: Vec<WeakEntity<browser::WebView>>,
     /// A tab for every entry the open space holds and every entry of the
     /// window's strip, and which of them has the focus. Empty where no tab is
     /// open.
@@ -591,6 +607,20 @@ pub struct Cydonia {
 }
 
 impl Cydonia {
+    /// Have the window draw `page` out of sight for as long as something else
+    /// holds it. A page is built, answers scripts and is pictured only in a
+    /// window.
+    pub(crate) fn host_page(&mut self, page: &Entity<browser::WebView>, cx: &mut Context<Self>) {
+        self.hosted.push(page.downgrade());
+        cx.observe(page, |_, _, cx| cx.notify()).detach();
+        cx.observe_release(page, |this, _, cx| {
+            this.hosted.retain(|page| page.upgrade().is_some());
+            cx.notify();
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// The tab with the focus — what a command without a tab of its own acts
     /// on, and what the sidebar lights. Nothing where no tab is open.
     pub(crate) fn leaf(&self) -> Option<&Entity<Tab>> {
@@ -809,6 +839,9 @@ impl Cydonia {
                         };
                         focus::Response::pages(this.viewed(session, cx))
                     }
+                    focus::Request::selected {} => {
+                        focus::Response::selected(this.selected(machine, cx))
+                    }
                     focus::Request::front { project } => {
                         this.workspace.update(cx, |workspace, cx| {
                             workspace.open_project_on(machine, project, cx)
@@ -881,6 +914,31 @@ impl Cydonia {
                 // A lone entry beside a focused chat is still the one in front.
                 entry.focused |= lone;
                 entry
+            })
+            .collect()
+    }
+
+    /// What is selected in the entries of `machine`'s projects on screen.
+    fn selected(&self, machine: Machine, cx: &App) -> Vec<Selected> {
+        let fronts = self
+            .arrangement(cx)
+            .map(|space| space.tree.fronts())
+            .unwrap_or_default();
+        let workspace = self.workspace.read(cx);
+        self.leaves
+            .iter()
+            .filter(|leaf| fronts.contains(&leaf.read(cx).entry))
+            .filter_map(|leaf| {
+                let view = leaf.read(cx).film_shown(cx)?.read(cx);
+                if workspace.machine_of(view.entry.project) != machine {
+                    return None;
+                }
+                Some(Selected {
+                    project: workspace.path_of(view.entry.project).to_path_buf(),
+                    kind: view.entry.kind,
+                    number: workspace.film_entity(&view.entry)?.read(cx).number,
+                    what: view.selection(cx)?,
+                })
             })
             .collect()
     }
@@ -1151,6 +1209,10 @@ impl Cydonia {
                 .read(cx)
                 .design_shown(cx)
                 .map(|view| view.read(cx).focus_handle(cx)),
+            Showing::Film(_) => leaf
+                .read(cx)
+                .film_shown(cx)
+                .map(|view| view.read(cx).focus_handle(cx)),
             Showing::Canvas(_) => leaf
                 .read(cx)
                 .canvas_shown(cx)
@@ -1239,7 +1301,7 @@ impl Cydonia {
             meter: cx.new(Stats::new),
             meter_at: Floating::new(Painter::of(cx)),
             workspace,
-            browser_tool_page: None,
+            hosted: Vec::new(),
             leaves: Vec::new(),
             panes: Vec::new(),
             session_watches: Watch::default(),
@@ -1324,6 +1386,8 @@ impl Cydonia {
         this.sync_composer(cx);
         #[cfg(not(target_os = "linux"))]
         this.take_browser(window, cx);
+        #[cfg(not(target_os = "linux"))]
+        this.take_frames(window, cx);
         #[cfg(unix)]
         this.take_prompts(window, cx);
         #[cfg(unix)]
@@ -1801,7 +1865,12 @@ impl Render for Cydonia {
                 root.child(self.sidebar_column(window, cx))
             })
             .child(self.detail(window, cx))
-            .children(self.browser_tool_page.clone().map(preview::host))
+            .children(
+                self.hosted
+                    .iter()
+                    .filter_map(WeakEntity::upgrade)
+                    .map(web::host),
+            )
             // Rides on the seam between the sidebar and the detail column
             // rather than sitting in flow, so neither gives up a column.
             // Floating, the seam is the chrome between them.

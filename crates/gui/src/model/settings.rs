@@ -17,6 +17,9 @@ use std::{collections::BTreeMap, path::PathBuf};
 /// role to Title3's. Applied when settings are read as well as by the control.
 pub const TEXT_SIZE: (f32, f32) = (11., 17.);
 
+/// The colour of a film's playhead where none is set.
+pub const PLAYHEAD: Paint = Paint::Named(SystemColor::Red);
+
 /// What content text may be set to, in points.
 pub const CONTENT_TEXT_SIZE: (f32, f32) = (8., 40.);
 
@@ -250,6 +253,10 @@ pub struct Appearance {
     /// The caret's colour. Unset, or not a colour, keeps the palette's.
     #[serde(deserialize_with = "paint_or_unset")]
     pub caret: Option<Paint>,
+    /// The line that says where a film is, over its tracks. Unset, or not a
+    /// colour, is [`PLAYHEAD`].
+    #[serde(deserialize_with = "paint_or_unset")]
+    pub playhead: Option<Paint>,
     pub caret_shape: CaretShape,
     pub caret_height: CaretHeight,
     /// A block caret shows outlined while its window is inactive; off, it
@@ -513,6 +520,7 @@ impl Default for Appearance {
             search: None,
             comment_color: None,
             caret: None,
+            playhead: None,
             caret_shape: CaretShape::default(),
             caret_height: CaretHeight::default(),
             hollow_caret: true,
@@ -762,7 +770,8 @@ impl Browsing {
 /// The surfaces a project can hold, minus articles — the one thing the app is
 /// for, and so not something to be able to switch off.
 ///
-/// Sessions, boards, canvases and designs default to on. Tables default to off.
+/// Sessions, boards, canvases and designs default to on. Films and tables
+/// default to off.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Features {
@@ -773,6 +782,7 @@ pub struct Features {
     pub boards: bool,
     pub canvases: bool,
     pub designs: bool,
+    pub films: bool,
     pub tables: bool,
     /// `[features.panel]`: the right panel's tabs. A table, so it follows
     /// every bare key above.
@@ -786,6 +796,7 @@ impl Features {
             Kind::Board => self.boards,
             Kind::Canvas => self.canvases,
             Kind::Design => self.designs,
+            Kind::Film => self.films,
             Kind::Table => self.tables,
             Kind::Article | Kind::App => true,
         }
@@ -808,6 +819,7 @@ impl Default for Features {
             boards: true,
             canvases: true,
             designs: Feature::Designs.available(),
+            films: true,
             tables: false,
             panel: PanelTabs::default(),
         }
@@ -842,6 +854,7 @@ pub enum Feature {
     Boards,
     Canvases,
     Designs,
+    Films,
     Tables,
     Review,
     Files,
@@ -851,11 +864,12 @@ pub enum Feature {
 impl Feature {
     /// The order the Features section lists them in. Sessions first: it is the
     /// one that decides whether anything runs on this machine.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Sessions,
         Self::Boards,
         Self::Canvases,
         Self::Designs,
+        Self::Films,
         Self::Tables,
     ];
 
@@ -870,6 +884,7 @@ impl Feature {
             Self::Boards => "boards",
             Self::Canvases => "canvases",
             Self::Designs => "designs",
+            Self::Films => "films",
             Self::Tables => "tables",
             Self::Review => "review",
             Self::Files => "files",
@@ -877,10 +892,10 @@ impl Feature {
         }
     }
 
-    /// Whether this build carries it: Linux builds have no browser and no
-    /// designs.
+    /// Whether this build carries it: Linux builds have no browser, no
+    /// designs and no films.
     pub fn available(self) -> bool {
-        !(cfg!(target_os = "linux") && matches!(self, Self::Browser | Self::Designs))
+        !(cfg!(target_os = "linux") && matches!(self, Self::Browser | Self::Designs | Self::Films))
     }
 
     fn in_panel(self) -> bool {
@@ -893,6 +908,7 @@ impl Feature {
             Self::Boards => features.boards,
             Self::Canvases => features.canvases,
             Self::Designs => features.designs,
+            Self::Films => features.films,
             Self::Tables => features.tables,
             Self::Review => features.panel.review,
             Self::Files => features.panel.files,
@@ -906,6 +922,7 @@ impl Feature {
             Self::Boards => features.boards = on,
             Self::Canvases => features.canvases = on,
             Self::Designs => features.designs = on,
+            Self::Films => features.films = on,
             Self::Tables => features.tables = on,
             Self::Review => features.panel.review = on,
             Self::Files => features.panel.files = on,
@@ -1190,6 +1207,7 @@ fn write_appearance(doc: &mut toml_edit::DocumentMut, appearance: &Appearance) -
         ("search", appearance.search),
         ("comment_color", appearance.comment_color),
         ("caret", appearance.caret),
+        ("playhead", appearance.playhead),
     ] {
         match color {
             Some(color) => held[key] = toml_edit::value(color.key()),

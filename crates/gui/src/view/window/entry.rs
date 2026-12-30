@@ -11,6 +11,7 @@ use crate::{
     view::{
         article::TogglePlainText,
         design::{DesignView, Rendered},
+        film::FilmView,
         keymap::{self, Command},
         kit::{menu, rename::Renaming, stamp, text},
         sidebar::{Group, Lit, Row},
@@ -189,11 +190,11 @@ impl Cydonia {
                     Showing::Article(_) => self.open_article(project, ix, opening, window, cx),
                     Showing::Table(_) => self.open_table(project, ix, opening, window, cx),
                     Showing::Canvas(_) => self.open_canvas(project, ix, opening, window, cx),
-                    Showing::Design(id) => {
+                    Showing::Design(id) | Showing::Film(id) => {
                         self.enter_member(
                             Member::new(
                                 self.workspace.read(cx).projects[project].id,
-                                Kind::Design,
+                                showing.kind(),
                                 id.clone(),
                             ),
                             opening,
@@ -216,7 +217,7 @@ impl Cydonia {
                 }
             }
             // A heading over a section, and nothing to open.
-            Row::Group(Group::Team(_) | Group::App(_)) | Row::Heading(_) => {}
+            Row::Group(Group::Team(_)) | Row::Heading(_) => {}
         }
     }
 
@@ -247,16 +248,6 @@ impl Cydonia {
         // page and a board's name in its title row opens its identity panel, so
         // neither is offered a second route here. Everywhere else the name is
         // display-only and this is the way.
-        // An agent alone opens it.
-        if let Row::App(id) = entry
-            && !self.workspace.read(cx).opens_app(id)
-        {
-            let id = id.clone();
-            return vec![menu::row::<Cydonia>(
-                Item::action("Ask an Agent to Open").with_icon(icons::glyph::MessageSquare),
-                move |this, window, cx| this.ask_for_app(&id, window, cx),
-            )];
-        }
         // An app's name is its server's, and it is not filed or pinned.
         let app = matches!(entry, Row::App(_));
         let terminal = entry.terminal_run(self.workspace.read(cx), cx);
@@ -447,6 +438,22 @@ impl Cydonia {
         }
         if let Row::Entry {
             project,
+            showing: Showing::Film(id),
+        } = entry
+        {
+            let film = Entry {
+                project: *project,
+                kind: Kind::Film,
+                id: id.clone(),
+            };
+            // Drawn from the frame and with the progress of a pane that has
+            // the film open.
+            if let Some(view) = self.film_view_of(&film, cx) {
+                held.extend(view.read(cx).export_menu(cx));
+            }
+        }
+        if let Row::Entry {
+            project,
             showing: Showing::Table(key),
         } = entry
         {
@@ -594,15 +601,13 @@ impl Cydonia {
                     Showing::Table(_) => workspace.delete_table(project, ix, cx),
                     Showing::Canvas(_) => workspace.delete_canvas(project, ix, cx),
                     Showing::Design(_) => workspace.delete_design(project, ix, cx),
+                    Showing::Film(_) => workspace.delete_film(project, ix, cx),
                     Showing::Session(_) => {}
                 },
                 (Row::Group(Group::Space(id)), _) => workspace.delete_space_id(id, cx),
                 (Row::Entry { .. }, None)
                 | (
-                    Row::Group(Group::Project(_) | Group::App(_))
-                    | Row::App(_)
-                    | Row::Agent(_)
-                    | Row::Heading(_),
+                    Row::Group(Group::Project(_)) | Row::App(_) | Row::Agent(_) | Row::Heading(_),
                     _,
                 ) => {}
                 (Row::Group(Group::Team(id)), _) => workspace.delete_team(id, cx),
@@ -733,6 +738,16 @@ impl Cydonia {
                     workspace.archive_design(&entry, archived, cx)
                 }))
             }
+            Showing::Film(id) => {
+                let entry = Entry {
+                    project: *project,
+                    kind: Kind::Film,
+                    id: id.clone(),
+                };
+                Some(self.workspace.update(cx, |workspace, cx| {
+                    workspace.archive_film(&entry, archived, cx)
+                }))
+            }
             _ => None,
         };
         if let Some(saved) = saved {
@@ -823,7 +838,7 @@ impl Cydonia {
                 }
             }
             Showing::Table(_) => {}
-            Showing::Canvas(_) | Showing::Design(_) => {}
+            Showing::Canvas(_) | Showing::Design(_) | Showing::Film(_) => {}
         });
         // A pane closed in a space has already handed the focus on.
         if let Some(project) = landing.filter(|_| !arranged) {
@@ -984,6 +999,14 @@ impl Cydonia {
         self.leaves
             .iter()
             .filter_map(|leaf| leaf.read(cx).design_shown(cx))
+            .find(|view| view.read(cx).entry == *entry)
+    }
+
+    /// The view a pane has film `entry` open in.
+    pub(crate) fn film_view_of(&self, entry: &Entry, cx: &App) -> Option<Entity<FilmView>> {
+        self.leaves
+            .iter()
+            .filter_map(|leaf| leaf.read(cx).film_shown(cx))
             .find(|view| view.read(cx).entry == *entry)
     }
 

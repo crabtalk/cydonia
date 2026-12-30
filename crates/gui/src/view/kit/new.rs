@@ -1,11 +1,12 @@
 //! The "New …" choices a project offers: a session as each agent, a board, an
-//! article, a canvas, a design or a table.
+//! article, a canvas, a design, a film or a table.
 
 use crate::{
     model::{project::Machine, workspace::Workspace},
     view::kit::{
         icon,
         menu::{self, Act},
+        text::KindName as _,
     },
 };
 use artifact::kind::Kind;
@@ -30,6 +31,7 @@ pub(crate) enum New {
     Article,
     Canvas,
     Design,
+    Film,
     Table,
 }
 
@@ -41,6 +43,7 @@ impl New {
             Self::Article => "New article",
             Self::Canvas => "New canvas",
             Self::Design => "New design",
+            Self::Film => "New film",
             Self::Table => "New table",
         }
     }
@@ -52,6 +55,7 @@ impl New {
             Self::Article => icons::files::FilePlus.into(),
             Self::Canvas => icons::layout::PanelsTopLeft.into(),
             Self::Design => icon::kind_icon(Kind::Design),
+            Self::Film => icon::kind_icon(Kind::Film),
             Self::Table => icons::files::Table2.into(),
         }
     }
@@ -100,6 +104,7 @@ pub(crate) fn offered(workspace: &Workspace, machine: Machine, home: Option<&Pat
         (true, New::Article),
         (features.canvases, New::Canvas),
         (features.designs, New::Design),
+        (features.films, New::Film),
         (features.tables, New::Table),
     ]
     .into_iter()
@@ -112,10 +117,10 @@ pub(crate) fn offered(workspace: &Workspace, machine: Machine, home: Option<&Pat
     }
 }
 
-/// The menu rows for `offered`, by name: a row a kind, the canvas and the
-/// design in a "New visual" submenu where both are on, and "New session", a
-/// submenu of agents where there is more than one. `act` is what picking one
-/// does. A lone "New session" is [`New::Session`] of `None`.
+/// The menu rows for `offered`, by name: a row a kind, the canvas, the design
+/// and the film in a "New visual" submenu where more than one is on, and "New
+/// session", a submenu of agents where there is more than one. `act` is what
+/// picking one does. A lone "New session" is [`New::Session`] of `None`.
 pub(crate) fn rows<V: 'static>(
     offered: Offered,
     act: impl Fn(New) -> Box<dyn Fn(&mut V, &mut Window, &mut Context<V>)>,
@@ -147,9 +152,20 @@ pub(crate) fn rows<V: 'static>(
     let (mut visual, mut kinds): (Vec<New>, Vec<New>) = offered
         .kinds
         .into_iter()
-        .partition(|kind| matches!(kind, New::Canvas | New::Design));
+        .partition(|kind| matches!(kind, New::Canvas | New::Design | New::Film));
     if visual.len() > 1 {
-        let picks = vec![entry("Canvas", New::Canvas), entry("Design", New::Design)];
+        let picks = visual
+            .into_iter()
+            .map(|kind| {
+                let label = match &kind {
+                    New::Film => Kind::Film,
+                    New::Design => Kind::Design,
+                    _ => Kind::Canvas,
+                }
+                .label();
+                entry(label, kind)
+            })
+            .collect();
         rows.push((VISUAL, menu::submenu(VISUAL, icons::shapes::Shapes, picks)));
     } else {
         kinds.append(&mut visual);

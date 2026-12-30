@@ -1,9 +1,11 @@
 //! Finding text across a project's entries, for a window's search and the
-//! MCP tools'. The boards, canvases and designs of a project the runtime
+//! MCP tools'. The boards, canvases, designs and films of a project the runtime
 //! holds them for, and the articles a window holds open, are searched as the
 //! runtime holds them; everything else, sessions included, off disk.
 
-use crate::{Runtime, articles::Articles, boards::Boards, canvases::Canvases, designs::Designs};
+use crate::{
+    Runtime, articles::Articles, boards::Boards, canvases::Canvases, designs::Designs, films::Films,
+};
 use artifact::{
     kind::Kind,
     project::fs,
@@ -20,12 +22,13 @@ use std::{
 };
 
 /// What a window's search looks through.
-const KINDS: [Kind; 5] = [
+const KINDS: [Kind; 6] = [
     Kind::Article,
     Kind::Board,
     Kind::Session,
     Kind::Canvas,
     Kind::Design,
+    Kind::Film,
 ];
 
 /// The runtime's entries a search reads, shared with it.
@@ -35,6 +38,7 @@ pub(crate) struct Searcher {
     boards: Arc<Mutex<Boards>>,
     canvases: Arc<Mutex<Canvases>>,
     designs: Arc<Mutex<Designs>>,
+    films: Arc<Mutex<Films>>,
 }
 
 impl Searcher {
@@ -69,6 +73,9 @@ impl Searcher {
                     .0
                     .search(project, query, found),
                 Kind::Design => (self.designs.lock().unwrap_or_else(PoisonError::into_inner))
+                    .0
+                    .search(project, query, found),
+                Kind::Film => (self.films.lock().unwrap_or_else(PoisonError::into_inner))
                     .0
                     .search(project, query, found),
                 Kind::Session | Kind::Table | Kind::App => false,
@@ -128,6 +135,7 @@ impl Runtime {
             boards: self.boards.clone(),
             canvases: self.canvases.clone(),
             designs: self.designs.clone(),
+            films: self.films.clone(),
         }
     }
 }

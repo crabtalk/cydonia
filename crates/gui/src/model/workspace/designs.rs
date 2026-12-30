@@ -60,7 +60,9 @@ impl Workspace {
         Some(&project.designs.get(project.design_ix(&entry.id)?)?.design)
     }
 
-    pub(super) fn shown_designs(&self) -> Vec<Entry> {
+    /// The designs and films in front in a pane, whose pages' revisions a
+    /// reload reads.
+    pub(super) fn shown_pages(&self) -> Vec<Entry> {
         self.arranged()
             .map(|space| space.tree.fronts())
             .unwrap_or_default()
@@ -68,7 +70,7 @@ impl Workspace {
             .filter_map(|member| {
                 member
                     .entry()
-                    .filter(|entry| entry.kind == Kind::Design)
+                    .filter(|entry| matches!(entry.kind, Kind::Design | Kind::Film))
                     .cloned()
             })
             .collect()

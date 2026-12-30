@@ -66,10 +66,7 @@ impl Notes {
 impl Notes {
     /// Turn to page `page` of the notes.
     fn show(&mut self, page: usize, cx: &mut Context<Self>) {
-        self.body.update(cx, |body, cx| {
-            body.page = page;
-            cx.notify();
-        });
+        self.body.update(cx, |body, cx| body.show(page, cx));
         cx.notify();
     }
 }
@@ -85,8 +82,8 @@ impl Focusable for Notes {
 impl Render for Notes {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(cx).clone();
-        let page = self.body.read(cx).page;
-        let pages = release::HEADLINES.len();
+        let page = self.body.read(cx).page();
+        let pages = release::PAGES.len();
         let last = page + 1 >= pages;
         // One dot a page, where there is more than one.
         let dots = (pages > 1).then(|| {
@@ -107,7 +104,7 @@ impl Render for Notes {
             title: popover::dialog_title(&theme, format!("What's new in {}", release::VERSION))
                 .into_any_element(),
             body: vec![
-                popover::dialog_body(&theme, release::HEADLINES[page]).into_any_element(),
+                popover::dialog_body(&theme, release::PAGES[page].headline()).into_any_element(),
                 self.body.clone().into_any_element(),
             ],
             actions: DialogActions::new("whats-new", if last { "Done" } else { "Next" })

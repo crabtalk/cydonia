@@ -25,7 +25,7 @@ use futures::{
     StreamExt as _,
     channel::mpsc::{self, UnboundedSender},
 };
-use protocol::{artboards, browser, editors, focus, terminals, window::Served};
+use protocol::{artboards, browser, editors, focus, frames, terminals, window::Served};
 use std::{
     collections::{HashMap, VecDeque},
     sync::Arc,
@@ -35,11 +35,12 @@ use std::{
 const FILE: &str = "machines.toml";
 /// The window services the window serves each machine: those
 /// [`Machines::serve`] registers on its client.
-pub(crate) const SERVES: [Served; 5] = [
+pub(crate) const SERVES: [Served; 6] = [
     Served::Browser,
     Served::Focus,
     Served::Editors,
     Served::Artboards,
+    Served::Frames,
     Served::Terminals,
 ];
 
@@ -167,6 +168,7 @@ impl Machines {
         asks.register::<focus::Service>(id, client);
         asks.register::<editors::Service>(id, client);
         asks.register::<artboards::Service>(id, client);
+        asks.register::<frames::Service>(id, client);
         asks.register::<terminals::Service>(id, client);
     }
 

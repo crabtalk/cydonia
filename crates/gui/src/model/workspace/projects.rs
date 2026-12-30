@@ -9,7 +9,7 @@ use super::*;
 use artifact::kind::Kind;
 use cupola::client::host::HostId;
 use cydonia_server::remote::Snapshot;
-use protocol::{article, board, canvas, design, project, projects, sessions, terminals};
+use protocol::{article, board, canvas, design, film, project, projects, sessions, terminals};
 use runtime::{
     answer::{Answer, Response},
     welcome,
@@ -119,7 +119,7 @@ impl Workspace {
 
     /// Apply the connected machines' snapshots, then the agents each machine
     /// announced and the projects', tables',
-    /// articles', boards', canvases' and designs' events and the sends every
+    /// articles', boards', canvases', designs' and films' events and the sends every
     /// machine made since the last take.
     pub(crate) fn take_events(&mut self, cx: &mut Context<Self>) {
         Host::flush(cx);
@@ -147,6 +147,9 @@ impl Workspace {
         for (machine, event) in Host::take_designs(cx) {
             self.apply_design(machine, event, cx);
         }
+        for (machine, event) in Host::take_films(cx) {
+            self.apply_film(machine, event, cx);
+        }
         for (machine, event) in Host::take_apps(cx) {
             self.apply_app(machine, event, cx);
         }
@@ -173,7 +176,7 @@ impl Workspace {
 
     /// Take machine `id` as `snapshot` holds it, in place of all held of it
     /// before: its agents and its projects, and their sessions, articles, boards, canvases,
-    /// designs and tables.
+    /// designs, films and tables.
     fn apply_snapshot(&mut self, id: HostId, snapshot: Snapshot, cx: &mut Context<Self>) {
         let machine = Machine::Saved(id);
         self.apply_roster(machine, snapshot.agents, cx);
@@ -227,6 +230,9 @@ impl Workspace {
         }
         for shelf in snapshot.designs {
             self.apply_design(machine, design::Event::Listed(shelf), cx);
+        }
+        for shelf in snapshot.films {
+            self.apply_film(machine, film::Event::Listed(shelf), cx);
         }
         cx.notify();
     }
@@ -455,6 +461,7 @@ impl Workspace {
             }
             Kind::Canvas => project.canvas = at,
             Kind::Design => project.design = at,
+            Kind::Film => project.film = at,
             Kind::App => {}
         }
         // Landing back in a session is being in front of it — see
@@ -574,7 +581,7 @@ impl Workspace {
         let tables = match paths {
             Some(paths) => crate::model::project::tables_touched(paths),
             None => {
-                let shown = self.shown_designs();
+                let shown = self.shown_pages();
                 self.projects[ix].reload(&shown, cx);
                 true
             }

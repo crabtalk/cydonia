@@ -4,7 +4,7 @@ use crate::{
     model::{
         project::ProjectId,
         workspace::{
-            Showing, Workspace,
+            Workspace,
             references::{self, Part},
         },
     },
@@ -123,7 +123,8 @@ pub(crate) fn read(workspace: &Workspace, cx: &App) -> Linkables {
 /// The `@` source: the agents whose name or handle holds the query, the
 /// active project's first, then every entry but the sessions and every card
 /// in [`Query::rank_named`]'s order, the cards whose text holds the query
-/// last. An agent's handle and `#` list that agent's sessions instead.
+/// last. An agent's handle and `#` list its sessions instead — see
+/// [`sessions`].
 pub(crate) fn source(query: &str, cx: &App) -> Vec<Mention> {
     if let Some(sessions) = sessions(query, cx) {
         return sessions;
@@ -134,35 +135,82 @@ pub(crate) fn source(query: &str, cx: &App) -> Vec<Mention> {
     rows
 }
 
-/// The sessions still in use of the agent `query` names before its `#`,
-/// newest first, whose title holds what follows. Nothing where no agent of
-/// the active project has that handle.
+/// The sessions `query` starts a reference to, `crab#11` or `foo@crab#11`:
+/// those of every agent with that handle, in every open project or the one
+/// named. The number typed exactly leads, then the numbers starting with it,
+/// then the titles holding it; within each the active project's first, then
+/// the newest. An archived session is listed for its exact number alone.
+/// Nothing where no agent has that handle.
 fn sessions(query: &str, cx: &App) -> Option<Vec<Mention>> {
-    let (handle, rest) = query.split_once('#')?;
+    let (agent, rest) = query.split_once('#')?;
+    let (scope, handle) = match agent.rsplit_once('@') {
+        Some((project, handle)) => (Some(project), handle),
+        None => (None, agent),
+    };
     let workspace = references::current(cx)?;
     let workspace = workspace.read(cx);
-    let active = workspace.active_project()?;
-    let identity = workspace
-        .listed_on(active.machine)
+    let active = workspace.active_project().map(|project| project.id);
+    let agents: Vec<_> = workspace
+        .every_identity()
         .into_iter()
-        .find(|identity| identity.handle == handle && identity.workspace == active.path)?;
-    let rest = rest.to_lowercase();
-    let mut sessions = workspace.identity_open_sessions(&identity.id, cx);
-    sessions.sort_by_key(|chat| std::cmp::Reverse(chat.touched()));
+        .filter(|(_, identity)| identity.handle.eq_ignore_ascii_case(handle))
+        .collect();
+    if agents.is_empty() {
+        return None;
+    }
+    let title = rest.to_lowercase();
+    let mut found = Vec::new();
+    for (machine, identity) in agents {
+        for chat in workspace.identity_sessions(&identity.id, cx) {
+            let Some(project) = workspace
+                .project_of(chat.session)
+                .map(|ix| &workspace.projects[ix])
+                .filter(|project| project.machine == machine)
+                .filter(|project| scope.is_none_or(|name| reference::names(&project.path, name)))
+            else {
+                continue;
+            };
+            let Some(number) = &chat.number else {
+                continue;
+            };
+            let digits = match number.agent {
+                Some(_) => number.n.to_string(),
+                None => String::new(),
+            };
+            let place = if !rest.is_empty() && digits == rest {
+                0
+            } else if chat.closed {
+                continue;
+            } else if !rest.is_empty() && digits.starts_with(rest) {
+                1
+            } else if chat.label().to_lowercase().contains(&title) {
+                2
+            } else {
+                continue;
+            };
+            let order = (
+                place,
+                active != Some(project.id),
+                std::cmp::Reverse(chat.touched()),
+            );
+            found.push((order, identity, project, number, chat));
+        }
+    }
+    found.sort_by_key(|(order, ..)| *order);
     Some(
-        sessions
+        found
             .into_iter()
-            .filter(|chat| chat.label().to_lowercase().contains(&rest))
-            .filter_map(|chat| {
-                let project = workspace.project_of(chat.session)?;
-                let id = workspace.projects[project].id;
-                let url = workspace.link_of(id, &Showing::Session(chat.session), cx)?;
+            .filter_map(|((_, inactive, _), identity, project, number, chat)| {
+                let name = reference::project_name(&project.path)?;
+                let named = number.reference(Some(&name), None);
+                let url = named.link();
                 Some(Mention {
                     icon: Some(kind_icon(Kind::Session)),
                     label: SharedString::from(chat.label()),
                     description: Some(SharedString::from(format!(
-                        "{} · {}",
+                        "{} · {} · {}",
                         identity.name,
+                        named.relative(!inactive),
                         stamp::coarse(chat.touched())
                     ))),
                     insertion: MentionInsertion::Chip(url),

@@ -1,7 +1,7 @@
 //! The window's hold on the machines it works on: this machine's [`Runtime`],
 //! embedded, and each connected machine through its [`Remote`]. It calls
 //! them, hands each session's change to the session showing it, keeps the
-//! agents each machine announces, the projects', tables', articles', boards', canvases' and designs' events, each
+//! agents each machine announces, the projects', tables', articles', boards', canvases', designs' and films' events, each
 //! connected machine's snapshots and what was sent to each session for the
 //! workspace, hands each answer to a call made with a ticket to whoever asked
 //! and each watched directory's change to its [`Directory`], polls the
@@ -33,7 +33,7 @@ use protocol::{
     agent::{Agent, Roster},
     app, article, board, canvas,
     choices::Offers,
-    design, file, files, project,
+    design, file, files, film, project,
     session::{Change, Connection, Event, Standing, State},
     sessions, table,
 };
@@ -301,6 +301,8 @@ pub struct Host {
     canvases: Vec<(Machine, canvas::Event)>,
     /// The designs' events not yet taken by the workspace.
     designs: Vec<(Machine, design::Event)>,
+    /// The films' events not yet taken by the workspace.
+    films: Vec<(Machine, film::Event)>,
     /// Each connected machine's snapshots not yet taken by the workspace,
     /// their sessions taken out.
     snapshots: Vec<(HostId, Box<Snapshot>)>,
@@ -452,6 +454,7 @@ impl Host {
             boards: Vec::new(),
             canvases: Vec::new(),
             designs: Vec::new(),
+            films: Vec::new(),
             snapshots: Vec::new(),
             sent: Vec::new(),
             released: Vec::new(),
@@ -611,6 +614,8 @@ impl Host {
             }
             host.designs
                 .extend(outbox.designs.into_iter().map(|event| (machine, event)));
+            host.films
+                .extend(outbox.films.into_iter().map(|event| (machine, event)));
             host.note_sessions(machine, &outbox.sessions);
             (value, outbox.sessions, changed)
         });
@@ -1020,6 +1025,7 @@ impl Host {
                         remote::Event::Board(event) => host.boards.push((machine, event)),
                         remote::Event::Canvas(event) => host.take_canvas(machine, event),
                         remote::Event::Design(event) => host.designs.push((machine, event)),
+                        remote::Event::Film(event) => host.films.push((machine, event)),
                         remote::Event::App(event) => host.take_app(machine, event),
                         remote::Event::File(event) => changed.extend(host.take_file(event)),
                     },
@@ -1082,6 +1088,12 @@ impl Host {
         std::mem::take(&mut cx.global_mut::<Self>().designs)
     }
 
+    /// The films' events made since the last take, in the order they were
+    /// made.
+    pub fn take_films(cx: &mut App) -> Vec<(Machine, film::Event)> {
+        std::mem::take(&mut cx.global_mut::<Self>().films)
+    }
+
     /// The connected machines' snapshots taken since the last take, oldest
     /// first, their sessions held by [`Self::sessions_of`].
     pub fn take_snapshots(cx: &mut App) -> Vec<(HostId, Box<Snapshot>)> {
@@ -1119,6 +1131,7 @@ impl Host {
             && self.boards.is_empty()
             && self.canvases.is_empty()
             && self.designs.is_empty()
+            && self.films.is_empty()
             && self.snapshots.is_empty()
             && self.sent.is_empty()
             && self.released.is_empty()

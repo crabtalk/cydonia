@@ -10,6 +10,7 @@ mod markdown_scrollbars;
 mod media;
 mod media_paste;
 mod migrate_v0_1_23;
+mod movie;
 mod paint;
 mod palette;
 mod prices;

@@ -9,6 +9,7 @@ pub mod canvas;
 pub mod component;
 pub(crate) mod design;
 pub mod detail;
+pub(crate) mod film;
 pub mod keymap;
 pub mod kit;
 pub mod library;

@@ -3,11 +3,10 @@
 use crate::model::workspace::{Member, Showing, Workspace};
 use artifact::kind::Kind;
 use bezel::{
-    gpui::{App, Image, Img, Styled as _, img, px},
+    gpui::App,
     ui::icons::{self, Icon, Icons, glyph},
 };
 use protocol::team::Team;
-use std::sync::Arc;
 
 /// What a team's icon is picked from, in sections: the glyphs a team is likely
 /// to be named after. Only these are linked into the binary.
@@ -175,6 +174,7 @@ pub(crate) fn kind_icon(kind: Kind) -> Icon {
         Kind::Board => icons::development::SquareKanban.into(),
         Kind::Article => icons::files::FileText.into(),
         Kind::Design => icons::layout::LayoutGrid.into(),
+        Kind::Film => icons::multimedia::Clapperboard.into(),
         Kind::Canvas => icons::layout::PanelsTopLeft.into(),
         Kind::Table => icons::files::Table2.into(),
         Kind::App => icons::development::AppWindow.into(),
@@ -195,11 +195,6 @@ impl TeamMark for Team {
             .and_then(|name| Icon::named_in(TEAM_ICONS, name))
             .unwrap_or(icons::account::Users.into())
     }
-}
-
-/// An MCP server's own icon, where a row's mark stands.
-pub(crate) fn picture(icon: Arc<Image>) -> Img {
-    img(icon).size(px(14.)).flex_none().rounded(px(3.))
 }
 
 /// The mark a session wears: its agent's, or a session's where the agent has
@@ -228,7 +223,7 @@ pub(crate) fn card_icon(member: &Member, workspace: &Workspace, cx: &App) -> Ico
     match member.kind() {
         Kind::Board => icons::glyph::Kanban.into(),
         Kind::Article => icons::glyph::TextAlignStart.into(),
-        Kind::Session | Kind::Table | Kind::App | Kind::Canvas | Kind::Design => {
+        Kind::Session | Kind::Table | Kind::App | Kind::Canvas | Kind::Design | Kind::Film => {
             entry_icon(member, workspace, cx)
         }
     }

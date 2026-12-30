@@ -38,6 +38,7 @@ pub enum Showing {
     Article(String),
     Canvas(String),
     Design(String),
+    Film(String),
     /// A table's key.
     Table(String),
 }
@@ -50,6 +51,7 @@ impl Showing {
             Self::Article(_) => Kind::Article,
             Self::Canvas(_) => Kind::Canvas,
             Self::Design(_) => Kind::Design,
+            Self::Film(_) => Kind::Film,
             Self::Table(_) => Kind::Table,
         }
     }
@@ -617,6 +619,10 @@ impl Workspace {
                 open.design_ix(&id)?;
                 (Kind::Design, id)
             }
+            Showing::Film(id) => {
+                open.film_ix(&id)?;
+                (Kind::Film, id)
+            }
             Showing::Table(key) => {
                 open.table_ix(&key)?;
                 (Kind::Table, key)
@@ -731,6 +737,7 @@ impl Workspace {
             Showing::Article(id) => open.article = open.article_ix(id),
             Showing::Canvas(id) => open.canvas = open.canvas_ix(id),
             Showing::Design(id) => open.design = open.design_ix(id),
+            Showing::Film(id) => open.film = open.film_ix(id),
             Showing::Table(key) => {
                 if let Some(ix) = open.table_ix(key) {
                     open.table = Some(ix);
@@ -762,6 +769,7 @@ impl Workspace {
             }
             Showing::Canvas(id) => open.canvas_ix(id).is_some(),
             Showing::Design(id) => open.design_ix(id).is_some(),
+            Showing::Film(id) => open.film_ix(id).is_some(),
             Showing::Session(_) | Showing::Table(_) => true,
         }
     }

@@ -9,6 +9,11 @@ use artifact::{
     board::{Landed, View},
     canvas::Document,
     design::{Artboard as Sheet, Cell},
+    film::{
+        NewShot, Shot, ShotChange,
+        caption::NewCaption,
+        sound::{Sound, SoundChange},
+    },
     kind::Kind,
     session::{mode::Mode as SessionMode, record::Record, summary::Summary},
     table::{
@@ -28,12 +33,12 @@ use skills::{Harness, Skill};
 use std::path::PathBuf;
 use table::{Listing, Sort};
 use team::Team;
-use window::{Act, Artboard, Page, Served, Shown, Viewed};
+use window::{Act, Artboard, Page, Selected, Served, Shown, Viewed};
 
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 32;
+pub const VERSION: u32 = 37;
 
 pub mod agent;
 pub mod app;
@@ -43,6 +48,7 @@ pub mod canvas;
 pub mod choices;
 pub mod design;
 pub mod file;
+pub mod film;
 pub mod project;
 pub mod session;
 pub mod table;
@@ -704,6 +710,79 @@ cupola::service! {
 }
 
 cupola::service! {
+    /// The films of the projects a machine holds, their shots, and every
+    /// write to them. A film is named by its id, a shot by its. A call on a
+    /// film the project does not hold changes nothing, and answers `false` or
+    /// a refusal. A write over another writer's change on disk is made again
+    /// on the film as disk holds it.
+    pub service films {
+        const NAME = "films";
+        type Event = film::Event;
+        type Snapshot = Vec<film::Shelf>;
+        /// The films of the project at `project`, most recently written
+        /// first. A directory not open is read as it is on disk.
+        fn list(project: PathBuf) -> Result<Vec<film::Held>, String>;
+        fn read(project: PathBuf, film: String) -> Option<film::Held>;
+        fn create(project: PathBuf, title: String) -> Result<film::Held, String>;
+        /// Make a film of its own that plays what `film` does, titled `title`
+        /// and `size`, one of [`Viewport::FILMS`].
+        fn copy(project: PathBuf, film: String, title: String, size: Viewport) -> Result<film::Held, String>;
+        fn rename(project: PathBuf, film: String, title: String) -> bool;
+        /// Give the film exactly `labels`, normalised.
+        fn label(project: PathBuf, film: String, labels: Vec<String>) -> bool;
+        fn archive(project: PathBuf, film: String, archived: bool) -> bool;
+        /// Make the film `size`; any but [`Viewport::FILMS`] is refused. Its
+        /// shots stay laid out for the size they were made at.
+        fn set_size(project: PathBuf, film: String, size: Viewport) -> bool;
+        /// Add a shot with no page, its directory made now, at place `at` of
+        /// the order or last; answers it.
+        fn add_shot(project: PathBuf, film: String, shot: NewShot, at: Option<usize>) -> Result<Shot, String>;
+        fn change_shot(project: PathBuf, film: String, shot: String, change: ShotChange) -> Result<(), String>;
+        /// Put the shot at place `to` of the order, or last where that is
+        /// past the end.
+        fn move_shot(project: PathBuf, film: String, shot: String, to: usize) -> Result<(), String>;
+        /// Start another take of the shot, with the files of the one that
+        /// plays; answers the shot. One already started is gone on with, and
+        /// is ready no more.
+        fn remake_shot(project: PathBuf, film: String, shot: String) -> Result<Shot, String>;
+        /// The shot's next take is ready to be chosen; `note` says what is
+        /// different in it.
+        fn offer_take(project: PathBuf, film: String, shot: String, note: String) -> Result<(), String>;
+        /// Settle the shot's next take `take`: play it from now on, with
+        /// `new`, or keep the one before. The other's files are deleted.
+        fn choose_take(project: PathBuf, film: String, shot: String, take: String, new: bool) -> Result<(), String>;
+        /// Give the shot exactly `captions`.
+        fn set_captions(project: PathBuf, film: String, shot: String, captions: Vec<NewCaption>) -> Result<(), String>;
+        /// Have a caption say `words`, or take it out where they are empty.
+        fn word_caption(project: PathBuf, film: String, caption: String, words: String) -> bool;
+        /// Add `sound`, whose file is in the film's sounds already, under an
+        /// id of its own; answers it.
+        fn add_sound(project: PathBuf, film: String, sound: Sound) -> Result<Sound, String>;
+        fn change_sound(project: PathBuf, film: String, sound: String, change: SoundChange) -> Result<(), String>;
+        /// Take a sound out of the film. Its file stays.
+        fn remove_sound(project: PathBuf, film: String, sound: String) -> bool;
+        /// Delete a file brought into the film, by its name, and take out the
+        /// sounds that play it. The copies its shots load stay. Refused where
+        /// [`Film::files`](artifact::film::Film::files), as last read, does
+        /// not list it.
+        fn remove_file(project: PathBuf, film: String, file: String) -> Result<(), String>;
+        /// Take the shot out of the film with its captions and its sounds,
+        /// and its directory with its files.
+        fn remove_shot(project: PathBuf, film: String, shot: String) -> Result<(), String>;
+        /// Delete the film and its shots' files.
+        fn remove(project: PathBuf, film: String) -> bool;
+        /// Read the revisions of the shots' pages, and the files brought into
+        /// the film, now.
+        fn load_revisions(project: PathBuf, film: String) -> bool;
+        /// Read the project's films again off disk, once the writes asked for
+        /// before have landed: those `paths` under `.cydonia/` name, or every
+        /// one for `None`. The revisions of the pages are read for each read
+        /// of `shown`.
+        fn reload(project: PathBuf, paths: Option<Vec<PathBuf>>, shown: Vec<String>);
+    }
+}
+
+cupola::service! {
     /// The articles of the projects a machine holds, and every write to them:
     /// their markdown, comments, properties and covers. An article is named
     /// by its id. A call on an article the project does not hold changes
@@ -828,6 +907,22 @@ cupola::service! {
 }
 
 cupola::service! {
+    /// Pictures of films, drawn by a window. A window answers it; the runtime
+    /// calls it.
+    pub service frames {
+        const NAME = "frames";
+        type Event = ();
+        type Snapshot = ();
+        /// Film `film` of the project at `project` as it shows at each of
+        /// `at`, in milliseconds: one picture for one, else a sheet of them,
+        /// left to right and top to bottom. With `trying`, as it would with
+        /// that shot's next take playing. Refused past
+        /// [`window::MAX_FRAMES`].
+        fn draw(project: PathBuf, film: String, trying: Option<String>, at: Vec<u32>) -> Result<Page, String>;
+    }
+}
+
+cupola::service! {
     /// The articles a window holds open. A window answers it; the runtime
     /// calls it.
     pub service editors {
@@ -869,6 +964,9 @@ cupola::service! {
         /// that said what they show: the ones on screen in a tab of their own,
         /// and the latest in the session.
         fn pages(session: u64) -> Vec<Viewed>;
+        /// What the user has selected in the entries on screen, of the
+        /// machine that asks.
+        fn selected() -> Vec<Selected>;
         /// Bring the project at `project` to the front, opening it where it
         /// is not open.
         fn front(project: PathBuf);

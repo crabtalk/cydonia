@@ -1,6 +1,6 @@
 //! Cydonia without a window: the projects open on this machine, the sessions
 //! in them and the agents they run, their articles, tables, boards, canvases
-//! and designs, and what their directories hold beyond `.cydonia/`. Nothing here
+//! designs and films, and what their directories hold beyond `.cydonia/`. Nothing here
 //! reaches for gpui. It answers
 //! `cydonia-protocol`'s services, calls the window services of the
 //! controllers attached to it through [`windows::Windows`], and answers the
@@ -11,16 +11,17 @@ use boards::Boards;
 use canvases::Canvases;
 use designs::Designs;
 use files::Files;
+use films::Films;
 use gateway::Gateway;
 use identity::{Shelf, Store as _};
 use mcp::rail;
 use preferences::OfferCache;
 use projects::Open;
 use protocol::{
-    agent::Roster, app, article, board, canvas, design, file, project, session::Change, table,
+    agent::Roster, app, article, board, canvas, design, file, film, project, session::Change, table,
 };
 use sessions::{Held, Input};
-use settings::Mcp;
+use settings::{Gates, Mcp};
 use shelves::disk::Disk;
 use std::{
     collections::BTreeMap,
@@ -48,6 +49,7 @@ pub mod canvases;
 pub mod config;
 pub mod designs;
 mod files;
+pub mod films;
 pub mod gateway;
 pub mod git;
 pub mod identity;
@@ -84,6 +86,7 @@ pub struct Outbox {
     pub apps: Vec<app::Event>,
     pub canvases: Vec<canvas::Event>,
     pub designs: Vec<design::Event>,
+    pub films: Vec<film::Event>,
 }
 
 /// Everything this machine's Cydonia holds while it runs. One owner calls it,
@@ -102,6 +105,8 @@ pub struct Runtime {
     canvases: Arc<Mutex<Canvases>>,
     /// Shared with the hand the MCP tools reach them through.
     designs: Arc<Mutex<Designs>>,
+    /// Shared with the hand the MCP tools reach them through.
+    films: Arc<Mutex<Films>>,
     /// The id the next session is given. Ids mean nothing across a launch.
     next: u64,
     outbox: Outbox,
@@ -138,9 +143,7 @@ pub struct Runtime {
     asks: UnboundedReceiver<rail::Request>,
     asked: UnboundedSender<rail::Request>,
     mcp: Mcp,
-    /// Whether `[features]` lets the tools be served, and the browser tools
-    /// be offered.
-    gates: (bool, bool),
+    gates: Gates,
 }
 
 impl Runtime {
@@ -177,6 +180,10 @@ impl Runtime {
                 wake.clone(),
             )))),
             designs: Arc::new(Mutex::new(Designs::new(Disk::new(
+                writer.clone(),
+                wake.clone(),
+            )))),
+            films: Arc::new(Mutex::new(Films::new(Disk::new(
                 writer.clone(),
                 wake.clone(),
             )))),
@@ -219,6 +226,8 @@ impl Runtime {
         self.outbox.canvases.extend(canvases);
         let designs = self.designs().take_events();
         self.outbox.designs.extend(designs);
+        let films = self.films().take_events();
+        self.outbox.films.extend(films);
         self.outbox.tables.extend(self.paged.take());
         std::mem::take(&mut self.outbox)
     }
@@ -253,6 +262,14 @@ impl Runtime {
         let mut designs = self.designs.lock().unwrap_or_else(PoisonError::into_inner);
         designs.land();
         designs
+    }
+
+    /// The films, and the calls on them: `protocol::films`. Never held across
+    /// a call on the MCP tools.
+    pub fn films(&self) -> MutexGuard<'_, Films> {
+        let mut films = self.films.lock().unwrap_or_else(PoisonError::into_inner);
+        films.land();
+        films
     }
 
     /// Notified when something waits for [`Self::poll`]. A notification that
