@@ -81,7 +81,7 @@ impl Corners {
     pub fn trail(self, inside: f32, window: &Window, cx: &App) -> f32 {
         match self.right {
             false => inside,
-            true => right_inset(window, cx) + TOGGLE_WIDTH + CORNER_GAP,
+            true => right_inset(window, top_height(self.tall), cx) + TOGGLE_WIDTH + CORNER_GAP,
         }
     }
 }
@@ -95,11 +95,12 @@ fn left_inset(window: &Window, band: f32, cx: &App) -> f32 {
     }
 }
 
-/// How far the top-right corner's controls end from the window's right edge.
-fn right_inset(window: &Window, cx: &App) -> f32 {
+/// How far the top-right corner's controls end from the window's right edge
+/// under a top band `band` tall.
+fn right_inset(window: &Window, band: f32, cx: &App) -> f32 {
     match has(CaptionSide::Right, window, cx) {
         true => caption_width(CaptionSide::Right, window, cx),
-        false => root::BUTTON_EDGE,
+        false => root::toggle_inset(band),
     }
 }
 
@@ -150,7 +151,7 @@ impl Cydonia {
             .right_0()
             .pr(px(match has(CaptionSide::Right, window, cx) {
                 true => 0.,
-                false => root::BUTTON_EDGE,
+                false => root::toggle_inset(band),
             }))
             .children(toggle)
             .children(caption(CaptionSide::Right, window, cx));

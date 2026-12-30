@@ -249,6 +249,13 @@ pub(crate) fn toolbar_inset(window: &Window, band: f32, cx: &App) -> f32 {
     }
 }
 
+/// How far an icon button at the window's top-right corner stands in under a
+/// top band `band` tall, its glyph as far from the right edge as the close
+/// button is from the left.
+pub(crate) fn toggle_inset(band: f32) -> f32 {
+    Lights::left(band) - BUTTON_SLACK
+}
+
 /// The chords the window keeps whatever the reader says — the commands it also
 /// answers to are bound from [`crate::view::keymap`], which is where they can
 /// be moved.
