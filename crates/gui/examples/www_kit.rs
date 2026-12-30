@@ -14,7 +14,7 @@ use bezel::{
     },
     gpui::{App, Hsla, Rgba},
     motion,
-    theme::{Appearance, Glass, SurfaceStyle, TextStyle, Theme, over},
+    theme::{Appearance, TextStyle, Theme},
     ui::icons,
 };
 use cydonia_gui::{boot, model::settings::Settings};
@@ -137,22 +137,6 @@ fn data_url(svg: &str) -> String {
 }
 
 fn colors(theme: &Theme) -> Vec<(&'static str, Hsla)> {
-    // Selected rows and tabs stand on glass, `gain × backdrop + tint`, with a
-    // rim adding `edge` over that: here a wash of white or black that takes the
-    // tone under each as far. A translucent window is taken over mid grey.
-    let glass = SurfaceStyle::Glass(Glass::Regular).spec(theme);
-    let window = theme.sidebar_bg();
-    let wash = |under: f32, by: f32| {
-        let seen = under * window.a + 0.5 * (1. - window.a);
-        let by = by * window.a;
-        match by > 0. {
-            true => bezel::gpui::white().opacity((by / (1. - seen)).min(1.)),
-            false => bezel::gpui::black().opacity(-by / seen),
-        }
-    };
-    let pill = |under: f32| under * glass.gain + glass.tint.l * glass.tint.a;
-    let row = window.l;
-    let track = over(theme.ink(0.06), window.opacity(1. / window.a)).l;
     vec![
         ("window", theme.sidebar_bg()),
         ("content", theme.content_bg()),
@@ -167,9 +151,9 @@ fn colors(theme: &Theme) -> Vec<(&'static str, Hsla)> {
         ("track", theme.ink(0.06)),
         ("wash", theme.ink(0.05)),
         ("chip", theme.ink(0.12)),
-        ("pill", wash(row, pill(row) - row)),
-        ("pill-on-track", wash(track, pill(track) - track)),
-        ("pill-rim", wash(pill(row), glass.edge)),
+        ("chip-second", theme.ink(0.18)),
+        ("chip-third", theme.ink(0.09)),
+        ("selected", theme.card_selected_bg()),
         ("border-faint", theme.border_faint),
         ("border", theme.border),
         ("border-strong", theme.border_strong),
