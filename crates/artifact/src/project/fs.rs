@@ -509,6 +509,23 @@ impl Project {
         Ok(take)
     }
 
+    /// Copy the file at `from` into film `film`, and answer its name there: its
+    /// own, or one after it where another file has that. The same file taken
+    /// again is the one already there. Refused with
+    /// [`crate::error::Error::FilmFile`] for one of no [`film::media::Kind`].
+    pub fn add_film_file(&self, film: &str, from: &Path) -> super::Result<String> {
+        let dir = self.film_dir(film)?;
+        if !dir.join(film::FILE).is_file() {
+            return Err(crate::error::Error::Stale);
+        }
+        let name = from.file_name().unwrap_or_default().to_string_lossy();
+        let kind = film::media::Kind::of(from).filter(|_| from.is_file());
+        let kind = kind.ok_or_else(|| crate::error::Error::FilmFile {
+            name: name.clone().into_owned(),
+        })?;
+        Ok(crate::fs::copy_in(from, &dir.join(kind.dir()), &name)?)
+    }
+
     /// Make a film of its own, titled `title` and `size`, that plays what
     /// `film` does, from copies of its files. Takes not chosen are left out.
     pub fn copy_film(&self, film: &Film, title: &str, size: Viewport) -> super::Result<Film> {
@@ -519,7 +536,7 @@ impl Project {
         let copied = film.copied(id, title, size);
         let dirs = copied.shots.iter().map(film::Shot::dir);
         let made = dirs
-            .chain([film::sound::DIR.into()])
+            .chain([film::sound::DIR.into(), film::media::DIR.into()])
             .filter(|dir| from.join(dir).is_dir())
             .try_for_each(|dir| document::copy_dir(&from.join(&dir), &to.join(&dir)))
             .map_err(Into::into)
@@ -1061,6 +1078,43 @@ impl super::Project for Project {
         files_revision(&self.film_dir(film).ok()?.join(film::sound::DIR))
     }
 
+    fn film_files(&self, film: &Film) -> Vec<film::media::File> {
+        let Ok(dir) = self.film_dir(&film.id) else {
+            return Vec::new();
+        };
+        let mut shots = Vec::new();
+        for shot in &film.shots {
+            let mut files = Vec::new();
+            page_files(&dir, &dir.join(&shot.id), &mut files);
+            shots.push((&shot.id, files));
+        }
+        let mut files = Vec::new();
+        for from in [film::media::DIR, film::sound::DIR] {
+            let within = dir.join(from);
+            let mut held = Vec::new();
+            page_files(&within, &within, &mut held);
+            files.extend(held.into_iter().filter_map(|(path, at, size)| {
+                let name = path.to_str().filter(|_| path.components().count() == 1)?;
+                let kind = film::media::Kind::of(&path).filter(|kind| kind.dir() == from)?;
+                let copied = |held: &(PathBuf, u128, u64)| {
+                    held.2 == size && crate::fs::same(&within.join(&path), &dir.join(&held.0))
+                };
+                let copies = shots
+                    .iter()
+                    .filter(|(_, held)| kind != film::media::Kind::Sound && held.iter().any(copied))
+                    .map(|(shot, _)| (*shot).clone());
+                Some(film::media::File {
+                    name: name.to_owned(),
+                    kind,
+                    revision: project::version(format!("{at}\n{size}").as_bytes()),
+                    shots: copies.collect(),
+                })
+            }));
+        }
+        files.sort_by_key(|file| file.name.to_lowercase());
+        files
+    }
+
     fn save_film(&self, film: &mut Film) -> super::Result<()> {
         let file = self.film_dir(&film.id)?.join(film::FILE);
         let _lock = entry_lock(&self.cydonia().join(film::DIR), &film.id)?;
@@ -1421,6 +1475,7 @@ fn page_files(root: &Path, dir: &Path, files: &mut Vec<(PathBuf, u128, u64)>) {
         if kind.is_dir() {
             page_files(root, &path, files);
         } else if kind.is_file()
+            && !crate::fs::is_temporary(&path)
             && let (Ok(relative), Ok(meta)) = (path.strip_prefix(root), entry.metadata())
         {
             files.push((

@@ -20,6 +20,22 @@ Give each shot a `line` that says what it is for; the storyboard shows it.
 Ask for the size where the user has not said: `widescreen` for a screen, `story`
 for a phone, `portrait` or `square` for a feed.
 
+## Use the user's files
+
+`files` in `film_read` lists the pictures, recordings and sounds the user
+dropped into the film, each with its `path`. Read it before you list the shots,
+look at each picture and recording, and plan the film around them. Prefer the
+user's own recording or logo to one you would draw.
+
+- For a picture or a recording, copy it from `path` into the shot's directory,
+  beside its `index.html`, and load the copy. Leave the file at `path` as it is.
+  `shots` lists the shots that hold a copy.
+- A sound is in `sounds_path` already: place it with `film_add_sound`, giving
+  its name as `file`. `sounds` lists the ids of the sounds that play it.
+
+A file with neither is not used yet. Say so when you hand the film back, where
+the user has not told you to leave it out.
+
 ## Make a shot
 
 Call `film_add_shot` with a title and its length in seconds. Write the page at
@@ -116,8 +132,8 @@ Once the user has seen a shot and asks for a change, make it again:
    files are deleted, so read the film again before the next change.
 
 The context of a message says what the user has selected: a shot, something in
-its picture with a selector for it and the time, a caption, or a sound with its
-id for `film_change_sound`. "Too fast" is about that
+its picture with a selector for it and the time, a caption, a sound with its id
+for `film_change_sound`, or one of the film's `files`. "Too fast" is about that
 shot alone.
 
 `page_seconds` in `film_read` is there where the user made a shot longer or

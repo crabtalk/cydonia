@@ -10,6 +10,7 @@ use crate::model::{
 use artifact::{
     film::{Film, ShotChange, sound::SoundChange},
     kind::Kind,
+    project::fs,
     web::Viewport,
 };
 use bezel::gpui::{Context, Entity, Task};
@@ -168,6 +169,44 @@ impl Workspace {
         }) {
             loaded.detach();
         }
+    }
+
+    /// Copy the files at `paths` into the film. Answers why the ones not taken
+    /// were not, or `Ok` where all were.
+    pub fn add_film_files(
+        &mut self,
+        entry: &Entry,
+        paths: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), String>> {
+        let Some(open) = self.project(entry.project) else {
+            return Task::ready(Err("project is no longer open".into()));
+        };
+        if open.machine != Machine::Local {
+            return Task::ready(Err(
+                "This film is on another machine, and files can only be dropped on films of this one."
+                    .into(),
+            ));
+        }
+        let (store, film) = (fs::Project::new(&open.path), entry.id.clone());
+        let copied = cx.background_executor().spawn(async move {
+            let refused = paths
+                .iter()
+                .filter_map(|path| store.add_film_file(&film, path).err());
+            refused.map(|error| error.to_string()).collect::<Vec<_>>()
+        });
+        let entry = entry.clone();
+        copied.answered(self, cx, move |this, refused, cx| {
+            if let Some(read) = this.call_films(&entry, cx, |project, film| {
+                films::Request::load_revisions { project, film }
+            }) {
+                read.detach();
+            }
+            match refused.is_empty() {
+                true => Ok(()),
+                false => Err(refused.join("\n")),
+            }
+        })
     }
 
     pub fn rename_film(&mut self, entry: &Entry, title: String, cx: &mut Context<Self>) {

@@ -8,6 +8,7 @@ use crate::{
         workspace::{Entry, Workspace},
     },
     view::{
+        detail,
         film::{
             clips::{Recordings, Wording},
             export::Exports,
@@ -26,9 +27,9 @@ use crate::{
 use artifact::{film::Film, web::Viewport};
 use bezel::{
     gpui::{
-        self, App, Bounds, Context, Div, DragMoveEvent, Empty, Entity, FocusHandle, Focusable,
-        KeyBinding, MouseButton, MouseDownEvent, Pixels, Render, Size, WeakEntity, Window, actions,
-        div, prelude::*, px, relative,
+        self, App, Bounds, Context, Div, DragMoveEvent, Empty, Entity, ExternalPaths, FocusHandle,
+        Focusable, KeyBinding, MouseButton, MouseDownEvent, Pixels, Render, Size, WeakEntity,
+        Window, actions, div, prelude::*, px, relative,
     },
     theme::{Glass, SurfaceStyle, TextStyle, Theme, Typeset as _},
     ui::{
@@ -114,6 +115,8 @@ pub(crate) struct FilmView {
     /// Where the tracks are drawn, in the window.
     lane: Rc<Cell<Bounds<Pixels>>>,
     stills: Stills,
+    /// Whether the film's files were read since the view was made.
+    read: bool,
     available: Size<Pixels>,
 }
 
@@ -125,6 +128,8 @@ enum Selected {
     Element(Element),
     Caption(String),
     Sound(String),
+    /// A file brought into the film, by its name.
+    File(String),
 }
 
 /// Which of the view's menus is up.
@@ -186,6 +191,7 @@ impl FilmView {
         cx.observe(&source, |this, _, cx| {
             this.stage.retry();
             this.settle_offers(cx);
+            this.settle_files(cx);
             cx.notify();
         })
         .detach();
@@ -216,9 +222,11 @@ impl FilmView {
             wording: None,
             recorded: None,
             stills: Stills::default(),
+            read: false,
             available: Size::default(),
         };
         this.settle_offers(cx);
+        this.settle_files(cx);
         this
     }
 
@@ -325,6 +333,34 @@ impl FilmView {
         cx.notify();
     }
 
+    /// Open on the storyboard a film that has files and no shots yet.
+    fn settle_files(&mut self, cx: &App) {
+        let film = self.source.read(cx);
+        if film.revisions_loaded && !std::mem::replace(&mut self.read, true) {
+            self.board |= film.shots.is_empty() && !film.files.is_empty();
+        }
+    }
+
+    /// Copy the files dropped into the film, and show them.
+    fn take_files(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.board {
+            self.toggle_board(cx);
+        }
+        let (entry, paths) = (self.entry.clone(), paths.paths().to_vec());
+        self.defer_window(window, cx, move |root, window, cx| {
+            root.workspace
+                .update(cx, |workspace, cx| {
+                    workspace.add_film_files(&entry, paths, cx)
+                })
+                .answered_in(root, window, cx, |root, taken, window, cx| {
+                    if let Err(error) = taken {
+                        root.show_error("Not added to the film".into(), error, window, cx);
+                    }
+                })
+                .detach();
+        });
+    }
+
     fn toggle_tracks(&mut self, cx: &mut Context<Self>) {
         self.open = !self.open;
         self.drop_unseen();
@@ -336,6 +372,7 @@ impl FilmView {
         let shown = match &self.selected {
             Some(Selected::Shot(_)) => self.open || self.board,
             Some(Selected::Caption(_) | Selected::Sound(_)) => self.open,
+            Some(Selected::File(_)) => self.board,
             Some(Selected::Element(_)) | None => true,
         };
         if !shown {
@@ -430,6 +467,14 @@ impl FilmView {
                     "{of}the {} `{}` (sound id {id})",
                     sound.kind.key(),
                     sound.file
+                ))
+            }
+            Selected::File(name) => {
+                let file = film.file(name)?;
+                Some(format!(
+                    "the {} `{}` among the film\u{2019}s files",
+                    file.kind.key(),
+                    file.path().display()
                 ))
             }
         }
@@ -766,13 +811,15 @@ impl Render for FilmView {
         .absolute()
         .inset_0();
         let empty = film.shots.is_empty();
-        let body = if empty {
+        if empty {
             self.stage = Stage::default();
+        }
+        let body = if empty && (!self.board || film.files.is_empty()) {
             theme
                 .empty_state(
                     icons::multimedia::Clapperboard,
                     "No shots yet",
-                    "Ask an agent for a film in a session",
+                    "Drop files here, or ask an agent for a film",
                 )
                 .size_full()
                 .into_any_element()
@@ -789,6 +836,7 @@ impl Render for FilmView {
         };
         let boxed = !empty && !self.board;
         div()
+            .relative()
             .size_full()
             .min_h_0()
             .flex()
@@ -833,5 +881,10 @@ impl Render for FilmView {
                 )
             })
             .children(self.menu_here(&Menu::Clip, "film-clip-menu", window, cx))
+            // Over the controls too, which keep the pointer from what is under
+            // them.
+            .child(detail::drop_wash(&theme).on_drop(cx.listener(
+                |this, paths: &ExternalPaths, window, cx| this.take_files(paths, window, cx),
+            )))
     }
 }

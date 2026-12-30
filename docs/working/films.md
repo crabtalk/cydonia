@@ -10,7 +10,8 @@ have a switch in [Features](../general/features.md), and Linux builds have none.
 Each shot is a directory in the project,
 `.cydonia/films/<film>/<shot>/<take>/`, holding its `index.html` and the CSS,
 images, recordings and scripts it loads. Its sound files are in
-`.cydonia/films/<film>/sounds/`.
+`.cydonia/films/<film>/sounds/`, and the pictures and recordings you give it in
+`.cydonia/films/<film>/media/`.
 
 ## Making one
 
@@ -18,6 +19,24 @@ Make a film, then ask an agent for it in a session, naming the film (`#12`):
 what it is for, and how long it should run. The agent lists the shots, writes
 their pages and checks its own frames. The film plays as it stands at any point,
 and a shot is drawn again when its files change.
+
+## Using your own files
+
+Drop pictures, screen recordings or sounds anywhere on the film's pane. They are
+copied into the film, so the originals can move or go. The film itself stays as
+it is until you ask an agent to use them.
+
+A film takes PNG, JPEG, GIF, WebP and SVG pictures, MP4, MOV and WebM
+recordings, and WAV, MP3 and M4A sounds. Files can be dropped on films of
+projects on this computer only.
+
+With files in the film, the storyboard has a section each for **Shots**,
+**Media** and **Sound**. Under a file is where the film uses it, such as "In
+shot 3", or "Not used yet". A shot loads a copy of a picture or a recording, and
+the file counts as used while the shot holds one that is unchanged.
+
+Click a file to select it, then say in a session what to do with it: "open with
+this". The agent is told which file with your next message.
 
 ## Watching it
 
@@ -45,9 +64,9 @@ red on the line. The rest of the film still plays.
 ## Changing it
 
 Say what to change in a session. Select what you mean first: click something in
-the paused picture, a shot in the tracks or the storyboard, or a caption or a
-sound in the tracks. The agent is told
-what is selected with your next message, and where in the film it is. Escape
+the paused picture, a shot in the tracks or the storyboard, a file in the
+storyboard, or a caption or a sound in the tracks. The agent is told what is
+selected with your next message, and where in the film it is. Escape
 lets go of it.
 
 An agent changes a shot by making it again. The old one plays until the new one
@@ -74,7 +93,7 @@ to the whole film.
 
 ## Sound
 
-Agents bring sound files; Cydonia neither records nor makes any. A film plays
+You or an agent bring the sound files; Cydonia neither records nor makes any. A film plays
 WAV, MP3 and M4A. A sound can be set to go softer while a voice is on. One whose
 file is missing or does not play is marked red in the tracks, and the film plays
 without it.

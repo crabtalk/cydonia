@@ -141,6 +141,9 @@ pub trait Project {
     /// none.
     fn film_sounds_revision(&self, film: &str) -> Option<String>;
 
+    /// The files brought into `film`, by name, and the shots each is in.
+    fn film_files(&self, film: &Film) -> Vec<crate::film::media::File>;
+
     fn load_film_revisions(&self, film: &mut Film) {
         for shot in &mut film.shots {
             shot.take.revision = self.film_page_revision(&film.id, &shot.dir());
@@ -150,6 +153,7 @@ pub trait Project {
             }
         }
         film.sounds_revision = self.film_sounds_revision(&film.id);
+        film.files = self.film_files(film);
         film.revisions_loaded = true;
     }
 

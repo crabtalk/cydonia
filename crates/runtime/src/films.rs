@@ -60,6 +60,7 @@ impl Kept for Film {
         self.version == other.version
             && self.revisions_loaded == other.revisions_loaded
             && self.sounds_revision == other.sounds_revision
+            && self.files == other.files
             && self
                 .takes()
                 .map(|take| &take.revision)

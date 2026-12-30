@@ -5,16 +5,20 @@
 use crate::{
     model::{
         host::Host,
+        previews,
         project::Machine,
         workspace::{Entry, Workspace},
     },
     view::kit::web::{Navigation, WebPresentation as _},
 };
 use artifact::{
-    film::{self, Film, sound},
+    film::{
+        self, Film,
+        media::{self, File},
+        sound,
+    },
     web::{self, Viewport},
 };
-#[cfg(any(target_os = "macos", windows))]
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use bezel::gpui::{
     App, AppContext as _, AsyncApp, Entity, Point, RenderImage, Subscription, Window,
@@ -24,7 +28,7 @@ use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode
 use serde_json::json;
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     path::PathBuf,
     rc::Rc,
     sync::{
@@ -38,12 +42,14 @@ use url::Url;
 const HOST: &str = include_str!("host.html");
 /// What the page and its shots are served on, `cydonia-film://film/`. A shot
 /// is at `<version>/<shot>/<take>/`, so a changed one is read afresh, with
-/// everything beside it, and a sound at `<version>/sounds/`.
+/// everything beside it, and a file brought into the film at
+/// `<version>/media/` or `<version>/sounds/`.
 const SCHEME: &str = "cydonia-film";
 /// How long a shot is given to load and draw.
 const DRAW: Duration = Duration::from_secs(12);
 const EVAL: Duration = Duration::from_secs(2);
-/// How long the film's sounds are given to be read and mixed.
+/// How long the film's sounds are given to be read and mixed, and a file to
+/// be read and pictured.
 const MIX: Duration = Duration::from_secs(60);
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -184,13 +190,11 @@ impl Reel {
                 Some(json!({ "start": on.start, "end": on.end, "words": caption.words }))
             })
             .collect();
-        let version = film.sounds_revision.as_deref().unwrap_or_default();
         let sounds: Vec<_> = film
             .soundtrack()
             .map(|(sound, on)| {
-                let file = utf8_percent_encode(&sound.file, NON_ALPHANUMERIC);
                 json!({
-                    "src": format!("/{}-{version}/{}/{file}", self.id, sound::DIR),
+                    "src": self.sound(film, &sound.file),
                     "file": sound.file, "kind": sound.kind.key(),
                     "start": on.start, "end": on.end,
                     "volume": sound.volume, "under": sound.under_voice,
@@ -202,6 +206,18 @@ impl Reel {
             "captions": captions, "sounds": sounds,
         })
         .to_string()
+    }
+
+    /// Where sound file `file` is served, from the page's root.
+    fn sound(&self, film: &Film, file: &str) -> String {
+        let version = film.sounds_revision.as_deref().unwrap_or_default();
+        self.brought(version, sound::DIR, file)
+    }
+
+    /// Where file `name` of `dir` is served at `version`, from the page's root.
+    fn brought(&self, version: &str, dir: &str, name: &str) -> String {
+        let name = utf8_percent_encode(name, NON_ALPHANUMERIC);
+        format!("/{}-{version}/{dir}/{name}", self.id)
     }
 
     /// Where the files of shot `ix`'s take are served, from the page's root.
@@ -289,22 +305,65 @@ impl Reel {
         Ok(())
     }
 
-    /// What the files of `film`'s soundtrack hold, by their names.
+    /// A picture of `file`, a picture or a recording, at most `width` pixels
+    /// wide, with a recording's length in milliseconds.
+    pub(super) async fn still(
+        &self,
+        file: &File,
+        width: u32,
+        cx: &mut AsyncApp,
+    ) -> Result<(Arc<RenderImage>, Option<u32>), String> {
+        #[derive(serde::Deserialize)]
+        struct Still {
+            png: String,
+            seconds: Option<f64>,
+        }
+        self.navigation.settled(&self.browser, cx).await?;
+        let src = self.brought(&file.revision, file.kind.dir(), &file.name);
+        let recording = file.kind == media::Kind::Recording;
+        let still = self
+            .browser
+            .read_with(cx, |page, cx| {
+                let still = format!("film.still({}, {width}, {recording})", json!(src));
+                page.eval_async::<Still>(&still, MIX, cx)
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+        let png = BASE64_STANDARD
+            .decode(still.png)
+            .map_err(|error| error.to_string())?;
+        let picture = image::load_from_memory(&png).map_err(|error| error.to_string())?;
+        Ok((
+            previews::painted(picture.into_rgba8()),
+            still.seconds.map(|seconds| (seconds * 1000.) as u32),
+        ))
+    }
+
+    /// What the sound files `film` has, and those its soundtrack plays, hold,
+    /// by their names.
     pub(super) async fn sounds(
         &self,
         film: &Film,
         cx: &mut AsyncApp,
     ) -> Result<HashMap<String, Recorded>, String> {
         self.load(film, cx).await?;
+        let files: BTreeSet<&str> = film
+            .soundtrack()
+            .map(|(sound, _)| sound.file.as_str())
+            .chain(film.sound_files().map(|file| file.name.as_str()))
+            .collect();
+        let asked: Vec<_> = files
+            .iter()
+            .map(|file| json!({ "src": self.sound(film, file), "file": file }))
+            .collect();
         let recorded = self
             .browser
             .read_with(cx, |page, cx| {
-                page.eval_async::<Vec<Recorded>>("film.sounds()", MIX, cx)
+                page.eval_async::<Vec<Recorded>>(&format!("film.sounds({})", json!(asked)), MIX, cx)
             })
             .await
             .map_err(|error| error.to_string())?;
-        let files = film.soundtrack().map(|(sound, _)| sound.file.clone());
-        Ok(files.zip(recorded).collect())
+        Ok(files.into_iter().map(str::to_owned).zip(recorded).collect())
     }
 
     /// `film`'s sound from `at` milliseconds: `count` samples, 48,000 a
@@ -400,7 +459,7 @@ impl Reel {
 
 /// What a URL of [`SCHEME`] names.
 struct Address {
-    /// `<version>/<shot>/<take>`, or `<version>/sounds`.
+    /// `<version>/<shot>/<take>`, or `<version>/media` or `<version>/sounds`.
     take: String,
     /// The file, from the film's directory.
     file: PathBuf,
@@ -421,7 +480,7 @@ impl Address {
             !part.is_empty() && part != "." && part != ".." && !part.contains(['/', '\\', '\0'])
         };
         let within = match parts.get(1)?.as_str() {
-            sound::DIR => 2,
+            media::DIR | sound::DIR => 2,
             _ => 3,
         };
         if parts.len() <= within || !parts.iter().all(safe) {

@@ -113,7 +113,7 @@ pub(super) fn track(
 }
 
 /// `7s`, `2.5s`.
-fn seconds(ms: u32) -> String {
+pub(super) fn seconds(ms: u32) -> String {
     format!("{}s", (ms / SNAP) as f32 / 10.)
 }
 

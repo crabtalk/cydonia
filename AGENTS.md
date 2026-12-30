@@ -393,8 +393,14 @@ Rules:
   draws the captions and mixes the sounds as well, by one `schedule`: played on
   an `AudioContext`, whose clock the film then follows, and rendered in
   stretches by `Reel::mix` for an export. A sound's file is in the film's
-  `sounds/`, and `Film::sounds_revision` covers them all. The MCP tools reach a film's frames through the window's `frames` service, which draws
-  them on a `Reel` of its own. An export (`view::film::export`) draws every
+  `sounds/`, and `Film::sounds_revision` covers them all. A picture or a
+  recording brought into the film is in its `media/`; a shot loads a copy in its
+  own directory. `Film::files` lists what is in both, read with the revisions,
+  each with the shots holding a copy, matched by content. Files dropped on a
+  film are copied in by the window (`Workspace::add_film_files`,
+  `fs::Project::add_film_file`), on this machine alone. The MCP tools reach a
+  film's frames through the window's `frames` service, which draws them on a
+  `Reel` of its own. An export (`view::film::export`) draws every
   frame on another and hands each, with the sound ahead of it, to a
   `model::movie::Movie`, which writes the MP4 on its own thread with the
   system's encoder (`movie::Encoder`), on macOS and Windows alone. The

@@ -1261,6 +1261,7 @@ impl DesignView {
         let saved = Saved {
             revision: key.version.clone(),
             height: preview.height,
+            length: None,
         };
         let pinned = self
             .source

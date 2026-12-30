@@ -2,6 +2,7 @@ use cydonia_artifact::{
     film::{
         Film, LENGTHS, NewShot, Shot, ShotChange, Take,
         caption::NewCaption,
+        media,
         sound::{Kind, LOUDEST, Sound},
     },
     project::Project as _,
@@ -229,4 +230,63 @@ fn a_film_is_saved_and_read_back_and_a_stale_save_refused() {
 
     store.remove_film(&made.id).unwrap();
     assert!(store.films().is_empty());
+}
+
+/// A dropped file is copied in under its own name, or one after it where
+/// another file has that, and the same file twice is there once.
+#[test]
+fn a_file_taken_into_a_film_replaces_none() {
+    let scratch = Scratch::new("film-files");
+    let store = scratch.store();
+    let film = store.create_film("Launch").unwrap();
+    let from = scratch.path().join("Downloads");
+    std::fs::create_dir_all(from.join("later")).unwrap();
+    let first = from.join("Demo.MP4");
+    let second = from.join("later/Demo.MP4");
+    let notes = from.join("notes.pdf");
+    std::fs::write(&first, "first").unwrap();
+    std::fs::write(&second, "other").unwrap();
+    std::fs::write(&notes, "no").unwrap();
+
+    let take = |path| store.add_film_file(&film.id, path);
+    assert_eq!(take(&first).unwrap(), "Demo.MP4");
+    assert_eq!(take(&second).unwrap(), "Demo 2.MP4");
+    assert_eq!(take(&second).unwrap(), "Demo 2.MP4");
+    assert_eq!(take(&first).unwrap(), "Demo.MP4");
+    assert!(take(&notes).is_err());
+    assert!(take(&from).is_err());
+    let media = store.film_dir(&film.id).unwrap().join(media::DIR);
+    assert_eq!(std::fs::read(media.join("Demo.MP4")).unwrap(), b"first");
+    assert_eq!(std::fs::read(media.join("Demo 2.MP4")).unwrap(), b"other");
+    assert_eq!(std::fs::read_dir(media).unwrap().count(), 2);
+}
+
+/// A file is in each shot that holds the same bytes, whatever the copy is
+/// called, and no longer once the copy is changed.
+#[test]
+fn a_file_is_in_the_shots_that_hold_a_copy() {
+    let scratch = Scratch::new("film-copies");
+    let store = scratch.store();
+    let mut made = store.create_film("Launch").unwrap();
+    made.shots = film(&[1000, 1000]).shots;
+    store.save_film(&mut made).unwrap();
+    let from = scratch.path().join("logo.png");
+    std::fs::write(&from, "logo").unwrap();
+    store.add_film_file(&made.id, &from).unwrap();
+    let copy = store
+        .film_dir(&made.id)
+        .unwrap()
+        .join(made.shots[1].dir())
+        .join("img/mark.png");
+    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    std::fs::copy(&from, &copy).unwrap();
+
+    store.load_film_revisions(&mut made);
+    let logo = made.file("logo.png").unwrap();
+    assert_eq!(logo.kind, media::Kind::Picture);
+    assert_eq!(logo.shots, ["1"]);
+
+    std::fs::write(&copy, "Logo").unwrap();
+    store.load_film_revisions(&mut made);
+    assert!(made.file("logo.png").unwrap().shots.is_empty());
 }

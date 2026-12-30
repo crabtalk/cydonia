@@ -77,6 +77,26 @@ impl Recordings {
         }
     }
 
+    /// Of the files `film` has, none of which could be read, for `error`.
+    pub(super) fn failed(film: &Film, error: &str) -> Self {
+        let files = film
+            .soundtrack()
+            .map(|(sound, _)| &sound.file)
+            .chain(film.sound_files().map(|file| &file.name));
+        let unread = Recorded {
+            error: Some(error.to_owned()),
+            ..Recorded::default()
+        };
+        Self::of(
+            film,
+            files.map(|file| (file.clone(), unread.clone())).collect(),
+        )
+    }
+
+    pub(super) fn file(&self, name: &str) -> Option<&Recorded> {
+        self.files.get(name)
+    }
+
     /// Whether it is of the files `film` plays, as they are now.
     pub(super) fn covers(&self, film: &Film) -> bool {
         let held = |sound: &Sound| self.files.contains_key(&sound.file);
@@ -105,7 +125,7 @@ fn placed(on: &Range<u32>, span: u32) -> Div {
 
 /// The shape of a sound of `recorded` heard for `length` milliseconds from its
 /// file's start.
-fn shape(recorded: Recorded, length: u32, theme: &Theme) -> impl IntoElement + use<> {
+pub(super) fn shape(recorded: Recorded, length: u32, theme: &Theme) -> impl IntoElement + use<> {
     let color = theme.text_faint;
     gpui::canvas(
         |_, _, _| {},
@@ -249,7 +269,7 @@ impl FilmView {
         let recorded = self
             .recorded
             .as_ref()
-            .and_then(|held| held.files.get(&sound.file));
+            .and_then(|held| held.file(&sound.file));
         let failed = recorded.and_then(|recorded| recorded.error.clone());
         let recorded = recorded.filter(|_| failed.is_none());
         if let Some(recorded) = recorded {
@@ -357,7 +377,7 @@ impl FilmView {
                     rows.into(),
                 )
             }
-            Selected::Shot(_) | Selected::Element(_) => return,
+            Selected::Shot(_) | Selected::Element(_) | Selected::File(_) => return,
         };
         let rows = vec![
             first,

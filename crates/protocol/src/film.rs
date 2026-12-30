@@ -1,7 +1,7 @@
 //! The films of the projects a machine holds, as the `films` service carries
 //! them, and the events that say one was listed, changed or removed.
 
-use artifact::film::Film;
+use artifact::film::{Film, media::File};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -20,6 +20,8 @@ pub struct Held {
     pub revisions: Option<Vec<Option<String>>>,
     /// The version of its sound files, read with them.
     pub sounds: Option<String>,
+    /// The files brought into it, read with them.
+    pub files: Vec<File>,
 }
 
 impl From<&Film> for Held {
@@ -34,6 +36,7 @@ impl From<&Film> for Held {
                 .revisions_loaded
                 .then(|| film.takes().map(|take| take.revision.clone()).collect()),
             sounds: film.sounds_revision.clone(),
+            files: film.files.clone(),
         }
     }
 }
@@ -47,6 +50,7 @@ impl From<Held> for Film {
             version: held.version,
             revisions_loaded: held.revisions.is_some(),
             sounds_revision: held.sounds,
+            files: held.files,
             ..held.film
         };
         for (take, revision) in film.takes_mut().zip(held.revisions.into_iter().flatten()) {

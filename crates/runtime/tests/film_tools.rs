@@ -170,10 +170,18 @@ fn a_film_copied_at_another_size_leaves_the_first_alone() {
     );
     let sounds = root.join(film["sounds_path"].as_str().unwrap());
     std::fs::write(sounds.join("a.wav"), "RIFF").unwrap();
-    call(
+    let sound = call(
         "film_add_sound",
         json!({"film": named, "kind": "music", "file": "a.wav"}),
-    );
+    )["sounds"][0]["id"]
+        .clone();
+    let logo = root.join("logo.png");
+    std::fs::write(&logo, "logo").unwrap();
+    std::fs::copy(&logo, page.with_file_name("mark.png")).unwrap();
+    scratch
+        .store()
+        .add_film_file(film["id"].as_str().unwrap(), &logo)
+        .unwrap();
     call(
         "film_remake_shot",
         json!({"film": named, "shot": shot["id"]}),
@@ -193,6 +201,12 @@ fn a_film_copied_at_another_size_leaves_the_first_alone() {
     assert_eq!(std::fs::read_to_string(&own).unwrap(), "wide");
     let heard = root.join(copy["sounds_path"].as_str().unwrap());
     assert!(heard.join("a.wav").exists());
+    let kept: Vec<_> = copy["files"].as_array().unwrap().iter().collect();
+    assert_eq!(kept.len(), 2);
+    assert_eq!(kept[0]["sounds"], json!([sound]));
+    assert_eq!(kept[1]["kind"], json!("picture"));
+    assert_eq!(kept[1]["shots"], json!([made["id"]]));
+    assert!(root.join(kept[1]["path"].as_str().unwrap()).exists());
 
     std::fs::write(&own, "tall").unwrap();
     let phone = format!("#{}", copy["number"]);

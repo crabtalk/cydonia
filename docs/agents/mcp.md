@@ -133,7 +133,8 @@ The film tools and the `film` resource are offered while `films` is on in
 path a shot's page is written at. `film_frames` draws the film in the window and
 answers a picture: one frame at a time, or up to 16 frames across a shot on one
 sheet, with why a shot did not draw. `film_add_sound` plays a file that is
-already in the film's `sounds_path`.
+already in the film's `sounds_path`. `film_read` lists the files you dropped into
+the film, and the shots and sounds that use each.
 
 `workspace_focus` answers the articles, boards and tables the window is showing, the focused one marked.
 

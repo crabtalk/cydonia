@@ -7,10 +7,11 @@ use artifact::{
     film::{
         self, Film, NewShot, ShotChange,
         caption::NewCaption,
+        media,
         sound::{self, Sound, SoundChange},
     },
     kind::Kind,
-    project::fs,
+    project::{Project as _, fs},
     web::Viewport,
 };
 use protocol::window::MAX_FRAMES;
@@ -127,7 +128,7 @@ pub static TOOLS: [Tool; 16] = [
     },
     Tool {
         name: "film_read",
-        description: "Read a film's size, length, sounds and shots: each one's id, title, line, start, length, captions and page path, and those of a new take being made of it.",
+        description: "Read a film's size, length, sounds and shots, and the files the user dropped into it with what uses each. A shot has its id, title, line, start, length, captions and page path, and those of a new take being made of it.",
         schema: |bound| tools::fields(bound, &[PROJECT, FILM]),
         writes: false,
         deletes: false,
@@ -656,7 +657,8 @@ fn find(args: &Args<'_>) -> Result<(PathBuf, Film), Trouble> {
 }
 
 fn data(root: &Path, film: &Film) -> Result<Value, Trouble> {
-    let dir = fs::Project::new(root)
+    let store = fs::Project::new(root);
+    let dir = store
         .film_dir(&film.id)
         .map_err(artifact::error::Error::from)?
         .strip_prefix(root)
@@ -711,8 +713,23 @@ fn data(root: &Path, film: &Film) -> Result<Value, Trouble> {
             })
         })
         .collect();
+    let files: Vec<_> = store
+        .film_files(film)
+        .iter()
+        .map(|file| {
+            let mut read = json!({ "path": dir.join(file.path()), "kind": file.kind.key() });
+            match file.kind {
+                media::Kind::Sound => {
+                    let placed = film.sounds.iter().filter(|sound| sound.file == file.name);
+                    read["sounds"] = placed.map(|sound| sound.id.as_str()).collect();
+                }
+                _ => read["shots"] = json!(file.shots),
+            }
+            read
+        })
+        .collect();
     Ok(json!({
-        "sounds_path": dir.join(sound::DIR), "sounds": sounds,
+        "sounds_path": dir.join(sound::DIR), "sounds": sounds, "files": files,
         "number": film.number, "id": film.id, "title": film.label(),
         "archived": film.archived, "labels": film.labels,
         "size": key(film.size), "width": film.size.width, "height": film.size.height,

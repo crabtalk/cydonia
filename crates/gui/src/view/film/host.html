@@ -513,9 +513,35 @@
         end();
         return true;
       },
-      // How each sound's file is: its length in seconds and how loud it is
-      // along it, out of its loudest, or why it does not play.
-      sounds() {
+      // A picture of the picture or `recording` at `src`, at most `width`
+      // wide, as base64 of a PNG, with a recording's length in seconds.
+      async still(src, width, recording) {
+        const shown = document.createElement(recording ? "video" : "img");
+        shown.preload = "none";
+        shown.src = src;
+        document.body.append(shown);
+        try {
+          if (recording) {
+            await record(shown);
+            await show(shown, Math.min(1, shown.duration / 2));
+          } else await shown.decode();
+          // A drawing in SVG may have no size of its own.
+          const wide = shown.videoWidth || shown.naturalWidth || width;
+          const high = shown.videoHeight || shown.naturalHeight || (width * 9) / 16;
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.round(Math.min(wide, width));
+          canvas.height = Math.max(Math.round((high * canvas.width) / wide), 1);
+          canvas.getContext("2d").drawImage(shown, 0, 0, canvas.width, canvas.height);
+          return { png: canvas.toDataURL("image/png").split(",")[1], seconds: recording ? shown.duration : null };
+        } finally {
+          if (shown.held) URL.revokeObjectURL(shown.held);
+          shown.remove();
+        }
+      },
+      // How each of `files` is, a sound's address and its name: its length in
+      // seconds and how loud it is along it, out of its loudest, or why it
+      // does not play.
+      async sounds(files) {
         const measure = async (sound) => {
           try {
             const buffer = await decode(sound);
@@ -534,7 +560,10 @@
             return { seconds: 0, peaks: [], error: error.message };
           }
         };
-        return Promise.all(sounds.map(measure));
+        const measured = await Promise.all(files.map(measure));
+        const heard = new Set(sounds.map((sound) => sound.src));
+        for (const src of decoded.keys()) if (!heard.has(src)) decoded.delete(src);
+        return measured;
       },
       // The film's sound from `ms` for `count` samples, 48,000 a second, as
       // base64 of 16-bit samples, left then right.

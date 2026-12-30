@@ -1,10 +1,12 @@
 //! The pictures of rendered pages, kept as files in the cache directory: an
-//! artboard's, and the last one of an HTML file on a canvas. One picture is
+//! artboard's, a film's shot's or its file's, and the last one of an HTML file
+//! on a canvas. One picture is
 //! kept per page and viewport, at most [`WIDTH`] wide, and is not held in
 //! memory here.
 //!
-//! A file is named `<slot>-<revision>-<height>.png`, so what is kept is known
-//! from the directory's listing alone.
+//! A file is named `<slot>-<revision>-<height>.png`, with `-<length>` after the
+//! height of a recording's, so what is kept is known from the directory's
+//! listing alone.
 
 use crate::{
     agent,
@@ -51,6 +53,8 @@ pub struct Saved {
     pub revision: String,
     /// The page's whole height, in its own pixels.
     pub height: u32,
+    /// How long it plays, in milliseconds, for a recording.
+    pub length: Option<u32>,
 }
 
 pub struct Previews {
@@ -108,8 +112,12 @@ impl Previews {
 
     /// Where the picture `saved` of `slot` is.
     pub fn path(&self, slot: &Slot, saved: &Saved) -> PathBuf {
+        let length = saved
+            .length
+            .map(|length| format!("-{length}"))
+            .unwrap_or_default();
         self.dir.join(format!(
-            "{}-{}-{}.{EXTENSION}",
+            "{}-{}-{}{length}.{EXTENSION}",
             slot.0, saved.revision, saved.height
         ))
     }
@@ -191,11 +199,13 @@ impl Saved {
         }
         let mut parts = path.file_stem()?.to_str()?.split('-');
         let (slot, revision, height) = (parts.next()?, parts.next()?, parts.next()?);
+        let length = parts.next().map(str::parse).transpose().ok()?;
         Some((
             Slot(slot.to_owned()),
             Self {
                 revision: revision.to_owned(),
                 height: height.parse().ok()?,
+                length,
             },
         ))
     }
@@ -221,15 +231,19 @@ pub fn write(path: &Path, image: &RenderImage) -> Result<u64, String> {
 /// The picture at `path`, no wider than `width`, and its file marked as used
 /// now.
 pub fn read(path: &Path, width: u32) -> Option<Arc<RenderImage>> {
-    let mut pixels = narrowed(image::open(path).ok()?.into_rgba8(), width);
-    // gpui paints BGRA.
-    for pixel in pixels.pixels_mut() {
-        pixel.0.swap(0, 2);
-    }
+    let picture = painted(narrowed(image::open(path).ok()?.into_rgba8(), width));
     if let Ok(file) = std::fs::File::options().append(true).open(path) {
         let _ = file.set_modified(SystemTime::now());
     }
-    Some(Arc::new(RenderImage::new(vec![Frame::new(pixels)])))
+    Some(picture)
+}
+
+/// `pixels` as gpui paints them, which is as BGRA.
+pub fn painted(mut pixels: RgbaImage) -> Arc<RenderImage> {
+    for pixel in pixels.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Arc::new(RenderImage::new(vec![Frame::new(pixels)]))
 }
 
 /// `picture` scaled down to `width`, or as it is where it is no wider.

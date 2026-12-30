@@ -1,11 +1,12 @@
 //! A film: shots in order, each an HTML page drawn for a given time.
 //!
 //! A shot's page is in `<film>/<shot>/<take>/`, one directory per version of
-//! it. Sound files are in `<film>/sounds/`.
+//! it. Sound files are in `<film>/sounds/`, and the pictures and recordings
+//! brought into the film in `<film>/media/`.
 
 use crate::{
     error::Error,
-    film::{caption::Caption, sound::Sound},
+    film::{caption::Caption, media::File, sound::Sound},
     stamp,
     web::Viewport,
 };
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::{ops::Range, path::PathBuf};
 
 pub mod caption;
+pub mod media;
 pub mod sound;
 
 pub const DIR: &str = "films";
@@ -48,6 +50,10 @@ pub struct Film {
     /// Version of the files in [`sound::DIR`], read with the shots'.
     #[serde(skip)]
     pub sounds_revision: Option<String>,
+    /// The files in [`media::DIR`] and [`sound::DIR`], by name, read with the
+    /// shots' revisions.
+    #[serde(skip)]
+    pub files: Vec<File>,
     #[serde(skip)]
     pub revisions_loaded: bool,
 }
@@ -67,6 +73,7 @@ impl Default for Film {
             version: None,
             touched: 0,
             sounds_revision: None,
+            files: Vec::new(),
             revisions_loaded: false,
         }
     }

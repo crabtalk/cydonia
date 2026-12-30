@@ -38,7 +38,7 @@ use window::{Act, Artboard, Page, Selected, Served, Shown, Viewed};
 /// The protocol version a client and a machine exchange when one attaches.
 /// Any change to a service's requests, responses, events or snapshot changes
 /// it.
-pub const VERSION: u32 = 36;
+pub const VERSION: u32 = 37;
 
 pub mod agent;
 pub mod app;
@@ -766,7 +766,8 @@ cupola::service! {
         fn remove_shot(project: PathBuf, film: String, shot: String) -> Result<(), String>;
         /// Delete the film and its shots' files.
         fn remove(project: PathBuf, film: String) -> bool;
-        /// Read the revisions of the shots' pages now.
+        /// Read the revisions of the shots' pages, and the files brought into
+        /// the film, now.
         fn load_revisions(project: PathBuf, film: String) -> bool;
         /// Read the project's films again off disk, once the writes asked for
         /// before have landed: those `paths` under `.cydonia/` name, or every

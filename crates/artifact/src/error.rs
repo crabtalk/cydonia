@@ -50,6 +50,12 @@ pub enum Error {
     )]
     Sound,
 
+    /// `name` is of no kind a film takes.
+    #[error(
+        "{name} is not a file a film takes: PNG, JPEG, GIF, WebP or SVG, MP4, MOV or WebM, WAV, MP3 or M4A"
+    )]
+    FilmFile { name: String },
+
     #[error("{key} is another board's key here")]
     KeyTaken { key: String },
 
