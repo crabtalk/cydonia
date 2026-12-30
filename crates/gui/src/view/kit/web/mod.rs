@@ -1,10 +1,19 @@
-use crate::view::kit::menu::{self, Act};
+use crate::view::kit::{
+    canvas,
+    menu::{self, Act},
+};
 use artifact::web::Viewport;
 use bezel::{
-    gpui::{App, AsyncApp, Context, Entity, Pixels, Size, Window, div, prelude::*, px, size},
+    gpui::{
+        App, AsyncApp, Context, Div, Entity, Pixels, Size, Stateful, Window, div, prelude::*, px,
+        size,
+    },
+    theme::Theme,
     ui::{
-        icons::{Icon, glyph},
+        icons::{self, Icon, glyph},
         menu::Item,
+        tooltip::{Tooltip, TooltipExt as _},
+        widgets::Controls as _,
     },
 };
 use browser::{LoadState, Presentation, WebView};
@@ -177,6 +186,28 @@ impl ViewportLook for Viewport {
     }
 }
 
+/// `viewport`'s mark and name: the trigger of the menu it is picked from, for
+/// a glass surface.
+pub(crate) fn viewport_button(
+    id: &'static str,
+    theme: &Theme,
+    viewport: Viewport,
+    tooltip: &'static str,
+) -> Stateful<Div> {
+    let icon = icons::icon(viewport.icon())
+        .size(px(14.))
+        .text_color(theme.text_muted);
+    theme
+        .select_trigger_with(Some(icon), viewport.title())
+        .id(id)
+        .rounded(px(Theme::surface_radius()))
+        .border_0()
+        .py(px(0.))
+        .h(px(canvas::CORNER_HEIGHT))
+        .w(px(144.))
+        .with_tooltip(move |window, cx| Tooltip::text(tooltip, window, cx))
+}
+
 /// The rows a viewport is picked from: the screens, then the slide and the
 /// social sizes in submenus. The one picked is handed to `pick`.
 pub(crate) fn viewport_rows<V: 'static>(
@@ -212,7 +243,7 @@ where
             menu::row(
                 Item::action(viewport.title())
                     .with_icon(viewport.icon())
-                    .with_trailing(viewport.to_string())
+                    .with_inline_description(viewport.to_string())
                     .checked(current == Some(viewport))
                     .disabled(disabled),
                 move |this: &mut V, window, cx| pick(this, viewport, window, cx),

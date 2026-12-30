@@ -4,7 +4,7 @@ use crate::view::{
         actions::{SHAPES, Scope},
     },
     kit::{
-        canvas::{self as canvas_kit, TOOL_PADDING},
+        canvas as canvas_kit,
         menu::{self, MenuHost as _},
     },
 };
@@ -29,7 +29,6 @@ use canvas::{
     tool::{Armed, Placement},
 };
 
-pub(super) const HEIGHT: f32 = Theme::BUTTON_HEIGHT + 2. * (TOOL_PADDING + 1.);
 /// A note's side, and its colour: the yellow preset.
 const NOTE_SIZE: i64 = 240;
 pub(crate) const NOTE_COLOR: &str = "3";

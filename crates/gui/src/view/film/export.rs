@@ -102,7 +102,7 @@ pub(super) struct Exporting {
 }
 
 impl Exporting {
-    /// What the film's bar holds while it is written.
+    /// What the film's player holds while it is written.
     pub(super) fn bar(&self, theme: &Theme, cx: &mut Context<FilmView>) -> [AnyElement; 3] {
         [
             div()

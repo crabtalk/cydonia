@@ -495,9 +495,11 @@ impl Render for CanvasView {
                     .left(px(12.))
                     .right(px(12.))
                     .child(
-                        self.chrome
-                            .clone()
-                            .cached(StyleRefinement::default().w_full().h(px(chrome::HEIGHT))),
+                        self.chrome.clone().cached(
+                            StyleRefinement::default()
+                                .w_full()
+                                .h(px(canvas_kit::TOOL_ROW_HEIGHT)),
+                        ),
                     ),
             )
             .child(

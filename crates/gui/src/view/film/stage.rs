@@ -26,6 +26,8 @@ use std::{cell::Cell, rc::Rc, time::Instant};
 const GAP: f32 = 12.;
 /// A comparison's rows over and under each picture.
 const ROW: f32 = 32.;
+/// The border around a picture.
+const EDGE: f32 = 1.;
 /// The line around what is selected in the picture, and around what is only
 /// pointed at, in points.
 const LINE: f32 = 2.;
@@ -280,7 +282,8 @@ impl FilmView {
 
     /// The picture, with why its shot did not draw over it.
     pub(super) fn picture(&self, film: &Film, cx: &mut Context<Self>) -> AnyElement {
-        let fit = web::fit(film.size, self.available);
+        let room = self.available.map(|side| side - px(2. * EDGE));
+        let fit = web::fit(film.size, room);
         // Points to the film's pixels.
         let scale = film.size.width as f32 / fit.width.as_f32().max(1.);
         let bounds = Rc::new(Cell::new(Bounds::default()));
@@ -364,9 +367,11 @@ impl FilmView {
         };
         div()
             .relative()
-            .w(size.width)
-            .h(size.height)
-            .bg(gpui::black())
+            .w(size.width + px(2. * EDGE))
+            .h(size.height + px(2. * EDGE))
+            .border(px(EDGE))
+            .border_color(theme.border)
+            .child(div().absolute().inset_0().bg(gpui::black()))
             .children(reel.map(|reel| reel.browser.clone()))
             .children(said.map(|(title, said)| {
                 div()
@@ -385,8 +390,8 @@ impl FilmView {
     pub(super) fn comparison(&self, films: &[Film], cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::of(cx).clone();
         let room = gpui::size(
-            (self.available.width - px(GAP)) / 2.,
-            self.available.height - px(2. * ROW),
+            (self.available.width - px(GAP)) / 2. - px(2. * EDGE),
+            self.available.height - px(2. * (ROW + EDGE)),
         );
         let note = self
             .comparing
@@ -412,7 +417,7 @@ impl FilmView {
                     let new = ix == 1;
                     let fit = web::fit(film.size, room);
                     div()
-                        .w(fit.width)
+                        .w(fit.width + px(2. * EDGE))
                         .flex()
                         .flex_col()
                         .child(

@@ -26,8 +26,8 @@ and a shot is drawn again when its files change.
 | Play and pause | Space, or the play button; a click on the picture pauses it |
 | Go to a time | Click or drag on the line |
 | Step a frame | ← and → |
-| See every shot | The storyboard button |
-| See the tracks | The arrow at the end of the bar |
+| See every shot | The storyboard button, at the top left |
+| See the tracks | The arrow at the end of the player |
 
 The storyboard shows a picture of each shot with its name, its length and what
 it is for. Click a shot to go to its start; double-click it to see it in the
@@ -81,7 +81,7 @@ without it.
 
 ## Size
 
-The size button at the end of the bar sets the size of the whole film.
+The size button at the top right sets the size of the whole film.
 
 | Size | Pixels |
 | --- | --- |
@@ -110,7 +110,7 @@ file.
 | MP4 without captions | The same, with no captions. There while the film has some |
 | This frame as PNG | The frame the film is on, at the film's size |
 
-The bar shows how much of an export is written, with a button to cancel it.
+The player shows how much of an export is written, with a button to cancel it.
 Closing the film's tab cancels it too. A cancelled export leaves no file, and
 one that fails names the shot that did not draw or the sound that does not play.
 

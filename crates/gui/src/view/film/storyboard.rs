@@ -5,7 +5,7 @@ use crate::{
     model::previews::{Previews, Saved, Slot},
     view::{
         film::{
-            FilmView, GUTTER,
+            FOOT, FilmView, GUTTER, HEAD,
             reel::{Folder, Reel},
             tracks,
         },
@@ -137,7 +137,9 @@ impl FilmView {
             .size_full()
             .child(
                 div()
-                    .p(px(GUTTER))
+                    .px(px(GUTTER))
+                    .pt(px(HEAD))
+                    .pb(px(FOOT))
                     .grid()
                     .grid_cols(columns)
                     .gap(px(GAP))

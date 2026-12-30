@@ -1,4 +1,5 @@
-//! A film in a pane: its picture, played, or its storyboard, over a bar.
+//! A film in a pane: its picture, played, or its storyboard, under the
+//! controls that float over it.
 
 use crate::{
     model::{
@@ -15,11 +16,7 @@ use crate::{
             storyboard::Stills,
             tracks::Trim,
         },
-        kit::{
-            layout,
-            menu::MenuHost,
-            web::{self, ViewportLook as _},
-        },
+        kit::{canvas, layout, menu::MenuHost, web},
         window::{
             reach::InWindow,
             root::{Cydonia, NewFilm},
@@ -29,15 +26,16 @@ use crate::{
 use artifact::{film::Film, web::Viewport};
 use bezel::{
     gpui::{
-        self, AnyElement, App, Bounds, Context, DragMoveEvent, Empty, Entity, FocusHandle,
-        Focusable, KeyBinding, MouseButton, MouseDownEvent, Pixels, Render, Size, WeakEntity,
-        Window, actions, div, prelude::*, px, relative,
+        self, App, Bounds, Context, Div, DragMoveEvent, Empty, Entity, FocusHandle, Focusable,
+        KeyBinding, MouseButton, MouseDownEvent, Pixels, Render, Size, WeakEntity, Window, actions,
+        div, prelude::*, px, relative,
     },
-    theme::{TextStyle, Theme, Typeset as _},
+    theme::{Glass, SurfaceStyle, TextStyle, Theme, Typeset as _},
     ui::{
         context_menu::{ContextMenu, Place},
         drag, icons,
         input::KEY_CONTEXT,
+        surface,
         tooltip::{Tooltip, TooltipExt as _},
         widgets::{self, ButtonStyle, Buttons as _, Content as _, Controls as _, SliderDrag},
     },
@@ -56,13 +54,18 @@ mod tracks;
 const CONTEXT: &str = "Film";
 /// A frame at 30 a second, in milliseconds.
 const FRAME: u32 = 33;
-const BAR_HEIGHT: f32 = 36.;
-/// The space around the picture.
 const GUTTER: f32 = 16.;
+/// Between the player and the pane's edges.
+const DOCK_INSET: f32 = 12.;
+const DOCK_WIDTH: f32 = 560.;
+/// What the controls over and under the picture take. A web view that a
+/// control's glass overlaps is drawn as a still.
+const HEAD: f32 = GUTTER + canvas::TOOL_ROW_HEIGHT + 12.;
+const FOOT: f32 = DOCK_INSET + canvas::TOOL_ROW_HEIGHT + 12.;
 /// Wide enough for the longest film's clock, so that what is after it holds
 /// still.
-const CLOCK_WIDTH: f32 = 116.;
-/// The most of the pane the bar and the tracks take.
+const CLOCK_WIDTH: f32 = 120.;
+/// The most of the pane the tracks take.
 const SHEET: f32 = 0.4;
 const LINE: &str = "film-line";
 
@@ -97,7 +100,7 @@ pub(crate) struct FilmView {
     /// Whether the storyboard is shown in the picture's place.
     board: bool,
     selected: Option<Selected>,
-    /// Whether the tracks are shown, under the bar.
+    /// Whether the tracks are shown, at the pane's foot.
     open: bool,
     /// The shot whose two takes are shown in the picture's place, by its id.
     comparing: Option<String>,
@@ -460,116 +463,167 @@ impl FilmView {
         });
     }
 
-    fn bar(&mut self, film: &Film, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let theme = Theme::of(cx).clone();
-        let length = film.length();
-        let row = div()
-            .flex_none()
-            .h(px(BAR_HEIGHT))
-            .px(px(8.))
-            .flex()
-            .items_center()
-            .gap(px(6.));
-        if let Some(exporting) = &self.exporting {
-            return row.children(exporting.bar(&theme, cx)).into_any_element();
-        }
-        let row = match film.shots.is_empty() {
-            true => row.child(div().flex_1()),
-            false => row
-                .child(
-                    theme
-                        .icon_button(
-                            match self.playing {
-                                Some(_) => icons::multimedia::Pause,
-                                None => icons::multimedia::Play,
-                            },
-                            ButtonStyle::Ghost,
-                            None,
-                        )
-                        .id("film-play")
-                        .with_tooltip(|window, cx| {
-                            Tooltip::with_keystroke("Play or pause", "space", window, cx)
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| this.play_pause(cx))),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(CLOCK_WIDTH))
-                        .text_style(TextStyle::Callout)
-                        .text_color(theme.text_muted)
-                        .flex()
-                        .gap(px(4.))
-                        .child(div().text_color(theme.text).child(clock(self.at)))
-                        .child(format!("/ {}", clock(length))),
-                )
-                .child(match self.open && self.comparing.is_none() {
-                    true => div().flex_1().into_any_element(),
-                    false => self.line(film, cx).into_any_element(),
-                })
-                .child(
-                    match self.board {
-                        true => theme.tinted_icon_button(icons::glyph::LayoutGrid, theme.accent),
-                        false => {
-                            theme.icon_button(icons::glyph::LayoutGrid, ButtonStyle::Ghost, None)
-                        }
-                    }
-                    .id("film-storyboard")
-                    .with_tooltip(|window, cx| Tooltip::text("Storyboard", window, cx))
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_board(cx))),
-                ),
-        };
-        let size = film.size;
-        let button = theme
-            .icon_button(size.icon(), ButtonStyle::Ghost, None)
-            .id("film-size")
-            .with_tooltip(|window, cx| Tooltip::text("Film size", window, cx))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.toggle_menu(
-                    Menu::Size,
-                    Place::AboveEnd,
-                    move |_, _, _| {
-                        web::size_rows(
-                            &Viewport::FILMS,
-                            Some(size),
-                            false,
-                            &Rc::new(Self::choose_size),
-                        )
-                    },
-                    window,
-                    cx,
-                )
-            }));
-        row.child(
-            div()
-                .relative()
-                .flex_none()
-                .child(self.menu_trigger(button, Menu::Size, cx))
-                .children(self.menu_here(&Menu::Size, "film-size-menu", window, cx)),
-        )
-        .when(!film.shots.is_empty() && self.comparing.is_none(), |row| {
-            row.child(
-                theme
-                    .icon_button(
-                        match self.open {
-                            true => icons::arrows::ChevronDown,
-                            false => icons::arrows::ChevronUp,
-                        },
-                        ButtonStyle::Ghost,
-                        None,
-                    )
-                    .id("film-tracks")
-                    .with_tooltip({
-                        let said = match self.open {
-                            true => "Hide tracks",
-                            false => "Show tracks",
+    /// The top left: every shot in the storyboard, or the film.
+    fn view_switch(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.entity();
+        div()
+            .absolute()
+            .top(px(GUTTER))
+            .left(px(GUTTER))
+            .occlude()
+            .child(surface::of(
+                "film-view-switch",
+                SurfaceStyle::Glass(Glass::Regular),
+                move |theme, _, cx| {
+                    view.update(cx, |this, cx| {
+                        let switch = |id, icon, said: &'static str, board: bool| {
+                            let on = this.board == board;
+                            theme
+                                .toggle_group_icon(icon, on)
+                                .id(id)
+                                .with_tooltip(move |window, cx| Tooltip::text(said, window, cx))
+                                .when(!on, |button| {
+                                    button.on_click(
+                                        cx.listener(|this, _, _, cx| this.toggle_board(cx)),
+                                    )
+                                })
                         };
-                        move |window, cx| Tooltip::text(said, window, cx)
+                        canvas::tool_row()
+                            .child(switch(
+                                "film-view-storyboard",
+                                icons::glyph::LayoutGrid,
+                                "Storyboard",
+                                true,
+                            ))
+                            .child(switch(
+                                "film-view-film",
+                                icons::multimedia::Film,
+                                "Film",
+                                false,
+                            ))
                     })
+                },
+            ))
+    }
+
+    /// The top right: the film's size, which opens the sizes.
+    fn corner(
+        &mut self,
+        size: Viewport,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let view = cx.entity();
+        div()
+            .absolute()
+            .top(px(GUTTER))
+            .right(px(GUTTER))
+            .occlude()
+            .child(surface::of(
+                "film-size-glass",
+                SurfaceStyle::Glass(Glass::Regular),
+                move |theme, _, cx| {
+                    view.update(cx, |this, cx| {
+                        let button = web::viewport_button("film-size", theme, size, "Film size")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.toggle_size_menu(size, window, cx)
+                            }));
+                        this.menu_trigger(button, Menu::Size, cx)
+                    })
+                },
+            ))
+            .children(self.menu_here(&Menu::Size, "film-size-menu", window, cx))
+    }
+
+    fn toggle_size_menu(&mut self, size: Viewport, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_menu(
+            Menu::Size,
+            Place::BelowEnd,
+            move |_, _, _| {
+                web::size_rows(
+                    &Viewport::FILMS,
+                    Some(size),
+                    false,
+                    &Rc::new(Self::choose_size),
+                )
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// The player, floating at the bottom middle.
+    fn dock(&self, film: Film, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.entity();
+        div()
+            .absolute()
+            .left(px(DOCK_INSET))
+            .right(px(DOCK_INSET))
+            .bottom(px(DOCK_INSET))
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(DOCK_WIDTH))
+                    .occlude()
+                    .child(surface::of(
+                        "film-player",
+                        SurfaceStyle::Glass(Glass::Regular),
+                        move |theme, _, cx| {
+                            view.update(cx, |this, cx| this.player(&film, theme, cx))
+                        },
+                    )),
+            )
+    }
+
+    fn player(&self, film: &Film, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let row = canvas::tool_row().w_full().h(px(canvas::TOOL_ROW_HEIGHT));
+        if let Some(exporting) = &self.exporting {
+            return row.children(exporting.bar(theme, cx));
+        }
+        row.child(
+            theme
+                .icon_button(
+                    match self.playing {
+                        Some(_) => icons::multimedia::Pause,
+                        None => icons::multimedia::Play,
+                    },
+                    ButtonStyle::Ghost,
+                    None,
+                )
+                .id("film-play")
+                .with_tooltip(|window, cx| {
+                    Tooltip::with_keystroke("Play or pause", "space", window, cx)
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.play_pause(cx))),
+        )
+        .child(
+            div()
+                .flex_none()
+                .pl(px(4.))
+                .w(px(CLOCK_WIDTH))
+                .text_style(TextStyle::Callout)
+                .text_color(theme.text_muted)
+                .flex()
+                .gap(px(4.))
+                .child(div().text_color(theme.text).child(clock(self.at)))
+                .child(format!("/ {}", clock(film.length()))),
+        )
+        .child(self.line(film, cx))
+        .when(self.comparing.is_none(), |row| {
+            let (icon, said) = match self.open {
+                true => (icons::arrows::ChevronDown, "Hide tracks"),
+                false => (icons::arrows::ChevronUp, "Show tracks"),
+            };
+            row.child(canvas::tool_divider(theme)).child(
+                theme
+                    .icon_button(icon, ButtonStyle::Ghost, None)
+                    .id("film-tracks")
+                    .with_tooltip(move |window, cx| Tooltip::text(said, window, cx))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_tracks(cx))),
             )
         })
-        .into_any_element()
     }
 
     /// Where the film is, on a line of its length, with the shots that did not
@@ -744,10 +798,10 @@ impl Render for FilmView {
             .on_action(cx.listener(|this, _: &Remove, window, cx| this.remove(window, cx)))
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .bg(theme.ink(0.035))
-                    .when(boxed, |view| view.p(px(GUTTER)))
+                    .when(boxed, |view| view.px(px(GUTTER)).pt(px(HEAD)).pb(px(FOOT)))
                     .child(
                         div()
                             .relative()
@@ -756,21 +810,24 @@ impl Render for FilmView {
                             .child(measure)
                             .child(body)
                             .children(self.stills.host()),
-                    ),
+                    )
+                    .when(!empty, |view| view.child(self.view_switch(cx)))
+                    .child(self.corner(film.size, window, cx))
+                    .when(!empty, |view| view.child(self.dock(shown[0].clone(), cx))),
             )
-            .child(
-                layout::sheet(div(), &theme)
-                    .relative()
-                    .rounded_t(px(Theme::control_radius()))
-                    .flex_none()
-                    .max_h(relative(SHEET))
-                    .flex()
-                    .flex_col()
-                    .child(self.bar(shown.first().unwrap_or(&film), window, cx))
-                    .when(self.open && !empty && self.comparing.is_none(), |sheet| {
-                        sheet.child(self.tracks(&shown[0], window, cx))
-                    }),
-            )
+            .when(self.open && !empty && self.comparing.is_none(), |view| {
+                let tracks = self.tracks(&shown[0], window, cx);
+                view.child(
+                    layout::sheet(div(), &theme)
+                        .relative()
+                        .rounded_t(px(Theme::control_radius()))
+                        .flex_none()
+                        .max_h(relative(SHEET))
+                        .flex()
+                        .flex_col()
+                        .child(tracks),
+                )
+            })
             .children(self.menu_here(&Menu::Clip, "film-clip-menu", window, cx))
     }
 }
