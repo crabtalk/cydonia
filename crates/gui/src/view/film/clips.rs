@@ -342,7 +342,8 @@ impl FilmView {
         )
     }
 
-    fn clip_menu(
+    /// The menu of a caption, a sound or a file.
+    pub(super) fn clip_menu(
         &mut self,
         what: Selected,
         at: Point<Pixels>,
@@ -352,10 +353,13 @@ impl FilmView {
         self.stage.unmark(cx);
         self.selected = Some(what.clone());
         let film = self.source.read(cx);
-        let first = match what {
-            Selected::Caption(id) => menu::row(
-                Item::action("Edit Words").with_icon(icons::text::Pencil),
-                move |this: &mut Self, window, cx| this.word(&id, window, cx),
+        let (first, last) = match what {
+            Selected::Caption(id) => (
+                Some(menu::row(
+                    Item::action("Edit Words").with_icon(icons::text::Pencil),
+                    move |this: &mut Self, window, cx| this.word(&id, window, cx),
+                )),
+                "Remove",
             ),
             Selected::Sound(id) => {
                 let Some(sound) = film.sound(&id) else {
@@ -371,22 +375,24 @@ impl FilmView {
                         },
                     )
                 });
-                menu::submenu(
+                let volume = menu::submenu(
                     menu::set_to("Volume", Some(volume(now).into())),
                     icons::multimedia::Volume2,
                     rows.into(),
-                )
+                );
+                (Some(volume), "Remove")
             }
-            Selected::Shot(_) | Selected::Element(_) | Selected::File(_) => return,
+            Selected::File(_) => (None, "Delete"),
+            Selected::Shot(_) | Selected::Element(_) => return,
         };
-        let rows = vec![
-            first,
-            menu::row(Item::Separator, |_: &mut Self, _, _| {}),
-            menu::row(
-                Item::action("Remove").with_icon(icons::files::Trash),
-                |this: &mut Self, window, cx| this.remove(window, cx),
-            ),
-        ];
+        let first = first
+            .into_iter()
+            .flat_map(|first| [first, menu::row(Item::Separator, |_: &mut Self, _, _| {})]);
+        let last = menu::row(
+            Item::action(last).with_icon(icons::files::Trash),
+            |this: &mut Self, window, cx| this.remove(window, cx),
+        );
+        let rows = first.chain([last]).collect();
         self.toggle_menu(Menu::Clip, Place::At(at), |_, _, _| rows, window, cx);
     }
 
@@ -452,7 +458,8 @@ impl FilmView {
         });
     }
 
-    /// Take the selected caption or sound out of the film.
+    /// Take the selected caption or sound out of the film, or ask whether to
+    /// delete the selected file.
     pub(super) fn remove(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.selected.take() {
             Some(Selected::Caption(id)) => self.say(id, String::new(), window, cx),
@@ -461,6 +468,13 @@ impl FilmView {
                 self.defer_window(window, cx, move |root, _, cx| {
                     root.workspace
                         .update(cx, |workspace, cx| workspace.remove_sound(&entry, id, cx));
+                });
+            }
+            Some(Selected::File(name)) => {
+                self.selected = Some(Selected::File(name.clone()));
+                let entry = self.entry.clone();
+                self.defer_window(window, cx, move |root, window, cx| {
+                    root.ask_delete_film_file(entry, &name, window, cx)
                 });
             }
             held => {

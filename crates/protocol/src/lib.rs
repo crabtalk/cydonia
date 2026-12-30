@@ -761,6 +761,11 @@ cupola::service! {
         fn change_sound(project: PathBuf, film: String, sound: String, change: SoundChange) -> Result<(), String>;
         /// Take a sound out of the film. Its file stays.
         fn remove_sound(project: PathBuf, film: String, sound: String) -> bool;
+        /// Delete a file brought into the film, by its name, and take out the
+        /// sounds that play it. The copies its shots load stay. Refused where
+        /// [`Film::files`](artifact::film::Film::files), as last read, does
+        /// not list it.
+        fn remove_file(project: PathBuf, film: String, file: String) -> Result<(), String>;
         /// Take the shot out of the film with its captions and its sounds,
         /// and its directory with its files.
         fn remove_shot(project: PathBuf, film: String, shot: String) -> Result<(), String>;

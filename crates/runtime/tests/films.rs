@@ -1,5 +1,8 @@
 use artifact::{
-    film::{Film, INDEX, NewShot},
+    film::{
+        Film, INDEX, NewShot,
+        sound::{self, Sound},
+    },
     project::Project as _,
     testing::Scratch,
     web::Viewport,
@@ -68,6 +71,61 @@ fn a_shot_is_added_with_its_directory_and_removed_with_it() {
             .remove_shot(path, made.id.clone(), shot.id)
             .is_err()
     );
+}
+
+/// A file goes with the sounds that play it. A shot's copy of one stays, and
+/// what the film does not list is refused.
+#[test]
+fn a_file_removed_goes_with_the_sounds_that_play_it() {
+    let scratch = Scratch::new("films");
+    let mut runtime = Runtime::load();
+    let path = scratch.path().to_path_buf();
+    runtime.open_project(path.clone());
+    let mut films = runtime.films();
+    let film = films.create(path.clone(), "Launch".into()).unwrap().id;
+    let shot = films
+        .add_shot(path.clone(), film.clone(), shot("Claim"), None)
+        .unwrap();
+    let dir = scratch.store().film_dir(&film).unwrap();
+    let (demo, copy) = (dir.join("media/demo.png"), dir.join(shot.dir()));
+    std::fs::create_dir_all(dir.join("media")).unwrap();
+    std::fs::write(&demo, "demo").unwrap();
+    std::fs::write(copy.join("demo.png"), "demo").unwrap();
+    for name in ["hum.wav", "voice.wav"] {
+        std::fs::write(dir.join("sounds").join(name), name).unwrap();
+        let sound = Sound {
+            id: String::new(),
+            kind: sound::Kind::Music,
+            file: name.into(),
+            shot: None,
+            start: 0,
+            end: None,
+            volume: 100,
+            under_voice: None,
+        };
+        films.add_sound(path.clone(), film.clone(), sound).unwrap();
+    }
+    assert!(films.load_revisions(path.clone(), film.clone()));
+
+    for name in ["demo.png", "hum.wav"] {
+        films
+            .remove_file(path.clone(), film.clone(), name.into())
+            .unwrap();
+    }
+    for name in ["demo.png", "../film.toml"] {
+        let refused = films.remove_file(path.clone(), film.clone(), name.into());
+        assert!(refused.is_err());
+    }
+    drop(films);
+    runtime.settle_writes();
+    assert!(!demo.exists() && !dir.join("sounds/hum.wav").exists());
+    assert!(copy.join("demo.png").exists() && dir.join("sounds/voice.wav").exists());
+    let left = held(&mut runtime, &scratch, &film);
+    let files: Vec<_> = left.files.iter().map(|file| &file.name).collect();
+    assert_eq!(files, ["voice.wav"]);
+    let saved = scratch.store().film(&film).unwrap().sounds;
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].file, "voice.wav");
 }
 
 /// The take not chosen goes with its files.

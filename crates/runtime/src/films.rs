@@ -508,6 +508,28 @@ impl Handler for Films {
         })
     }
 
+    fn remove_file(&mut self, project: PathBuf, film: String, file: String) -> Result<(), String> {
+        let held = self.0.get(&project, &film).ok_or_else(|| gone(&film))?;
+        let within = held
+            .file(&file)
+            .ok_or_else(|| format!("{file} is no longer in the film"))?
+            .path();
+        let path = self
+            .0
+            .store(&project)?
+            .film_dir(&film)
+            .map_err(|error| error.to_string())?
+            .join(within);
+        self.write(&project, &film, move |held| {
+            held.remove_file(&file);
+            true
+        });
+        self.0.after(move || {
+            let _ = std::fs::remove_file(path);
+        });
+        Ok(())
+    }
+
     fn remove_shot(&mut self, project: PathBuf, film: String, shot: String) -> Result<(), String> {
         let held = self.holding(&project, &film, &shot)?;
         let dir = self

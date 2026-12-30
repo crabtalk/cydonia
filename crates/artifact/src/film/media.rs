@@ -74,6 +74,13 @@ impl Film {
         self.files.iter().filter(|file| file.kind == Kind::Sound)
     }
 
+    /// Take file `name` out, with the sounds that play it. The copies its shots
+    /// load stay.
+    pub fn remove_file(&mut self, name: &str) {
+        self.files.retain(|file| file.name != name);
+        self.sounds.retain(|sound| sound.file != name);
+    }
+
     /// Its pictures and recordings.
     pub fn media(&self) -> impl Iterator<Item = &File> {
         self.files.iter().filter(|file| file.kind != Kind::Sound)

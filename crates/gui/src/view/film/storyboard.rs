@@ -24,8 +24,8 @@ use artifact::{
 };
 use bezel::{
     gpui::{
-        AnyElement, App, ClickEvent, Context, Div, FontWeight, ObjectFit, RenderImage,
-        SharedString, Subscription, Task, Window, div, img, prelude::*, px,
+        AnyElement, App, ClickEvent, Context, Div, FontWeight, MouseButton, MouseDownEvent,
+        ObjectFit, RenderImage, SharedString, Subscription, Task, Window, div, img, prelude::*, px,
     },
     theme::{TextStyle, Theme, Typeset as _},
     ui::scroll::{self, Axes},
@@ -280,6 +280,7 @@ impl FilmView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let what = Selected::File(file.name.clone());
+        let hung = what.clone();
         let frame = frame(self.selected.as_ref() == Some(&what), theme);
         let (frame, plays) = match file.kind {
             Kind::Sound => {
@@ -327,6 +328,12 @@ impl FilmView {
                 this.selected = Some(what.clone());
                 cx.notify();
             }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.clip_menu(hung.clone(), event.position, window, cx);
+                }),
+            )
             .child(frame)
             .child(heading(
                 file.name.clone(),

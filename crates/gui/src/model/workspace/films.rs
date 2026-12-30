@@ -356,6 +356,30 @@ impl Workspace {
         }
     }
 
+    /// Delete file `file` of the film, by its name, and take out the sounds
+    /// that play it.
+    pub fn remove_film_file(
+        &mut self,
+        entry: &Entry,
+        file: &str,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), String>> {
+        let file = file.to_owned();
+        let Some(removed) =
+            self.call_films(entry, cx, |project, film| films::Request::remove_file {
+                project,
+                film,
+                file,
+            })
+        else {
+            return Task::ready(Err("project is no longer open".into()));
+        };
+        removed.answered(self, cx, |_, removed, _| match removed {
+            films::Response::remove_file(removed) => removed,
+            _ => Err("the file was not deleted".into()),
+        })
+    }
+
     pub fn delete_film(&mut self, project: usize, ix: usize, cx: &mut Context<Self>) {
         let Some((machine, path, id)) = self.projects.get(project).and_then(|open| {
             Some((

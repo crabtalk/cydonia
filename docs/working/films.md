@@ -38,6 +38,11 @@ the file counts as used while the shot holds one that is unchanged.
 Click a file to select it, then say in a session what to do with it: "open with
 this". The agent is told which file with your next message.
 
+To delete a file from the film, right-click it and choose **Delete**, or select
+it and press Delete. A sound also comes off the tracks wherever it plays; a shot
+using a picture or a recording keeps its copy. The original you dropped is not
+touched.
+
 ## Watching it
 
 | Do | How |
