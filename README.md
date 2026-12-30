@@ -2,7 +2,7 @@
 
 [![Crates.io](https://img.shields.io/crates/v/cydonia?logo=rust&logoColor=white)](https://crates.io/crates/cydonia) [![Docs](https://img.shields.io/badge/docs-cydonia.sh-blue)](https://cydonia.sh/docs) [![License](https://img.shields.io/crates/l/cydonia)](LICENSE) [![Discord](https://img.shields.io/discord/1481168707391852659?logo=discord&logoColor=white&label=discord&color=5865F2)](https://discord.gg/yGZDYnwbx6)
 
-https://github.com/user-attachments/assets/eb4c37df-7de8-40e1-b35c-e31f8fd7e3ec
+![A pixel knight gallops across Cydonia, on Mars, at a blue sunset](https://github.com/user-attachments/assets/fa9793f7-3953-4cec-97bb-6076e8876ce9)
 
 An open-source, native knowledge base for coding agents, written in Rust on
 [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) and
